@@ -1,0 +1,22 @@
+[package]
+name = "eternal_return_core_python"
+description = "Python binding of the Eternal Return Core, imported as eternal_return_core._native (for Blender)."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# maturin's module-name is `eternal_return_core._native`, so the shared library must be called `_native`.
+name = "_native"
+crate-type = ["cdylib"]
+# Everything testable lives in the core crate; a test binary here would need to embed and link libpython.
+test = false
+doctest = false
+
+[dependencies]
+eternal_return_core = { path = "../core" }
+# abi3-py311: one stable-ABI wheel serves Blender's Python 3.13 and every later Python. No `extension-module`
+# feature: since PyO3 0.26 maturin sets PYO3_BUILD_EXTENSION_MODULE instead, which keeps `cargo check` working.
+pyo3 = { version = "0.30.1", features = ["abi3-py311"] }

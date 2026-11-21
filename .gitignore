@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+/target/
+*.whl
+*.so
+.venv/
+.DS_Store

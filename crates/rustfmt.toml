@@ -1,0 +1,3 @@
+# Wide lines suit the long physics expressions and the doc comments explaining them.
+max_width = 120
+use_small_heuristics = "Max"

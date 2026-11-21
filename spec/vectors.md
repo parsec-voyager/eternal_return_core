@@ -1,0 +1,49 @@
+# Golden test vectors
+
+Recorded from the Eternal Return add-on's current behavior by `tools/record_reference_flights.py` and
+`tools/record_reference_rates.py` (they drive the add-on from outside; they contain none of its code). Both the Rust
+core and the Python reference must pass all of them.
+
+## Physics: `vectors/physics/*.json`
+
+```
+{
+  "name", "description", "source",
+  "dt": 1/60,
+  "params": { "mass", "gravity": [x, y, z], "drag_coefficient", "air_density", "reference_area",
+              "ground_z": number | null, "auto_level_strength", "angle_limit": number | null },
+  "initial": { "position": [3], "velocity": [3], "orientation": [w, x, y, z] },
+  "steps": [ { "commands": { "thrust", "pitch_rate", "roll_rate", "yaw_rate" },
+               "position", "velocity", "orientation" }, ... ]
+}
+```
+
+`steps[i]` is the state after applying `steps[i].commands` for one `dt` to the previous state (`initial` for i = 0).
+
+The recordings ran in float32, so compare with tolerances:
+- position: `|Δp| ≤ 1e-4 · (1 + |p|)`
+- velocity: `|Δv| ≤ 1e-4 · (1 + |v|)`
+- orientation: the angle between the quaternions ≤ 5e-4 rad, q and −q being the same. Normalize both first (the
+  recorded ones are float32, up to 1e-7 off unit length, which `acos` alone reads as almost 1e-3 rad), then use
+  `4 · atan2(|q1 − s·q2|, |q1 + s·q2|)` with `s = sign(q1 · q2)`, which stays accurate near zero where `acos` doesn't.
+
+Run two checks per file:
+1. **Rollout:** start from `initial`, step through all commands with your own states, compare every step.
+2. **One step:** for every i, step once from the *recorded* previous state, compare with `steps[i]`.
+
+Measured headroom (both implementations, 2026-11-20): the tightest check is the `negative_thrust` rollout position
+at about 25% of its tolerance; orientation stays within 5.6e-5 rad (11%). If a check fails by a lot, that's a real
+bug, not noise. The recorded flights never level or limit from an orientation where the second Euler solution wins,
+so the tests also check that choice directly: (3, 0.1, 3) must read back as (3 − π, π − 0.1, 3 − π).
+
+## Rates: `vectors/rates/rates.json`
+
+```
+{ "cases": [ { "settings": { "name", "mode", "throttle_centered", "max_thrust",
+                             "invert": {axis: bool}, "deadzone": {axis: fraction},
+                             "center_rate": {yaw|pitch|roll: rad/s}, "max_rate": {...}, "expo": {...} },
+               "samples": [ { "stick": x, "throttle", "yaw", "pitch", "roll" }, ... ] } ] }
+```
+
+Each sample puts the same raw position `stick` on all four axes and lists the four outputs. Tolerance:
+`|Δ| ≤ 1e-5 · (1 + |expected|)` (the add-on stores its settings in float32).

@@ -1,0 +1,18 @@
+[workspace]
+members = ["crates/core", "crates/python"]
+# Plain `cargo test` / `cargo build` cover only the engine crate. The Python binding is built by maturin, which
+# sets PYO3_BUILD_EXTENSION_MODULE and the macOS linker flags an extension module needs; built by plain cargo it
+# would try to link libpython instead.
+default-members = ["crates/core"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+license = "MIT"
+edition = "2024"
+rust-version = "1.85"
+
+[profile.release]
+# The binding's per-call cost is mostly FFI overhead; LTO lets the small physics functions inline into it.
+lto = true
+codegen-units = 1

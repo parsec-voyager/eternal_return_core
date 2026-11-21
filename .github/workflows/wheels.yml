@@ -1,0 +1,107 @@
+# Build and test the core on every platform Blender 5.2 ships for, and keep each platform's Python wheel as a
+# workflow artifact (and, for a v* tag, as a release asset) for the Eternal Return add-on to bundle.
+#
+# Each matrix entry is one target: the runner it builds and tests on, its Rust target triple and the platform name
+# Blender's extension manifest uses for it. Every target builds on a native runner, so its wheel is tested on the
+# machine type it was built for rather than only cross-compiled. Blender 5 dropped Intel Macs, so there's no
+# macos-x64. A later target that isn't a Python wheel (a Godot extension for the Quest: aarch64-linux-android via
+# cargo-ndk) gets its own job beside this one, reusing the cargo test step.
+
+name: wheels
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  wheel:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - platform: windows-arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - platform: linux-x64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            # Blender's Linux builds need glibc 2.28, like the add-on's SDL wheel
+            manylinux: "2_28"
+    env:
+      # Same floor as the wheel built on the Mac by hand (macosx_11_0_arm64)
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Blender 5.2 bundles Python 3.13. The wheel is abi3 (3.11+), so this is only the Python it's tested with.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust tests
+        run: cargo test --release
+
+      - name: Python reference tests
+        run: ERC_IMPL=reference python -I python/tests/test_vectors.py
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+          args: --release --out target/wheels
+
+      # The test script imports the package from python/, so the wheel is unpacked over it: its __init__ and
+      # reference.py are this commit's own files, and its _native module is what gets tested.
+      - name: Native wheel tests
+        run: |
+          ls target/wheels
+          python -m zipfile -e target/wheels/eternal_return_core-*.whl python/
+          ERC_IMPL=native python -I python/tests/test_vectors.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.platform }}
+          path: target/wheels/*.whl
+          if-no-files-found: error
+
+  release:
+    # A v* tag publishes every platform's wheel as one release, the add-on's download source
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: wheel
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: wheels
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" wheels/*.whl --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
