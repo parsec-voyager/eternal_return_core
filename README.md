@@ -11,8 +11,10 @@ First modules:
 The endless-map engine is moving here too, a build at a time (`crates/engine`): what a map shows at the drone's
 scale (its floors and frames at every level), worked out as flat arrays for the host to draw. First in:
 - **Tiling:** convex polygons cut near the camera for depth precision (`tiling::split_near`).
+- **Numbers:** exact numbers and their way back to floats (`numbers`): the tilings' rings Z[zeta8] and Z[zeta10],
+  Q(sqrt 5) and the golden ratio's powers, exact points, and correctly rounded quotients of whole numbers of any size.
 
-Later: the exact-math modules (substitution rules, fixed-point sphere charts) and the rest of the builds.
+Later: the charts (subdivision surfaces, the sphere's), the substitution rules and the rest of the builds.
 
 ## Layout
 

@@ -47,3 +47,18 @@ so the tests also check that choice directly: (3, 0.1, 3) must read back as (3 �
 
 Each sample puts the same raw position `stick` on all four axes and lists the four outputs. Tolerance:
 `|Δ| ≤ 1e-5 · (1 + |expected|)` (the add-on stores its settings in float32).
+
+## Engine: `vectors/engine/*.json`
+
+The endless-map engine's vectors hold it to what Eternal Return's Python engine gave, exactly: these are whole numbers
+and correctly rounded floats, not measurements, so there are no tolerances. Recorded by `tools/record_engine_*.py`,
+which run the add-on's own Python (the port's oracle, for as long as it exists) outside Blender, on random and edge
+cases and on the calls that builds recorded in flight make (the add-on's `tools/probes/record_builds.py`).
+
+- A float is written as its 64 bits, an integer (JSON's decimal floats don't all round-trip).
+- A whole number of any size is a decimal string; a fraction is `[numerator, denominator]`.
+- Two results are the same when their bits are, or when they're equal (a zero of either sign).
+
+`split_near.json`: `cases` is a list of calls of `tiling::split_near`.
+`numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own
+`pow` and `log2` (as they are in Python), so those two are held to the recording give or take the last place.

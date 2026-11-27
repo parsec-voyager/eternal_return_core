@@ -9,7 +9,13 @@ publish = false
 
 # Like the core crate, free of any host's types: the Python (Blender) and Godot bindings wrap the same code. What it
 # builds leaves as flat arrays (corners, counts, colors) for the host to draw.
+#
+# dashu: whole numbers, fractions and floats of any size, for the exact places (numbers.rs). Pure Rust, so it builds
+# wherever the engine does (the Quest's Android too); several times faster than Python's own at the sizes the engine
+# meets, where num-bigint's square roots and fractions were no faster or slower.
 [dependencies]
+dashu = "0.6.2"
 
 [dev-dependencies]
 serde_json = "1.0.154"
+dashu = "0.6.2"
