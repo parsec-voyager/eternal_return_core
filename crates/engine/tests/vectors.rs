@@ -215,3 +215,148 @@ mod numbers {
         }
     }
 }
+
+// ----- chart_bilinear.json: a mesh, what the chart makes of it, and calls of its methods -----
+
+mod chart_bilinear {
+    use super::{float, floats, same, vectors};
+    use dashu::integer::{IBig, UBig};
+    use dashu::rational::RBig;
+    use eternal_return_engine::chart::{Bilinear, V3};
+    use eternal_return_engine::numbers::Q5;
+    use serde_json::Value;
+
+    fn big(value: &Value) -> IBig {
+        value.as_str().unwrap().parse().unwrap()
+    }
+
+    fn triples(value: &Value) -> Vec<V3> {
+        floats(value).chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+    }
+
+    fn triple(value: &Value) -> V3 {
+        triples(value)[0]
+    }
+
+    fn fraction(value: &Value) -> RBig {
+        let denominator: UBig = value[1].as_str().unwrap().parse().unwrap();
+        RBig::from_parts(big(&value[0]), denominator)
+    }
+
+    fn q5(value: &Value) -> Q5 {
+        Q5::new(fraction(&value[0]), fraction(&value[1]))
+    }
+
+    fn chart(case: &Value) -> Bilinear {
+        let faces: Vec<Vec<usize>> = case["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_array().unwrap().iter().map(|c| c.as_u64().unwrap() as usize).collect())
+            .collect();
+        Bilinear::new(&triples(&case["positions"]), &faces).unwrap()
+    }
+
+    fn same3(got: V3, wanted: V3) -> bool {
+        (0..3).all(|k| same(got[k], wanted[k]))
+    }
+
+    fn all_same(got: &[f64], wanted: &Value) -> bool {
+        let wanted = floats(wanted);
+        got.len() == wanted.len() && got.iter().zip(&wanted).all(|(&a, &b)| same(a, b))
+    }
+
+    fn flat(rows: &[V3]) -> Vec<f64> {
+        rows.iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn a_mesh_is_charted_as_python_charts_it() {
+        for case in vectors("chart_bilinear.json") {
+            let (name, chart) = (&case["name"], chart(&case));
+            assert!(all_same(&flat(&chart.p0), &case["p0"]), "{name}: p0");
+            assert!(all_same(&flat(&chart.eu), &case["eu"]), "{name}: eu");
+            assert!(all_same(&flat(&chart.ev), &case["ev"]), "{name}: ev");
+            assert!(all_same(&flat(&chart.w), &case["w"]), "{name}: w");
+            assert!(all_same(&flat(&chart.middle), &case["middle"]), "{name}: middle");
+            assert!(all_same(&chart.radius, &case["radius"]), "{name}: radius");
+            assert!(all_same(&chart.sigma_lo, &case["sigma_lo"]), "{name}: sigma_lo");
+            assert!(all_same(&chart.sigma_hi, &case["sigma_hi"]), "{name}: sigma_hi");
+            assert_eq!(chart.e as u64, case["e"].as_u64().unwrap(), "{name}: e");
+            let corners: Vec<f64> = (0..chart.len()).flat_map(|f| flat(&chart.corners(f))).collect();
+            assert!(all_same(&corners, &case["corners"]), "{name}: corners");
+            let sizes: Vec<f64> = (0..chart.len()).map(|f| chart.edge_size(f)).collect();
+            assert!(all_same(&sizes, &case["edge_sizes"]), "{name}: edge sizes");
+            let twists: Vec<f64> = (0..chart.len()).map(|f| chart.twist_norm(f)).collect();
+            assert!(all_same(&twists, &case["twist_norms"]), "{name}: twist norms");
+        }
+    }
+
+    #[test]
+    fn points_jacobians_normals_and_steps_match_to_the_bit() {
+        for case in vectors("chart_bilinear.json") {
+            let (name, chart) = (&case["name"], chart(&case));
+            for (number, call) in case["points"].as_array().unwrap().iter().enumerate() {
+                let (f, u, v) = (call["f"].as_u64().unwrap() as usize, float(&call["u"]), float(&call["v"]));
+                assert!(same3(chart.point(f, u, v), triple(&call["point"])), "{name}: point {number}");
+                let (ju, jv) = chart.jacobian(f, u, v);
+                assert!(same3(ju, triple(&call["ju"])) && same3(jv, triple(&call["jv"])), "{name}: jacobian {number}");
+                assert!(same3(chart.normal(f, u, v), triple(&call["normal"])), "{name}: normal {number}");
+            }
+            for (number, call) in case["steps"].as_array().unwrap().iter().enumerate() {
+                let get = |key: &str| float(&call[key]);
+                let got = chart.step(call["f"].as_u64().unwrap() as usize, get("ur"), get("vr"), get("du"), get("dv"), get("small"));
+                assert!(same3(got, triple(&call["step"])), "{name}: step {number}");
+            }
+        }
+    }
+
+    #[test]
+    fn frames_and_exact_points_take_lattice_points_of_any_size() {
+        for case in vectors("chart_bilinear.json") {
+            let (name, chart) = (&case["name"], chart(&case));
+            for (number, call) in case["frames"].as_array().unwrap().iter().enumerate() {
+                let (f, i, j, m) = (call["f"].as_u64().unwrap() as usize, big(&call["i"]), big(&call["j"]), big(&call["m"]));
+                let (a, b, w) = chart.frame(f, &i, &j, &m);
+                assert!(same3(a, triple(&call["a"])) && same3(b, triple(&call["b"])) && same3(w, triple(&call["w"])), "{name}: frame {number}");
+                let offset = chart.grid_offset(f, &i, &j, &m, float(&call["gi"]), float(&call["gj"]));
+                assert!(same3(offset, triple(&call["offset"])), "{name}: grid offset {number}");
+            }
+            for (number, call) in case["exact_points"].as_array().unwrap().iter().enumerate() {
+                let got = chart.exact_point(call["f"].as_u64().unwrap() as usize, &big(&call["i"]), &big(&call["j"]), &big(&call["m"]));
+                let wanted: Vec<IBig> = call["x"].as_array().unwrap().iter().map(big).collect();
+                assert!(got.x == wanted && got.d == big(&call["d"]), "{name}: exact point {number}");
+            }
+            for (number, call) in case["q5_points"].as_array().unwrap().iter().enumerate() {
+                let got = chart.point_q5(call["f"].as_u64().unwrap() as usize, &q5(&call["u"]), &q5(&call["v"]));
+                for k in 0..3 {
+                    assert_eq!(got[k], q5(&call["point"][k]), "{name}: Q(sqrt 5) point {number}, coordinate {k}");
+                }
+            }
+        }
+    }
+
+    /// The Python solves its least squares with LAPACK: the same point, not the same bits.
+    #[test]
+    fn the_nearest_point_on_a_face_is_the_same_point() {
+        let mut calls = 0;
+        for case in vectors("chart_bilinear.json") {
+            let (name, chart) = (&case["name"], chart(&case));
+            for (number, call) in case["nearest"].as_array().unwrap().iter().enumerate() {
+                let (f, i, j, n) = (call["f"].as_u64().unwrap() as usize, big(&call["i"]), big(&call["j"]), big(&call["n"]));
+                let got = chart.nearest(f, &i, &j, &n, triple(&call["r"]));
+                let cells = n.to_f64().value();
+                let close = |a: f64, b: f64, size: f64| (a - b).abs() <= 1e-9 * size || same(a, b);
+                let (d, free, place) = (floats(&call["d"]), floats(&call["free"]), triple(&call["place"]));
+                let past: Vec<usize> = call["past"].as_array().unwrap().iter().map(|s| s.as_u64().unwrap() as usize).collect();
+                let reach = cells * chart.edge_size(f);
+                assert!((0..2).all(|k| close(got.d[k], d[k], cells)), "{name}: nearest {number}: d {:?} for {d:?}", got.d);
+                assert!((0..2).all(|k| close(got.free[k], free[k], cells)), "{name}: nearest {number}: free {:?} for {free:?}", got.free);
+                assert!((0..3).all(|k| close(got.place[k], place[k], reach)), "{name}: nearest {number}: place");
+                assert_eq!(got.past, past, "{name}: nearest {number}: the sides it's past");
+                calls += 1;
+            }
+        }
+        assert!(calls > 50);
+    }
+}

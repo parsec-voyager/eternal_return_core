@@ -1,6 +1,7 @@
 //! Eternal Return's endless-map engine: what a map shows at the drone's scale, worked out as plain arrays for a host
 //! (Blender, Godot) to draw.
 //!
+//! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
 //!
@@ -9,5 +10,6 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chart;
 pub mod numbers;
 pub mod tiling;
