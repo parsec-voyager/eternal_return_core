@@ -105,7 +105,30 @@ def test_patch():
         raise AssertionError("a patch of 47 numbers was taken")
 
 
+def test_level():
+    """level_children through the binding, on the vectors' levels: whole numbers, the same and in the same order"""
+    cases = json.loads((ROOT / "vectors/engine/level.json").read_text())["cases"]
+    for number, case in enumerate(cases):
+        parent, child = case["parent"], case["child"]
+        got = _native.level_children(case["rule"], array.array("q", parent["face"]), array.array("b", parent["kind"]),
+                                     array.array("b", parent["rot"]), bytes(parent["mirror"]), array.array("q", parent["coef"]))
+        face, kind, rot, mirror, coef = (bytes(part) for part in got)
+        assert list(array.array("q", face)) == child["face"], f"level case {number}: faces"
+        assert list(array.array("b", kind)) == child["kind"] and list(array.array("b", rot)) == child["rot"], f"level case {number}"
+        assert [bool(m) for m in mirror] == child["mirror"], f"level case {number}: mirrors"
+        assert list(array.array("q", coef)) == child["coef"], f"level case {number}: places"
+    try:
+        _native.level_children("no such rule", array.array("q", [0]), array.array("b", [0]), array.array("b", [0]), bytes([0]),
+                               array.array("q", [0, 0, 0, 0]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a rule that doesn't exist was taken")
+
+
 if __name__ == "__main__":
+    test_level()
+    print("engine: a level's children match their vectors")
     test_split_near()
     print("engine: split_near matches its vectors")
     test_patch()

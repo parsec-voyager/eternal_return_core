@@ -2,6 +2,7 @@
 //! (Blender, Godot) to draw.
 //!
 //! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
+//! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
 //! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
@@ -13,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod chart;
+pub mod level;
 pub mod numbers;
 pub mod patch;
 pub mod rule;

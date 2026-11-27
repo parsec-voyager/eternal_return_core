@@ -164,6 +164,17 @@ impl Rule {
         Rule::from_json(include_str!("../rules/darb_imam.json")).expect("the built-in Darb-i Imam rule")
     }
 
+    /// A built-in rule by its name, made the first time it's asked for and kept (its tables take a moment to make).
+    pub fn shared(name: &str) -> Option<&'static Rule> {
+        static PENROSE: std::sync::OnceLock<Rule> = std::sync::OnceLock::new();
+        static DARB_IMAM: std::sync::OnceLock<Rule> = std::sync::OnceLock::new();
+        match name {
+            "penrose" => Some(PENROSE.get_or_init(Rule::penrose)),
+            "darb_imam" => Some(DARB_IMAM.get_or_init(Rule::darb_imam)),
+            _ => None,
+        }
+    }
+
     /// A built-in rule by its name.
     pub fn named(name: &str) -> Option<Rule> {
         match name {

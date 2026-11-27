@@ -16,7 +16,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyString, PyTuple};
 use eternal_return_core::{InvalidInput, physics, rates};
-use eternal_return_engine::{patch, tiling};
+use eternal_return_engine::{level, patch, rule, tiling};
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
 const ROTATION_AXIS_NAMES: [&str; 3] = ["yaw", "pitch", "roll"];
@@ -715,12 +715,50 @@ fn patch_side_newton(
         .map_err(bad_shape)
 }
 
+// A level's tiles (surface_substitution.Level's arrays): face int64, kind and rot int8, mirror as bytes (0 or 1),
+// coef int64 (four a tile); the same five back, as bytearrays.
+
+/// `level::children`: the next level's tiles from a level's, by the rule of that name.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn level_children<'py>(
+    py: Python<'py>,
+    rule_name: &str,
+    face: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    rot: &Bound<'py, PyAny>,
+    mirror: &Bound<'py, PyAny>,
+    coef: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyByteArray>, Bound<'py, PyByteArray>, Bound<'py, PyByteArray>, Bound<'py, PyByteArray>, Bound<'py, PyByteArray>)>
+{
+    let parent = level::Tiles {
+        face: numbers::<i64>(face, "face", "int64")?,
+        kind: numbers::<i8>(kind, "kind", "int8")?,
+        rot: numbers::<i8>(rot, "rot", "int8")?,
+        mirror: numbers::<u8>(mirror, "mirror", "bytes")?.into_iter().map(|m| m != 0).collect(),
+        coef: numbers::<i64>(coef, "coef", "int64")?,
+    };
+    let made = py
+        .detach(|| match rule::Rule::shared(rule_name) {
+            Some(rule) => level::children(rule, &parent).map_err(|error| error.0),
+            None => Err(format!("no rule named {rule_name}")),
+        })
+        .map_err(PyValueError::new_err)?;
+    Ok((
+        bytearray_of(py, &made.face, i64::to_ne_bytes)?,
+        bytearray_of(py, &made.kind, i8::to_ne_bytes)?,
+        bytearray_of(py, &made.rot, i8::to_ne_bytes)?,
+        bytearray_of(py, &made.mirror, |m: bool| [m as u8])?,
+        bytearray_of(py, &made.coef, i64::to_ne_bytes)?,
+    ))
+}
+
 #[pymodule]
 mod _native {
     #[pymodule_export]
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
-        patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
+        level_children, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, step, sticks_to_commands,
     };
 

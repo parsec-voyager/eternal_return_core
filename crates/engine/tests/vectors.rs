@@ -581,3 +581,39 @@ mod rules {
         });
     }
 }
+
+// ----- level.json: a level's tiles and the next level's made from them -----
+
+mod level_tiles {
+    use super::vectors;
+    use eternal_return_engine::level::{Tiles, children};
+    use eternal_return_engine::rule::Rule;
+    use serde_json::Value;
+
+    fn tiles(value: &Value) -> Tiles {
+        let ints = |key: &str| value[key].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect::<Vec<i64>>();
+        Tiles {
+            face: ints("face"),
+            kind: ints("kind").into_iter().map(|k| k as i8).collect(),
+            rot: ints("rot").into_iter().map(|r| r as i8).collect(),
+            mirror: value["mirror"].as_array().unwrap().iter().map(|m| m.as_bool().unwrap()).collect(),
+            coef: ints("coef"),
+        }
+    }
+
+    #[test]
+    fn the_next_levels_tiles_are_pythons_in_its_order() {
+        let cases = vectors("level.json");
+        assert!(cases.len() >= 10);
+        let mut made = 0;
+        for (number, case) in cases.iter().enumerate() {
+            let rule = Rule::shared(case["rule"].as_str().unwrap()).unwrap();
+            let got = children(rule, &tiles(&case["parent"])).unwrap();
+            let wanted = tiles(&case["child"]);
+            assert_eq!(got.len(), wanted.len(), "case {number} ({}): how many tiles", case["from"]);
+            assert!(got == wanted, "case {number} ({}): the tiles", case["from"]);
+            made += got.len();
+        }
+        assert!(made > 2000);
+    }
+}
