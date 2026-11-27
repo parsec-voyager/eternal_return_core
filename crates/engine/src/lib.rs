@@ -3,6 +3,8 @@
 //!
 //! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
 //! - [`keep`]: which of a level's tiles are near the drone, shallow (by map places) and deep (exactly, a face at a time).
+//! - [`near`]: a level's corners and edges near a point, each corner once however many tiles and faces have it: what the
+//!   frames' pieces stand on.
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
@@ -17,6 +19,7 @@
 pub mod chart;
 pub mod keep;
 pub mod level;
+pub mod near;
 pub mod numbers;
 pub mod patch;
 pub mod rule;

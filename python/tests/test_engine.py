@@ -160,6 +160,22 @@ def test_keep():
         at = {p[0]: p[1:] for p in placed}
         for f, numbers in wanted["placed"]:
             assert same(list(at[f]), floats(numbers)), f"{where}: root {f}'s place"
+        # The level's exact steps on their own
+        exact, taus = case["exact"], {f: tau for f, tau, _at in roots}
+        anchor = ([int(c) for c in world["anchor"][0]], int(world["anchor"][1]))
+        got = array.array("d", bytes(_native.level_place_roots(
+            handle, level["d"], [(f, taus[f]) for f, _at in exact["places"]], world["n"], floats([world["rho"]])[0], anchor)))
+        assert same(list(got), [x for _f, at in exact["places"] for x in floats(at)]), f"{where}: the roots placed anew"
+        if surface["clip"]:
+            got = array.array("d", bytes(_native.level_side_offsets(handle, level["d"], [(f, taus[f]) for f, _at in exact["sides"]])))
+            wanted_sides = [x for _f, at in exact["sides"] for x in floats(at)]
+            # (to a few last bits: shallow, numpy's library adds the four products in an order of its own)
+            assert all(a == b or abs(a - b) <= 4 * 2.0 ** -52 * max(abs(b), 1.0) for a, b in zip(got, wanted_sides)) \
+                and len(got) == len(wanted_sides), f"{where}: the faces' sides"
+        camera = [Fraction(int(c[0]), int(c[1])) for c in exact["camera"]]
+        for f, z, at in exact["from"]:
+            got = _native.level_from_point(handle, level["d"], f, [int(c) for c in z], camera)
+            assert same(list(got), floats(at)), f"{where}: the camera from face {f}"
     try:
         _native.Surface("no such rule", floats([]), array.array("q", []), array.array("q", []), floats([]), floats([]), floats([]),
                         floats([]), [], [])
@@ -169,7 +185,69 @@ def test_keep():
         raise AssertionError("a surface with a rule that doesn't exist was made")
 
 
+def surface_handle(case):
+    """A vector case's surface as the binding's handle"""
+    from fractions import Fraction
+    pair = lambda q: (Fraction(int(q[0][0]), int(q[0][1])), Fraction(int(q[1][0]), int(q[1][1])))
+    surface, faces = case["surface"], case["surface"]["faces"]
+    clipped = ()
+    if surface["clip"]:
+        clipped = ([[[int(c) for c in corner] for corner in face] for face in surface["polygon"]],
+                   floats(surface["side_normals"]), floats(surface["side_lengths"]))
+    return _native.Surface(case["rule"], floats(surface["positions"]), array.array("q", [len(f) for f in faces]),
+                           array.array("q", [v for f in faces for v in f]), floats(surface["ev_x"]), floats(surface["ev_y"]),
+                           floats(surface["sigma"]), floats(surface["sigma_hi"]), [pair(q) for q in surface["q_ev_x"]],
+                           [pair(q) for q in surface["q_ev_y"]], *clipped)
+
+
+def test_near():
+    """Lattice and level_lattice_near through the binding, on the vectors' calls: the same corners, edges and
+    neighbors to the last whole number, their places, normals and slopes to a few last bits"""
+    cases = json.loads((ROOT / "vectors/engine/near.json").read_text())["cases"]
+    whole = lambda values: array.array("q", values)
+    near = lambda got, wanted: len(got) == len(wanted) and all(a == b or abs(a - b) <= 1e-11 * max(abs(b), 1.0) for a, b in zip(got, wanted))
+    for number, case in enumerate(cases):
+        mesh, level, world = case["mesh"], case["level"], case["world"]
+        handle = surface_handle(case)
+
+        def lattice(quick):
+            if mesh["kind"] == "rhombs":
+                return _native.Lattice.rhombs(whole(mesh["corners"]), whole(mesh["legs"]), whole(mesh["side_edge"]), bytes(mesh["side_forward"]),
+                                              whole(mesh["edges"]), whole(mesh["edge_home"]), whole(mesh["vertex_home"]), whole(mesh["k2"]), quick)
+            return _native.Lattice.girih(mesh["width"], whole(mesh["corners"]), whole(mesh["directions"]), whole(mesh["count"]), whole(mesh["group"]),
+                                         whole(mesh["turn"]), [[int(c) for c in label] for label in mesh["labels"]],
+                                         [(f, s, g, k, [int(x) for x in c]) for f, s, g, k, c in mesh["crossing"]], bytes(mesh["glued"]),
+                                         whole(mesh["sides"]))
+        roots = [(f, [int(c) for c in tau], None) for f, tau in case["roots"]]
+        for answer in case["answers"]:
+            for wanted, quick in ((answer, True), (answer["slow"], False)):
+                if wanted is None:
+                    continue
+                arrays, width, placed = _native.level_lattice_near(
+                    handle, lattice(quick), level["d"], floats([level["scale"]])[0], whole(level["face"]), array.array("b", level["kind"]),
+                    array.array("b", level["rot"]), bytes(level["mirror"]), whole(level["coef"]), floats(level["rel"]), roots, world["n"],
+                    floats([world["rho"]])[0], ([int(c) for c in world["anchor"][0]], int(world["anchor"][1])), tuple(floats(case["center"])),
+                    float("inf") if answer["reach"] is None else answer["reach"])
+                where = f"near case {number} ({case['from']}, n {world['n']}, reach {answer['reach']}, quick {quick})"
+                reals = [list(array.array("d", bytes(a))) for a in arrays[:3]]
+                wholes = [list(array.array("q", bytes(a))) for a in arrays[3:]]
+                for got, name in zip(wholes, ("copy_face", "copy_rel", "home", "edges", "neighbors")):
+                    assert got == wanted[name], f"{where}: {name}"
+                for got, name in zip(reals, ("places", "normals", "slopes")):
+                    assert near(got, floats(wanted[name])), f"{where}: {name}"
+                assert width == wanted["width"], f"{where}: the most neighbors"
+                assert len(placed) == len(answer["placed"]), f"{where}: the roots placed"
+    try:
+        _native.Lattice.rhombs(whole([0] * 12), whole([0, 0]), whole([0, 0, 0, 9]), bytes(4), whole([0, 1]), whole([0]), whole([0, 0]), whole([2]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a rhomb mesh naming an edge it hasn't was made")
+
+
 if __name__ == "__main__":
+    test_near()
+    print("engine: a level's corners and edges match their vectors")
     test_keep()
     print("engine: the tiles kept near the drone match their vectors")
     test_level()

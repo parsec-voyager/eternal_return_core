@@ -625,29 +625,59 @@ mod keep_near {
     use dashu::integer::{IBig, UBig};
     use dashu::rational::RBig;
     use eternal_return_engine::chart::Bilinear;
-    use eternal_return_engine::keep::{Center, Frames, Level, Root, World, keep_near};
+    use eternal_return_engine::keep::{Center, Frames, Level, Root, World, from_point, keep_near, place_roots, side_offsets};
     use eternal_return_engine::level::Tiles;
     use eternal_return_engine::numbers::{ExactPoint, Q5};
     use eternal_return_engine::rule::Rule;
     use serde_json::Value;
     use std::collections::BTreeMap;
 
-    fn big(value: &Value) -> IBig {
+    pub(super) fn big(value: &Value) -> IBig {
         value.as_str().unwrap().parse().unwrap()
     }
 
-    fn q5(value: &Value) -> Q5 {
+    pub(super) fn q5(value: &Value) -> Q5 {
         let fraction = |v: &Value| RBig::from_parts(big(&v[0]), v[1].as_str().unwrap().parse::<UBig>().unwrap());
         Q5::new(fraction(&value[0]), fraction(&value[1]))
     }
 
-    fn ints(value: &Value) -> Vec<i64> {
+    pub(super) fn ints(value: &Value) -> Vec<i64> {
         value.as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect()
     }
 
-    fn element(value: &Value) -> [IBig; 4] {
+    pub(super) fn element(value: &Value) -> [IBig; 4] {
         let parts: Vec<IBig> = value.as_array().unwrap().iter().map(big).collect();
         parts.try_into().unwrap()
+    }
+
+    /// A case's surface: its chart, and the rule's frame on each face.
+    pub(super) fn surface_of(surface: &Value) -> (Bilinear, Frames) {
+    let positions: Vec<[f64; 3]> = floats(&surface["positions"]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+    let faces: Vec<Vec<usize>> =
+        surface["faces"].as_array().unwrap().iter().map(|f| ints(f).into_iter().map(|v| v as usize).collect()).collect();
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let clip = surface["clip"].as_bool().unwrap();
+    let frames = Frames {
+        clip,
+        ev_x: floats(&surface["ev_x"]),
+        ev_y: floats(&surface["ev_y"]),
+        q_ev_x: surface["q_ev_x"].as_array().unwrap().iter().map(q5).collect(),
+        q_ev_y: surface["q_ev_y"].as_array().unwrap().iter().map(q5).collect(),
+        sigma: floats(&surface["sigma"]),
+        sigma_hi: floats(&surface["sigma_hi"]),
+        polygon: if clip {
+            surface["polygon"].as_array().unwrap().iter().map(|f| f.as_array().unwrap().iter().map(element).collect()).collect()
+        } else {
+            Vec::new()
+        },
+        side_normals: if clip {
+            floats(&surface["side_normals"]).chunks_exact(8).map(|n| [[n[0], n[1]], [n[2], n[3]], [n[4], n[5]], [n[6], n[7]]]).collect()
+        } else {
+            Vec::new()
+        },
+        side_lengths: if clip { floats(&surface["side_lengths"]).chunks_exact(4).map(|l| [l[0], l[1], l[2], l[3]]).collect() } else { Vec::new() },
+    };
+        (chart, frames)
     }
 
     #[test]
@@ -658,32 +688,8 @@ mod keep_near {
         for (number, case) in cases.iter().enumerate() {
             let name = format!("case {number} ({}, n {})", case["from"], case["world"]["n"]);
             let rule = Rule::shared(case["rule"].as_str().unwrap()).unwrap();
-            let surface = &case["surface"];
-            let positions: Vec<[f64; 3]> = floats(&surface["positions"]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
-            let faces: Vec<Vec<usize>> =
-                surface["faces"].as_array().unwrap().iter().map(|f| ints(f).into_iter().map(|v| v as usize).collect()).collect();
-            let chart = Bilinear::new(&positions, &faces).unwrap();
-            let clip = surface["clip"].as_bool().unwrap();
-            let frames = Frames {
-                clip,
-                ev_x: floats(&surface["ev_x"]),
-                ev_y: floats(&surface["ev_y"]),
-                q_ev_x: surface["q_ev_x"].as_array().unwrap().iter().map(q5).collect(),
-                q_ev_y: surface["q_ev_y"].as_array().unwrap().iter().map(q5).collect(),
-                sigma: floats(&surface["sigma"]),
-                sigma_hi: floats(&surface["sigma_hi"]),
-                polygon: if clip {
-                    surface["polygon"].as_array().unwrap().iter().map(|f| f.as_array().unwrap().iter().map(element).collect()).collect()
-                } else {
-                    Vec::new()
-                },
-                side_normals: if clip {
-                    floats(&surface["side_normals"]).chunks_exact(8).map(|n| [[n[0], n[1]], [n[2], n[3]], [n[4], n[5]], [n[6], n[7]]]).collect()
-                } else {
-                    Vec::new()
-                },
-                side_lengths: if clip { floats(&surface["side_lengths"]).chunks_exact(4).map(|l| [l[0], l[1], l[2], l[3]]).collect() } else { Vec::new() },
-            };
+            let (chart, frames) = surface_of(&case["surface"]);
+            let clip = frames.clip;
             let level = &case["level"];
             let tiles = Tiles {
                 face: ints(&level["face"]),
@@ -731,9 +737,167 @@ mod keep_near {
                 let wanted = floats(&entry[1]);
                 assert!((0..5).all(|k| same(got[k], wanted[k])), "{name}: root {}'s place: {got:?} for {wanted:?}", entry[0]);
             }
+            // The level's exact steps on their own: every root placed anew, its faces' sides, a camera from its tiles
+            let exact = &case["exact"];
+            let taus: BTreeMap<i64, [IBig; 4]> = case["roots"].as_array().unwrap().iter().map(|r| (r[0].as_i64().unwrap(), element(&r[1]))).collect();
+            let listed = |name: &str| -> Vec<(i64, [IBig; 4])> {
+                exact[name].as_array().unwrap().iter().map(|e| (e[0].as_i64().unwrap(), taus[&e[0].as_i64().unwrap()].clone())).collect()
+            };
+            let d = level["d"].as_i64().unwrap();
+            let places = place_roots(rule, &chart, &frames, &world, d, &listed("places")).unwrap();
+            assert!(!places.is_empty(), "{name}: no roots to place");
+            for (entry, (place, ur, vr)) in exact["places"].as_array().unwrap().iter().zip(&places) {
+                let (got, wanted) = ([place[0], place[1], place[2], *ur, *vr], floats(&entry[1]));
+                assert!((0..5).all(|k| same(got[k], wanted[k])), "{name}: root {} placed anew: {got:?} for {wanted:?}", entry[0]);
+            }
+            if clip {
+                let sides = side_offsets(rule, &frames, d, &listed("sides")).unwrap();
+                assert!(!sides.is_empty(), "{name}: no sides");
+                // (To a few last bits: shallow, the Python's are sums of four products by numpy's library for them,
+                // which adds them in an order of its own)
+                for (entry, got) in exact["sides"].as_array().unwrap().iter().zip(&sides) {
+                    let wanted = floats(&entry[1]);
+                    let near = |a: f64, b: f64| same(a, b) || (a - b).abs() <= 4.0 * f64::EPSILON * b.abs().max(1.0);
+                    assert!((0..4).all(|k| near(got[k], wanted[k])), "{name}: face {}'s sides: {got:?} for {wanted:?}", entry[0]);
+                }
+            }
+            let fraction = |v: &Value| RBig::from_parts(big(&v[0]), v[1].as_str().unwrap().parse::<UBig>().unwrap());
+            let camera = [fraction(&exact["camera"][0]), fraction(&exact["camera"][1]), fraction(&exact["camera"][2])];
+            for entry in exact["from"].as_array().unwrap() {
+                let got = from_point(rule, &chart, &frames, d, entry[0].as_i64().unwrap(), &element(&entry[1]), &camera).unwrap();
+                let wanted = floats(&entry[2]);
+                assert!((0..3).all(|k| same(got[k], wanted[k])), "{name}: the camera from face {}: {got:?} for {wanted:?}", entry[0]);
+            }
             if world.n < eternal_return_engine::keep::FLOAT_N { shallow += 1 } else { deep += 1 }
             clipped += clip as usize;
         }
         assert!(shallow >= 2 && deep >= 3 && clipped >= 2, "the cases cover {shallow} shallow, {deep} deep, {clipped} clipped");
+    }
+}
+
+// ----- near.json: a level's corners and edges near a point -----
+
+mod lattice_near {
+    use super::keep_near::{big, element, ints, surface_of};
+    use super::{float, floats, same, vectors};
+    use eternal_return_engine::keep::{Level, Root, World};
+    use eternal_return_engine::level::Tiles;
+    use eternal_return_engine::near::{Girih, Mesh, Near, Rhombs, lattice_near};
+    use eternal_return_engine::numbers::ExactPoint;
+    use eternal_return_engine::rule::Rule;
+    use serde_json::Value;
+    use std::collections::{BTreeMap, HashMap};
+
+    fn bools(value: &Value) -> Vec<bool> {
+        value.as_array().unwrap().iter().map(|b| b.as_bool().unwrap()).collect()
+    }
+
+    fn rows<const N: usize>(value: &Value) -> Vec<[i64; N]> {
+        ints(value).chunks_exact(N).map(|row| std::array::from_fn(|i| row[i])).collect()
+    }
+
+    fn mesh_of(mesh: &Value, quick: bool) -> Mesh {
+        if mesh["kind"] == "rhombs" {
+            Mesh::Rhombs(Rhombs {
+                corners: rows::<12>(&mesh["corners"]).iter().map(|c| [[c[0], c[1], c[2], c[3]], [c[4], c[5], c[6], c[7]], [c[8], c[9], c[10], c[11]]]).collect(),
+                legs: rows::<2>(&mesh["legs"]),
+                side_edge: rows::<4>(&mesh["side_edge"]),
+                side_forward: bools(&mesh["side_forward"]).chunks_exact(4).map(|f| [f[0], f[1], f[2], f[3]]).collect(),
+                edges: rows::<2>(&mesh["edges"]),
+                edge_home: ints(&mesh["edge_home"]),
+                vertex_home: ints(&mesh["vertex_home"]),
+                k2: ints(&mesh["k2"]),
+                quick,
+            })
+        } else {
+            let width = mesh["width"].as_u64().unwrap() as usize;
+            let mut crossing = HashMap::new();
+            for item in mesh["crossing"].as_array().unwrap() {
+                crossing.insert((item[0].as_i64().unwrap(), item[1].as_u64().unwrap() as usize), (item[2].as_i64().unwrap(), item[3].as_i64().unwrap(), element(&item[4])));
+            }
+            Mesh::Girih(Girih {
+                width,
+                corners: rows::<4>(&mesh["corners"]).chunks(width).map(|pose| pose.to_vec()).collect(),
+                directions: ints(&mesh["directions"]).chunks(width).map(|pose| pose.to_vec()).collect(),
+                count: ints(&mesh["count"]).into_iter().map(|c| c as usize).collect(),
+                group: ints(&mesh["group"]),
+                turn: ints(&mesh["turn"]),
+                label: mesh["labels"].as_array().unwrap().iter().map(element).collect(),
+                crossing,
+                glued: bools(&mesh["glued"]),
+                sides: ints(&mesh["sides"]).into_iter().map(|s| s as usize).collect(),
+            })
+        }
+    }
+
+    /// Floats the same to a few last bits (the Python's are sums of products by numpy's library for them).
+    fn near(a: &[f64], b: &[f64]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| same(x, y) || (x - y).abs() <= 1e-11 * y.abs().max(1.0))
+    }
+
+    fn check(name: &str, found: &Near, wanted: &Value) {
+        assert_eq!(found.copy_face, ints(&wanted["copy_face"]), "{name}: the faces the corners are placed from");
+        assert_eq!(found.copy_rel.concat(), ints(&wanted["copy_rel"]), "{name}: the corners' ring points");
+        assert_eq!(found.home, ints(&wanted["home"]), "{name}: the corners' homes");
+        assert_eq!(found.edges.concat(), ints(&wanted["edges"]), "{name}: the edges");
+        assert_eq!(found.width as u64, wanted["width"].as_u64().unwrap(), "{name}: the most neighbors");
+        assert_eq!(found.neighbors, ints(&wanted["neighbors"]), "{name}: the neighbors");
+        assert!(near(&found.places.concat(), &floats(&wanted["places"])), "{name}: the places");
+        assert!(near(&found.normals.concat(), &floats(&wanted["normals"])), "{name}: the normals");
+        assert!(near(&found.slopes, &floats(&wanted["slopes"])), "{name}: the slopes");
+    }
+
+    #[test]
+    fn the_corners_and_edges_are_pythons_on_rhomb_and_girih_meshes() {
+        let cases = vectors("near.json");
+        let (mut rhombs, mut girih, mut glued, mut slow, mut deep) = (0, 0, 0, 0, 0);
+        for (number, case) in cases.iter().enumerate() {
+            let rule = Rule::shared(case["rule"].as_str().unwrap()).unwrap();
+            let (chart, frames) = surface_of(&case["surface"]);
+            let level = &case["level"];
+            let tiles = Tiles {
+                face: ints(&level["face"]),
+                kind: ints(&level["kind"]).into_iter().map(|k| k as i8).collect(),
+                rot: ints(&level["rot"]).into_iter().map(|r| r as i8).collect(),
+                mirror: bools(&level["mirror"]),
+                coef: ints(&level["coef"]),
+            };
+            let rel: Vec<[f64; 2]> = floats(&level["rel"]).chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+            let roots: BTreeMap<i64, Root> =
+                case["roots"].as_array().unwrap().iter().map(|r| (r[0].as_i64().unwrap(), Root { tau: element(&r[1]), placed: None })).collect();
+            let world = World {
+                n: case["world"]["n"].as_i64().unwrap(),
+                rho: float(&case["world"]["rho"]),
+                anchor: ExactPoint { x: case["world"]["anchor"][0].as_array().unwrap().iter().map(big).collect(), d: big(&case["world"]["anchor"][1]) },
+            };
+            let center = floats(&case["center"]);
+            let center = [center[0], center[1], center[2]];
+            for answer in case["answers"].as_array().unwrap() {
+                let reach = answer["reach"].as_f64().unwrap_or(f64::INFINITY);
+                let name = format!("case {number} ({}, n {}, reach {reach})", case["from"], world.n);
+                let mut state = Level { d: level["d"].as_i64().unwrap(), scale: float(&level["scale"]), tiles: &tiles, rel: &rel, roots: roots.clone() };
+                let found = lattice_near(rule, &chart, &frames, &mesh_of(&case["mesh"], true), &world, &mut state, center, reach).unwrap();
+                check(&name, &found, answer);
+                // The roots placed on the way: every face's with tiles, at the Python's places
+                let wanted = answer["placed"].as_array().unwrap();
+                assert_eq!(found.placed.len(), wanted.len(), "{name}: how many roots were placed");
+                for entry in wanted {
+                    let (place, ur, vr) = state.roots[&entry[0].as_i64().unwrap()].placed.unwrap();
+                    assert!(near(&[place[0], place[1], place[2], ur, vr], &floats(&entry[1])), "{name}: root {}'s place", entry[0]);
+                }
+                if !answer["slow"].is_null() {
+                    // Every corner on a side taken one at a time, in whole numbers of any size
+                    let mut state = Level { d: level["d"].as_i64().unwrap(), scale: float(&level["scale"]), tiles: &tiles, rel: &rel, roots: roots.clone() };
+                    let found = lattice_near(rule, &chart, &frames, &mesh_of(&case["mesh"], false), &world, &mut state, center, reach).unwrap();
+                    check(&format!("{name}, one at a time"), &found, &answer["slow"]);
+                    slow += (answer["slow"]["copy_rel"] != answer["copy_rel"]) as usize;
+                }
+            }
+            let mesh = &case["mesh"];
+            if mesh["kind"] == "rhombs" { rhombs += 1 } else { girih += 1 }
+            glued += (mesh["kind"] == "girih" && !mesh["crossing"].as_array().unwrap().is_empty()) as usize;
+            deep += (world.n >= eternal_return_engine::keep::FLOAT_N) as usize;
+        }
+        assert!(rhombs >= 3 && girih >= 4 && glued >= 1 && slow >= 1 && deep >= 4, "the cases cover {rhombs} rhomb meshes, {girih} girih, {glued} glued, {slow} told apart one at a time, {deep} deep");
     }
 }

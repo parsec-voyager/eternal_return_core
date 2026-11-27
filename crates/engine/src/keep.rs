@@ -14,6 +14,7 @@ use crate::numbers::{Element, ExactPoint, Q5, float_sqrt, int_float, ldexp};
 use crate::rule::Rule;
 use dashu::integer::IBig;
 use dashu::rational::RBig;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 /// Shallower than this many loops, levels are placed in float64 from the mesh's own coordinates and tested by
@@ -116,26 +117,38 @@ pub struct Level<'a> {
     pub roots: BTreeMap<i64, Root>,
 }
 
-struct Ctx<'a> {
-    rule: &'a Rule,
-    chart: &'a Bilinear,
-    frames: &'a Frames,
+pub(crate) struct Ctx<'a> {
+    pub(crate) rule: &'a Rule,
+    pub(crate) chart: &'a Bilinear,
+    pub(crate) frames: &'a Frames,
     world: &'a World,
+    d: i64,
     /// The level's tile size in level 0's (worked out once: it's whole-number work, and asked for every tile)
-    small: f64,
+    pub(crate) small: f64,
+    /// The same exactly, and the anchor's coordinates, worked out when a root is first placed exactly
+    shrink: OnceCell<Q5>,
+    anchor: OnceCell<[RBig; 3]>,
 }
 
-impl Ctx<'_> {
-    /// A face's root's map place and (u, v): exactly from the anchor deep down, in float64 from the mesh's own
-    /// coordinates shallow.
-    fn place_root(&self, level: &mut Level, f: i64, placed: &mut Vec<i64>) -> Result<(V3, f64, f64), BadLevel> {
+/// A ring point of level d (from nowhere: a root, or a root and a corner from it) as face f's (u, v), exactly.
+fn uv_exact(rule: &Rule, frames: &Frames, f: usize, z: &Element, shrink: &Q5) -> Result<(Q5, Q5), BadLevel> {
+    let (x, y) = exact_xy(rule, z);
+    let v = y.div(&frames.q_ev_y[f]).ok_or_else(|| BadLevel(format!("face {f} has no height")))?;
+    let u = x.sub(&v.mul(&frames.q_ev_x[f]));
+    Ok((u.mul(shrink), v.mul(shrink)))
+}
+
+impl<'a> Ctx<'a> {
+    pub(crate) fn new(rule: &'a Rule, chart: &'a Bilinear, frames: &'a Frames, world: &'a World, d: i64) -> Self {
+        Ctx { rule, chart, frames, world, d, small: rule.shrink_float(d, 0), shrink: OnceCell::new(), anchor: OnceCell::new() }
+    }
+
+    /// A root's (face f's, the ring point tau) map place and (u, v): exactly from the anchor deep down, in float64
+    /// from the mesh's own coordinates shallow.
+    fn root_place(&self, f: i64, tau: &Element) -> Result<(V3, f64, f64), BadLevel> {
         let face = f as usize;
-        let root = level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?;
-        if let Some(found) = root.placed {
-            return Ok(found);
-        }
-        let found = if self.world.n < FLOAT_N {
-            let (x, y) = self.rule.ring.xy_float(&root.tau);
+        if self.world.n < FLOAT_N {
+            let (x, y) = self.rule.ring.xy_float(tau);
             let scale = self.small;
             let dv = y / self.frames.ev_y[face];
             let du = x - dv * self.frames.ev_x[face];
@@ -143,32 +156,38 @@ impl Ctx<'_> {
             let mesh = self.chart.point(face, ur, vr);
             let anchor = self.world.anchor.float(&IBig::ONE);
             let unit = self.world.rho * ldexp(1.0, self.world.n);
-            ([0, 1, 2].map(|k| unit * (mesh[k] - anchor[k])), ur, vr)
+            Ok(([0, 1, 2].map(|k| unit * (mesh[k] - anchor[k])), ur, vr))
         } else {
             // The root as the face's (u, v), exactly
-            let (x, y) = exact_xy(self.rule, &root.tau);
-            let v = y.div(&self.frames.q_ev_y[face]).ok_or_else(|| BadLevel(format!("face {f} has no height")))?;
-            let u = x.sub(&v.mul(&self.frames.q_ev_x[face]));
-            let grow = self.rule.q_grow(-level.d);
-            let (u, v) = (u.mul(&grow), v.mul(&grow));
+            let shrink = self.shrink.get_or_init(|| self.rule.q_grow(-self.d));
+            let (u, v) = uv_exact(self.rule, self.frames, face, tau, shrink)?;
             // Its place from the anchor's, in map units
+            let anchor = self.anchor.get_or_init(|| [0, 1, 2].map(|k| whole(&self.world.anchor.x[k]) / whole(&self.world.anchor.d)));
             let two_n = RBig::from(IBig::ONE << self.world.n as usize);
             let point = self.chart.point_q5(face, &u, &v);
             let mut place = [0.0; 3];
             for k in 0..3 {
-                let anchor = whole(&self.world.anchor.x[k]) / whole(&self.world.anchor.d);
-                let coordinate = Q5::new(&point[k].a - anchor, point[k].b.clone());
-                place[k] = self.world.rho * float_sqrt(&(&coordinate.a * &two_n), &(&coordinate.b * &two_n), 5, 64);
+                let a = &point[k].a - &anchor[k];
+                place[k] = self.world.rho * float_sqrt(&(a * &two_n), &(&point[k].b * &two_n), 5, 64);
             }
-            (place, u.float(), v.float())
-        };
+            Ok((place, u.float(), v.float()))
+        }
+    }
+
+    /// A level's face's root placed, once.
+    pub(crate) fn place_root(&self, level: &mut Level, f: i64, placed: &mut Vec<i64>) -> Result<(V3, f64, f64), BadLevel> {
+        let root = level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?;
+        if let Some(found) = root.placed {
+            return Ok(found);
+        }
+        let found = self.root_place(f, &root.tau)?;
         level.roots.get_mut(&f).unwrap().placed = Some(found);
         placed.push(f);
         Ok(found)
     }
 
     /// Ideal points of tiles (level units, from each one's face's root) as map points.
-    fn map_point(&self, level: &Level, face: i64, params: (V3, f64, f64), ideal: [f64; 2]) -> V3 {
+    pub(crate) fn map_point(&self, level: &Level, face: i64, params: (V3, f64, f64), ideal: [f64; 2]) -> V3 {
         let f = face as usize;
         let (place, ur, vr) = params;
         let dv = ideal[1] / self.frames.ev_y[f];
@@ -181,34 +200,87 @@ impl Ctx<'_> {
     /// every side (a triangle's last side twice). Exactly once its corners are big: deep down a face's corners are
     /// far bigger than the tiles' places near the drone, and a distance from floats of them would be all rounding.
     fn side_offsets(&self, level: &Level, f: i64, grow: &Element) -> Result<[f64; 4], BadLevel> {
-        let face = f as usize;
-        let polygon = self.frames.polygon.get(face).ok_or_else(|| BadLevel(format!("no polygon for face {f}")))?;
         let root = &level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?.tau;
-        let ring = &self.rule.ring;
-        let corners: Vec<Element> = polygon.iter().map(|c| ring.sub(&ring.mul(grow, c), root)).collect();
-        let n = corners.len();
-        let mut out = [0.0; 4];
-        let limit = IBig::from(FLOAT_SIDES);
-        let small = corners.iter().flatten().all(|c| c < &limit && c > &-limit.clone());
-        for i in 0..n {
-            out[i] = if small {
-                let c = [0, 1, 2, 3].map(|j| int_float(&corners[i][j]));
-                let dot = |basis: &[f64; 4]| c[0] * basis[0] + c[1] * basis[1] + c[2] * basis[2] + c[3] * basis[3];
-                let normal = self.frames.side_normals[face][i];
-                normal[0] * dot(&self.rule.basis_x) + normal[1] * dot(&self.rule.basis_y)
-            } else {
-                // normal . a = (ey ax - ex ay) / |e|, exactly
-                let e = ring.sub(&polygon[(i + 1) % n], &polygon[i]);
-                let (ex, ey) = exact_xy(self.rule, &e);
-                let (ax, ay) = exact_xy(self.rule, &corners[i]);
-                ey.mul(&ax).sub(&ex.mul(&ay)).float() * ring.stretch / self.frames.side_lengths[face][i]
-            };
-        }
-        for i in n..4 {
-            out[i] = out[n - 1];
-        }
-        Ok(out)
+        sides_from(self.rule, self.frames, f, root, grow)
     }
+}
+
+/// A face's sides' distances from a root of its (see [`side_offsets`]); `grow` is the loop factor to the level's
+/// power.
+pub(crate) fn sides_from(rule: &Rule, frames: &Frames, f: i64, root: &Element, grow: &Element) -> Result<[f64; 4], BadLevel> {
+    let face = f as usize;
+    let polygon = frames.polygon.get(face).ok_or_else(|| BadLevel(format!("no polygon for face {f}")))?;
+    let ring = &rule.ring;
+    let corners: Vec<Element> = polygon.iter().map(|c| ring.sub(&ring.mul(grow, c), root)).collect();
+    let n = corners.len();
+    let mut out = [0.0; 4];
+    let limit = IBig::from(FLOAT_SIDES);
+    let small = corners.iter().flatten().all(|c| c < &limit && c > &-limit.clone());
+    for i in 0..n {
+        out[i] = if small {
+            let c = [0, 1, 2, 3].map(|j| int_float(&corners[i][j]));
+            let dot = |basis: &[f64; 4]| c[0] * basis[0] + c[1] * basis[1] + c[2] * basis[2] + c[3] * basis[3];
+            let normal = frames.side_normals[face][i];
+            normal[0] * dot(&rule.basis_x) + normal[1] * dot(&rule.basis_y)
+        } else {
+            // normal . a = (ey ax - ex ay) / |e|, exactly
+            let e = ring.sub(&polygon[(i + 1) % n], &polygon[i]);
+            let (ex, ey) = exact_xy(rule, &e);
+            let (ax, ay) = exact_xy(rule, &corners[i]);
+            ey.mul(&ax).sub(&ex.mul(&ay)).float() * ring.stretch / frames.side_lengths[face][i]
+        };
+    }
+    for i in n..4 {
+        out[i] = out[n - 1];
+    }
+    Ok(out)
+}
+
+fn face_of(f: i64, chart: &Bilinear, frames: &Frames) -> Result<usize, BadLevel> {
+    if f < 0 || f as usize >= chart.len() || f as usize >= frames.ev_y.len() {
+        return Err(BadLevel(format!("face {f} of {}", chart.len())));
+    }
+    Ok(f as usize)
+}
+
+/// Roots of level d (each a face and its ring point) placed: each one's map place and its face's (u, v) there.
+/// Deep down this is exact work, a face at a time: the most of a giant level's frames.
+pub fn place_roots(
+    rule: &Rule, chart: &Bilinear, frames: &Frames, world: &World, d: i64, roots: &[(i64, Element)],
+) -> Result<Vec<(V3, f64, f64)>, BadLevel> {
+    let ctx = Ctx::new(rule, chart, frames, world, d);
+    roots.iter().map(|(f, tau)| face_of(*f, chart, frames).and_then(|_| ctx.root_place(*f, tau))).collect()
+}
+
+/// For roots of level d of a rule whose tiles are cut to their faces: each one's face's sides' distances from it
+/// (the level's units): for a point p inside the face, normal . p <= offset on every side (a triangle's last side
+/// twice).
+pub fn side_offsets(rule: &Rule, frames: &Frames, d: i64, roots: &[(i64, Element)]) -> Result<Vec<[f64; 4]>, BadLevel> {
+    let grow = rule.power(d);
+    if grow.shift != 0 {
+        return Err(BadLevel(format!("level {d} has no whole power of the loop factor")));
+    }
+    roots
+        .iter()
+        .map(|(f, tau)| if *f < 0 { Err(BadLevel(format!("face {f}"))) } else { sides_from(rule, frames, *f, tau, &grow.c) })
+        .collect()
+}
+
+/// A ring point of level d on face f (z: its root and its place from it, added) in the mesh's units, exactly.
+pub fn exact_point(rule: &Rule, chart: &Bilinear, frames: &Frames, d: i64, f: i64, z: &Element) -> Result<[Q5; 3], BadLevel> {
+    let face = face_of(f, chart, frames)?;
+    let (u, v) = uv_exact(rule, frames, face, z, &rule.q_grow(-d))?;
+    Ok(chart.point_q5(face, &u, &v))
+}
+
+/// A point of the mesh's units (three fractions: the camera) from a ring point of level d on face f, in the level's
+/// units: both exact, rounded once.
+pub fn from_point(
+    rule: &Rule, chart: &Bilinear, frames: &Frames, d: i64, f: i64, z: &Element, point: &[RBig; 3],
+) -> Result<V3, BadLevel> {
+    let at = exact_point(rule, chart, frames, d, f, z)?;
+    let grow = rule.q_grow(d);
+    Ok([0, 1, 2].map(|k| Q5::new(&point[k] - &at[k].a, -at[k].b.clone()).mul(&grow).float()))
 }
 
 /// The tiles of a level whose pieces come within `window` (map units) of the point below (`center`, map units; deep
@@ -225,7 +297,7 @@ pub fn keep_near(
     if let Some(bad) = tiles.face.iter().find(|&&f| f < 0 || f as usize >= chart.len() || f as usize >= frames.ev_y.len()) {
         return Err(BadLevel(format!("face {bad} of {}", chart.len())));
     }
-    let ctx = Ctx { rule, chart, frames, world, small: rule.shrink_float(level.d, 0) };
+    let ctx = Ctx::new(rule, chart, frames, world, level.d);
     let mut placed = Vec::new();
     // Each tile's middle from its face's root
     let cent = |t: usize| {

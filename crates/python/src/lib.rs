@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{chart, keep, level, patch, rule, tiling};
+use eternal_return_engine::{chart, keep, level, near, patch, rule, tiling};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -898,32 +898,10 @@ fn level_keep_near<'py>(
     window: f64,
     center: &Bound<'py, PyAny>,
 ) -> PyResult<(Bound<'py, PyByteArray>, f64, Vec<(i64, f64, f64, f64, f64, f64)>, bool)> {
-    let tiles = level::Tiles {
-        face: numbers::<i64>(face, "face", "int64")?,
-        kind: numbers::<i8>(kind, "kind", "int8")?,
-        rot: numbers::<i8>(rot, "rot", "int8")?,
-        mirror: numbers::<u8>(mirror, "mirror", "bytes")?.into_iter().map(|m| m != 0).collect(),
-        coef: numbers::<i64>(coef, "coef", "int64")?,
-    };
+    let tiles = tiles_of(face, kind, rot, mirror, coef)?;
     let rel: Vec<[f64; 2]> = numbers::<f64>(rel, "rel", "float64")?.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
-    let mut level_roots = BTreeMap::new();
-    for item in roots.try_iter()? {
-        let item = item?;
-        let placed = item.get_item(2)?;
-        let placed = if placed.is_none() {
-            None
-        } else {
-            let p = floats::<5>(&placed, "a root's place")?;
-            Some(([p[0], p[1], p[2]], p[3], p[4]))
-        };
-        level_roots.insert(item.get_item(0)?.extract::<i64>()?, keep::Root { tau: element(&item.get_item(1)?)?, placed });
-    }
-    let point = anchor.get_item(0)?;
-    let world = keep::World {
-        n,
-        rho,
-        anchor: ExactPoint { x: vec![big(&point.get_item(0)?)?, big(&point.get_item(1)?)?, big(&point.get_item(2)?)?], d: big(&anchor.get_item(1)?)? },
-    };
+    let level_roots = level_roots_of(roots)?;
+    let world = world_of(n, rho, anchor)?;
     let mut seen = BTreeMap::new();
     for item in centers.try_iter()? {
         let item = item?;
@@ -940,13 +918,276 @@ fn level_keep_near<'py>(
             keep::keep_near(surface.rule, &surface.chart, &surface.frames, &world, &mut level, &seen, window, center).map(|kept| (kept, level.roots))
         })
         .map_err(|error| PyValueError::new_err(error.0))?;
-    let placed = kept
-        .placed
-        .iter()
-        .filter_map(|f| level_roots.get(f).and_then(|root| root.placed).map(|(p, ur, vr)| (*f, p[0], p[1], p[2], ur, vr)))
-        .collect();
+    let placed = placed_of(&kept.placed, &level_roots);
     let rows: Vec<i64> = kept.rows.iter().map(|&row| row as i64).collect();
     Ok((bytearray_of(py, &rows, i64::to_ne_bytes)?, kept.window, placed, kept.none_its_own))
+}
+
+/// A level's tiles from its arrays (as `level_children` takes them).
+fn tiles_of(face: &Bound<'_, PyAny>, kind: &Bound<'_, PyAny>, rot: &Bound<'_, PyAny>, mirror: &Bound<'_, PyAny>, coef: &Bound<'_, PyAny>) -> PyResult<level::Tiles> {
+    Ok(level::Tiles {
+        face: numbers::<i64>(face, "face", "int64")?,
+        kind: numbers::<i8>(kind, "kind", "int8")?,
+        rot: numbers::<i8>(rot, "rot", "int8")?,
+        mirror: numbers::<u8>(mirror, "mirror", "bytes")?.into_iter().map(|m| m != 0).collect(),
+        coef: numbers::<i64>(coef, "coef", "int64")?,
+    })
+}
+
+/// A level's roots: a list of (face, (four whole numbers), None or (x, y, z, u_r, v_r)).
+fn level_roots_of(roots: &Bound<'_, PyAny>) -> PyResult<BTreeMap<i64, keep::Root>> {
+    let mut found = BTreeMap::new();
+    for item in roots.try_iter()? {
+        let item = item?;
+        let placed = item.get_item(2)?;
+        let placed = if placed.is_none() {
+            None
+        } else {
+            let p = floats::<5>(&placed, "a root's place")?;
+            Some(([p[0], p[1], p[2]], p[3], p[4]))
+        };
+        found.insert(item.get_item(0)?.extract::<i64>()?, keep::Root { tau: element(&item.get_item(1)?)?, placed });
+    }
+    Ok(found)
+}
+
+/// The roots placed on the way, as they go back: (face, x, y, z, u_r, v_r).
+fn placed_of(faces: &[i64], roots: &BTreeMap<i64, keep::Root>) -> Vec<(i64, f64, f64, f64, f64, f64)> {
+    faces.iter().filter_map(|f| roots.get(f).and_then(|root| root.placed).map(|(p, ur, vr)| (*f, p[0], p[1], p[2], ur, vr))).collect()
+}
+
+/// Whole numbers in rows of a fixed width.
+fn rows_of<const N: usize>(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<[i64; N]>> {
+    let flat = numbers::<i64>(value, name, "int64")?;
+    if flat.len() % N != 0 {
+        return Err(PyValueError::new_err(format!("{name}: {} numbers, not rows of {N}", flat.len())));
+    }
+    Ok(flat.chunks_exact(N).map(|row| std::array::from_fn(|i| row[i])).collect())
+}
+
+/// A map's mesh as a level's corners and edges need it (`near::Mesh`): made once from the map's arrays.
+#[pyclass(frozen)]
+struct Lattice {
+    mesh: near::Mesh,
+}
+
+#[pymethods]
+impl Lattice {
+    /// A rhomb mesh's. corners: each pose's corners A, B, C (int64, 12 a pose, poses in (kind, rot, mirror) order);
+    /// legs: each pose's two legs' directions; side_edge (4 a face), side_forward (bytes, 4 a face), edges (2 an
+    /// edge), edge_home, vertex_home, and k2 (each face's A' direction, 4 or 2): int64. quick (true unless given):
+    /// see `near::Rhombs::quick`.
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (corners, legs, side_edge, side_forward, edges, edge_home, vertex_home, k2, quick=true))]
+    fn rhombs(
+        corners: &Bound<'_, PyAny>,
+        legs: &Bound<'_, PyAny>,
+        side_edge: &Bound<'_, PyAny>,
+        side_forward: &Bound<'_, PyAny>,
+        edges: &Bound<'_, PyAny>,
+        edge_home: &Bound<'_, PyAny>,
+        vertex_home: &Bound<'_, PyAny>,
+        k2: &Bound<'_, PyAny>,
+        quick: bool,
+    ) -> PyResult<Self> {
+        let corners = rows_of::<12>(corners, "corners")?;
+        let mesh = near::Rhombs {
+            corners: corners.iter().map(|c| [[c[0], c[1], c[2], c[3]], [c[4], c[5], c[6], c[7]], [c[8], c[9], c[10], c[11]]]).collect(),
+            legs: rows_of::<2>(legs, "legs")?,
+            side_edge: rows_of::<4>(side_edge, "side_edge")?,
+            side_forward: numbers::<u8>(side_forward, "side_forward", "bytes")?.chunks_exact(4).map(|f| [f[0] != 0, f[1] != 0, f[2] != 0, f[3] != 0]).collect(),
+            edges: rows_of::<2>(edges, "edges")?,
+            edge_home: numbers::<i64>(edge_home, "edge_home", "int64")?,
+            vertex_home: numbers::<i64>(vertex_home, "vertex_home", "int64")?,
+            k2: numbers::<i64>(k2, "k2", "int64")?,
+            quick,
+        };
+        if mesh.side_edge.len() != mesh.k2.len() || mesh.side_forward.len() != mesh.k2.len() || mesh.corners.len() != mesh.legs.len() {
+            return Err(PyValueError::new_err("a rhomb mesh's arrays don't fit each other"));
+        }
+        if mesh.k2.iter().any(|k| *k != 2 && *k != 4) || mesh.side_edge.iter().flatten().any(|&e| e < 0 || e as usize >= mesh.edges.len()) {
+            return Err(PyValueError::new_err("a rhomb mesh's sides name edges or turns it hasn't"));
+        }
+        Ok(Lattice { mesh: near::Mesh::Rhombs(mesh) })
+    }
+
+    /// A girih mesh's. width: the most corners a tile has; corners: each pose's (int64, 4 width a pose);
+    /// directions: each pose's sides' (int64, width a pose); count: each kind's corners; group, turn, sides: int64,
+    /// one a face; labels: each face's first corner's (four whole numbers); crossing: a list of (face, side, the
+    /// face across, turn, (four whole numbers)); glued: bytes, one a face.
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    fn girih(
+        width: usize,
+        corners: &Bound<'_, PyAny>,
+        directions: &Bound<'_, PyAny>,
+        count: &Bound<'_, PyAny>,
+        group: &Bound<'_, PyAny>,
+        turn: &Bound<'_, PyAny>,
+        labels: &Bound<'_, PyAny>,
+        crossing: &Bound<'_, PyAny>,
+        glued: &Bound<'_, PyAny>,
+        sides: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        if width == 0 {
+            return Err(PyValueError::new_err("a girih mesh's tiles have corners"));
+        }
+        let flat = rows_of::<4>(corners, "corners")?;
+        let mut found = std::collections::HashMap::new();
+        for item in crossing.try_iter()? {
+            let item = item?;
+            found.insert(
+                (item.get_item(0)?.extract::<i64>()?, item.get_item(1)?.extract::<usize>()?),
+                (item.get_item(2)?.extract::<i64>()?, item.get_item(3)?.extract::<i64>()?, element(&item.get_item(4)?)?),
+            );
+        }
+        let mesh = near::Girih {
+            width,
+            corners: flat.chunks(width).map(|pose| pose.to_vec()).collect(),
+            directions: numbers::<i64>(directions, "directions", "int64")?.chunks(width).map(|pose| pose.to_vec()).collect(),
+            count: numbers::<i64>(count, "count", "int64")?.into_iter().map(|c| c.max(0) as usize).collect(),
+            group: numbers::<i64>(group, "group", "int64")?,
+            turn: numbers::<i64>(turn, "turn", "int64")?,
+            label: labels.try_iter()?.map(|label| element(&label?)).collect::<PyResult<Vec<_>>>()?,
+            crossing: found,
+            glued: numbers::<u8>(glued, "glued", "bytes")?.into_iter().map(|g| g != 0).collect(),
+            sides: numbers::<i64>(sides, "sides", "int64")?.into_iter().map(|s| s.clamp(0, 4) as usize).collect(),
+        };
+        let faces = mesh.group.len();
+        if mesh.turn.len() != faces || mesh.label.len() != faces || mesh.glued.len() != faces || mesh.sides.len() != faces {
+            return Err(PyValueError::new_err("a girih mesh's arrays don't fit each other"));
+        }
+        if mesh.corners.len() != mesh.directions.len() || mesh.count.iter().any(|&c| c > width) || mesh.directions.iter().any(|d| d.len() != width) {
+            return Err(PyValueError::new_err("a girih mesh's tiles' tables don't fit each other"));
+        }
+        if mesh.crossing.values().any(|(g, _k, _c)| *g < 0 || *g as usize >= faces) {
+            return Err(PyValueError::new_err("a girih mesh's gluings name faces it hasn't"));
+        }
+        Ok(Lattice { mesh: near::Mesh::Girih(mesh) })
+    }
+}
+
+/// `near::lattice_near`: a level's corners and edges whose tiles come within reach of center.
+///
+/// The level and the world as `level_keep_near` takes them. Returns bytearrays: places and normals (float64, three
+/// a corner), slopes (float64), copy_face, copy_rel (four a corner) and home (int64), edges (int64, two an edge),
+/// neighbors (int64, width a corner); then width, and the roots placed on the way as (face, x, y, z, u_r, v_r).
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn level_lattice_near<'py>(
+    py: Python<'py>,
+    surface: &Bound<'py, Surface>,
+    lattice: &Bound<'py, Lattice>,
+    d: i64,
+    scale: f64,
+    face: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    rot: &Bound<'py, PyAny>,
+    mirror: &Bound<'py, PyAny>,
+    coef: &Bound<'py, PyAny>,
+    rel: &Bound<'py, PyAny>,
+    roots: &Bound<'py, PyAny>,
+    n: i64,
+    rho: f64,
+    anchor: &Bound<'py, PyAny>,
+    center: &Bound<'py, PyAny>,
+    reach: f64,
+) -> PyResult<(Vec<Bound<'py, PyByteArray>>, usize, Vec<(i64, f64, f64, f64, f64, f64)>)> {
+    let tiles = tiles_of(face, kind, rot, mirror, coef)?;
+    let rel: Vec<[f64; 2]> = numbers::<f64>(rel, "rel", "float64")?.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+    let (level_roots, world) = (level_roots_of(roots)?, world_of(n, rho, anchor)?);
+    let center = floats::<3>(center, "center")?;
+    let (surface, lattice) = (surface.get(), lattice.get());
+    let (found, level_roots) = py
+        .detach(|| {
+            let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
+            near::lattice_near(surface.rule, &surface.chart, &surface.frames, &lattice.mesh, &world, &mut level, center, reach).map(|found| (found, level.roots))
+        })
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    let arrays = vec![
+        bytearray_of(py, &found.places.concat(), f64::to_ne_bytes)?,
+        bytearray_of(py, &found.normals.concat(), f64::to_ne_bytes)?,
+        bytearray_of(py, &found.slopes, f64::to_ne_bytes)?,
+        bytearray_of(py, &found.copy_face, i64::to_ne_bytes)?,
+        bytearray_of(py, &found.copy_rel.concat(), i64::to_ne_bytes)?,
+        bytearray_of(py, &found.home, i64::to_ne_bytes)?,
+        bytearray_of(py, &found.edges.concat(), i64::to_ne_bytes)?,
+        bytearray_of(py, &found.neighbors, i64::to_ne_bytes)?,
+    ];
+    Ok((arrays, found.width, placed_of(&found.placed, &level_roots)))
+}
+
+/// Roots as the engine takes them: a list of (face, (four whole numbers)).
+fn roots_of(roots: &Bound<'_, PyAny>) -> PyResult<Vec<(i64, [IBig; 4])>> {
+    roots
+        .try_iter()?
+        .map(|item| {
+            let item = item?;
+            Ok((item.get_item(0)?.extract::<i64>()?, element(&item.get_item(1)?)?))
+        })
+        .collect()
+}
+
+/// A world as the engine takes it: n, rho and the anchor's exact point ((three whole numbers), denominator).
+fn world_of(n: i64, rho: f64, anchor: &Bound<'_, PyAny>) -> PyResult<keep::World> {
+    let point = anchor.get_item(0)?;
+    Ok(keep::World {
+        n,
+        rho,
+        anchor: ExactPoint { x: vec![big(&point.get_item(0)?)?, big(&point.get_item(1)?)?, big(&point.get_item(2)?)?], d: big(&anchor.get_item(1)?)? },
+    })
+}
+
+/// `keep::place_roots`: roots of level d (a list of (face, (four whole numbers))) placed in the world (n, rho, its
+/// anchor's exact point): a bytearray of float64, five a root (x, y, z, u_r, v_r).
+#[pyfunction]
+fn level_place_roots<'py>(
+    py: Python<'py>,
+    surface: &Bound<'py, Surface>,
+    d: i64,
+    roots: &Bound<'py, PyAny>,
+    n: i64,
+    rho: f64,
+    anchor: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyByteArray>> {
+    let (roots, world) = (roots_of(roots)?, world_of(n, rho, anchor)?);
+    let surface = surface.get();
+    let placed = py
+        .detach(|| keep::place_roots(surface.rule, &surface.chart, &surface.frames, &world, d, &roots))
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    let flat: Vec<f64> = placed.iter().flat_map(|(p, ur, vr)| [p[0], p[1], p[2], *ur, *vr]).collect();
+    bytearray_of(py, &flat, f64::to_ne_bytes)
+}
+
+/// `keep::side_offsets`: for roots of level d (a list of (face, (four whole numbers))) of a rule whose tiles are cut
+/// to their faces, each one's face's sides' distances from it: a bytearray of float64, four a root.
+#[pyfunction]
+fn level_side_offsets<'py>(py: Python<'py>, surface: &Bound<'py, Surface>, d: i64, roots: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyByteArray>> {
+    let roots = roots_of(roots)?;
+    let surface = surface.get();
+    let offsets = py.detach(|| keep::side_offsets(surface.rule, &surface.frames, d, &roots)).map_err(|error| PyValueError::new_err(error.0))?;
+    bytearray_of(py, &offsets.concat(), f64::to_ne_bytes)
+}
+
+/// `keep::from_point`: a point of the mesh's units (three ints or Fractions: the camera) from a ring point of level
+/// d on face f (four whole numbers: its root and its place from it, added), in the level's units, as three floats.
+#[pyfunction]
+fn level_from_point<'py>(
+    py: Python<'py>,
+    surface: &Bound<'py, Surface>,
+    d: i64,
+    face: i64,
+    z: &Bound<'py, PyAny>,
+    point: &Bound<'py, PyAny>,
+) -> PyResult<(f64, f64, f64)> {
+    let z = element(z)?;
+    let point = [rational(&point.get_item(0)?)?, rational(&point.get_item(1)?)?, rational(&point.get_item(2)?)?];
+    let surface = surface.get();
+    let found = py
+        .detach(|| keep::from_point(surface.rule, &surface.chart, &surface.frames, d, face, &z, &point))
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    Ok((found[0], found[1], found[2]))
 }
 
 #[pymodule]
@@ -954,7 +1195,7 @@ mod _native {
     #[pymodule_export]
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
-        Surface, level_children, level_keep_near, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
+        Lattice, Surface, level_children, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, step, sticks_to_commands,
     };
 

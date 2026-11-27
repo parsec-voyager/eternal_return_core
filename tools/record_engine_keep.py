@@ -1,7 +1,9 @@
 """Golden vectors for the engine's keep module (keep_near), from the add-on's Python
 (surface_substitution.Level.keep_near()) on calls recorded in flight (the add-on's tools/probes/record_calls.py):
 for each, the part of the map's surface its tiles are on, the level, its roots, the world and the point below as
-they went in, and which tiles the Python kept, how far they cover, and the roots it placed.
+they went in, and which tiles the Python kept, how far they cover, and the roots it placed; and under "exact", the
+level's exact steps on their own: every root placed (place_roots), its faces' sides from their roots (side_offsets)
+and a camera from a few of its tiles (from_point).
 
     <Blender's python> -I tools/record_engine_keep.py vectors/engine/keep.json <folders of recorded calls>
 
@@ -18,12 +20,19 @@ sys.modules["eternal_return"] = package
 bg = importlib.import_module("eternal_return.background")
 SS = importlib.import_module("eternal_return.surface_substitution")
 SS._native = None
+C = importlib.import_module("eternal_return.cyclotomic")
 bits = lambda x: struct.unpack("<Q", struct.pack("<d", float(x)))[0]
 B = lambda a: [bits(x) for x in np.asarray(a, dtype=float).ravel()]
 I = lambda x: str(int(x))
 F = lambda f: [str(Fraction(f).numerator), str(Fraction(f).denominator)]
 Q = lambda pair: [F(pair[0]), F(pair[1])]
 MOST_TILES = 240
+
+
+def top_point(world, faces, f, z, d):
+    """A ring point of level d on face f in the mesh's units, exactly (as parts_substitution.exact_point() has it)"""
+    u, v = faces.uv_exact(f, z, d)
+    return world.topology.chart.point_q5(f, u, v)
 
 
 def record(path, source):
@@ -47,6 +56,25 @@ def record(path, source):
     tiles_before = {"d": level.d, "scale": bits(level.scale), "face": level.face.tolist(), "kind": level.kind.tolist(),
                     "rot": level.rot.tolist(), "mirror": [bool(m) for m in level.mirror], "coef": level.coef.ravel().tolist(),
                     "rel": B(level.rel)}
+    # The level's exact steps on their own, as the Python has them: every root placed anew (place_roots), its
+    # faces' sides from their roots (side_offsets) and a camera from a few of its tiles (from_point)
+    scratch = level.copy()
+    scratch.roots = {f: [r[0], None, 0.0, 0.0] for f, r in level.roots.items()}
+    scratch.__dict__.pop("_face_sides", None)
+    places = [[f, B([*root[1], root[2], root[3]])] for f in scratch.roots for root in [scratch.place_root(world, faces, f)]]
+    sides = []
+    if faces.clip:
+        scratch.face_sides(faces, np.arange(len(scratch.face)))
+        sides = [[f, B(offsets)] for (f, _root), offsets in scratch._face_sides.items()]
+    anchor_x, anchor_d = world.anchor_point()
+    camera = [Fraction(x, anchor_d) + Fraction(k + 1, 7 << world.n) for k, x in enumerate(anchor_x)]
+    grow = faces.rule.q_grow(level.d)
+    seen_from = []
+    for row in np.unique(level.face, return_index=True)[1][:6].tolist():
+        f = int(level.face[row])
+        z = tuple(int(a) + int(b) for a, b in zip(level.roots[f][0], level.coef[row]))
+        point = top_point(world, faces, f, z, level.d)
+        seen_from.append([f, [I(c) for c in z], B([C.q_float(C.q_mul(C.q_sub((c, Fraction(0)), p), grow)) for c, p in zip(camera, point)])])
     # What the Python keeps: its tiles as they are before any re-rooting moves their coefficients
     placed = {}
     real_place = SS.Level.place_root
@@ -83,6 +111,8 @@ def record(path, source):
             "roots": [[face_at[f], tau, at] for f, tau, at in roots_before],
             "world": {"n": world.n, "rho": bits(world.rho), "anchor": [[I(c) for c in anchor[0]], I(anchor[1])]},
             "centers": seen, "window": bits(window), "center": B(center),
+            "exact": {"places": [[face_at[f], at] for f, at in places], "sides": [[face_at[f], at] for f, at in sides],
+                      "camera": [F(c) for c in camera], "from": [[face_at[f], z, at] for f, z, at in seen_from]},
             "out": {"rows": rows, "window": bits(level.window), "placed": [[face_at[f], at] for f, at in sorted(placed.items())], "none": bool(none)}}
 
 

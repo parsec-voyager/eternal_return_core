@@ -72,6 +72,10 @@ their first numbers and a sum of all their bits. `size` is the platform's `exp`:
 `keep.json`: `cases` is a list of calls of `keep::keep_near`: the part of a map's surface a level is on (its faces
 renumbered), the level's tiles and roots, the world, the point below, and what was kept (rows, the window covered, the
 roots placed). From calls recorded in flight, shallow and deep, thinned to a few hundred tiles. To the bit.
+`near.json`: `cases` is a list of calls of `near::lattice_near`: a level cut down to the tiles round a point, on the
+part of a map's mesh they're on (faces, edges and vertices renumbered in order), and for every tile given and for a
+smaller reach, the corners, edges and neighbors found; on rhomb meshes also with the corners on faces' sides taken one
+at a time (`slow`). Whole numbers to the last, floats to a few last bits.
 `level.json`: `cases` is a list of levels' tiles (face, kind, rot, mirror, and coef: four whole numbers a tile) and
 the next level's made from them, in order. Whole numbers: exactly.
 `numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own
