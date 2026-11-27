@@ -8,12 +8,19 @@ First modules:
 - **Physics:** the drone's flight model as one pure `step(state, commands, params, dt)`, in float64 ([spec/physics.md](spec/physics.md)).
 - **Rates:** raw stick positions to thrust and rotation rates ([spec/rates.md](spec/rates.md)).
 
-Later: the exact-math modules (tilings, substitution rules, fixed-point sphere charts).
+The endless-map engine is moving here too, a build at a time (`crates/engine`): what a map shows at the drone's
+scale (its floors and frames at every level), worked out as flat arrays for the host to draw. First in:
+- **Tiling:** convex polygons cut near the camera for depth precision (`tiling::split_near`).
+
+Later: the exact-math modules (substitution rules, fixed-point sphere charts) and the rest of the builds.
 
 ## Layout
 
 - `spec/`: what the core does, as math. The implementations are written from this.
-- `vectors/`: golden test vectors recorded from the add-on's current behavior ([spec/vectors.md](spec/vectors.md)).
+- `vectors/`: golden test vectors recorded from the add-on's current behavior ([spec/vectors.md](spec/vectors.md));
+  `vectors/engine/` holds the engine's, which must match to the bit.
+- `crates/core`: physics and rates. `crates/engine`: the endless-map engine. Neither knows of any host.
+  `crates/python`: the binding Blender loads (`eternal_return_core._native`).
 - `python/`: the pure-Python reference implementation and the vector tests. It's the readable spec in code, and the
   fallback when no compiled wheel is available.
 - `tools/`: scripts that record the vectors by driving the add-on in headless Blender.
@@ -21,7 +28,9 @@ Later: the exact-math modules (tilings, substitution rules, fixed-point sphere c
 ## Tests
 
 ```
+cargo test
 python3 -I python/tests/test_vectors.py
+python3 -I python/tests/test_engine.py      (needs the compiled module)
 ```
 
 ## Wheels
@@ -36,5 +45,9 @@ MIT, see [LICENSE](LICENSE).
 
 ## How it was written
 
-The core is a clean-room rewrite. The behavior was measured from the outside (`tools/`) and written up in `spec/`;
-the implementations were written from `spec/` and `vectors/` alone, without access to the original add-on's code.
+The physics and rates are a clean-room rewrite. The behavior was measured from the outside (`tools/`) and written up
+in `spec/`; the implementations were written from `spec/` and `vectors/` alone, without access to the original
+add-on's code.
+
+The engine is a port of Eternal Return's own Python engine, each build held to what the Python gave for inputs
+recorded in flight (`vectors/engine/`).

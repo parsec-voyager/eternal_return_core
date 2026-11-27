@@ -1,0 +1,15 @@
+[package]
+name = "eternal_return_engine"
+description = "Eternal Return's endless-map engine: the floors and frames of a map at every scale, as plain arrays."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Like the core crate, free of any host's types: the Python (Blender) and Godot bindings wrap the same code. What it
+# builds leaves as flat arrays (corners, counts, colors) for the host to draw.
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1.0.154"

@@ -81,6 +81,7 @@ jobs:
           ls target/wheels
           python -m zipfile -e target/wheels/eternal_return_core-*.whl python/
           ERC_IMPL=native python -I python/tests/test_vectors.py
+          python -I python/tests/test_engine.py
 
       - uses: actions/upload-artifact@v7
         with:

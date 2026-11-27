@@ -17,6 +17,7 @@ doctest = false
 
 [dependencies]
 eternal_return_core = { path = "../core" }
+eternal_return_engine = { path = "../engine" }
 # abi3-py311: one stable-ABI wheel serves Blender's Python 3.13 and every later Python. No `extension-module`
 # feature: since PyO3 0.26 maturin sets PYO3_BUILD_EXTENSION_MODULE instead, which keeps `cargo check` working.
 pyo3 = { version = "0.30.1", features = ["abi3-py311"] }

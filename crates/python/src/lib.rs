@@ -11,10 +11,12 @@
 
 #![forbid(unsafe_code)]
 
+use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyString, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyString, PyTuple};
 use eternal_return_core::{InvalidInput, physics, rates};
+use eternal_return_engine::tiling;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
 const ROTATION_AXIS_NAMES: [&str; 3] = ["yaw", "pitch", "roll"];
@@ -558,12 +560,67 @@ fn flight_mode_params(settings: &PyStickSettings) -> (f64, Option<f64>) {
 }
 
 /// The Eternal Return Core's compiled engine: drone physics and stick rates in f64.
+// ----- The endless-map engine -----
+//
+// Its builds take and give flat arrays. They come in through Python's buffer protocol (a numpy array, read without
+// numpy's own C interface, which the stable ABI this wheel is built for has no part in) and go back as bytearrays
+// for `numpy.frombuffer` to wrap, writable and uncopied. While a build runs, Python's lock is let go: builds are
+// called from worker threads, and the flight's own thread must not wait for them.
+
+/// A flat array of numbers from anything with a buffer of them (a C-contiguous numpy array of the right dtype).
+fn numbers<T: pyo3::buffer::Element + Copy>(value: &Bound<'_, PyAny>, name: &str, kind: &str) -> PyResult<Vec<T>> {
+    let buffer = PyBuffer::<T>::get(value)
+        .map_err(|_| PyTypeError::new_err(format!("{name} must be an array of {kind}, got {}", type_name(value))))?;
+    buffer.to_vec(value.py())
+}
+
+fn bytearray_of<'py, const N: usize, T: Copy>(
+    py: Python<'py>,
+    values: &[T],
+    bytes: impl Fn(T) -> [u8; N],
+) -> Bound<'py, PyByteArray> {
+    let raw: Vec<u8> = values.iter().flat_map(|&v| bytes(v)).collect();
+    PyByteArray::new(py, &raw)
+}
+
+/// `tiling::split_near` on `count` polygons of `width` corners of `d` coordinates: `points` (float64, count * width
+/// * d of them) and `counts` (int64). Returns (points, width, counts, rows) of the pieces: bytearrays of float64
+/// and int64, the pieces' own width, and for each piece the polygon it's a piece of.
+#[pyfunction]
+fn split_near<'py>(
+    py: Python<'py>,
+    points: &Bound<'py, PyAny>,
+    counts: &Bound<'py, PyAny>,
+    width: usize,
+    d: usize,
+    middle: &Bound<'py, PyAny>,
+    tile: f64,
+    ratio: f64,
+) -> PyResult<(Bound<'py, PyByteArray>, usize, Bound<'py, PyByteArray>, Bound<'py, PyByteArray>)> {
+    let polygons = tiling::Polygons {
+        points: numbers::<f64>(points, "points", "float64")?,
+        counts: numbers::<i64>(counts, "counts", "int64")?,
+        width,
+        d,
+    };
+    let middle = floats::<3>(middle, "middle")?;
+    let (pieces, rows) = py
+        .detach(|| tiling::split_near(&polygons, middle, tile, ratio))
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    Ok((
+        bytearray_of(py, &pieces.points, f64::to_ne_bytes),
+        pieces.width,
+        bytearray_of(py, &pieces.counts, i64::to_ne_bytes),
+        bytearray_of(py, &rows, i64::to_ne_bytes),
+    ))
+}
+
 #[pymodule]
 mod _native {
     #[pymodule_export]
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
-        quat_from_euler_xyz, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, step, sticks_to_commands,
     };
 
     use pyo3::prelude::*;
