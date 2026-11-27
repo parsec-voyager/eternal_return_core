@@ -16,7 +16,11 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyString, PyTuple};
 use eternal_return_core::{InvalidInput, physics, rates};
-use eternal_return_engine::{level, patch, rule, tiling};
+use dashu::integer::{IBig, UBig};
+use dashu::rational::RBig;
+use eternal_return_engine::numbers::{ExactPoint, Q5};
+use eternal_return_engine::{chart, keep, level, patch, rule, tiling};
+use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
 const ROTATION_AXIS_NAMES: [&str; 3] = ["yaw", "pitch", "roll"];
@@ -753,12 +757,204 @@ fn level_children<'py>(
     ))
 }
 
+// ----- a map's surface, made once, and what's asked of it -----
+
+/// A Python int of any size.
+fn big(value: &Bound<'_, PyAny>) -> PyResult<IBig> {
+    let text: String = value.call_method1("__format__", ("x",))?.extract()?;
+    IBig::from_str_radix(&text, 16).map_err(|_| PyTypeError::new_err(format!("a whole number was wanted, got {}", type_name(value))))
+}
+
+/// A Python int or Fraction.
+fn rational(value: &Bound<'_, PyAny>) -> PyResult<RBig> {
+    let denominator: UBig = big(&value.getattr("denominator")?)?
+        .try_into()
+        .map_err(|_| PyValueError::new_err("a fraction's denominator must be positive"))?;
+    Ok(RBig::from_parts(big(&value.getattr("numerator")?)?, denominator))
+}
+
+/// A pair (a, b) meaning a + b sqrt 5.
+fn q5(value: &Bound<'_, PyAny>) -> PyResult<Q5> {
+    Ok(Q5::new(rational(&value.get_item(0)?)?, rational(&value.get_item(1)?)?))
+}
+
+fn element(value: &Bound<'_, PyAny>) -> PyResult<[IBig; 4]> {
+    Ok([big(&value.get_item(0)?)?, big(&value.get_item(1)?)?, big(&value.get_item(2)?)?, big(&value.get_item(3)?)?])
+}
+
+/// A map's surface as the engine holds it: its chart (flat or twisted faces), its substitution rule, and the rule's
+/// frame on each face. Made once from the map's arrays, then handed to the calls that work on its levels.
+#[pyclass(frozen)]
+struct Surface {
+    chart: chart::Bilinear,
+    frames: keep::Frames,
+    rule: &'static rule::Rule,
+}
+
+#[pymethods]
+impl Surface {
+    /// positions: float64, three a vertex. sides: each face's corner count (int64); corners: every face's vertices
+    /// in a row (int64). ev_x, ev_y, sigma, sigma_hi: float64, one a face. q_ev_x, q_ev_y: a pair of fractions a
+    /// face (a + b sqrt 5). For a rule whose tiles are cut to their faces: polygon (each face's corners, four whole
+    /// numbers each), side_normals (float64, 8 a face) and side_lengths (float64, 4 a face); else None.
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (rule_name, positions, sides, corners, ev_x, ev_y, sigma, sigma_hi, q_ev_x, q_ev_y, polygon=None, side_normals=None, side_lengths=None))]
+    fn new(
+        rule_name: &str,
+        positions: &Bound<'_, PyAny>,
+        sides: &Bound<'_, PyAny>,
+        corners: &Bound<'_, PyAny>,
+        ev_x: &Bound<'_, PyAny>,
+        ev_y: &Bound<'_, PyAny>,
+        sigma: &Bound<'_, PyAny>,
+        sigma_hi: &Bound<'_, PyAny>,
+        q_ev_x: &Bound<'_, PyAny>,
+        q_ev_y: &Bound<'_, PyAny>,
+        polygon: Option<&Bound<'_, PyAny>>,
+        side_normals: Option<&Bound<'_, PyAny>>,
+        side_lengths: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let rule = rule::Rule::shared(rule_name).ok_or_else(|| PyValueError::new_err(format!("no rule named {rule_name}")))?;
+        let points: Vec<[f64; 3]> = numbers::<f64>(positions, "positions", "float64")?.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        let (sides, flat) = (numbers::<i64>(sides, "sides", "int64")?, numbers::<i64>(corners, "corners", "int64")?);
+        let mut faces = Vec::with_capacity(sides.len());
+        let mut at = 0usize;
+        for &count in &sides {
+            let end = at + count.max(0) as usize;
+            let face = flat.get(at..end).ok_or_else(|| PyValueError::new_err("corners is shorter than sides says"))?;
+            faces.push(face.iter().map(|&v| v.max(0) as usize).collect::<Vec<usize>>());
+            at = end;
+        }
+        let chart = chart::Bilinear::new(&points, &faces).map_err(|error| PyValueError::new_err(error.0))?;
+        let count = faces.len();
+        let per_face = |value: &Bound<'_, PyAny>, name: &str| -> PyResult<Vec<f64>> {
+            let found = numbers::<f64>(value, name, "float64")?;
+            if found.len() == count { Ok(found) } else { Err(PyValueError::new_err(format!("{name}: {} numbers for {count} faces", found.len()))) }
+        };
+        let pairs = |value: &Bound<'_, PyAny>| -> PyResult<Vec<Q5>> { value.try_iter()?.map(|item| q5(&item?)).collect() };
+        let mut frames = keep::Frames {
+            clip: polygon.is_some(),
+            ev_x: per_face(ev_x, "ev_x")?,
+            ev_y: per_face(ev_y, "ev_y")?,
+            q_ev_x: pairs(q_ev_x)?,
+            q_ev_y: pairs(q_ev_y)?,
+            sigma: per_face(sigma, "sigma")?,
+            sigma_hi: per_face(sigma_hi, "sigma_hi")?,
+            polygon: Vec::new(),
+            side_normals: Vec::new(),
+            side_lengths: Vec::new(),
+        };
+        if frames.q_ev_x.len() != count || frames.q_ev_y.len() != count {
+            return Err(PyValueError::new_err("q_ev_x and q_ev_y must have a pair a face"));
+        }
+        if let (Some(polygon), Some(normals), Some(lengths)) = (polygon, side_normals, side_lengths) {
+            for face in polygon.try_iter()? {
+                frames.polygon.push(face?.try_iter()?.map(|corner| element(&corner?)).collect::<PyResult<Vec<_>>>()?);
+            }
+            let (normals, lengths) = (numbers::<f64>(normals, "side_normals", "float64")?, numbers::<f64>(lengths, "side_lengths", "float64")?);
+            if frames.polygon.len() != count || normals.len() != 8 * count || lengths.len() != 4 * count {
+                return Err(PyValueError::new_err("polygon, side_normals and side_lengths must cover every face"));
+            }
+            frames.side_normals = normals.chunks_exact(8).map(|n| [[n[0], n[1]], [n[2], n[3]], [n[4], n[5]], [n[6], n[7]]]).collect();
+            frames.side_lengths = lengths.chunks_exact(4).map(|l| [l[0], l[1], l[2], l[3]]).collect();
+        } else if polygon.is_some() {
+            return Err(PyValueError::new_err("a polygon needs side_normals and side_lengths"));
+        }
+        Ok(Surface { chart, frames, rule })
+    }
+
+    /// How many faces.
+    fn __len__(&self) -> usize {
+        self.chart.len()
+    }
+}
+
+/// `keep::keep_near`: the rows of a level's tiles that come within `window` of the point below.
+///
+/// The level: d, scale, its tiles' arrays (as `level_children` takes them) and rel (float64, two a tile); roots: a
+/// list of (face, (four whole numbers), None or (x, y, z, u_r, v_r)). The world: n, rho, and its anchor's exact
+/// point ((three whole numbers), denominator). centers: deep down, a list of (face, (xa, xb), (ya, yb), extra).
+/// Returns (rows as a bytearray of int64, the window covered, the roots placed on the way as (face, x, y, z, u_r,
+/// v_r), whether no tile was the level's own to begin with).
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn level_keep_near<'py>(
+    py: Python<'py>,
+    surface: &Bound<'py, Surface>,
+    d: i64,
+    scale: f64,
+    face: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    rot: &Bound<'py, PyAny>,
+    mirror: &Bound<'py, PyAny>,
+    coef: &Bound<'py, PyAny>,
+    rel: &Bound<'py, PyAny>,
+    roots: &Bound<'py, PyAny>,
+    n: i64,
+    rho: f64,
+    anchor: &Bound<'py, PyAny>,
+    centers: &Bound<'py, PyAny>,
+    window: f64,
+    center: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyByteArray>, f64, Vec<(i64, f64, f64, f64, f64, f64)>, bool)> {
+    let tiles = level::Tiles {
+        face: numbers::<i64>(face, "face", "int64")?,
+        kind: numbers::<i8>(kind, "kind", "int8")?,
+        rot: numbers::<i8>(rot, "rot", "int8")?,
+        mirror: numbers::<u8>(mirror, "mirror", "bytes")?.into_iter().map(|m| m != 0).collect(),
+        coef: numbers::<i64>(coef, "coef", "int64")?,
+    };
+    let rel: Vec<[f64; 2]> = numbers::<f64>(rel, "rel", "float64")?.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+    let mut level_roots = BTreeMap::new();
+    for item in roots.try_iter()? {
+        let item = item?;
+        let placed = item.get_item(2)?;
+        let placed = if placed.is_none() {
+            None
+        } else {
+            let p = floats::<5>(&placed, "a root's place")?;
+            Some(([p[0], p[1], p[2]], p[3], p[4]))
+        };
+        level_roots.insert(item.get_item(0)?.extract::<i64>()?, keep::Root { tau: element(&item.get_item(1)?)?, placed });
+    }
+    let point = anchor.get_item(0)?;
+    let world = keep::World {
+        n,
+        rho,
+        anchor: ExactPoint { x: vec![big(&point.get_item(0)?)?, big(&point.get_item(1)?)?, big(&point.get_item(2)?)?], d: big(&anchor.get_item(1)?)? },
+    };
+    let mut seen = BTreeMap::new();
+    for item in centers.try_iter()? {
+        let item = item?;
+        seen.insert(
+            item.get_item(0)?.extract::<i64>()?,
+            keep::Center { x: q5(&item.get_item(1)?)?, y: q5(&item.get_item(2)?)?, extra: item.get_item(3)?.extract()? },
+        );
+    }
+    let center = floats::<3>(center, "center")?;
+    let surface = surface.get();
+    let (kept, level_roots) = py
+        .detach(|| {
+            let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
+            keep::keep_near(surface.rule, &surface.chart, &surface.frames, &world, &mut level, &seen, window, center).map(|kept| (kept, level.roots))
+        })
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    let placed = kept
+        .placed
+        .iter()
+        .filter_map(|f| level_roots.get(f).and_then(|root| root.placed).map(|(p, ur, vr)| (*f, p[0], p[1], p[2], ur, vr)))
+        .collect();
+    let rows: Vec<i64> = kept.rows.iter().map(|&row| row as i64).collect();
+    Ok((bytearray_of(py, &rows, i64::to_ne_bytes)?, kept.window, placed, kept.none_its_own))
+}
+
 #[pymodule]
 mod _native {
     #[pymodule_export]
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
-        level_children, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
+        Surface, level_children, level_keep_near, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, step, sticks_to_commands,
     };
 

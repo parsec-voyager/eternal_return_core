@@ -126,7 +126,52 @@ def test_level():
         raise AssertionError("a rule that doesn't exist was taken")
 
 
+def test_keep():
+    """Surface and level_keep_near through the binding, on the vectors' calls: the same tiles kept, the same window,
+    the same roots placed, to the bit"""
+    from fractions import Fraction
+    cases = json.loads((ROOT / "vectors/engine/keep.json").read_text())["cases"]
+    pair = lambda q: (Fraction(int(q[0][0]), int(q[0][1])), Fraction(int(q[1][0]), int(q[1][1])))
+    for number, case in enumerate(cases):
+        surface, level, world = case["surface"], case["level"], case["world"]
+        faces = surface["faces"]
+        clipped = ()
+        if surface["clip"]:
+            clipped = ([[[int(c) for c in corner] for corner in face] for face in surface["polygon"]],
+                       floats(surface["side_normals"]), floats(surface["side_lengths"]))
+        handle = _native.Surface(case["rule"], floats(surface["positions"]), array.array("q", [len(f) for f in faces]),
+                                 array.array("q", [v for f in faces for v in f]), floats(surface["ev_x"]), floats(surface["ev_y"]),
+                                 floats(surface["sigma"]), floats(surface["sigma_hi"]), [pair(q) for q in surface["q_ev_x"]],
+                                 [pair(q) for q in surface["q_ev_y"]], *clipped)
+        assert len(handle) == len(faces)
+        roots = [(f, [int(c) for c in tau], None if at is None else tuple(floats(at))) for f, tau, at in case["roots"]]
+        centers = [(f, pair(x), pair(y), floats([extra])[0]) for f, x, y, extra in case["centers"]]
+        rows, window, placed, none = _native.level_keep_near(
+            handle, level["d"], floats([level["scale"]])[0], array.array("q", level["face"]), array.array("b", level["kind"]),
+            array.array("b", level["rot"]), bytes(level["mirror"]), array.array("q", level["coef"]), floats(level["rel"]), roots,
+            world["n"], floats([world["rho"]])[0], ([int(c) for c in world["anchor"][0]], int(world["anchor"][1])), centers,
+            floats([case["window"]])[0], tuple(floats(case["center"])))
+        wanted = case["out"]
+        where = f"keep case {number} ({case['from']}, n {world['n']})"
+        assert list(array.array("q", bytes(rows))) == wanted["rows"], f"{where}: the tiles kept"
+        assert same([window], floats([wanted["window"]])), f"{where}: the window"
+        assert none == wanted["none"], f"{where}: none its own"
+        assert sorted(p[0] for p in placed) == [p[0] for p in wanted["placed"]], f"{where}: which roots were placed"
+        at = {p[0]: p[1:] for p in placed}
+        for f, numbers in wanted["placed"]:
+            assert same(list(at[f]), floats(numbers)), f"{where}: root {f}'s place"
+    try:
+        _native.Surface("no such rule", floats([]), array.array("q", []), array.array("q", []), floats([]), floats([]), floats([]),
+                        floats([]), [], [])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a surface with a rule that doesn't exist was made")
+
+
 if __name__ == "__main__":
+    test_keep()
+    print("engine: the tiles kept near the drone match their vectors")
     test_level()
     print("engine: a level's children match their vectors")
     test_split_near()

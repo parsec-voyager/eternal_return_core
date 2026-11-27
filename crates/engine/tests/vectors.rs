@@ -617,3 +617,123 @@ mod level_tiles {
         assert!(made > 2000);
     }
 }
+
+// ----- keep.json: which of a level's tiles are near the drone -----
+
+mod keep_near {
+    use super::{float, floats, same, vectors};
+    use dashu::integer::{IBig, UBig};
+    use dashu::rational::RBig;
+    use eternal_return_engine::chart::Bilinear;
+    use eternal_return_engine::keep::{Center, Frames, Level, Root, World, keep_near};
+    use eternal_return_engine::level::Tiles;
+    use eternal_return_engine::numbers::{ExactPoint, Q5};
+    use eternal_return_engine::rule::Rule;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    fn big(value: &Value) -> IBig {
+        value.as_str().unwrap().parse().unwrap()
+    }
+
+    fn q5(value: &Value) -> Q5 {
+        let fraction = |v: &Value| RBig::from_parts(big(&v[0]), v[1].as_str().unwrap().parse::<UBig>().unwrap());
+        Q5::new(fraction(&value[0]), fraction(&value[1]))
+    }
+
+    fn ints(value: &Value) -> Vec<i64> {
+        value.as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect()
+    }
+
+    fn element(value: &Value) -> [IBig; 4] {
+        let parts: Vec<IBig> = value.as_array().unwrap().iter().map(big).collect();
+        parts.try_into().unwrap()
+    }
+
+    #[test]
+    fn the_tiles_kept_are_pythons_shallow_and_deep() {
+        let cases = vectors("keep.json");
+        assert!(cases.len() >= 8);
+        let (mut shallow, mut deep, mut clipped) = (0, 0, 0);
+        for (number, case) in cases.iter().enumerate() {
+            let name = format!("case {number} ({}, n {})", case["from"], case["world"]["n"]);
+            let rule = Rule::shared(case["rule"].as_str().unwrap()).unwrap();
+            let surface = &case["surface"];
+            let positions: Vec<[f64; 3]> = floats(&surface["positions"]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+            let faces: Vec<Vec<usize>> =
+                surface["faces"].as_array().unwrap().iter().map(|f| ints(f).into_iter().map(|v| v as usize).collect()).collect();
+            let chart = Bilinear::new(&positions, &faces).unwrap();
+            let clip = surface["clip"].as_bool().unwrap();
+            let frames = Frames {
+                clip,
+                ev_x: floats(&surface["ev_x"]),
+                ev_y: floats(&surface["ev_y"]),
+                q_ev_x: surface["q_ev_x"].as_array().unwrap().iter().map(q5).collect(),
+                q_ev_y: surface["q_ev_y"].as_array().unwrap().iter().map(q5).collect(),
+                sigma: floats(&surface["sigma"]),
+                sigma_hi: floats(&surface["sigma_hi"]),
+                polygon: if clip {
+                    surface["polygon"].as_array().unwrap().iter().map(|f| f.as_array().unwrap().iter().map(element).collect()).collect()
+                } else {
+                    Vec::new()
+                },
+                side_normals: if clip {
+                    floats(&surface["side_normals"]).chunks_exact(8).map(|n| [[n[0], n[1]], [n[2], n[3]], [n[4], n[5]], [n[6], n[7]]]).collect()
+                } else {
+                    Vec::new()
+                },
+                side_lengths: if clip { floats(&surface["side_lengths"]).chunks_exact(4).map(|l| [l[0], l[1], l[2], l[3]]).collect() } else { Vec::new() },
+            };
+            let level = &case["level"];
+            let tiles = Tiles {
+                face: ints(&level["face"]),
+                kind: ints(&level["kind"]).into_iter().map(|k| k as i8).collect(),
+                rot: ints(&level["rot"]).into_iter().map(|r| r as i8).collect(),
+                mirror: level["mirror"].as_array().unwrap().iter().map(|m| m.as_bool().unwrap()).collect(),
+                coef: ints(&level["coef"]),
+            };
+            let rel: Vec<[f64; 2]> = floats(&level["rel"]).chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+            let mut roots = BTreeMap::new();
+            for root in case["roots"].as_array().unwrap() {
+                let placed = if root[2].is_null() {
+                    None
+                } else {
+                    let p = floats(&root[2]);
+                    Some(([p[0], p[1], p[2]], p[3], p[4]))
+                };
+                roots.insert(root[0].as_i64().unwrap(), Root { tau: element(&root[1]), placed });
+            }
+            let world = World {
+                n: case["world"]["n"].as_i64().unwrap(),
+                rho: float(&case["world"]["rho"]),
+                anchor: ExactPoint { x: case["world"]["anchor"][0].as_array().unwrap().iter().map(big).collect(), d: big(&case["world"]["anchor"][1]) },
+            };
+            let mut centers = BTreeMap::new();
+            for seen in case["centers"].as_array().unwrap() {
+                centers.insert(seen[0].as_i64().unwrap(), Center { x: q5(&seen[1]), y: q5(&seen[2]), extra: float(&seen[3]) });
+            }
+            let center = floats(&case["center"]);
+            let mut state = Level { d: level["d"].as_i64().unwrap(), scale: float(&level["scale"]), tiles: &tiles, rel: &rel, roots };
+            let kept = keep_near(rule, &chart, &frames, &world, &mut state, &centers, float(&case["window"]), [center[0], center[1], center[2]]).unwrap();
+            let wanted = &case["out"];
+            let rows: Vec<i64> = kept.rows.iter().map(|&r| r as i64).collect();
+            assert_eq!(rows, ints(&wanted["rows"]), "{name}: the tiles kept");
+            assert!(same(kept.window, float(&wanted["window"])), "{name}: the window covered: {} for {}", kept.window, float(&wanted["window"]));
+            assert_eq!(kept.none_its_own, wanted["none"].as_bool().unwrap(), "{name}: none its own");
+            // The roots placed on the way: the same faces, at the same places
+            let mut placed: Vec<i64> = kept.placed.clone();
+            placed.sort_unstable();
+            let wanted_placed = wanted["placed"].as_array().unwrap();
+            assert_eq!(placed, wanted_placed.iter().map(|p| p[0].as_i64().unwrap()).collect::<Vec<i64>>(), "{name}: which roots were placed");
+            for entry in wanted_placed {
+                let (place, ur, vr) = state.roots[&entry[0].as_i64().unwrap()].placed.unwrap();
+                let got = [place[0], place[1], place[2], ur, vr];
+                let wanted = floats(&entry[1]);
+                assert!((0..5).all(|k| same(got[k], wanted[k])), "{name}: root {}'s place: {got:?} for {wanted:?}", entry[0]);
+            }
+            if world.n < eternal_return_engine::keep::FLOAT_N { shallow += 1 } else { deep += 1 }
+            clipped += clip as usize;
+        }
+        assert!(shallow >= 2 && deep >= 3 && clipped >= 2, "the cases cover {shallow} shallow, {deep} deep, {clipped} clipped");
+    }
+}

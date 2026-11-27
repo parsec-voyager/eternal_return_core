@@ -110,6 +110,7 @@ dependencies = [
 name = "eternal_return_core_python"
 version = "0.3.0"
 dependencies = [
+ "dashu",
  "eternal_return_core",
  "eternal_return_engine",
  "pyo3",

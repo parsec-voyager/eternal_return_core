@@ -69,6 +69,9 @@ the nearest points to 1e-9), not to the bit.
 `rules.json`: for each built-in rule, the tables a `Rule` makes of its data (`crates/engine/rules/<name>.json`, written
 by the same script from the Python rules) and calls of its functions. To the bit; the children's float tables as
 their first numbers and a sum of all their bits. `size` is the platform's `exp`: give or take the last place.
+`keep.json`: `cases` is a list of calls of `keep::keep_near`: the part of a map's surface a level is on (its faces
+renumbered), the level's tiles and roots, the world, the point below, and what was kept (rows, the window covered, the
+roots placed). From calls recorded in flight, shallow and deep, thinned to a few hundred tiles. To the bit.
 `level.json`: `cases` is a list of levels' tiles (face, kind, rot, mirror, and coef: four whole numbers a tile) and
 the next level's made from them, in order. Whole numbers: exactly.
 `numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own

@@ -1,0 +1,375 @@
+//! Which of a level's tiles are near the drone: the step every build of a substitution map's floor and frames
+//! starts from.
+//!
+//! A level's tiles are small whole numbers from their faces' roots ([`crate::level::Tiles`]); a root is an exact
+//! ring point, placed on the map once (its place and its face's (u, v)). Shallow, tiles are tested by their map
+//! places, all faces at once (float64 has them to far under a unit). Deep, each face's tiles are tested in the
+//! face's ideal coordinates, in the level's units, from the point below as that face sees it (exactly, once a
+//! face), which never overflows however big the level's tiles are in map units; then by their map places too,
+//! where those are good enough.
+
+use crate::chart::{Bilinear, V3};
+use crate::level::Tiles;
+use crate::numbers::{Element, ExactPoint, Q5, float_sqrt, int_float, ldexp};
+use crate::rule::Rule;
+use dashu::integer::IBig;
+use dashu::rational::RBig;
+use std::collections::BTreeMap;
+
+/// Shallower than this many loops, levels are placed in float64 from the mesh's own coordinates and tested by
+/// their map places; deeper, exactly, a face at a time.
+pub const FLOAT_N: i64 = 24;
+/// The tiles kept are placed (to drop those out of the window) only when there are more than this many.
+pub const FEW_KEPT: usize = 32;
+/// A kept level keeps at least the tiles within this many of its tiles of the point below.
+pub const MIN_KEEP: f64 = 0.25;
+/// The most tiles a level keeps: the nearest, past that.
+pub const MAX_TILES: usize = 60000;
+/// A face's sides' offsets are worked out in float64 while its corners' coefficients are under this.
+pub const FLOAT_SIDES: i64 = 1 << 20;
+
+/// What a map's faces are to its substitution rule (the rule's frame on each face), as plain data.
+#[derive(Debug, Clone)]
+pub struct Frames {
+    /// Whether tiles are cut to their faces (a rule whose tiles straddle faces: each face has a polygon then)
+    pub clip: bool,
+    /// Each face's second side in its ideal frame (its first is along 1): as floats, and exactly (y over the
+    /// ring's stretch)
+    pub ev_x: Vec<f64>,
+    pub ev_y: Vec<f64>,
+    pub q_ev_x: Vec<Q5>,
+    pub q_ev_y: Vec<Q5>,
+    /// How far a step in a face's frame moves its point, at least and at most
+    pub sigma: Vec<f64>,
+    pub sigma_hi: Vec<f64>,
+    /// Clipped rules: each face's corners in its frame (ring points), its sides' outward unit normals and lengths
+    pub polygon: Vec<Vec<Element>>,
+    pub side_normals: Vec<[[f64; 2]; 4]>,
+    pub side_lengths: Vec<[f64; 4]>,
+}
+
+/// Where the drone's world is: its level, its units, and its anchor's exact place in the mesh's units.
+#[derive(Debug, Clone)]
+pub struct World {
+    pub n: i64,
+    pub rho: f64,
+    pub anchor: ExactPoint,
+}
+
+/// A face's root: an exact point of the level, and once placed, its map place and the face's (u, v) there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Root {
+    pub tau: Element,
+    pub placed: Option<(V3, f64, f64)>,
+}
+
+/// The point below as a face near it sees it: its ideal point (x, and y over the stretch), and what the step onto
+/// that face's patch left over (map units).
+#[derive(Debug, Clone)]
+pub struct Center {
+    pub x: Q5,
+    pub y: Q5,
+    pub extra: f64,
+}
+
+/// What can't be kept: arrays that don't fit, or a face the map doesn't have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadLevel(pub String);
+
+/// The tiles kept, and what was found out on the way.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    /// The rows of the level's tiles kept, in order
+    pub rows: Vec<usize>,
+    /// How far round the point below the kept tiles cover (map units)
+    pub window: f64,
+    /// The roots placed on the way (their faces)
+    pub placed: Vec<i64>,
+    /// Whether none of the tiles was the level's own to begin with (a rule whose tiles are cut to their faces: none
+    /// could reach its face), or it had none: nothing was looked at then
+    pub none_its_own: bool,
+}
+
+fn whole(x: &IBig) -> RBig {
+    RBig::from(x.clone())
+}
+
+/// A ring point's x, and its y over the stretch, exactly.
+fn exact_xy(rule: &Rule, z: &Element) -> (Q5, Q5) {
+    let ((px, qx), (py, qy)) = rule.ring.xy_parts(z);
+    let quarter = |v: &IBig| whole(v) / RBig::from(4);
+    (Q5::new(quarter(&px), quarter(&qx)), Q5::new(quarter(&py), quarter(&qy)))
+}
+
+fn norm3(a: V3) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+/// A level being trimmed: its tiles as they came (rows of the caller's arrays), and its roots.
+pub struct Level<'a> {
+    pub d: i64,
+    /// Map units per ideal unit of the level
+    pub scale: f64,
+    pub tiles: &'a Tiles,
+    /// Each tile's place from its face's root as floats (x, y), as the caller has them
+    pub rel: &'a [[f64; 2]],
+    pub roots: BTreeMap<i64, Root>,
+}
+
+struct Ctx<'a> {
+    rule: &'a Rule,
+    chart: &'a Bilinear,
+    frames: &'a Frames,
+    world: &'a World,
+    /// The level's tile size in level 0's (worked out once: it's whole-number work, and asked for every tile)
+    small: f64,
+}
+
+impl Ctx<'_> {
+    /// A face's root's map place and (u, v): exactly from the anchor deep down, in float64 from the mesh's own
+    /// coordinates shallow.
+    fn place_root(&self, level: &mut Level, f: i64, placed: &mut Vec<i64>) -> Result<(V3, f64, f64), BadLevel> {
+        let face = f as usize;
+        let root = level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?;
+        if let Some(found) = root.placed {
+            return Ok(found);
+        }
+        let found = if self.world.n < FLOAT_N {
+            let (x, y) = self.rule.ring.xy_float(&root.tau);
+            let scale = self.small;
+            let dv = y / self.frames.ev_y[face];
+            let du = x - dv * self.frames.ev_x[face];
+            let (ur, vr) = (du * scale, dv * scale);
+            let mesh = self.chart.point(face, ur, vr);
+            let anchor = self.world.anchor.float(&IBig::ONE);
+            let unit = self.world.rho * ldexp(1.0, self.world.n);
+            ([0, 1, 2].map(|k| unit * (mesh[k] - anchor[k])), ur, vr)
+        } else {
+            // The root as the face's (u, v), exactly
+            let (x, y) = exact_xy(self.rule, &root.tau);
+            let v = y.div(&self.frames.q_ev_y[face]).ok_or_else(|| BadLevel(format!("face {f} has no height")))?;
+            let u = x.sub(&v.mul(&self.frames.q_ev_x[face]));
+            let grow = self.rule.q_grow(-level.d);
+            let (u, v) = (u.mul(&grow), v.mul(&grow));
+            // Its place from the anchor's, in map units
+            let two_n = RBig::from(IBig::ONE << self.world.n as usize);
+            let point = self.chart.point_q5(face, &u, &v);
+            let mut place = [0.0; 3];
+            for k in 0..3 {
+                let anchor = whole(&self.world.anchor.x[k]) / whole(&self.world.anchor.d);
+                let coordinate = Q5::new(&point[k].a - anchor, point[k].b.clone());
+                place[k] = self.world.rho * float_sqrt(&(&coordinate.a * &two_n), &(&coordinate.b * &two_n), 5, 64);
+            }
+            (place, u.float(), v.float())
+        };
+        level.roots.get_mut(&f).unwrap().placed = Some(found);
+        placed.push(f);
+        Ok(found)
+    }
+
+    /// Ideal points of tiles (level units, from each one's face's root) as map points.
+    fn map_point(&self, level: &Level, face: i64, params: (V3, f64, f64), ideal: [f64; 2]) -> V3 {
+        let f = face as usize;
+        let (place, ur, vr) = params;
+        let dv = ideal[1] / self.frames.ev_y[f];
+        let du = ideal[0] - dv * self.frames.ev_x[f];
+        let offset = self.chart.step(f, ur, vr, du, dv, self.small);
+        [0, 1, 2].map(|k| place[k] + level.scale * offset[k])
+    }
+
+    /// A face's sides' distances from its root (the level's units): for a point p inside, normal . p <= offset on
+    /// every side (a triangle's last side twice). Exactly once its corners are big: deep down a face's corners are
+    /// far bigger than the tiles' places near the drone, and a distance from floats of them would be all rounding.
+    fn side_offsets(&self, level: &Level, f: i64, grow: &Element) -> Result<[f64; 4], BadLevel> {
+        let face = f as usize;
+        let polygon = self.frames.polygon.get(face).ok_or_else(|| BadLevel(format!("no polygon for face {f}")))?;
+        let root = &level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?.tau;
+        let ring = &self.rule.ring;
+        let corners: Vec<Element> = polygon.iter().map(|c| ring.sub(&ring.mul(grow, c), root)).collect();
+        let n = corners.len();
+        let mut out = [0.0; 4];
+        let limit = IBig::from(FLOAT_SIDES);
+        let small = corners.iter().flatten().all(|c| c < &limit && c > &-limit.clone());
+        for i in 0..n {
+            out[i] = if small {
+                let c = [0, 1, 2, 3].map(|j| int_float(&corners[i][j]));
+                let dot = |basis: &[f64; 4]| c[0] * basis[0] + c[1] * basis[1] + c[2] * basis[2] + c[3] * basis[3];
+                let normal = self.frames.side_normals[face][i];
+                normal[0] * dot(&self.rule.basis_x) + normal[1] * dot(&self.rule.basis_y)
+            } else {
+                // normal . a = (ey ax - ex ay) / |e|, exactly
+                let e = ring.sub(&polygon[(i + 1) % n], &polygon[i]);
+                let (ex, ey) = exact_xy(self.rule, &e);
+                let (ax, ay) = exact_xy(self.rule, &corners[i]);
+                ey.mul(&ax).sub(&ex.mul(&ay)).float() * ring.stretch / self.frames.side_lengths[face][i]
+            };
+        }
+        for i in n..4 {
+            out[i] = out[n - 1];
+        }
+        Ok(out)
+    }
+}
+
+/// The tiles of a level whose pieces come within `window` (map units) of the point below (`center`, map units; deep
+/// down also `centers`: the point below as each face near it sees it).
+pub fn keep_near(
+    rule: &Rule, chart: &Bilinear, frames: &Frames, world: &World, level: &mut Level, centers: &BTreeMap<i64, Center>,
+    window: f64, center: V3,
+) -> Result<Kept, BadLevel> {
+    let tiles = level.tiles;
+    tiles.validate(rule).map_err(|error| BadLevel(error.0))?;
+    if level.rel.len() != tiles.len() {
+        return Err(BadLevel(format!("{} tiles, {} places", tiles.len(), level.rel.len())));
+    }
+    if let Some(bad) = tiles.face.iter().find(|&&f| f < 0 || f as usize >= chart.len() || f as usize >= frames.ev_y.len()) {
+        return Err(BadLevel(format!("face {bad} of {}", chart.len())));
+    }
+    let ctx = Ctx { rule, chart, frames, world, small: rule.shrink_float(level.d, 0) };
+    let mut placed = Vec::new();
+    // Each tile's middle from its face's root
+    let cent = |t: usize| {
+        let turn = rule.orient[tiles.rot[t] as usize][tiles.mirror[t] as usize];
+        let middle = rule.middles[tiles.kind[t] as usize];
+        [
+            level.rel[t][0] + (turn[0][0] * middle[0] + turn[0][1] * middle[1]),
+            level.rel[t][1] + (turn[1][0] * middle[0] + turn[1][1] * middle[1]),
+        ]
+    };
+    let radius = |t: usize| rule.radii[tiles.kind[t] as usize];
+    let mut rows: Vec<usize> = (0..tiles.len()).collect();
+    if frames.clip && !rows.is_empty() {
+        // Tiles cut to their faces: only those whose descendants can reach the face (a rule's straddle past a tile
+        // by its pad at most) are its
+        let grow = rule.power(level.d);
+        if grow.shift != 0 {
+            return Err(BadLevel(format!("level {} has no whole power of the loop factor", level.d)));
+        }
+        let mut offsets: BTreeMap<i64, [f64; 4]> = BTreeMap::new();
+        let mut mine = Vec::with_capacity(rows.len());
+        for &t in &rows {
+            let f = tiles.face[t];
+            if !offsets.contains_key(&f) {
+                offsets.insert(f, ctx.side_offsets(level, f, &grow.c)?);
+            }
+            let (normals, offset) = (&frames.side_normals[f as usize], offsets[&f]);
+            let p = cent(t);
+            let mut outside = f64::NEG_INFINITY;
+            for s in 0..4 {
+                let past = normals[s][0] * p[0] + normals[s][1] * p[1] - offset[s];
+                // (the most it's past a side; a side that isn't a number spoils it, as numpy's max does)
+                outside = if past.is_nan() || outside.is_nan() { f64::NAN } else { outside.max(past) };
+            }
+            if outside <= radius(t) + rule.pad {
+                mine.push(t);
+            }
+        }
+        rows = mine;
+    }
+    if rows.is_empty() {
+        return Ok(Kept { rows, window: 0.0, placed, none_its_own: true });
+    }
+    // The faces these tiles are of, in order
+    let faces: Vec<i64> = {
+        let mut found: Vec<i64> = rows.iter().map(|&t| tiles.face[t]).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    let mut keep = vec![false; tiles.len()];
+    let mut away = vec![f64::INFINITY; tiles.len()];
+    let mut covered;
+    let off = |place: V3| norm3([place[0] - center[0], place[1] - center[1], place[2] - center[2]]);
+    if world.n < FLOAT_N {
+        let mut params = BTreeMap::new();
+        for &f in &faces {
+            params.insert(f, ctx.place_root(level, f, &mut placed)?);
+        }
+        for &t in &rows {
+            let f = tiles.face[t];
+            let place = ctx.map_point(level, f, params[&f], cent(t));
+            let reach = radius(t) * level.scale * frames.sigma_hi[f as usize];
+            away[t] = off(place) - reach;
+            keep[t] = away[t] <= window;
+        }
+        covered = window;
+    } else {
+        covered = f64::INFINITY;
+        let grow = rule.q_grow(level.d);
+        // Each face's tiles
+        let mut by_face: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+        for &t in &rows {
+            by_face.entry(tiles.face[t]).or_default().push(t);
+        }
+        for &f in &faces {
+            let Some(seen) = centers.get(&f) else { continue };
+            let root = &level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?.tau;
+            let (x, y) = exact_xy(rule, root);
+            let here = [seen.x.mul(&grow).sub(&x).float(), seen.y.mul(&grow).sub(&y).float() * rule.ring.stretch];
+            // Map units an ideal level unit, at least
+            let per = level.scale * frames.sigma[f as usize].max(1e-300);
+            let mut margin = (if per > 0.0 { window / per } else { 0.0 }).max(MIN_KEEP);
+            let extra = if per > 0.0 { seen.extra / per } else { 0.0 };
+            if !margin.is_finite() {
+                margin = f64::INFINITY;
+            }
+            let mut any = false;
+            for &t in &by_face[&f] {
+                let c = cent(t);
+                let gap = ((c[0] - here[0]).powi(2) + (c[1] - here[1]).powi(2)).sqrt() - radius(t);
+                away[t] = gap * per;
+                if gap <= margin + extra {
+                    keep[t] = true;
+                    any = true;
+                }
+            }
+            if any {
+                covered = covered.min(margin * per);
+            }
+        }
+        // A face's ideal units are at least `per` map units, and up to its greatest stretch: on a stretched face
+        // that kept many times the tiles the window reaches. Of those kept, the ones whose map places are out of
+        // the window's reach go too, unless the window is a speck in a tile (a big level's places are only good to
+        // a ten-thousandth of a tile). A few kept are near whatever their places: placing each face's root exactly
+        // was a third of a deep endless plane's first settle.
+        let kept: Vec<usize> = rows.iter().copied().filter(|&t| keep[t]).collect();
+        if kept.len() > FEW_KEPT {
+            let mut params = BTreeMap::new();
+            for &f in &faces {
+                params.insert(f, ctx.place_root(level, f, &mut placed)?);
+            }
+            let mut least = f64::INFINITY;
+            let mut any = false;
+            for &t in &kept {
+                let f = tiles.face[t];
+                let size = level.scale * frames.sigma_hi[f as usize];
+                least = least.min(size);
+                let out = off(ctx.map_point(level, f, params[&f], cent(t))) - radius(t) * size;
+                if out.is_finite() && out > window.max(MIN_KEEP * size) {
+                    keep[t] = false;
+                    any = true;
+                }
+            }
+            if any {
+                covered = covered.min(window.max(MIN_KEEP * least));
+            }
+        }
+    }
+    let mut kept: Vec<usize> = rows.iter().copied().filter(|&t| keep[t]).collect();
+    if kept.len() > MAX_TILES {
+        // A guard: the nearest kept, and the level said to cover only as far as the first one left out
+        let mut order: Vec<usize> = (0..kept.len()).collect();
+        // (stable, and a distance that isn't a number last, as numpy sorts)
+        order.sort_by(|&a, &b| {
+            let (x, y) = (away[kept[a]], away[kept[b]]);
+            x.partial_cmp(&y).unwrap_or_else(|| x.is_nan().cmp(&y.is_nan()))
+        });
+        let dropped = away[kept[order[MAX_TILES]]];
+        kept = order[..MAX_TILES].iter().map(|&i| kept[i]).collect();
+        if dropped.is_finite() {
+            covered = covered.min(dropped.max(0.0));
+        }
+    }
+    let window = if kept.is_empty() { 0.0 } else { covered };
+    Ok(Kept { rows: kept, window, placed, none_its_own: false })
+}

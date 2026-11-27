@@ -15,6 +15,8 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
 - **Patches:** the polynomial pieces of a smooth chart's faces: values, steps from a point, nearest points (`patch`).
 - **Rules:** substitution rules as data (`crates/engine/rules/`: Penrose's rhombs, Darb-i Imam's girih tiles) and the
   tables and exact tests the engine makes of them (`rule::Rule`).
+- **Levels:** a level's tiles near the drone as arrays: the next level's from them (`level`), and which of them are
+  near the point below, by their map places shallow and exactly, a face at a time, deep (`keep`).
 - **Numbers:** exact numbers and their way back to floats (`numbers`): the tilings' rings Z[zeta8] and Z[zeta10],
   Q(sqrt 5) and the golden ratio's powers, exact points, and correctly rounded quotients of whole numbers of any size.
 
