@@ -56,6 +56,57 @@ def test_split_near():
         raise AssertionError("a list was taken for an array")
 
 
+def close(got, wanted, share):
+    """Points (three numbers each) the same to within share of each point's biggest coordinate"""
+    if len(got) != len(wanted):
+        return False
+    for q in range(0, len(got), 3):
+        size = max(abs(x) for x in list(got[q:q + 3]) + list(wanted[q:q + 3]))
+        if any(not (g == w or g != g and w != w or abs(g - w) <= share * size) for g, w in zip(got[q:q + 3], wanted[q:q + 3])):
+            return False
+    return True
+
+
+def test_patch():
+    """The patch kernels through the binding, as crates/engine/tests/vectors.rs holds them: to a share of the result's
+    size, numpy's matrix products rounding in another order"""
+    cases = json.loads((ROOT / "vectors/engine/patch.json").read_text())["cases"]
+    doubles = lambda raw: array.array("d", bytes(raw))
+    for number, case in enumerate(cases["values"]):
+        got = doubles(_native.patch_values(floats(case["c"]), case["n"], floats(case["u"]), floats(case["v"]), case["a"], case["b"]))
+        assert close(got, floats(case["out"]), 1e-12), f"values case {number}"
+    for number, case in enumerate(cases["taylor_steps"]):
+        got = doubles(_native.patch_taylor_steps(floats(case["c"]), case["n"], floats(case["ur"]), floats(case["vr"]),
+                                                 floats(case["du"]), floats(case["dv"]), case["per"], floats([case["small"]])[0]))
+        assert close(got, floats(case["out"]), 1e-12), f"taylor_steps case {number}"
+    for number, case in enumerate(cases["derivatives"]):
+        d = floats(case["d"])
+        got = doubles(_native.patch_derivatives(floats(case["e"]), case["n"], d[0], d[1]))
+        assert close(got, floats(case["out"]), 1e-12), f"derivatives case {number}"
+    for number, case in enumerate(cases["evaluate"]):
+        d = floats(case["d"])
+        got = _native.patch_evaluate(floats(case["e"]), case["n"], d[0], d[1], case["du"], case["dv"])
+        assert close(list(got), floats(case["out"]), 1e-12), f"evaluate case {number}"
+    for number, case in enumerate(cases["newton"]):
+        d, wanted = floats(case["d"]), floats(case["out"])
+        got = _native.patch_newton(floats(case["e"]), case["n"], tuple(floats(case["r"])), d[0], d[1])
+        assert all(abs(g - w) <= 1e-9 for g, w in zip(got, wanted)), f"newton case {number}"
+    for number, case in enumerate(cases["side_newton"]):
+        one = lambda key: floats([case[key]])[0]
+        got = _native.patch_side_newton(floats(case["e"]), case["n"], tuple(floats(case["r"])), tuple(floats(case["origin"])),
+                                        tuple(floats(case["direction"])), one("low"), one("high"), one("t"))
+        assert abs(got - one("out")) <= 1e-9, f"side_newton case {number}"
+    # Shapes are checked
+    try:
+        _native.patch_values(array.array("d", [0.0] * 47), 4, array.array("d", [0.0]), array.array("d", [0.0]), 0, 0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a patch of 47 numbers was taken")
+
+
 if __name__ == "__main__":
     test_split_near()
     print("engine: split_near matches its vectors")
+    test_patch()
+    print("engine: the patch kernels match their vectors")

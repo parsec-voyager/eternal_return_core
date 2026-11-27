@@ -16,7 +16,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyString, PyTuple};
 use eternal_return_core::{InvalidInput, physics, rates};
-use eternal_return_engine::tiling;
+use eternal_return_engine::{patch, tiling};
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
 const ROTATION_AXIS_NAMES: [&str; 3] = ["yaw", "pitch", "roll"];
@@ -578,9 +578,22 @@ fn bytearray_of<'py, const N: usize, T: Copy>(
     py: Python<'py>,
     values: &[T],
     bytes: impl Fn(T) -> [u8; N],
-) -> Bound<'py, PyByteArray> {
-    let raw: Vec<u8> = values.iter().flat_map(|&v| bytes(v)).collect();
-    PyByteArray::new(py, &raw)
+) -> PyResult<Bound<'py, PyByteArray>> {
+    // Written straight into the bytearray's own memory: a level's points are megabytes
+    PyByteArray::new_with(py, values.len() * N, |raw| {
+        for (chunk, &value) in raw.chunks_exact_mut(N).zip(values) {
+            chunk.copy_from_slice(&bytes(value));
+        }
+        Ok(())
+    })
+}
+
+fn floats_out<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyByteArray>> {
+    bytearray_of(py, values, f64::to_ne_bytes)
+}
+
+fn bad_shape(error: patch::BadShape) -> PyErr {
+    PyValueError::new_err(error.0)
 }
 
 /// `tiling::split_near` on `count` polygons of `width` corners of `d` coordinates: `points` (float64, count * width
@@ -608,11 +621,98 @@ fn split_near<'py>(
         .detach(|| tiling::split_near(&polygons, middle, tile, ratio))
         .map_err(|error| PyValueError::new_err(error.0))?;
     Ok((
-        bytearray_of(py, &pieces.points, f64::to_ne_bytes),
+        bytearray_of(py, &pieces.points, f64::to_ne_bytes)?,
         pieces.width,
-        bytearray_of(py, &pieces.counts, i64::to_ne_bytes),
-        bytearray_of(py, &rows, i64::to_ne_bytes),
+        bytearray_of(py, &pieces.counts, i64::to_ne_bytes)?,
+        bytearray_of(py, &rows, i64::to_ne_bytes)?,
     ))
+}
+
+// Polynomial patches (a smooth chart's pieces): arrays of float64 in, a bytearray of float64 out, three numbers a
+// point. A patch is n * n * 3 numbers, its coefficient of u^a v^b at [a][b].
+
+/// `patch::values`: `(d/du)^a (d/dv)^b` of patches at the points `(u, v)`; `c` one patch for all of them or each
+/// point's own.
+#[pyfunction]
+fn patch_values<'py>(
+    py: Python<'py>,
+    c: &Bound<'py, PyAny>,
+    n: usize,
+    u: &Bound<'py, PyAny>,
+    v: &Bound<'py, PyAny>,
+    a: usize,
+    b: usize,
+) -> PyResult<Bound<'py, PyByteArray>> {
+    let (c, u, v) = (numbers::<f64>(c, "c", "float64")?, numbers::<f64>(u, "u", "float64")?, numbers::<f64>(v, "v", "float64")?);
+    let out = py.detach(|| patch::values(&c, n, &u, &v, a, b)).map_err(bad_shape)?;
+    floats_out(py, &out)
+}
+
+/// `patch::taylor_steps`: each patch's points at `(ur + small du, vr + small dv)` from its point at `(ur, vr)`, over
+/// `small`; `du` and `dv` hold `per` offsets for each patch.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn patch_taylor_steps<'py>(
+    py: Python<'py>,
+    c: &Bound<'py, PyAny>,
+    n: usize,
+    ur: &Bound<'py, PyAny>,
+    vr: &Bound<'py, PyAny>,
+    du: &Bound<'py, PyAny>,
+    dv: &Bound<'py, PyAny>,
+    per: usize,
+    small: f64,
+) -> PyResult<Bound<'py, PyByteArray>> {
+    let c = numbers::<f64>(c, "c", "float64")?;
+    let (ur, vr) = (numbers::<f64>(ur, "ur", "float64")?, numbers::<f64>(vr, "vr", "float64")?);
+    let (du, dv) = (numbers::<f64>(du, "du", "float64")?, numbers::<f64>(dv, "dv", "float64")?);
+    let out = py.detach(|| patch::taylor_steps(&c, n, &ur, &vr, &du, &dv, per, small)).map_err(bad_shape)?;
+    floats_out(py, &out)
+}
+
+/// `patch::derivatives`: an expansion's value (less its constant term) and derivatives up to the second at the
+/// offset `(d0, d1)`, as 27 numbers: `[i][j][k]` for `d^(i + j) / du^i dv^j`'s coordinate k.
+#[pyfunction]
+fn patch_derivatives<'py>(py: Python<'py>, e: &Bound<'py, PyAny>, n: usize, d0: f64, d1: f64) -> PyResult<Bound<'py, PyByteArray>> {
+    let e = numbers::<f64>(e, "e", "float64")?;
+    let at = patch::derivatives(&e, n, [d0, d1]).map_err(bad_shape)?;
+    let flat: Vec<f64> = at.iter().flatten().flatten().copied().collect();
+    floats_out(py, &flat)
+}
+
+/// `patch::evaluate`: an expansion at the offset `(d0, d1)` (less its constant term), or its derivative.
+#[pyfunction]
+fn patch_evaluate(e: &Bound<'_, PyAny>, n: usize, d0: f64, d1: f64, du: usize, dv: usize) -> PyResult<(f64, f64, f64)> {
+    let e = numbers::<f64>(e, "e", "float64")?;
+    let at = patch::evaluate(&e, n, [d0, d1], du, dv).map_err(bad_shape)?;
+    Ok((at[0], at[1], at[2]))
+}
+
+/// `patch::newton`: the offset nearest `r` on an expansion's whole patch, from `(d0, d1)`.
+#[pyfunction]
+fn patch_newton(e: &Bound<'_, PyAny>, n: usize, r: &Bound<'_, PyAny>, d0: f64, d1: f64) -> PyResult<(f64, f64)> {
+    let e = numbers::<f64>(e, "e", "float64")?;
+    let d = patch::newton(&e, n, floats::<3>(r, "r")?, [d0, d1]).map_err(bad_shape)?;
+    Ok((d[0], d[1]))
+}
+
+/// `patch::side_newton`: the `t` of the point nearest `r` along the offsets `origin + t direction`, `t` within
+/// `[low, high]`, from `t`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn patch_side_newton(
+    e: &Bound<'_, PyAny>,
+    n: usize,
+    r: &Bound<'_, PyAny>,
+    origin: &Bound<'_, PyAny>,
+    direction: &Bound<'_, PyAny>,
+    low: f64,
+    high: f64,
+    t: f64,
+) -> PyResult<f64> {
+    let e = numbers::<f64>(e, "e", "float64")?;
+    patch::side_newton(&e, n, floats::<3>(r, "r")?, floats::<2>(origin, "origin")?, floats::<2>(direction, "direction")?, low, high, t)
+        .map_err(bad_shape)
 }
 
 #[pymodule]
@@ -620,6 +720,7 @@ mod _native {
     #[pymodule_export]
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
+        patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, step, sticks_to_commands,
     };
 

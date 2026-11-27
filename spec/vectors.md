@@ -63,5 +63,8 @@ cases and on the calls that builds recorded in flight make (the add-on's `tools/
 `chart_bilinear.json`: `cases` is a list of meshes, each with what the chart makes of it and calls of its methods.
 All to the bit except `nearest`: the Python solves its least squares with LAPACK, so the nearest point is held to
 1e-9 of the face's size (and the sides it's past, exactly).
+`patch.json`: `cases` maps each function of `patch` to its calls, on random patches. numpy runs these as matrix
+products, whose sums round in another order than a loop's, so they're held to a share of each result's size (1e-12;
+the nearest points to 1e-9), not to the bit.
 `numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own
 `pow` and `log2` (as they are in Python), so those two are held to the recording give or take the last place.

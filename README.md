@@ -12,6 +12,7 @@ The endless-map engine is moving here too, a build at a time (`crates/engine`): 
 scale (its floors and frames at every level), worked out as flat arrays for the host to draw. First in:
 - **Tiling:** convex polygons cut near the camera for depth precision (`tiling::split_near`).
 - **Charts:** the shape a mesh's faces stand for, in floats and exactly (`chart::Bilinear`: flat and twisted faces).
+- **Patches:** the polynomial pieces of a smooth chart's faces: values, steps from a point, nearest points (`patch`).
 - **Numbers:** exact numbers and their way back to floats (`numbers`): the tilings' rings Z[zeta8] and Z[zeta10],
   Q(sqrt 5) and the golden ratio's powers, exact points, and correctly rounded quotients of whole numbers of any size.
 

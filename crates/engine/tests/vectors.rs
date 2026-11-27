@@ -360,3 +360,87 @@ mod chart_bilinear {
         assert!(calls > 50);
     }
 }
+
+// ----- patch.json: the patch kernels against numpy's, to a share of the result's size -----
+
+mod patch_kernels {
+    use super::{float, floats};
+    use eternal_return_engine::patch;
+    use serde_json::Value;
+
+    fn cases(name: &str) -> Vec<Value> {
+        let path = format!("{}/../../vectors/engine/patch.json", env!("CARGO_MANIFEST_DIR"));
+        let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let found = all["cases"][name].as_array().unwrap().clone();
+        assert!(found.len() >= 12, "too few cases of {name}");
+        found
+    }
+
+    fn order(case: &Value) -> usize {
+        case["n"].as_u64().unwrap() as usize
+    }
+
+    /// Points (three numbers each) the same to within `share` of each point's biggest coordinate.
+    fn close(name: &str, number: usize, got: &[f64], wanted: &[f64], share: f64) {
+        assert_eq!(got.len(), wanted.len(), "{name} case {number}: how many numbers");
+        for (q, (g, w)) in got.chunks(3).zip(wanted.chunks(3)).enumerate() {
+            let size = g.iter().chain(w).fold(0.0f64, |m, x| m.max(x.abs()));
+            for k in 0..g.len() {
+                let same = g[k] == w[k] || (g[k].is_nan() && w[k].is_nan());
+                assert!(same || (g[k] - w[k]).abs() <= share * size, "{name} case {number}, point {q}: {:?} for {:?}", g, w);
+            }
+        }
+    }
+
+    #[test]
+    fn values_and_taylor_steps_match_numpys() {
+        for (number, case) in cases("values").iter().enumerate() {
+            let (a, b) = (case["a"].as_u64().unwrap() as usize, case["b"].as_u64().unwrap() as usize);
+            let got = patch::values(&floats(&case["c"]), order(case), &floats(&case["u"]), &floats(&case["v"]), a, b).unwrap();
+            close("values", number, &got, &floats(&case["out"]), 1e-12);
+        }
+        for (number, case) in cases("taylor_steps").iter().enumerate() {
+            let got = patch::taylor_steps(
+                &floats(&case["c"]), order(case), &floats(&case["ur"]), &floats(&case["vr"]), &floats(&case["du"]),
+                &floats(&case["dv"]), case["per"].as_u64().unwrap() as usize, float(&case["small"]),
+            )
+            .unwrap();
+            close("taylor_steps", number, &got, &floats(&case["out"]), 1e-12);
+        }
+    }
+
+    #[test]
+    fn expansions_and_their_derivatives_match_numpys() {
+        for (number, case) in cases("derivatives").iter().enumerate() {
+            let d = floats(&case["d"]);
+            let got = patch::derivatives(&floats(&case["e"]), order(case), [d[0], d[1]]).unwrap();
+            let flat: Vec<f64> = got.iter().flatten().flatten().copied().collect();
+            close("derivatives", number, &flat, &floats(&case["out"]), 1e-12);
+        }
+        for (number, case) in cases("evaluate").iter().enumerate() {
+            let d = floats(&case["d"]);
+            let (du, dv) = (case["du"].as_u64().unwrap() as usize, case["dv"].as_u64().unwrap() as usize);
+            let got = patch::evaluate(&floats(&case["e"]), order(case), [d[0], d[1]], du, dv).unwrap();
+            close("evaluate", number, &got, &floats(&case["out"]), 1e-12);
+        }
+    }
+
+    #[test]
+    fn nearest_points_are_the_same_points() {
+        for (number, case) in cases("newton").iter().enumerate() {
+            let (r, d, wanted) = (floats(&case["r"]), floats(&case["d"]), floats(&case["out"]));
+            let got = patch::newton(&floats(&case["e"]), order(case), [r[0], r[1], r[2]], [d[0], d[1]]).unwrap();
+            assert!((0..2).all(|k| (got[k] - wanted[k]).abs() <= 1e-9), "newton case {number}: {got:?} for {wanted:?}");
+        }
+        for (number, case) in cases("side_newton").iter().enumerate() {
+            let (r, origin, direction) = (floats(&case["r"]), floats(&case["origin"]), floats(&case["direction"]));
+            let got = patch::side_newton(
+                &floats(&case["e"]), order(case), [r[0], r[1], r[2]], [origin[0], origin[1]], [direction[0], direction[1]],
+                float(&case["low"]), float(&case["high"]), float(&case["t"]),
+            )
+            .unwrap();
+            let wanted = float(&case["out"]);
+            assert!((got - wanted).abs() <= 1e-9, "side_newton case {number}: {got} for {wanted}");
+        }
+    }
+}
