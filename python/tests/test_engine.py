@@ -245,7 +245,62 @@ def test_near():
         raise AssertionError("a rhomb mesh naming an edge it hasn't was made")
 
 
+def test_smooth():
+    """SmoothChart through the binding, on the vectors' charts and asks: what its trees lack asked for by name and
+    given, then the Python's points and derivatives, each within 1e-9 of its size or its slack"""
+    cases = json.loads((ROOT / "vectors/engine/smooth.json").read_text())["cases"]
+    whole = lambda values: array.array("q", values)
+    for case in cases:
+        scheme = lambda found: None if found is None else (floats(found[0]), floats([found[1]])[0])
+        chart = _native.SmoothChart(case["order"], case["border"], whole(case["sides"]), bytes(case["regular"]), floats(case["patches"]),
+                                    floats(case["side_normal"]), floats(case["side_point"]), whole(case["beyond"]), floats(case["beyond_map"]),
+                                    scheme(case["quad"]), scheme(case["triangle"]))
+        for shape in case["shapes"]:
+            chart.add_shape(shape["n"], shape["control"])
+        weights = floats(case["weights"])
+        roots = {root[0]: root for root in case["roots"]}
+
+        def give(need):
+            if need[0] == "root":
+                _face, shape, points, regular = roots[need[1]]
+                chart.set_root(need[1], shape, floats(points), regular)
+            elif need[0] == "child":
+                found = case["children"][f"{need[1]},{need[2]}"]
+                if found is None:
+                    chart.set_child(need[1], need[2])
+                else:
+                    to, entries = found
+                    rows, columns = case["shapes"][to]["n"], case["shapes"][need[1]]["n"]
+                    matrix = array.array("d", [0.0]) * (rows * columns)
+                    for q in range(0, len(entries), 3):
+                        matrix[entries[q] * columns + entries[q + 1]] = weights[entries[q + 2]]
+                    chart.set_child(need[1], need[2], to, matrix)
+            else:
+                chart.set_limits(need[1], floats(case["limits"][str(need[1])]))
+        for ask in case["asks"]:
+            faces, u, v = whole(ask["faces"]), floats(ask["u"]), floats(ask["v"])
+            wanted = [tuple(order) for order in ask["wanted"]]
+            while True:
+                found = chart.evaluate(faces, u, v, wanted, ask["depth"])
+                if type(found) is not tuple:
+                    break
+                give(found)
+            for out, want, slack in zip(found, ask["out"], ask["slack"]):
+                got, want, slack = array.array("d", bytes(out)), floats(want), floats(slack)
+                assert len(got) == len(want)
+                assert all(a == b or abs(a - b) <= 1e-9 * abs(b) + slack[i // 3] for i, (a, b) in enumerate(zip(got, want))), \
+                    f"smooth {case['name']}, {ask['points']}, depth {ask['depth']}"
+        try:
+            chart.evaluate(whole([len(case["sides"])]), floats([0]), floats([0]), [(0, 0)])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a point of a face the chart hasn't was worked out")
+
+
 if __name__ == "__main__":
+    test_smooth()
+    print("engine: a smooth chart's points match their vectors")
     test_near()
     print("engine: a level's corners and edges match their vectors")
     test_keep()

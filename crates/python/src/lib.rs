@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{chart, keep, level, near, patch, rule, tiling};
+use eternal_return_engine::{chart, keep, level, near, patch, rule, smooth, tiling};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -1118,6 +1118,139 @@ fn level_lattice_near<'py>(
     Ok((arrays, found.width, placed_of(&found.placed, &level_roots)))
 }
 
+// ----- a smooth chart -----
+
+/// A smooth chart for points in floats (`smooth::Smooth`): made once from the chart's arrays, then given the trees'
+/// shapes and roots as its evaluations ask for them.
+#[pyclass(frozen)]
+struct SmoothChart {
+    chart: smooth::Smooth,
+}
+
+fn stop(error: smooth::Stop) -> PyErr {
+    match error {
+        smooth::Stop::Bad(text) => PyValueError::new_err(text),
+        smooth::Stop::Need(need) => PyValueError::new_err(format!("a smooth chart needs {need:?}")),
+    }
+}
+
+#[pymethods]
+impl SmoothChart {
+    /// order: the patches' order; border: whether no split makes some pieces regular; sides: each face's (3 or 4,
+    /// int64); regular: bytes, one a face; patches: float64, order x order x 3 a face; side_normal and side_point:
+    /// float64, 8 a face; beyond: int64, 4 a face; beyond_map: float64, 24 a face; quad and triangle: each kind's
+    /// regular patch as (M: float64, order x order x controls, D), or None.
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (order, border, sides, regular, patches, side_normal, side_point, beyond, beyond_map, quad=None, triangle=None))]
+    fn new(
+        order: usize,
+        border: bool,
+        sides: &Bound<'_, PyAny>,
+        regular: &Bound<'_, PyAny>,
+        patches: &Bound<'_, PyAny>,
+        side_normal: &Bound<'_, PyAny>,
+        side_point: &Bound<'_, PyAny>,
+        beyond: &Bound<'_, PyAny>,
+        beyond_map: &Bound<'_, PyAny>,
+        quad: Option<(Bound<'_, PyAny>, f64)>,
+        triangle: Option<(Bound<'_, PyAny>, f64)>,
+    ) -> PyResult<Self> {
+        let kinds = numbers::<i64>(sides, "sides", "int64")?
+            .into_iter()
+            .map(|count| match count {
+                4 => Ok(smooth::Kind::Quad),
+                3 => Ok(smooth::Kind::Triangle),
+                other => Err(PyValueError::new_err(format!("a face of {other} sides"))),
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let pairs = |value: &Bound<'_, PyAny>, name: &str| -> PyResult<Vec<[[f64; 2]; 4]>> {
+            let flat = numbers::<f64>(value, name, "float64")?;
+            if flat.len() != 8 * kinds.len() {
+                return Err(PyValueError::new_err(format!("{name}: {} numbers for {} faces", flat.len(), kinds.len())));
+            }
+            Ok(flat.chunks_exact(8).map(|s| [[s[0], s[1]], [s[2], s[3]], [s[4], s[5]], [s[6], s[7]]]).collect())
+        };
+        let maps = numbers::<f64>(beyond_map, "beyond_map", "float64")?;
+        if maps.len() != 24 * kinds.len() {
+            return Err(PyValueError::new_err("beyond_map: 24 numbers a face"));
+        }
+        let sides = smooth::Sides {
+            normal: pairs(side_normal, "side_normal")?,
+            point: pairs(side_point, "side_point")?,
+            beyond: rows_of::<4>(beyond, "beyond")?,
+            map: maps.chunks_exact(24).map(|m| std::array::from_fn(|k| [[m[6 * k], m[6 * k + 1], m[6 * k + 2]], [m[6 * k + 3], m[6 * k + 4], m[6 * k + 5]]])).collect(),
+        };
+        let scheme = |found: Option<(Bound<'_, PyAny>, f64)>| -> PyResult<Option<smooth::Patch>> {
+            let Some((m, d)) = found else { return Ok(None) };
+            let m = numbers::<f64>(&m, "a scheme's patch", "float64")?;
+            let controls = m.len() / (order * order).max(1);
+            Ok(Some(smooth::Patch { m, d, controls }))
+        };
+        let regular = numbers::<u8>(regular, "regular", "bytes")?.into_iter().map(|r| r != 0).collect();
+        let patches = numbers::<f64>(patches, "patches", "float64")?;
+        let chart = smooth::Smooth::new(order, border, kinds, regular, patches, sides, scheme(quad)?, scheme(triangle)?).map_err(stop)?;
+        Ok(SmoothChart { chart })
+    }
+
+    /// A new shape (how many points its nodes have, its regular patch's control points or None): its number.
+    #[pyo3(signature = (n, control=None))]
+    fn add_shape(&self, n: usize, control: Option<Vec<usize>>) -> PyResult<usize> {
+        self.chart.add_shape(n, control).map_err(stop)
+    }
+
+    /// A shape's child: None (it can't be worked out), or its shape's number and its matrix (float64, the child's
+    /// points by the shape's, row by row).
+    #[pyo3(signature = (shape, child, to=None, matrix=None))]
+    fn set_child(&self, shape: usize, child: usize, to: Option<usize>, matrix: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let found = match (to, matrix) {
+            (Some(to), Some(matrix)) => Some((to, numbers::<f64>(matrix, "matrix", "float64")?)),
+            (None, None) => None,
+            _ => return Err(PyValueError::new_err("a child's shape and matrix come together")),
+        };
+        self.chart.set_child(shape, child, found).map_err(stop)
+    }
+
+    /// A shape's corners' limit masks (float64, its corners by its points).
+    fn set_limits(&self, shape: usize, limits: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.chart.set_limits(shape, numbers::<f64>(limits, "limits", "float64")?).map_err(stop)
+    }
+
+    /// An irregular face's root: its shape's number, its points (float64, three each) and which corners are regular.
+    fn set_root(&self, face: usize, shape: usize, points: &Bound<'_, PyAny>, corner_regular: Vec<bool>) -> PyResult<()> {
+        let points = numbers::<f64>(points, "points", "float64")?.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        self.chart.set_root(face, shape, points, corner_regular).map_err(stop)
+    }
+
+    /// `smooth::Smooth::evaluate`: faces' points at (u, v) or their derivatives, one bytearray of float64 (three a
+    /// point) for each (du, dv) of wanted. Or, when a tree's part hasn't been given yet, what's needed: ("root",
+    /// face), ("child", shape, child) or ("limits", shape): give it and ask again.
+    #[pyo3(signature = (faces, u, v, wanted, depth=None))]
+    fn evaluate<'py>(
+        &self,
+        py: Python<'py>,
+        faces: &Bound<'py, PyAny>,
+        u: &Bound<'py, PyAny>,
+        v: &Bound<'py, PyAny>,
+        wanted: Vec<(usize, usize)>,
+        depth: Option<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (faces, u, v) = (numbers::<i64>(faces, "faces", "int64")?, numbers::<f64>(u, "u", "float64")?, numbers::<f64>(v, "v", "float64")?);
+        match py.detach(|| self.chart.evaluate(&faces, &u, &v, &wanted, depth)) {
+            Ok(outs) => {
+                let arrays = outs.iter().map(|out| bytearray_of(py, out, f64::to_ne_bytes)).collect::<PyResult<Vec<_>>>()?;
+                Ok(pyo3::types::PyList::new(py, arrays)?.into_any())
+            }
+            Err(smooth::Stop::Need(need)) => Ok(match need {
+                smooth::Need::Root(face) => ("root", face).into_pyobject(py)?.into_any(),
+                smooth::Need::Child(shape, child) => ("child", shape, child).into_pyobject(py)?.into_any(),
+                smooth::Need::Limits(shape) => ("limits", shape).into_pyobject(py)?.into_any(),
+            }),
+            Err(error) => Err(stop(error)),
+        }
+    }
+}
+
 /// Roots as the engine takes them: a list of (face, (four whole numbers)).
 fn roots_of(roots: &Bound<'_, PyAny>) -> PyResult<Vec<(i64, [IBig; 4])>> {
     roots
@@ -1195,7 +1328,7 @@ mod _native {
     #[pymodule_export]
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
-        Lattice, Surface, level_children, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
+        Lattice, SmoothChart, Surface, level_children, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, step, sticks_to_commands,
     };
 

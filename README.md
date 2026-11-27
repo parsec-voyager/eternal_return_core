@@ -19,6 +19,8 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
   near the point below, by their map places shallow and exactly, a face at a time, deep (`keep`).
 - **Frames' lattice:** a level's corners and edges near a point, each corner once however many tiles and faces have
   it, on rhomb meshes and on meshes whose tiles are cut to their faces (`near`).
+- **Smooth charts:** a subdivision surface's points and derivatives in floats: regular faces' patches, irregular
+  faces' trees walked down to the piece that holds a point, and points past a face's sides (`smooth`).
 - **Numbers:** exact numbers and their way back to floats (`numbers`): the tilings' rings Z[zeta8] and Z[zeta10],
   Q(sqrt 5) and the golden ratio's powers, exact points, and correctly rounded quotients of whole numbers of any size.
 

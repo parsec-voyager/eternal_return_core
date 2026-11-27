@@ -51,24 +51,29 @@ pub fn values(c: &[f64], n: usize, u: &[f64], v: &[f64], a: usize, b: usize) -> 
     let mut out = Vec::with_capacity(u.len() * 3);
     for q in 0..u.len() {
         let patch = if own { &c[q * size..(q + 1) * size] } else { c };
-        let (pu, pv) = (powers(u[q], a, n), powers(v[q], b, n));
-        let mut point = [0.0; 3];
-        for j in 0..n {
-            // The patch's column j at this u, then its share at this v
-            let mut by_b = [0.0; 3];
-            for i in 0..n {
-                let coefficient = patch_at(patch, n, i, j);
-                for k in 0..3 {
-                    by_b[k] += pu[i] * coefficient[k];
-                }
-            }
-            for k in 0..3 {
-                point[k] += pv[j] * by_b[k];
-            }
-        }
-        out.extend_from_slice(&point);
+        out.extend_from_slice(&value(patch, n, u[q], v[q], a, b));
     }
     Ok(out)
+}
+
+/// `(d/du)^a (d/dv)^b` of one patch (`n * n * 3` numbers) at one point.
+pub fn value(patch: &[f64], n: usize, u: f64, v: f64, a: usize, b: usize) -> V3 {
+    let (pu, pv) = (powers(u, a, n), powers(v, b, n));
+    let mut point = [0.0; 3];
+    for j in 0..n {
+        // The patch's column j at this u, then its share at this v
+        let mut by_b = [0.0; 3];
+        for i in 0..n {
+            let coefficient = patch_at(patch, n, i, j);
+            for k in 0..3 {
+                by_b[k] += pu[i] * coefficient[k];
+            }
+        }
+        for k in 0..3 {
+            point[k] += pv[j] * by_b[k];
+        }
+    }
+    point
 }
 
 fn binomial(n: usize, k: usize) -> f64 {

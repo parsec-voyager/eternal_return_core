@@ -901,3 +901,130 @@ mod lattice_near {
         assert!(rhombs >= 3 && girih >= 4 && glued >= 1 && slow >= 1 && deep >= 4, "the cases cover {rhombs} rhomb meshes, {girih} girih, {glued} glued, {slow} told apart one at a time, {deep} deep");
     }
 }
+
+// ----- smooth.json: a smooth chart's points in floats -----
+
+mod smooth_chart {
+    use super::{float, floats, ints, vectors};
+    use eternal_return_engine::smooth::{Kind, Need, Patch, Sides, Smooth, Stop};
+    use serde_json::Value;
+
+    fn chart_of(case: &Value) -> Smooth {
+        let kinds: Vec<Kind> = ints(&case["sides"]).into_iter().map(|s| if s == 4 { Kind::Quad } else { Kind::Triangle }).collect();
+        let pairs = |value: &Value| -> Vec<[[f64; 2]; 4]> { floats(value).chunks_exact(8).map(|s| [[s[0], s[1]], [s[2], s[3]], [s[4], s[5]], [s[6], s[7]]]).collect() };
+        let order = case["order"].as_u64().unwrap() as usize;
+        let sides = Sides {
+            normal: pairs(&case["side_normal"]),
+            point: pairs(&case["side_point"]),
+            beyond: ints(&case["beyond"]).chunks_exact(4).map(|b| [b[0], b[1], b[2], b[3]]).collect(),
+            map: floats(&case["beyond_map"])
+                .chunks_exact(24)
+                .map(|m| std::array::from_fn(|k| [[m[6 * k], m[6 * k + 1], m[6 * k + 2]], [m[6 * k + 3], m[6 * k + 4], m[6 * k + 5]]]))
+                .collect(),
+        };
+        let scheme = |value: &Value| -> Option<Patch> {
+            if value.is_null() {
+                return None;
+            }
+            let m = floats(&value[0]);
+            let controls = m.len() / (order * order);
+            Some(Patch { m, d: float(&value[1]), controls })
+        };
+        let regular = case["regular"].as_array().unwrap().iter().map(|r| r.as_bool().unwrap()).collect();
+        Smooth::new(order, case["border"].as_bool().unwrap(), kinds, regular, floats(&case["patches"]), sides, scheme(&case["quad"]), scheme(&case["triangle"])).unwrap()
+    }
+
+    /// What a chart's trees ask for, given from the case: false if the case hasn't it (the Python never needed it).
+    fn give(chart: &Smooth, case: &Value, need: &Need) -> bool {
+        match need {
+            Need::Root(face) => {
+                let Some(root) = case["roots"].as_array().unwrap().iter().find(|r| r[0].as_u64() == Some(*face as u64)) else { return false };
+                let points = floats(&root[2]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+                let regular = root[3].as_array().unwrap().iter().map(|r| r.as_bool().unwrap()).collect();
+                chart.set_root(*face, root[1].as_u64().unwrap() as usize, points, regular).unwrap();
+            }
+            Need::Child(shape, child) => {
+                let Some(found) = case["children"].get(format!("{shape},{child}")) else { return false };
+                if found.is_null() {
+                    chart.set_child(*shape, *child, None).unwrap();
+                } else {
+                    let to = found[0].as_u64().unwrap() as usize;
+                    let (rows, columns) = (case["shapes"][to]["n"].as_u64().unwrap() as usize, case["shapes"][*shape]["n"].as_u64().unwrap() as usize);
+                    let weights = floats(&case["weights"]);
+                    let mut matrix = vec![0.0; rows * columns];
+                    for entry in ints(&found[1]).chunks_exact(3) {
+                        matrix[entry[0] as usize * columns + entry[1] as usize] = weights[entry[2] as usize];
+                    }
+                    chart.set_child(*shape, *child, Some((to, matrix))).unwrap();
+                }
+            }
+            Need::Limits(shape) => {
+                let Some(limits) = case["limits"].get(shape.to_string()) else { return false };
+                chart.set_limits(*shape, floats(limits)).unwrap();
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn points_and_derivatives_are_pythons_on_every_kind_of_mesh() {
+        let cases = vectors("smooth.json");
+        let (mut borders, mut triangles, mut regular, mut given, mut past) = (0, 0, 0, 0, 0);
+        for case in &cases {
+            let name = case["name"].as_str().unwrap();
+            let chart = chart_of(case);
+            for shape in case["shapes"].as_array().unwrap() {
+                let control = if shape["control"].is_null() { None } else { Some(ints(&shape["control"]).into_iter().map(|x| x as usize).collect()) };
+                chart.add_shape(shape["n"].as_u64().unwrap() as usize, control).unwrap();
+            }
+            for ask in case["asks"].as_array().unwrap() {
+                let (faces, u, v) = (ints(&ask["faces"]), floats(&ask["u"]), floats(&ask["v"]));
+                let wanted: Vec<(usize, usize)> = ask["wanted"].as_array().unwrap().iter().map(|o| (o[0].as_u64().unwrap() as usize, o[1].as_u64().unwrap() as usize)).collect();
+                let depth = ask["depth"].as_u64().map(|d| d as usize);
+                let found = loop {
+                    match chart.evaluate(&faces, &u, &v, &wanted, depth) {
+                        Ok(found) => break found,
+                        Err(Stop::Need(need)) => {
+                            assert!(give(&chart, case, &need), "{name}: the chart asked for {need:?}, which the Python never needed");
+                            given += 1;
+                        }
+                        Err(Stop::Bad(text)) => panic!("{name}, {}: {text}", ask["points"]),
+                    }
+                };
+                for (k, order) in wanted.iter().enumerate() {
+                    let (want, slack) = (floats(&ask["out"][k]), floats(&ask["slack"][k]));
+                    assert_eq!(found[k].len(), want.len(), "{name}: how many values");
+                    for (i, (&got, &was)) in found[k].iter().zip(&want).enumerate() {
+                        assert!(
+                            got == was || (got - was).abs() <= 1e-9 * was.abs() + slack[i / 3],
+                            "{name}, {}, d{order:?}, depth {depth:?}: face {} at ({}, {}): {got} for {was}",
+                            ask["points"], faces[i / 3], u[i / 3], v[i / 3]
+                        );
+                    }
+                }
+                past += (ask["points"] == "past sides") as usize;
+            }
+            borders += case["border"].as_bool().unwrap() as usize;
+            triangles += ints(&case["sides"]).contains(&3) as usize;
+            regular += case["regular"].as_array().unwrap().iter().all(|r| r.as_bool().unwrap()) as usize;
+        }
+        assert!(borders >= 1 && triangles >= 2 && regular >= 1 && given >= 50 && past >= 4, "the cases cover {borders} with borders, {triangles} with triangles, {regular} all regular; {given} parts of trees given, {past} asks past sides");
+    }
+
+    #[test]
+    fn a_chart_says_what_its_trees_lack_and_refuses_what_doesnt_fit() {
+        let cases = vectors("smooth.json");
+        let case = cases.iter().find(|c| c["name"] == "cube").unwrap();
+        let chart = chart_of(case);
+        // An irregular face's point with nothing given: its root is asked for
+        assert_eq!(chart.evaluate(&[0], &[0.3], &[0.6], &[(0, 0)], None), Err(Stop::Need(Need::Root(0))));
+        assert!(matches!(chart.evaluate(&[99], &[0.3], &[0.6], &[(0, 0)], None), Err(Stop::Bad(_))));
+        assert!(matches!(chart.evaluate(&[0], &[0.3], &[], &[(0, 0)], None), Err(Stop::Bad(_))));
+        assert!(matches!(chart.set_child(0, 0, None), Err(Stop::Bad(_))));
+        assert!(matches!(chart.add_shape(4, Some(vec![7])), Err(Stop::Bad(_))));
+        // Third derivatives past a face's sides aren't worked out
+        let torus = chart_of(cases.iter().find(|c| c["name"] == "torus of quads").unwrap());
+        assert!(matches!(torus.evaluate(&[0], &[1.2], &[0.5], &[(2, 1)], None), Err(Stop::Bad(_))));
+        assert!(torus.evaluate(&[0], &[0.2], &[0.5], &[(2, 1)], None).is_ok());
+    }
+}

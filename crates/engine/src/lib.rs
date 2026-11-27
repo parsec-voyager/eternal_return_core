@@ -9,6 +9,8 @@
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
 //! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
+//! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
+//!   piece that holds a point, and points past a face's sides.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
 //!
 //! Nothing here panics on bad numbers (NaN and infinity flow through as they would in the math), and the shapes of
@@ -23,4 +25,5 @@ pub mod near;
 pub mod numbers;
 pub mod patch;
 pub mod rule;
+pub mod smooth;
 pub mod tiling;

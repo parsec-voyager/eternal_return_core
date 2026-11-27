@@ -72,6 +72,10 @@ their first numbers and a sum of all their bits. `size` is the platform's `exp`:
 `keep.json`: `cases` is a list of calls of `keep::keep_near`: the part of a map's surface a level is on (its faces
 renumbered), the level's tiles and roots, the world, the point below, and what was kept (rows, the window covered, the
 roots placed). From calls recorded in flight, shallow and deep, thinned to a few hundred tiles. To the bit.
+`smooth.json`: `cases` is a list of small meshes' smooth charts as `smooth::Smooth` is given them, what their trees
+were given as the asks went (shapes, children as sparse matrices of the case's `weights`, limit masks, roots), and the
+asks (faces, u, v, the derivatives wanted, the depth) with the answers and each point's `slack`. A value passes within
+1e-9 of its size, or within its point's slack.
 `near.json`: `cases` is a list of calls of `near::lattice_near`: a level cut down to the tiles round a point, on the
 part of a map's mesh they're on (faces, edges and vertices renumbered in order), and for every tile given and for a
 smaller reach, the corners, edges and neighbors found; on rhomb meshes also with the corners on faces' sides taken one
