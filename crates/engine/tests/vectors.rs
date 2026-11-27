@@ -444,3 +444,140 @@ mod patch_kernels {
         }
     }
 }
+
+// ----- rules.json: what a Rule makes of its data, and calls of its functions -----
+
+mod rules {
+    use super::{float, floats, same};
+    use dashu::integer::{IBig, UBig};
+    use dashu::rational::RBig;
+    use eternal_return_engine::numbers::Q5;
+    use eternal_return_engine::rule::{Rule, Scaled, Tile};
+    use serde_json::Value;
+
+    fn each(test: impl Fn(&str, &Rule, &Value)) {
+        let path = format!("{}/../../vectors/engine/rules.json", env!("CARGO_MANIFEST_DIR"));
+        let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let rules = all["rules"].as_object().unwrap();
+        assert!(rules.len() >= 2);
+        for (name, made) in rules {
+            test(name, &Rule::named(name).unwrap(), made);
+        }
+    }
+
+    fn big(value: &Value) -> IBig {
+        value.as_str().unwrap().parse().unwrap()
+    }
+
+    fn tile(value: &Value) -> Tile {
+        let tau: Vec<IBig> = value["tau"].as_array().unwrap().iter().map(big).collect();
+        Tile {
+            kind: value["kind"].as_u64().unwrap() as usize,
+            rot: value["rot"].as_u64().unwrap() as u8,
+            mirror: value["mirror"].as_bool().unwrap(),
+            tau: tau.try_into().unwrap(),
+        }
+    }
+
+    fn fraction(value: &Value) -> RBig {
+        let denominator: UBig = value[1].as_str().unwrap().parse().unwrap();
+        RBig::from_parts(big(&value[0]), denominator)
+    }
+
+    fn all_same(got: &[f64], wanted: &Value) -> bool {
+        let wanted = floats(wanted);
+        got.len() == wanted.len() && got.iter().zip(&wanted).all(|(&a, &b)| same(a, b))
+    }
+
+    #[test]
+    fn a_rules_tables_are_pythons() {
+        each(|name, rule, made| {
+            assert!(all_same(&rule.basis_x, &made["basis_x"]) && all_same(&rule.basis_y, &made["basis_y"]), "{name}: basis");
+            let matrix: Vec<i64> = rule.lambda_matrix.iter().flatten().copied().collect();
+            let wanted: Vec<i64> = made["lambda_matrix"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+            assert_eq!(matrix, wanted, "{name}: lambda matrix");
+            assert!(same(rule.log_loop, float(&made["log_loop"])), "{name}: log loop");
+            assert_eq!(rule.most_children as u64, made["most_children"].as_u64().unwrap(), "{name}: most children");
+            let middles: Vec<f64> = rule.middles.iter().flatten().copied().collect();
+            assert!(all_same(&middles, &made["middles"]), "{name}: middles");
+            assert!(all_same(&rule.radii, &made["radii"]), "{name}: radii");
+            for kind in 0..rule.kinds {
+                let corners: Vec<f64> = rule.padded_corners[kind].iter().flatten().copied().collect();
+                assert!(all_same(&corners, &made["padded_corners"][kind]), "{name}: kind {kind}'s corners");
+                // offset is (N, 2, slots, 2) and box (N, 2, slots, 4), as Python lays them out
+                // (their first numbers, and all of them summed as bits, which any one bit off changes)
+                let summed = |values: &[f64]| values.iter().fold(0u64, |sum, v| sum.wrapping_add((v + 0.0).to_bits()));
+                let offsets: Vec<f64> = rule.offset[kind].iter().flatten().flatten().flatten().copied().collect();
+                let first = floats(&made["offset"][kind]).len();
+                assert!(all_same(&offsets[..first], &made["offset"][kind]), "{name}: kind {kind}'s offsets");
+                assert_eq!(summed(&offsets), made["offset_sum"][kind].as_u64().unwrap(), "{name}: kind {kind}'s offsets, all");
+                let boxes: Vec<f64> = rule.boxes[kind].iter().flatten().flatten().flatten().copied().collect();
+                let first = floats(&made["box"][kind]).len();
+                assert!(all_same(&boxes[..first], &made["box"][kind]), "{name}: kind {kind}'s boxes");
+                assert_eq!(summed(&boxes), made["box_sum"][kind].as_u64().unwrap(), "{name}: kind {kind}'s boxes, all");
+            }
+        });
+    }
+
+    #[test]
+    fn sizes_and_powers_of_the_loop_factor() {
+        each(|name, rule, made| {
+            // (size() is the platform's exp: the recording give or take the last place)
+            for case in made["size"].as_array().unwrap() {
+                let (got, wanted) = (rule.size(case["k"].as_i64().unwrap()), float(&case["out"]));
+                assert!(same(got, wanted) || (got.to_bits() as i64 - wanted.to_bits() as i64).abs() <= 1, "{name}: size({})", case["k"]);
+            }
+            for case in made["shrink_float"].as_array().unwrap() {
+                let (d, shift) = (case["d"].as_i64().unwrap(), case["shift"].as_i64().unwrap());
+                assert!(same(rule.shrink_float(d, shift), float(&case["out"])), "{name}: shrink_float({d}, {shift})");
+            }
+            for case in made["log_shrink"].as_array().unwrap() {
+                let (d, shift) = (case["d"].as_i64().unwrap(), case["shift"].as_i64().unwrap());
+                assert!(same(rule.log_shrink(d, shift), float(&case["out"])), "{name}: log_shrink({d}, {shift})");
+            }
+            for case in made["q_grow"].as_array().unwrap() {
+                let wanted = Q5::new(fraction(&case["out"][0]), fraction(&case["out"][1]));
+                assert_eq!(rule.q_grow(case["d"].as_i64().unwrap()), wanted, "{name}: q_grow({})", case["d"]);
+            }
+            for case in made["power"].as_array().unwrap() {
+                let c: Vec<IBig> = case["out"]["c"].as_array().unwrap().iter().map(big).collect();
+                let wanted = Scaled { c: c.try_into().unwrap(), shift: case["out"]["shift"].as_u64().unwrap() as usize };
+                assert_eq!(rule.power(case["k"].as_i64().unwrap()), wanted, "{name}: power({})", case["k"]);
+            }
+        });
+    }
+
+    #[test]
+    fn tiles_corners_and_the_children_that_meet_a_square() {
+        each(|name, rule, made| {
+            for (number, case) in made["corners_float"].as_array().unwrap().iter().enumerate() {
+                let got: Vec<f64> = rule.corners_float(&tile(&case["tile"])).into_iter().flatten().collect();
+                assert!(all_same(&got, &case["out"]), "{name}: corners_float {number}");
+            }
+            let center = |case: &Value| {
+                let c = floats(&case["center"]);
+                [c[0], c[1]]
+            };
+            for (number, case) in made["meets_square"].as_array().unwrap().iter().enumerate() {
+                let got = rule.meets_square(&tile(&case["tile"]), float(&case["h"]), center(case));
+                assert_eq!(got, case["out"].as_bool().unwrap(), "{name}: meets_square {number}");
+            }
+            let mut children = 0;
+            for (number, case) in made["children_near"].as_array().unwrap().iter().enumerate() {
+                let got = rule.children_near(&tile(&case["tile"]), float(&case["h"]), center(case));
+                let wanted: Vec<(usize, Tile)> =
+                    case["out"].as_array().unwrap().iter().map(|pair| (pair[0].as_u64().unwrap() as usize, tile(&pair[1]))).collect();
+                assert_eq!(got.len(), wanted.len(), "{name}: children_near {number}: how many");
+                assert!(got == wanted, "{name}: children_near {number}");
+                children += got.len();
+            }
+            assert!(children > 100, "{name}: too few children in the cases ({children})");
+            for (number, case) in made["cut"].as_array().unwrap().iter().enumerate() {
+                let tiles: Vec<Tile> = case["tiles"].as_array().unwrap().iter().map(tile).collect();
+                let got = rule.cut(&tiles, float(&case["h"]), center(case));
+                let wanted: Vec<Tile> = case["out"].as_array().unwrap().iter().map(tile).collect();
+                assert!(got == wanted, "{name}: cut {number}: {} children for {}", got.len(), wanted.len());
+            }
+        });
+    }
+}

@@ -4,6 +4,7 @@
 //! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
+//! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
 //!
 //! Nothing here panics on bad numbers (NaN and infinity flow through as they would in the math), and the shapes of
@@ -14,4 +15,5 @@
 pub mod chart;
 pub mod numbers;
 pub mod patch;
+pub mod rule;
 pub mod tiling;

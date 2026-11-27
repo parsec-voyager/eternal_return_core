@@ -13,8 +13,10 @@ publish = false
 # dashu: whole numbers, fractions and floats of any size, for the exact places (numbers.rs). Pure Rust, so it builds
 # wherever the engine does (the Quest's Android too); several times faster than Python's own at the sizes the engine
 # meets, where num-bigint's square roots and fractions were no faster or slower.
+# serde_json: a substitution rule is data (rules/*.json, two built in), read when a rule is made.
 [dependencies]
 dashu = "0.6.2"
+serde_json = "1.0.154"
 
 [dev-dependencies]
 serde_json = "1.0.154"

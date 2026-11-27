@@ -66,5 +66,8 @@ All to the bit except `nearest`: the Python solves its least squares with LAPACK
 `patch.json`: `cases` maps each function of `patch` to its calls, on random patches. numpy runs these as matrix
 products, whose sums round in another order than a loop's, so they're held to a share of each result's size (1e-12;
 the nearest points to 1e-9), not to the bit.
+`rules.json`: for each built-in rule, the tables a `Rule` makes of its data (`crates/engine/rules/<name>.json`, written
+by the same script from the Python rules) and calls of its functions. To the bit; the children's float tables as
+their first numbers and a sum of all their bits. `size` is the platform's `exp`: give or take the last place.
 `numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own
 `pow` and `log2` (as they are in Python), so those two are held to the recording give or take the last place.

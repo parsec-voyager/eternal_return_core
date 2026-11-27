@@ -13,6 +13,8 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
 - **Tiling:** convex polygons cut near the camera for depth precision (`tiling::split_near`).
 - **Charts:** the shape a mesh's faces stand for, in floats and exactly (`chart::Bilinear`: flat and twisted faces).
 - **Patches:** the polynomial pieces of a smooth chart's faces: values, steps from a point, nearest points (`patch`).
+- **Rules:** substitution rules as data (`crates/engine/rules/`: Penrose's rhombs, Darb-i Imam's girih tiles) and the
+  tables and exact tests the engine makes of them (`rule::Rule`).
 - **Numbers:** exact numbers and their way back to floats (`numbers`): the tilings' rings Z[zeta8] and Z[zeta10],
   Q(sqrt 5) and the golden ratio's powers, exact points, and correctly rounded quotients of whole numbers of any size.
 
