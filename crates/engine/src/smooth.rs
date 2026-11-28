@@ -40,6 +40,18 @@ pub const MOST_HOPS: usize = 8;
 pub const NODES_KEPT: usize = 60000;
 /// How many levels an exact walk goes at most.
 pub const EXACT_DEPTH: usize = 1 << 16;
+/// How many levels down floats look for a regular piece by a border, for points in bulk.
+pub const COARSE_DEPTH: usize = 10;
+/// By a border, a step's float points come from pieces this many levels finer than its tiles.
+pub const STEP_EXTRA: usize = 6;
+/// The least step floats hold a face's points apart at: under it, a tile's steps come from its leaf's patch or
+/// exactly.
+pub const FLOAT_STEP: f64 = 1.0 / (1u64 << 24) as f64;
+/// A tile of an irregular face is stepped from its float leaf's patch if it's at most this share of the leaf across,
+/// the leaf at least LEAF_LEAST of the face across, and its point in the leaf to within LEAF_SLACK of its size.
+pub const LEAF_SHARE: f64 = 1.0 / 64.0;
+pub const LEAF_LEAST: f64 = 1.0 / 16384.0;
+pub const LEAF_SLACK: f64 = 1e-9;
 
 /// What a face is: a quad (Catmull-Clark's) or a triangle (Loop's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -150,6 +162,8 @@ pub struct Leaf {
     pub size: f64,
     pub sign: f64,
     pub q: Vec<f64>,
+    /// Whether it's a regular piece's own patch (not a corner leaf's moved one, nor a rough leaf's blend)
+    pub proper: bool,
 }
 
 /// A child of a shape: not asked for yet, one that can't be worked out from the node's rings, or its shape and the
@@ -470,7 +484,7 @@ impl Smooth {
                     }
                 }
                 let (u0, v0, size, sign) = self.place(face, path);
-                Some(Arc::new(Leaf { u0, v0, size, sign, q }))
+                Some(Arc::new(Leaf { u0, v0, size, sign, q, proper: true }))
             }
         };
         self.trees.write().unwrap().leaves.insert((face, path), found.clone());
@@ -517,7 +531,7 @@ impl Smooth {
             set(0, 1, [0, 1, 2].map(|k| c[2][k] - c[0][k]));
         }
         let (u0, v0, size, sign) = self.place(face, path);
-        let found = Arc::new(Leaf { u0, v0, size, sign, q });
+        let found = Arc::new(Leaf { u0, v0, size, sign, q, proper: false });
         let mut trees = self.trees.write().unwrap();
         if trees.rough.len() > 65536 {
             trees.rough.clear();
@@ -571,7 +585,7 @@ impl Smooth {
             for k in 0..3 {
                 q[k] += limit[k] - at[k];
             }
-            Some(Arc::new(Leaf { u0: leaf.u0, v0: leaf.v0, size: leaf.size, sign: leaf.sign, q }))
+            Some(Arc::new(Leaf { u0: leaf.u0, v0: leaf.v0, size: leaf.size, sign: leaf.sign, q, proper: false }))
         };
         self.trees.write().unwrap().corner_leaves.insert((face, corner), found.clone());
         Ok(found)
@@ -762,6 +776,26 @@ pub trait Number: Clone {
     fn less(&self, y: &Self) -> bool;
     /// How many halvings its denominator holds at most
     fn den_bits(&self) -> usize;
+    /// A patch's point at (s, t): in whole numbers over one denominator, brought to lowest terms once at the end
+    /// (as fractions, each of a quartic's few hundred products and sums was brought to lowest terms: with numbers
+    /// of a thousand digits that was most of an exact point, and more than the Python took)
+    fn value(patch: &ExactPatch, n: usize, s: &Self, t: &Self) -> [Self; 3];
+}
+
+/// (p, q) with x = p / q, q > 0.
+fn parts(x: &RBig) -> (IBig, IBig) {
+    (x.numerator().clone(), IBig::from(x.denominator().clone()))
+}
+
+/// p^a q^(n - 1 - a) for a = 0 .. n - 1: the powers of p / q over one denominator, q^(n - 1).
+fn level_powers<T: Clone>(p: &T, q: &IBig, n: usize, one: T, times: impl Fn(&T, &T) -> T, scale: impl Fn(&T, &IBig) -> T) -> Vec<T> {
+    let mut ps = vec![one];
+    let mut qs = vec![IBig::ONE];
+    for k in 1..n {
+        ps.push(times(&ps[k - 1], p));
+        qs.push(&qs[k - 1] * q);
+    }
+    (0..n).map(|a| scale(&ps[a], &qs[n - 1 - a])).collect()
 }
 
 impl Number for RBig {
@@ -786,6 +820,32 @@ impl Number for RBig {
     fn den_bits(&self) -> usize {
         self.denominator().bit_len()
     }
+    fn value(patch: &ExactPatch, n: usize, s: &RBig, t: &RBig) -> [RBig; 3] {
+        let ((ps, qs), (pt, qt)) = (parts(s), parts(t));
+        let sp = level_powers(&ps, &qs, n, IBig::ONE, |a, b| a * b, |a, k| a * k);
+        let tp = level_powers(&pt, &qt, n, IBig::ONE, |a, b| a * b, |a, k| a * k);
+        let mut total = [IBig::ZERO, IBig::ZERO, IBig::ZERO];
+        for a in 0..n {
+            for b in 0..n {
+                let cell = &patch.c[(a * n + b) * 3..(a * n + b) * 3 + 3];
+                if cell.iter().all(|c| *c == IBig::ZERO) {
+                    continue;
+                }
+                let power = &sp[a] * &tp[b];
+                for k in 0..3 {
+                    total[k] += &power * &cell[k];
+                }
+            }
+        }
+        let under = RBig::from(&patch.d * qs.pow(n - 1) * qt.pow(n - 1));
+        total.map(|x| RBig::from(x) / &under)
+    }
+}
+
+/// a + b sqrt 5 in whole numbers over one denominator: ((A, B), q) with x = (A + B sqrt 5) / q.
+fn q5_parts(x: &Q5) -> ((IBig, IBig), IBig) {
+    let ((pa, qa), (pb, qb)) = (parts(&x.a), parts(&x.b));
+    ((&pa * &qb, &pb * &qa), qa * qb)
 }
 
 /// The sign of `a + b sqrt 5`, exactly.
@@ -829,6 +889,32 @@ impl Number for Q5 {
     }
     fn den_bits(&self) -> usize {
         self.a.denominator().bit_len().max(self.b.denominator().bit_len())
+    }
+    fn value(patch: &ExactPatch, n: usize, s: &Q5, t: &Q5) -> [Q5; 3] {
+        // In Z[sqrt 5]: (A, B) (C, D) = (A C + 5 B D, A D + B C)
+        type Pair = (IBig, IBig);
+        let times = |x: &Pair, y: &Pair| -> Pair { (&x.0 * &y.0 + IBig::from(5) * &x.1 * &y.1, &x.0 * &y.1 + &x.1 * &y.0) };
+        let scale = |x: &Pair, k: &IBig| -> Pair { (&x.0 * k, &x.1 * k) };
+        let ((ps, qs), (pt, qt)) = (q5_parts(s), q5_parts(t));
+        let one: Pair = (IBig::ONE, IBig::ZERO);
+        let sp = level_powers(&ps, &qs, n, one.clone(), times, scale);
+        let tp = level_powers(&pt, &qt, n, one, times, scale);
+        let mut total = [(IBig::ZERO, IBig::ZERO), (IBig::ZERO, IBig::ZERO), (IBig::ZERO, IBig::ZERO)];
+        for a in 0..n {
+            for b in 0..n {
+                let cell = &patch.c[(a * n + b) * 3..(a * n + b) * 3 + 3];
+                if cell.iter().all(|c| *c == IBig::ZERO) {
+                    continue;
+                }
+                let power = times(&sp[a], &tp[b]);
+                for k in 0..3 {
+                    total[k].0 += &power.0 * &cell[k];
+                    total[k].1 += &power.1 * &cell[k];
+                }
+            }
+        }
+        let under = RBig::from(&patch.d * qs.pow(n - 1) * qt.pow(n - 1));
+        total.map(|(a, b)| Q5::new(RBig::from(a) / &under, RBig::from(b) / &under))
     }
 }
 
@@ -928,30 +1014,7 @@ impl ExactLeaf {
 
 /// A patch's point at exact (s, t).
 fn exact_value<N: Number>(patch: &ExactPatch, n: usize, s: &N, t: &N) -> [N; 3] {
-    let one = N::of(&RBig::ONE);
-    let (mut sp, mut tp) = (vec![one.clone()], vec![one]);
-    for k in 1..n {
-        sp.push(sp[k - 1].product(s));
-        tp.push(tp[k - 1].product(t));
-    }
-    let zero = N::of(&RBig::ZERO);
-    let mut total = [zero.clone(), zero.clone(), zero];
-    for a in 0..n {
-        for b in 0..n {
-            let cell = &patch.c[(a * n + b) * 3..(a * n + b) * 3 + 3];
-            if cell.iter().all(|c| *c == IBig::ZERO) {
-                continue;
-            }
-            let power = sp[a].product(&tp[b]);
-            for k in 0..3 {
-                if cell[k] != IBig::ZERO {
-                    total[k] = total[k].plus(&power.times(&RBig::from(cell[k].clone())));
-                }
-            }
-        }
-    }
-    let under = RBig::ONE / RBig::from(patch.d.clone());
-    total.map(|x| x.times(&under))
+    N::value(patch, n, s, t)
 }
 
 impl Smooth {
@@ -1316,5 +1379,88 @@ impl ExactPlace {
 
     fn leaf(&self, patch: Arc<ExactPatch>) -> ExactLeaf {
         ExactLeaf { patch, u0: self.u0.clone(), v0: self.v0.clone(), size: self.size.clone(), sign: self.sign }
+    }
+}
+
+// ----- tiles' steps -----
+
+impl Smooth {
+    fn point(&self, face: usize, u: f64, v: f64, depth: usize) -> Result<V3, Stop> {
+        let found = self.evaluate(&[face as i64], &[u], &[v], &[(0, 0)], Some(depth))?;
+        Ok([found[0][0], found[0][1], found[0][2]])
+    }
+
+    /// Faces' points at (ur + small du, vr + small dv) from their points at (ur, vr), over small: for each face
+    /// (a tile's) `per` offsets, three numbers each. A regular face's from its patch's Taylor expansion about
+    /// (ur, vr) (an end past its sides, where floats hold small: the surface's there); an irregular face's, where
+    /// floats hold small, from its points; deeper, from the patch of the leaf the tile is in if that's far bigger
+    /// than the tile, else exactly ([`Smooth::offsets`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&self, faces: &[i64], ur: &[f64], vr: &[f64], du: &[f64], dv: &[f64], per: usize, small: f64) -> Result<Vec<f64>, Stop> {
+        let tiles = faces.len();
+        if ur.len() != tiles || vr.len() != tiles || du.len() != tiles * per || dv.len() != tiles * per {
+            return bad("tiles' steps that don't fit their tiles");
+        }
+        if let Some(face) = faces.iter().find(|&&f| f < 0 || f as usize >= self.len()) {
+            return bad(format!("face {face} of {}", self.len()));
+        }
+        let n = self.order;
+        let size = n * n * 3;
+        let coarse = small >= FLOAT_STEP;
+        let mut out = Vec::with_capacity(tiles * per * 3);
+        for t in 0..tiles {
+            let f = faces[t] as usize;
+            let (du, dv) = (&du[t * per..(t + 1) * per], &dv[t * per..(t + 1) * per]);
+            if self.regular[f] {
+                let mut steps = patch::taylor_steps(&self.patches[f * size..(f + 1) * size], n, &[ur[t]], &[vr[t]], du, dv, per, small).map_err(|error| Stop::Bad(error.0))?;
+                if coarse {
+                    // Ends past the face's sides: the surface's there, not the patch's carried on
+                    let mut start = None;
+                    for q in 0..per {
+                        let (u, v) = (ur[t] + small * du[q], vr[t] + small * dv[q]);
+                        if self.past_sides(f, u, v) {
+                            let end = self.point(f, u, v, COARSE_DEPTH)?;
+                            let from = match start {
+                                Some(from) => from,
+                                None => *start.insert(self.point(f, ur[t], vr[t], COARSE_DEPTH)?),
+                            };
+                            for k in 0..3 {
+                                steps[q * 3 + k] = (end[k] - from[k]) / small;
+                            }
+                        }
+                    }
+                }
+                out.extend_from_slice(&steps);
+            } else if coarse {
+                // (By a border, every piece is a split: as deep as the tiles need, STEP_EXTRA levels under them)
+                let depth = BORDER_DEPTH.min((-small.log2()).ceil().max(0.0) as usize + STEP_EXTRA);
+                let from = self.point(f, ur[t], vr[t], depth)?;
+                for q in 0..per {
+                    let end = self.point(f, ur[t] + small * du[q], vr[t] + small * dv[q], depth)?;
+                    out.extend_from_slice(&[(end[0] - from[0]) / small, (end[1] - from[1]) / small, (end[2] - from[2]) / small]);
+                }
+            } else {
+                // Deeper than floats hold the tile's points: from its float leaf's patch, where that's a regular
+                // piece far bigger than the tile with the tile's point well in it (the patch's polynomial carried a
+                // tile's size past its piece is the surface's there to within the tile's size squared over the
+                // piece's); else exactly
+                let leaf = self.float_leaf(f, ur[t], vr[t], if self.border { COARSE_DEPTH } else { FLOAT_DEPTH })?;
+                let reach = small * du.iter().chain(dv).fold(0.0f64, |most, x| most.max(x.abs()));
+                let q = leaf.sign / leaf.size;
+                let (s, w) = (q * (ur[t] - leaf.u0), q * (vr[t] - leaf.v0));
+                let within = match self.kinds[f] {
+                    Kind::Triangle => s + w <= 1.0 + LEAF_SLACK,
+                    Kind::Quad => s <= 1.0 + LEAF_SLACK && w <= 1.0 + LEAF_SLACK,
+                };
+                if leaf.proper && s >= -LEAF_SLACK && w >= -LEAF_SLACK && reach <= LEAF_SHARE * leaf.size && leaf.size >= LEAF_LEAST && within {
+                    let steps = patch::taylor_steps(&leaf.q, n, &[s], &[w], du, dv, per, q * small).map_err(|error| Stop::Bad(error.0))?;
+                    out.extend(steps.iter().map(|x| q * x));
+                } else {
+                    let found = self.offsets(f, &of_float(ur[t])?, &of_float(vr[t])?, &of_float(small)?, du, dv)?;
+                    out.extend(found.iter().flatten());
+                }
+            }
+        }
+        Ok(out)
     }
 }

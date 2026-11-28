@@ -335,6 +335,13 @@ def test_smooth():
                     f"smooth {case['name']}, {ask['points']}, depth {ask['depth']}"
         # The exact questions: fractions the same to the last digit, lattices' steps to 1e-9 of a call's biggest
         for ask in exact["asks"]:
+            if ask["kind"] == "step":
+                found = answered(lambda: chart.step(whole(ask["faces"]), floats(ask["ur"]), floats(ask["vr"]), floats(ask["du"]), floats(ask["dv"]),
+                                                    ask["per"], floats([ask["small"]])[0]))
+                got, want, within = array.array("d", bytes(found)), floats(ask["out"]), floats([ask["within"]])[0]
+                most = max(abs(x) for x in want)
+                assert len(got) == len(want) and all(abs(a - b) <= within * most for a, b in zip(got, want)), f"smooth {case['name']}: tiles' steps"
+                continue
             face, u, v = ask["face"], ask["u"], ask["v"]
             if ask["kind"] == "point":
                 found = answered(lambda: chart.exact_point(face, fraction(u), fraction(v)))

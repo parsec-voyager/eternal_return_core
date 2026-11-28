@@ -967,7 +967,7 @@ mod smooth_chart {
         loop {
             match ask() {
                 Ok(found) => return Ok(found),
-                Err(Stop::Need(need)) => assert!(give_exact(chart, case, &need), "{name}: the chart asked for {need:?}, which the Python never needed"),
+                Err(Stop::Need(need)) => assert!(give_exact(chart, case, &need) || give(chart, case, &need), "{name}: the chart asked for {need:?}, which the Python never needed"),
                 Err(Stop::Bad(text)) => return Err(text),
             }
         }
@@ -976,11 +976,26 @@ mod smooth_chart {
     #[test]
     fn exact_points_and_lattice_steps_are_pythons() {
         let cases = vectors("smooth.json");
-        let (mut points, mut q5s, mut steps, mut corners) = (0, 0, 0, 0);
+        let (mut points, mut q5s, mut steps, mut corners, mut tiles) = (0, 0, 0, 0, 0);
         for case in &cases {
             let name = case["name"].as_str().unwrap();
             let chart = chart_of(case);
+            for shape in case["shapes"].as_array().unwrap() {
+                let control = if shape["control"].is_null() { None } else { Some(ints(&shape["control"]).into_iter().map(|x| x as usize).collect()) };
+                chart.add_shape(shape["n"].as_u64().unwrap() as usize, control).unwrap();
+            }
             for ask in case["exact"]["asks"].as_array().unwrap() {
+                if ask["kind"] == "step" {
+                    // Tiles' steps: floats, within the call's allowance of its biggest
+                    let (faces, ur, vr, du, dv) = (ints(&ask["faces"]), floats(&ask["ur"]), floats(&ask["vr"]), floats(&ask["du"]), floats(&ask["dv"]));
+                    let (per, small, within) = (ask["per"].as_u64().unwrap() as usize, float(&ask["small"]), float(&ask["within"]));
+                    let found = asked(&chart, case, name, || chart.step(&faces, &ur, &vr, &du, &dv, per, small)).unwrap();
+                    let wanted = floats(&ask["out"]);
+                    let most = wanted.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+                    assert!(found.len() == wanted.len() && found.iter().zip(&wanted).all(|(a, b)| (a - b).abs() <= within * most), "{name}: tiles' steps of {small}");
+                    tiles += 1;
+                    continue;
+                }
                 let face = ask["face"].as_u64().unwrap() as usize;
                 match ask["kind"].as_str().unwrap() {
                     "point" => {
@@ -1011,7 +1026,10 @@ mod smooth_chart {
             }
             corners += case["exact"]["corners"].as_array().unwrap().len();
         }
-        assert!(points >= 60 && q5s >= 60 && steps >= 20 && corners >= 1, "the cases ask {points} points, {q5s} in Q(sqrt 5), {steps} lattices' steps, and give {corners} corners by borders");
+        assert!(
+            points >= 60 && q5s >= 60 && steps >= 20 && corners >= 1 && tiles >= 9,
+            "the cases ask {points} points, {q5s} in Q(sqrt 5), {steps} lattices' steps and {tiles} sets of tiles' steps, and give {corners} corners by borders"
+        );
     }
 
     #[test]

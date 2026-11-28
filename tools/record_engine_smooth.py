@@ -19,7 +19,8 @@ value's own size.
 And the exact questions ("exact"): what the exact trees were given (regular faces' patches, nodes, corners' limit
 points: whole numbers in decimal, fractions as [numerator, denominator]), and points asked in fractions ("point"),
 in Q(sqrt 5) ("q5": pairs of fractions) and lattices' steps ("offsets": floats again, within 1e-9 of the biggest of a
-call's): the fractions must be the same to the last digit; null where there's no answer.
+call's): the fractions must be the same to the last digit; null where there's no answer. And tiles' steps ("step":
+faces, ur, vr, per offsets a tile in du and dv, small; floats within "within" of the biggest of a call's).
 """
 import importlib, importlib.util, json, os, struct, sys, types
 from fractions import Fraction
@@ -66,6 +67,9 @@ class Given:
 
     def offsets(self, *args):
         return self.real.offsets(*args)
+
+    def step(self, *args):
+        return self.real.step(*args)
 
     def exact_offset(self, *args):
         return self.real.exact_offset(*args)
@@ -183,6 +187,23 @@ def exact_asks(own, cored, rng):
                 assert a is not None and np.all(np.abs(a - b) <= 1e-9 * np.abs(a).max()), (f, I_, J_, M)
                 asks.append({"kind": "offsets", "face": f, "u": F(Fraction(I_, M)), "v": F(Fraction(J_, M)), "h": F(Fraction(1, M)),
                              "gi": B(gi), "gj": B(gj), "out": B(a)})
+    # Tiles' steps: inside faces, by their corners and right at them (stepping in), coarse and deep
+    for small in (2.0 ** -3, 2.0 ** -24, 2.0 ** -30):
+        f = np.repeat(np.array(faces, dtype=np.int64), 3)
+        corner = np.array([own.schemes[g].corners[k % own.sides[g]] for k, g in enumerate(f.tolist())], dtype=float)
+        middle = np.array([own.schemes[g].middle for g in f.tolist()])
+        by, at = np.arange(len(f)) % 3 == 1, np.arange(len(f)) % 3 == 2
+        ur = np.where(by, corner[:, 0] + (middle[:, 0] - corner[:, 0]) * 2.0 ** -9, np.where(at, corner[:, 0], rng.uniform(0.05, 0.45, len(f))))
+        vr = np.where(by, corner[:, 1] + (middle[:, 1] - corner[:, 1]) * 2.0 ** -9, np.where(at, corner[:, 1], rng.uniform(0.05, 0.45, len(f))))
+        du, dv = rng.uniform(-2.0, 2.0, (len(f), 4)), rng.uniform(-2.0, 2.0, (len(f), 4))
+        inward = np.sign(middle - corner)
+        du = np.where(at[:, None], np.abs(du) * inward[:, :1] * 0.25, du)
+        dv = np.where(at[:, None], np.abs(dv) * inward[:, 1:] * 0.25, dv)
+        a, b = both(lambda chart: chart.step(f, ur, vr, du, dv, small))
+        within = max(1e-9, 64.0 * check.NOISE / small)
+        assert a is not None and np.all(np.abs(a - b) <= within * np.abs(a).max()), ("step", small)
+        asks.append({"kind": "step", "faces": W(f), "ur": B(ur), "vr": B(vr), "du": B(du), "dv": B(dv), "per": 4, "small": bits(small),
+                     "within": bits(within), "out": B(a)})
     return asks
 
 

@@ -1334,6 +1334,31 @@ impl SmoothChart {
         }
     }
 
+    /// `smooth::Smooth::step`: faces' points at (ur + small du, vr + small dv) from their points at (ur, vr), over
+    /// small: faces int64, ur and vr float64 (one a face), du and dv float64 (per a face, in a row); a bytearray of
+    /// float64, three an offset; or what's needed first.
+    #[allow(clippy::too_many_arguments)]
+    fn step<'py>(
+        &self,
+        py: Python<'py>,
+        faces: &Bound<'py, PyAny>,
+        ur: &Bound<'py, PyAny>,
+        vr: &Bound<'py, PyAny>,
+        du: &Bound<'py, PyAny>,
+        dv: &Bound<'py, PyAny>,
+        per: usize,
+        small: f64,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let faces = numbers::<i64>(faces, "faces", "int64")?;
+        let (ur, vr) = (numbers::<f64>(ur, "ur", "float64")?, numbers::<f64>(vr, "vr", "float64")?);
+        let (du, dv) = (numbers::<f64>(du, "du", "float64")?, numbers::<f64>(dv, "dv", "float64")?);
+        match py.detach(|| self.chart.step(&faces, &ur, &vr, &du, &dv, per, small)) {
+            Ok(found) => Ok(bytearray_of(py, &found, f64::to_ne_bytes)?.into_any()),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
+
     /// Face's point at exact (u, v) in Q(sqrt 5) from an anchor's (its exact point: (three whole numbers),
     /// denominator), times rho 2^n, as three floats (each difference rounded once); or what's needed first.
     #[allow(clippy::too_many_arguments)]
