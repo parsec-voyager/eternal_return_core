@@ -237,6 +237,29 @@ def test_near():
                     assert near(got, floats(wanted[name])), f"{where}: {name}"
                 assert width == wanted["width"], f"{where}: the most neighbors"
                 assert len(placed) == len(answer["placed"]), f"{where}: the roots placed"
+    # A surface whose chart isn't flat: a handle for the calls that work no point out, which refuses the others
+    case = cases[0]
+    surface, faces = case["surface"], case["surface"]["faces"]
+    from fractions import Fraction
+    pair = lambda q: (Fraction(int(q[0][0]), int(q[0][1])), Fraction(int(q[1][0]), int(q[1][1])))
+    other = _native.Surface(case["rule"], floats(surface["positions"]), whole([len(f) for f in faces]), whole([v for f in faces for v in f]),
+                            floats(surface["ev_x"]), floats(surface["ev_y"]), floats(surface["sigma"]), floats(surface["sigma_hi"]),
+                            [pair(q) for q in surface["q_ev_x"]], [pair(q) for q in surface["q_ev_y"]], flat=False)
+    assert surface_handle(case).flat and not other.flat
+    roots = [(f, [int(c) for c in tau]) for f, tau in case["roots"]]
+    world, level = case["world"], case["level"]
+    for refused in (lambda: _native.level_place_roots(other, level["d"], roots, world["n"], floats([world["rho"]])[0],
+                                                      ([int(c) for c in world["anchor"][0]], int(world["anchor"][1]))),
+                    # (and places that aren't one a copy)
+                    lambda: _native.level_lattice_given(other, lattice(True), level["d"], whole(level["face"]), array.array("b", level["kind"]),
+                                                        array.array("b", level["rot"]), bytes(level["mirror"]), whole(level["coef"]), roots,
+                                                        whole(range(len(level["face"]))), floats([0] * 3), floats([0] * 3))):
+        try:
+            refused()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a surface that isn't flat placed points, or took places that don't fit")
     try:
         _native.Lattice.rhombs(whole([0] * 12), whole([0, 0]), whole([0, 0, 0, 9]), bytes(4), whole([0, 1]), whole([0]), whole([0, 0]), whole([2]))
     except ValueError:

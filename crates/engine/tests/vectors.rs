@@ -782,7 +782,7 @@ mod lattice_near {
     use super::{float, floats, same, vectors};
     use eternal_return_engine::keep::{Level, Root, World};
     use eternal_return_engine::level::Tiles;
-    use eternal_return_engine::near::{Girih, Mesh, Near, Rhombs, lattice_near};
+    use eternal_return_engine::near::{Girih, Mesh, Near, Rhombs, copies_placed, lattice_given, lattice_near};
     use eternal_return_engine::numbers::ExactPoint;
     use eternal_return_engine::rule::Rule;
     use serde_json::Value;
@@ -884,6 +884,17 @@ mod lattice_near {
                 for entry in wanted {
                     let (place, ur, vr) = state.roots[&entry[0].as_i64().unwrap()].placed.unwrap();
                     assert!(near(&[place[0], place[1], place[2], ur, vr], &floats(&entry[1])), "{name}: root {}'s place", entry[0]);
+                }
+                if answer["reach"].is_null() {
+                    // The same from the copies' places and normals given (a map whose chart isn't worked out here)
+                    let every: Vec<usize> = (0..tiles.len()).collect();
+                    let mesh = mesh_of(&case["mesh"], true);
+                    let mut state = Level { d: level["d"].as_i64().unwrap(), scale: float(&level["scale"]), tiles: &tiles, rel: &rel, roots: roots.clone() };
+                    let (places, normals) = copies_placed(rule, &chart, &frames, &mesh, &world, &mut state, &every).unwrap();
+                    let mut given = lattice_given(rule, &frames, &mesh, &state, &every, &places, &normals).unwrap();
+                    given.placed = found.placed.clone();
+                    assert_eq!(given, found, "{name}: from the copies' places and normals given");
+                    assert!(lattice_given(rule, &frames, &mesh, &state, &every, &places[1..], &normals).is_err(), "{name}: a place short");
                 }
                 if !answer["slow"].is_null() {
                     // Every corner on a side taken one at a time, in whole numbers of any size

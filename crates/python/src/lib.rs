@@ -786,7 +786,8 @@ fn element(value: &Bound<'_, PyAny>) -> PyResult<[IBig; 4]> {
 /// frame on each face. Made once from the map's arrays, then handed to the calls that work on its levels.
 #[pyclass(frozen)]
 struct Surface {
-    chart: chart::Bilinear,
+    /// (None: a map whose chart isn't flat, for the calls that need none)
+    chart: Option<chart::Bilinear>,
     frames: keep::Frames,
     rule: &'static rule::Rule,
 }
@@ -799,7 +800,7 @@ impl Surface {
     /// numbers each), side_normals (float64, 8 a face) and side_lengths (float64, 4 a face); else None.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (rule_name, positions, sides, corners, ev_x, ev_y, sigma, sigma_hi, q_ev_x, q_ev_y, polygon=None, side_normals=None, side_lengths=None))]
+    #[pyo3(signature = (rule_name, positions, sides, corners, ev_x, ev_y, sigma, sigma_hi, q_ev_x, q_ev_y, polygon=None, side_normals=None, side_lengths=None, flat=true))]
     fn new(
         rule_name: &str,
         positions: &Bound<'_, PyAny>,
@@ -814,19 +815,21 @@ impl Surface {
         polygon: Option<&Bound<'_, PyAny>>,
         side_normals: Option<&Bound<'_, PyAny>>,
         side_lengths: Option<&Bound<'_, PyAny>>,
+        flat: bool,
     ) -> PyResult<Self> {
         let rule = rule::Rule::shared(rule_name).ok_or_else(|| PyValueError::new_err(format!("no rule named {rule_name}")))?;
         let points: Vec<[f64; 3]> = numbers::<f64>(positions, "positions", "float64")?.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
-        let (sides, flat) = (numbers::<i64>(sides, "sides", "int64")?, numbers::<i64>(corners, "corners", "int64")?);
+        let (sides, loops) = (numbers::<i64>(sides, "sides", "int64")?, numbers::<i64>(corners, "corners", "int64")?);
         let mut faces = Vec::with_capacity(sides.len());
         let mut at = 0usize;
         for &count in &sides {
             let end = at + count.max(0) as usize;
-            let face = flat.get(at..end).ok_or_else(|| PyValueError::new_err("corners is shorter than sides says"))?;
+            let face = loops.get(at..end).ok_or_else(|| PyValueError::new_err("corners is shorter than sides says"))?;
             faces.push(face.iter().map(|&v| v.max(0) as usize).collect::<Vec<usize>>());
             at = end;
         }
-        let chart = chart::Bilinear::new(&points, &faces).map_err(|error| PyValueError::new_err(error.0))?;
+        // (the faces as flat patches, unless the map's chart is another kind: then only the calls that need no chart)
+        let chart = if flat { Some(chart::Bilinear::new(&points, &faces).map_err(|error| PyValueError::new_err(error.0))?) } else { None };
         let count = faces.len();
         let per_face = |value: &Bound<'_, PyAny>, name: &str| -> PyResult<Vec<f64>> {
             let found = numbers::<f64>(value, name, "float64")?;
@@ -866,7 +869,13 @@ impl Surface {
 
     /// How many faces.
     fn __len__(&self) -> usize {
-        self.chart.len()
+        self.frames.ev_y.len()
+    }
+
+    /// Whether the faces are flat patches worked out here (else only the calls that need no chart can be asked).
+    #[getter]
+    fn flat(&self) -> bool {
+        self.chart.is_some()
     }
 }
 
@@ -912,10 +921,11 @@ fn level_keep_near<'py>(
     }
     let center = floats::<3>(center, "center")?;
     let surface = surface.get();
+    let chart = flat_chart(surface)?;
     let (kept, level_roots) = py
         .detach(|| {
             let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
-            keep::keep_near(surface.rule, &surface.chart, &surface.frames, &world, &mut level, &seen, window, center).map(|kept| (kept, level.roots))
+            keep::keep_near(surface.rule, chart, &surface.frames, &world, &mut level, &seen, window, center).map(|kept| (kept, level.roots))
         })
         .map_err(|error| PyValueError::new_err(error.0))?;
     let placed = placed_of(&kept.placed, &level_roots);
@@ -1099,23 +1109,14 @@ fn level_lattice_near<'py>(
     let (level_roots, world) = (level_roots_of(roots)?, world_of(n, rho, anchor)?);
     let center = floats::<3>(center, "center")?;
     let (surface, lattice) = (surface.get(), lattice.get());
+    let chart = flat_chart(surface)?;
     let (found, level_roots) = py
         .detach(|| {
             let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
-            near::lattice_near(surface.rule, &surface.chart, &surface.frames, &lattice.mesh, &world, &mut level, center, reach).map(|found| (found, level.roots))
+            near::lattice_near(surface.rule, chart, &surface.frames, &lattice.mesh, &world, &mut level, center, reach).map(|found| (found, level.roots))
         })
         .map_err(|error| PyValueError::new_err(error.0))?;
-    let arrays = vec![
-        bytearray_of(py, &found.places.concat(), f64::to_ne_bytes)?,
-        bytearray_of(py, &found.normals.concat(), f64::to_ne_bytes)?,
-        bytearray_of(py, &found.slopes, f64::to_ne_bytes)?,
-        bytearray_of(py, &found.copy_face, i64::to_ne_bytes)?,
-        bytearray_of(py, &found.copy_rel.concat(), i64::to_ne_bytes)?,
-        bytearray_of(py, &found.home, i64::to_ne_bytes)?,
-        bytearray_of(py, &found.edges.concat(), i64::to_ne_bytes)?,
-        bytearray_of(py, &found.neighbors, i64::to_ne_bytes)?,
-    ];
-    Ok((arrays, found.width, placed_of(&found.placed, &level_roots)))
+    Ok((near_arrays(py, &found)?, found.width, placed_of(&found.placed, &level_roots)))
 }
 
 // ----- a smooth chart -----
@@ -1251,6 +1252,62 @@ impl SmoothChart {
     }
 }
 
+/// `near::lattice_given`: [`level_lattice_near`]'s corners and edges of the tiles rows (int64) of a level, their
+/// copies' places and normals given (float64, three a copy: every corner of every one of those tiles in order, a
+/// girih mesh's padding too): for a map whose chart isn't flat. The level as `level_keep_near` takes it, less its
+/// rel; roots: a list of (face, (four whole numbers)). Returns the same bytearrays and the width.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn level_lattice_given<'py>(
+    py: Python<'py>,
+    surface: &Bound<'py, Surface>,
+    lattice: &Bound<'py, Lattice>,
+    d: i64,
+    face: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    rot: &Bound<'py, PyAny>,
+    mirror: &Bound<'py, PyAny>,
+    coef: &Bound<'py, PyAny>,
+    roots: &Bound<'py, PyAny>,
+    rows: &Bound<'py, PyAny>,
+    places: &Bound<'py, PyAny>,
+    normals: &Bound<'py, PyAny>,
+) -> PyResult<(Vec<Bound<'py, PyByteArray>>, usize)> {
+    let tiles = tiles_of(face, kind, rot, mirror, coef)?;
+    let level_roots: BTreeMap<i64, keep::Root> = roots_of(roots)?.into_iter().map(|(f, tau)| (f, keep::Root { tau, placed: None })).collect();
+    let rows = numbers::<i64>(rows, "rows", "int64")?.into_iter().map(|row| usize::try_from(row).map_err(|_| PyValueError::new_err("a tile's row below 0"))).collect::<PyResult<Vec<_>>>()?;
+    let points = |value: &Bound<'py, PyAny>, name: &str| -> PyResult<Vec<[f64; 3]>> { Ok(numbers::<f64>(value, name, "float64")?.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()) };
+    let (places, normals) = (points(places, "places")?, points(normals, "normals")?);
+    let (surface, lattice) = (surface.get(), lattice.get());
+    let found = py
+        .detach(|| {
+            let level = keep::Level { d, scale: 1.0, tiles: &tiles, rel: &[], roots: level_roots };
+            near::lattice_given(surface.rule, &surface.frames, &lattice.mesh, &level, &rows, &places, &normals)
+        })
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    Ok((near_arrays(py, &found)?, found.width))
+}
+
+/// A Near's arrays as they go back: places and normals (float64, three a corner), slopes (float64), copy_face,
+/// copy_rel (four a corner) and home (int64), edges (int64, two an edge), neighbors (int64, width a corner).
+fn near_arrays<'py>(py: Python<'py>, found: &near::Near) -> PyResult<Vec<Bound<'py, PyByteArray>>> {
+    Ok(vec![
+        bytearray_of(py, &found.places.concat(), f64::to_ne_bytes)?,
+        bytearray_of(py, &found.normals.concat(), f64::to_ne_bytes)?,
+        bytearray_of(py, &found.slopes, f64::to_ne_bytes)?,
+        bytearray_of(py, &found.copy_face, i64::to_ne_bytes)?,
+        bytearray_of(py, &found.copy_rel.concat(), i64::to_ne_bytes)?,
+        bytearray_of(py, &found.home, i64::to_ne_bytes)?,
+        bytearray_of(py, &found.edges.concat(), i64::to_ne_bytes)?,
+        bytearray_of(py, &found.neighbors, i64::to_ne_bytes)?,
+    ])
+}
+
+/// A surface's flat chart, for the calls that work its faces' points out themselves.
+fn flat_chart(surface: &Surface) -> PyResult<&chart::Bilinear> {
+    surface.chart.as_ref().ok_or_else(|| PyValueError::new_err("this surface's chart isn't flat: its points aren't worked out here"))
+}
+
 /// Roots as the engine takes them: a list of (face, (four whole numbers)).
 fn roots_of(roots: &Bound<'_, PyAny>) -> PyResult<Vec<(i64, [IBig; 4])>> {
     roots
@@ -1286,8 +1343,9 @@ fn level_place_roots<'py>(
 ) -> PyResult<Bound<'py, PyByteArray>> {
     let (roots, world) = (roots_of(roots)?, world_of(n, rho, anchor)?);
     let surface = surface.get();
+    let chart = flat_chart(surface)?;
     let placed = py
-        .detach(|| keep::place_roots(surface.rule, &surface.chart, &surface.frames, &world, d, &roots))
+        .detach(|| keep::place_roots(surface.rule, chart, &surface.frames, &world, d, &roots))
         .map_err(|error| PyValueError::new_err(error.0))?;
     let flat: Vec<f64> = placed.iter().flat_map(|(p, ur, vr)| [p[0], p[1], p[2], *ur, *vr]).collect();
     bytearray_of(py, &flat, f64::to_ne_bytes)
@@ -1317,8 +1375,9 @@ fn level_from_point<'py>(
     let z = element(z)?;
     let point = [rational(&point.get_item(0)?)?, rational(&point.get_item(1)?)?, rational(&point.get_item(2)?)?];
     let surface = surface.get();
+    let chart = flat_chart(surface)?;
     let found = py
-        .detach(|| keep::from_point(surface.rule, &surface.chart, &surface.frames, d, face, &z, &point))
+        .detach(|| keep::from_point(surface.rule, chart, &surface.frames, d, face, &z, &point))
         .map_err(|error| PyValueError::new_err(error.0))?;
     Ok((found[0], found[1], found[2]))
 }
@@ -1328,7 +1387,7 @@ mod _native {
     #[pymodule_export]
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
-        Lattice, SmoothChart, Surface, level_children, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
+        Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, step, sticks_to_commands,
     };
 
