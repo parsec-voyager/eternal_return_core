@@ -1491,8 +1491,12 @@ impl Smooth {
                     let steps = patch::taylor_steps(&leaf.q, n, &[s], &[w], du, dv, per, q * small).map_err(|error| Stop::Bad(error.0))?;
                     out.extend(steps.iter().map(|x| q * x));
                 } else {
-                    let found = self.offsets(f, &of_float(ur[t])?, &of_float(vr[t])?, &of_float(small)?, du, dv)?;
-                    out.extend(found.iter().flatten());
+                    // (Exactly, with the others from its point of the face, all at once: a tile at a time, each
+                    // one's exact point and its leaves' expansions anew, a level's tiles by a corner of three or
+                    // five faces deep down took a millisecond each, ten seconds a level, with every build that
+                    // wanted the level waiting on it)
+                    by_root.entry((f, ur[t].to_bits(), vr[t].to_bits())).or_default().push(t);
+                    out.resize(out.len() + per * 3, 0.0);
                 }
             }
         }

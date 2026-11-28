@@ -1189,19 +1189,22 @@ fn bars_of(motif: &Bound<'_, PyAny>) -> PyResult<Vec<OwnedBars>> {
     Ok(out)
 }
 
-/// `bars::plain_bars`: a floor level's bars whose tiles can be drawn whole. chart: the map's `Surface` (a flat
+/// `bars::level_bars`: a floor level's bars. chart: the map's `Surface` (a flat
 /// chart) or `SmoothChart`. The tiles' arrays, one row a tile: face, kind, rot (int64), mirror (uint8), rel
 /// (float64, 2), their faces' roots' place (3), ur, vr, and their faces' ev_x, ev_y, sigma, sigma_hi, twist (float64);
 /// sides: None, or (normals, 8 a tile; offsets, 4). The rule's kinds, orient (8 a turn), middles (2 a kind), radii.
 /// outlined, cores (None: outlined for all): [(kind, mirror, polygons, counts, codes, width, span, probe)].
 /// measures: (bar flatness, push share, push step, push least height, push least angle's sine, split ahead).
-/// Returns (corners, sizes, codes, lift, split, left): bytearrays of float64, int64, int8; a float; whether any bar
-/// was cut into pieces; and the tiles left undrawn (int64 rows). A smooth chart that lacks something for it returns what, by name, as its
+/// boxed: a coarse level's, every bar cut to the box of half side window round the center; with cover_reach, a bar
+/// that holds the disk of that radius round the center is looked for.
+/// Returns (corners, sizes, codes, lift, split, cover, left): bytearrays of float64, int64, int8; a float; whether
+/// any bar was cut into pieces; the code of a bar that holds the view, or None; and the tiles left undrawn (int64
+/// rows). A smooth chart that lacks something for it returns what, by name, as its
 /// other calls do.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (chart, face, kind, rot, mirror, rel, place, ur, vr, ev_x, ev_y, sigma, sigma_hi, twist, sides, kinds, orient, middles, radii, scale, small, unit, outlined, cores, center, window, camera, outline_within, height, measures))]
-fn level_plain_bars<'py>(
+#[pyo3(signature = (chart, face, kind, rot, mirror, rel, place, ur, vr, ev_x, ev_y, sigma, sigma_hi, twist, sides, kinds, orient, middles, radii, scale, small, unit, outlined, cores, center, window, camera, outline_within, height, measures, boxed=false, cover_reach=None))]
+fn level_bars<'py>(
     py: Python<'py>,
     chart: &Bound<'py, PyAny>,
     face: &Bound<'py, PyAny>,
@@ -1233,6 +1236,8 @@ fn level_plain_bars<'py>(
     outline_within: f64,
     height: f64,
     measures: (f64, f64, f64, f64, f64, f64),
+    boxed: bool,
+    cover_reach: Option<f64>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let floats_of = |value: &Bound<'py, PyAny>, name: &str| numbers::<f64>(value, name, "float64");
     let whole_of = |value: &Bound<'py, PyAny>, name: &str| numbers::<i64>(value, name, "int64");
@@ -1254,6 +1259,8 @@ fn level_plain_bars<'py>(
     let view = bars::View {
         center: floats::<3>(center, "center")?,
         window,
+        boxed,
+        cover_reach,
         camera: match &camera {
             Some(camera) => Some(floats::<3>(camera, "camera")?),
             None => None,
@@ -1296,7 +1303,7 @@ fn level_plain_bars<'py>(
     };
     let tables = bars::Tables { kinds: &kinds, rots: orient.len() / 8, orient: &orient, middles: &middles, radii: &radii };
     let level = bars::Level { scale, small, unit };
-    match py.detach(|| bars::plain_bars(&handle, &tiles, &tables, &level, &outlined, cores.as_deref(), &view, &measures)) {
+    match py.detach(|| bars::level_bars(&handle, &tiles, &tables, &level, &outlined, cores.as_deref(), &view, &measures)) {
         Ok(found) => {
             let left: Vec<i64> = found.left.iter().map(|&t| t as i64).collect();
             Ok((
@@ -1305,6 +1312,7 @@ fn level_plain_bars<'py>(
                 bytearray_of(py, &found.codes, i8::to_ne_bytes)?,
                 found.lift,
                 found.split,
+                found.cover,
                 bytearray_of(py, &left, i64::to_ne_bytes)?,
             )
                 .into_pyobject(py)?
@@ -1764,7 +1772,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, clip_half_planes, level_plain_bars, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, clip_half_planes, level_bars, step, sticks_to_commands,
     };
 
     use pyo3::prelude::*;

@@ -1,6 +1,8 @@
 //! A floor level's bars: each tile's share of its motif, as polygons of map points for the host to draw.
 //!
-//! [`plain_bars`] draws a plain level (one drawn within a window round the drone). The tiles whose bars can stay
+//! [`level_bars`] draws a level: a plain one, within a window round the drone, or a coarse one (its tiles bigger
+//! than the view: `View::boxed`), every bar that comes within the box of half side `window` round the center cut to
+//! it, and whether one of them holds the whole view (`Plain::cover`). The tiles whose bars can stay
 //! whole: each one's place and frame on the surface (its chart's expansion about it, to its second terms) times its
 //! prototile's bars, the corners of a kind's bars one product for all its tiles. The rest (a bar too long for how
 //! the surface bends there, a tile across its face's side, an expansion that strays from the surface) a polygon at
@@ -75,11 +77,14 @@ pub struct Bars<'a> {
     pub probe: &'a [usize],
 }
 
-/// Where the level is drawn: within `window` of `center`; for the drone's camera (if any), its tiles within
-/// `outline_within` of it outlined; cut for a drone `height` high.
+/// Where the level is drawn: within `window` of `center` (`boxed`: in the box of that half side, every bar cut to
+/// it; with `cover_reach`, a bar that holds the disk of that radius round the center is looked for); for the
+/// drone's camera (if any), its tiles within `outline_within` of it outlined; cut for a drone `height` high.
 pub struct View {
     pub center: V3,
     pub window: f64,
+    pub boxed: bool,
+    pub cover_reach: Option<f64>,
     pub camera: Option<V3>,
     pub outline_within: f64,
     pub height: f64,
@@ -95,7 +100,7 @@ pub struct Measures {
     pub split_ahead: f64,
 }
 
-/// What [`plain_bars`] drew: polygons as corners in a row (three numbers each), how many corners each has, each
+/// What [`level_bars`] drew: polygons as corners in a row (three numbers each), how many corners each has, each
 /// one's code; how far the camera may come down before a bar stands off toward it by more than the layer over it
 /// has room for (`lift`: -inf where none was measured); whether any bar was cut into pieces (its geometry then
 /// holds for a camera this near); and the tiles left undrawn, for the caller (`left`: rows of the level's tiles;
@@ -106,6 +111,8 @@ pub struct Plain {
     pub codes: Vec<i8>,
     pub lift: f64,
     pub split: bool,
+    /// (a coarse level's: the code of a bar that holds the view, as cut to the box before it's cut into pieces)
+    pub cover: Option<i8>,
     pub left: Vec<usize>,
 }
 
@@ -330,6 +337,62 @@ fn split_along(polygon: &[[f64; 2]], spacing: f64, seen: [f64; 2], step: f64, sp
         }
     }
     Some(pieces)
+}
+
+/// A polygon of map points from a center with its level units carried along (five numbers a corner), cut to
+/// `sign x[axis] <= window`.
+fn clip5(polygon: &[[f64; 5]], axis: usize, sign: f64, window: f64) -> Vec<[f64; 5]> {
+    let past = |p: &[f64; 5]| sign * p[axis] - window;
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    for k in 0..polygon.len() {
+        let (corner, previous) = (&polygon[k], &polygon[(k + polygon.len() - 1) % polygon.len()]);
+        let (f, g) = (past(corner), past(previous));
+        if (f <= 0.0) != (g <= 0.0) {
+            let t = g / (g - f);
+            out.push([0, 1, 2, 3, 4].map(|i| previous[i] + t * (corner[i] - previous[i])));
+        }
+        if f <= 0.0 {
+            out.push(*corner);
+        }
+    }
+    out
+}
+
+/// Whether one of the polygons (map points, each with its code) holds the disk of radius `reach` round `center`
+/// (in its plane): which, as its code. Those with the fewest corners first, in their order.
+fn covering(polygons: &[(Vec<V3>, i8)], center: V3, reach: f64) -> Option<i8> {
+    let mut sizes: Vec<usize> = polygons.iter().map(|(corners, _)| corners.len()).collect();
+    sizes.sort_unstable();
+    sizes.dedup();
+    for size in sizes {
+        for (corners, code) in polygons.iter().filter(|(corners, _)| corners.len() == size) {
+            let c: Vec<V3> = corners.iter().map(|p| [p[0] - center[0], p[1] - center[1], p[2] - center[2]]).collect();
+            let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+            let mut normal = [0.0; 3];
+            for k in 0..size {
+                let x = cross(c[k], c[(k + 1) % size]);
+                normal = [normal[0] + x[0], normal[1] + x[1], normal[2] + x[2]];
+            }
+            let length = norm(normal);
+            if !(length > 0.0) {
+                continue;
+            }
+            let over = most(length, 1e-300);
+            let normal = normal.map(|x| x / over);
+            // The center's distance inside each side's line (the center is at 0)
+            let holds = (0..size).all(|k| {
+                let next = c[(k + 1) % size];
+                let mut inward = cross(normal, [next[0] - c[k][0], next[1] - c[k][1], next[2] - c[k][2]]);
+                let long = most(norm(inward), 1e-300);
+                inward = inward.map(|x| x / long);
+                -(c[k][0] * inward[0] + c[k][1] * inward[1] + c[k][2] * inward[2]) >= reach
+            });
+            if holds {
+                return Some(*code);
+            }
+        }
+    }
+    None
 }
 
 /// A bar's piece: its tile (its row among the level's, and its place in its group), its code, its corners in level
@@ -572,11 +635,11 @@ fn push_rooms(m: &Measures, frame: &Frame, camera: V3, distance: f64, height: f6
     (room, rise, over)
 }
 
-/// The level's bars whose tiles can be drawn whole (see the module's notes), within `view.window` of its center:
-/// `outlined` for the tiles within `view.outline_within` of the camera and `cores` for the rest (None: `outlined`
-/// for all).
+/// The level's bars (see the module's notes), within `view.window` of its center or cut to the box of that half
+/// side: `outlined` for the tiles within `view.outline_within` of the camera and `cores` for the rest (None:
+/// `outlined` for all).
 #[allow(clippy::too_many_arguments)]
-pub fn plain_bars(
+pub fn level_bars(
     chart: &Chart, tiles: &Tiles, tables: &Tables, level: &Level, outlined: &[Bars], cores: Option<&[Bars]>, view: &View, m: &Measures,
 ) -> Result<Plain, Stop> {
     let n = tiles.face.len();
@@ -600,7 +663,7 @@ pub fn plain_bars(
         }
     }
     let job = Job { chart, tiles, tables, level };
-    let mut out = Plain { corners: Vec::new(), sizes: Vec::new(), codes: Vec::new(), lift: f64::NEG_INFINITY, split: false, left: Vec::new() };
+    let mut out = Plain { corners: Vec::new(), sizes: Vec::new(), codes: Vec::new(), lift: f64::NEG_INFINITY, split: false, cover: None, left: Vec::new() };
     let bars_of = |motif: &'_ [Bars<'_>], kind: i64, mirror: bool| motif.iter().position(|b| b.kind == kind && b.mirror == mirror);
     for &kind in tables.kinds {
         if kind < 0 || kind >= kinds {
@@ -628,7 +691,12 @@ pub fn plain_bars(
             let mut crossing = Vec::new();
             for (i, &t) in every.iter().enumerate() {
                 let reach = radius * level.scale * tiles.sigma_hi[t];
-                if !(away(places[i], view.center) - reach <= view.window) {
+                let within = if view.boxed {
+                    (0..3).all(|k| (places[i][k] - view.center[k]).abs() - reach <= view.window)
+                } else {
+                    away(places[i], view.center) - reach <= view.window
+                };
+                if !within {
                     continue;
                 }
                 let mut across = false;
@@ -729,7 +797,8 @@ pub fn plain_bars(
                     continue;
                 }
                 // The tiles whose bars are all short enough to stay whole, and not across a side of their face
-                let (whole, mut rest): (Vec<usize>, Vec<usize>) = picked.iter().partition(|&&j| !(longest[j] < bars.span) && !crossing[j]);
+                // (cut to a box, none stays whole)
+                let (whole, mut rest): (Vec<usize>, Vec<usize>) = picked.iter().partition(|&&j| !view.boxed && !(longest[j] < bars.span) && !crossing[j]);
                 let corner = |p: usize| [bars.polygons[2 * p], bars.polygons[2 * p + 1]];
                 let polygons = bars.counts.len();
                 if !whole.is_empty() {
@@ -825,8 +894,8 @@ pub fn plain_bars(
                 }
                 // The rest a polygon at a time: cut to its face, and across into pieces
                 rest.sort_unstable();
-                let mut pieces = Vec::new();
-                let mut rows = 0;
+                // One row a bar polygon: its tile (in its group), its code, its corners in level units
+                let mut rows: Vec<(usize, i8, Vec<[f64; 2]>)> = Vec::new();
                 for &j in &rest {
                     let t = which[j];
                     let turn = job.turn(t);
@@ -846,14 +915,88 @@ pub fn plain_bars(
                                 continue;
                             }
                         }
-                        rows += 1;
-                        match split_along(&polygon, longest[j], seen[j], step[j], span) {
-                            Some(cut) => pieces.extend(cut.into_iter().map(|ideal| Piece { tile: t, j, code: bars.codes[p], ideal, places: Vec::new() })),
-                            None => pieces.push(Piece { tile: t, j, code: bars.codes[p], ideal: polygon, places: Vec::new() }),
+                        rows.push((j, bars.codes[p], polygon));
+                    }
+                }
+                if view.boxed {
+                    // Cut to the box first, in map units with the level units carried along (a cut's new corner is
+                    // the same mix of the corners in both, so it's put back on the face), then split what's left: a
+                    // coarse level's bars are long, and split whole, most of the pieces were cut away after
+                    let (mut of, mut flat) = (Vec::new(), Vec::new());
+                    for (j, _code, polygon) in &rows {
+                        for p in polygon {
+                            of.push(which[*j]);
+                            flat.push([number(p[0]), number(p[1])]);
+                        }
+                    }
+                    let mut mapped = job.map(&of, &flat, 1)?.into_iter();
+                    let (mut inside, mut across) = (Vec::new(), Vec::new());
+                    for (j, code, polygon) in rows {
+                        let places: Vec<V3> = mapped.by_ref().take(polygon.len()).map(|p| [p[0] - view.center[0], p[1] - view.center[1], p[2] - view.center[2]]).collect();
+                        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                        for p in &places {
+                            for k in 0..3 {
+                                lo[k] = least(lo[k], p[k]);
+                                hi[k] = most(hi[k], p[k]);
+                            }
+                        }
+                        if !(0..3).all(|k| hi[k] >= -view.window && lo[k] <= view.window) {
+                            continue;
+                        }
+                        if (0..3).all(|k| lo[k] >= -view.window && hi[k] <= view.window) {
+                            inside.push((j, code, polygon));
+                            continue;
+                        }
+                        let mut mixed: Vec<[f64; 5]> = places.iter().zip(&polygon).map(|(p, q)| [p[0], p[1], p[2], q[0], q[1]]).collect();
+                        for axis in 0..3 {
+                            for sign in [1.0, -1.0] {
+                                mixed = clip5(&mixed, axis, sign, view.window);
+                            }
+                        }
+                        if mixed.len() >= 3 {
+                            across.push((j, code, mixed.iter().map(|p| [p[3], p[4]]).collect()));
+                        }
+                    }
+                    inside.extend(across);
+                    rows = inside;
+                    if let (Some(reach), None) = (view.cover_reach, out.cover) {
+                        // Only a bar at least the disk's width across (in level units, at its face's greatest
+                        // stretch) can hold it: the rest aren't placed for it
+                        let wide: Vec<&(usize, i8, Vec<[f64; 2]>)> = rows
+                            .iter()
+                            .filter(|(j, _code, polygon)| {
+                                let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                                for p in polygon {
+                                    for k in 0..2 {
+                                        lo[k] = least(lo[k], p[k]);
+                                        hi[k] = most(hi[k], p[k]);
+                                    }
+                                }
+                                least(hi[0] - lo[0], hi[1] - lo[1]) >= 2.0 * reach / (level.scale * most(tiles.sigma_hi[which[*j]], 1e-300))
+                            })
+                            .collect();
+                        if !wide.is_empty() {
+                            let (mut of, mut flat) = (Vec::new(), Vec::new());
+                            for (j, _code, polygon) in &wide {
+                                for p in polygon {
+                                    of.push(which[*j]);
+                                    flat.push([number(p[0]), number(p[1])]);
+                                }
+                            }
+                            let mut mapped = job.map(&of, &flat, 1)?.into_iter();
+                            let cut: Vec<(Vec<V3>, i8)> = wide.iter().map(|(_j, code, polygon)| (mapped.by_ref().take(polygon.len()).collect(), *code)).collect();
+                            out.cover = covering(&cut, view.center, reach);
                         }
                     }
                 }
-                out.split |= pieces.len() > rows;
+                let mut pieces = Vec::new();
+                for (j, code, polygon) in &rows {
+                    match split_along(polygon, longest[*j], seen[*j], step[*j], span) {
+                        Some(cut) => pieces.extend(cut.into_iter().map(|ideal| Piece { tile: which[*j], j: *j, code: *code, ideal, places: Vec::new() })),
+                        None => pieces.push(Piece { tile: which[*j], j: *j, code: *code, ideal: polygon.clone(), places: Vec::new() }),
+                    }
+                }
+                out.split |= pieces.len() > rows.len();
                 job.place(&mut pieces)?;
                 if let (Some((_frames, allowed, rise, _over)), Some(camera)) = (&measured, view.camera) {
                     // Measured: a piece where its tile curves up toward the camera (elsewhere they sag away), unless
@@ -869,7 +1012,7 @@ pub fn plain_bars(
                                 }
                             }
                             let size = (hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]);
-                            rise[piece.j] > 0.0 && !(bend[piece.j] * size <= 0.5 * allowed[piece.j])
+                            (view.boxed || rise[piece.j] > 0.0) && !(bend[piece.j] * size <= 0.5 * allowed[piece.j])
                         })
                         .collect();
                     let (kept, halved, piece_lift) = job.halve_off(pieces, &check, camera, view.height, m)?;
@@ -889,7 +1032,7 @@ pub fn plain_bars(
                             middle = [middle[0] + p[0], middle[1] + p[1], middle[2] + p[2]];
                         }
                         middle = middle.map(|x| x / size as f64);
-                        if !(away(middle, view.center) <= view.window) {
+                        if !view.boxed && !(away(middle, view.center) <= view.window) {
                             continue;
                         }
                         for p in &piece.places {
@@ -920,9 +1063,9 @@ mod tests {
         // A square bar and a triangle, in the prototile's units
         let polygons = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.25, 0.25, 0.75, 0.25, 0.5, 0.75, f64::NAN, f64::NAN];
         let bars = [Bars { kind: 0, mirror: false, polygons: &polygons, counts: &[4, 3], codes: &[0, 4], width: 4, span: 2.0f64.sqrt(), probe: &[0, 2] }];
-        let view = View { center: [0.0; 3], window, camera: Some([0.5, 0.5, 5.0]), outline_within: 0.0, height: 2.5 };
+        let view = View { center: [0.0; 3], window, boxed: false, cover_reach: None, camera: Some([0.5, 0.5, 5.0]), outline_within: 0.0, height: 2.5 };
         let measures = Measures { bar_flatness: 2e-3, push_share: 0.5, push_step: 100000.0 / 16777216.0, push_least_height: 0.25, push_least_sin: 0.017, split_ahead: 0.5 };
-        plain_bars(&Chart::Flat(&chart), &tiles, &tables, &Level { scale: 0.125, small: 0.125, unit: None }, &bars, None, &view, &measures).unwrap()
+        level_bars(&Chart::Flat(&chart), &tiles, &tables, &Level { scale: 0.125, small: 0.125, unit: None }, &bars, None, &view, &measures).unwrap()
     }
 
     #[test]

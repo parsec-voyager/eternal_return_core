@@ -18,8 +18,9 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
   tables and exact tests the engine makes of them (`rule::Rule`).
 - **Levels:** a level's tiles near the drone as arrays: the next level's from them (`level`), and which of them are
   near the point below, by their map places shallow and exactly, a face at a time, deep (`keep`).
-- **Floor bars:** a floor level's tiles drawn whole, each one's place and frame on the surface times its
-  prototile's bars, on flat and smooth charts (`bars::plain_bars`); the tiles to cut into pieces are named.
+- **Floor bars:** a floor level's bars as polygons on the surface, on flat and smooth charts (`bars::level_bars`):
+  its tiles drawn whole where they can be, each one's place and frame times its prototile's bars; the rest cut
+  into pieces short enough for their distance from the camera; a coarse level's cut to a box round the view.
 - **Frames' lattice:** a level's corners and edges near a point, each corner once however many tiles and faces have
   it, on rhomb meshes and on meshes whose tiles are cut to their faces (`near`).
 - **Smooth charts:** a subdivision surface's points and derivatives in floats: regular faces' patches, irregular

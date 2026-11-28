@@ -1214,12 +1214,12 @@ mod smooth_chart {
     }
 }
 
-// ----- bars.json: a plain floor level's bars, from the Python on recorded builds (flat charts) -----
+// ----- bars.json: a floor level's bars, plain and coarse, from the Python on recorded builds (flat charts) -----
 
-mod plain_bars {
+mod level_bars {
     use super::keep_near::surface_of;
     use super::{float, floats, ints, vectors};
-    use eternal_return_engine::bars::{Bars, Chart, Level, Measures, Tables, Tiles, View, plain_bars};
+    use eternal_return_engine::bars::{self, Bars, Chart, Level, Measures, Tables, Tiles, View};
     use serde_json::Value;
 
     struct Owned {
@@ -1273,10 +1273,10 @@ mod plain_bars {
     }
 
     #[test]
-    fn a_plain_levels_bars_are_pythons_whole_and_cut() {
+    fn a_levels_bars_are_pythons_plain_and_coarse() {
         let cases = vectors("bars.json");
         assert!(cases.len() >= 10);
-        let (mut cut, mut clipped) = (0, 0);
+        let (mut cut, mut clipped, mut boxed, mut covered) = (0, 0, 0, 0);
         for (number, case) in cases.iter().enumerate() {
             let from = &case["from"];
             let (chart, _frames) = surface_of(&case["surface"]);
@@ -1301,17 +1301,20 @@ mod plain_bars {
             let view = View {
                 center: triple(&v["center"]),
                 window: float(&v["window"]),
+                boxed: v["boxed"].as_bool().unwrap(),
+                cover_reach: if v["cover_reach"].is_null() { None } else { Some(float(&v["cover_reach"])) },
                 camera: if v["camera"].is_null() { None } else { Some(triple(&v["camera"])) },
                 outline_within: float(&v["outline_within"]),
                 height: float(&v["height"]),
             };
             let m = floats(&case["measures"]);
             let measures = Measures { bar_flatness: m[0], push_share: m[1], push_step: m[2], push_least_height: m[3], push_least_sin: m[4], split_ahead: m[5] };
-            let found = plain_bars(&Chart::Flat(&chart), &tiles, &tables, &level, &outlined, cores.as_deref(), &view, &measures)
+            let found = bars::level_bars(&Chart::Flat(&chart), &tiles, &tables, &level, &outlined, cores.as_deref(), &view, &measures)
                 .unwrap_or_else(|_| panic!("case {number} ({from}): not drawn"));
             let out = &case["out"];
             assert!(found.left.is_empty(), "case {number} ({from}): tiles left");
             assert_eq!(found.split, out["split"].as_bool().unwrap(), "case {number} ({from}): whether a bar was cut");
+            assert_eq!(found.cover.map(i64::from), out["cover"].as_i64(), "case {number} ({from}): the bar that holds the view");
             let (lift, wanted_lift) = (found.lift, float(&out["lift"]));
             assert!(lift == wanted_lift || (lift - wanted_lift).abs() <= 1e-9 * wanted_lift.abs(), "case {number} ({from}): lift {lift} against {wanted_lift}");
             // The same polygons, in any order: each of the Python's is one of these, its corners within a billionth
@@ -1331,8 +1334,11 @@ mod plain_bars {
             }
             cut += found.split as usize;
             clipped += sides.is_some() as usize;
+            boxed += view.boxed as usize;
+            covered += found.cover.is_some() as usize;
         }
-        // (the cases cover what the module does: bars cut into pieces, and tiles cut to their faces)
-        assert!(cut >= 1 && clipped >= 1);
+        // (the cases cover what the module does: bars cut into pieces, tiles cut to their faces, coarse levels cut
+        // to their box, and a bar that holds the view)
+        assert!(cut >= 1 && clipped >= 1 && boxed >= 1 && covered >= 1);
     }
 }

@@ -1,5 +1,6 @@
-"""Golden vectors for the engine's bars module (plain_bars), from the add-on's Python
-(surface_substitution.level_bars(), no box) on floor builds recorded in flight (the add-on's
+"""Golden vectors for the engine's bars module (level_bars), from the add-on's Python
+(surface_substitution.level_bars(): plain levels, and coarse ones cut to their box) on floor builds recorded in
+flight (the add-on's
 tools/probes/record_builds.py), each cut down to the tiles nearest the camera: the part of the map's surface they're
 on, the tiles with what their faces give them, the rule's tables, the motif's bars, the view and the host's
 measures as the binding takes them, and the polygons the Python drew.
@@ -7,7 +8,7 @@ measures as the binding takes them, and the polygons the Python drew.
     <Blender's python> -I tools/record_engine_bars.py vectors/engine/bars.json <folders of recorded builds>
 
 Maps with flat charts only (a mesh's flat and twisted faces): a smooth chart's trees aren't recorded here, and the
-add-on's tools/checks/plain_bars.py holds the two against each other on those. Floats as their 64 bits, whole
+add-on's tools/checks/level_bars.py holds the two against each other on those. Floats as their 64 bits, whole
 numbers of any size in decimal, fractions as [numerator, denominator]. The polygons are held as sets, to a share of
 their size (the Python's numpy sums a tile's products in another order than a loop does).
 """
@@ -37,9 +38,10 @@ real = SS.level_bars
 
 def level_bars(world, faces, level, motifs, center, window, box=False, camera=None, outline_within=0.0, height=0.0,
                cover_reach=None):
-    if not box and len(level.face) and world.topology.chart.flat_cells and hasattr(faces, "q_ev_x"):
+    if len(level.face) and world.topology.chart.flat_cells and hasattr(faces, "q_ev_x"):
         calls.append((world, faces, level.copy(), motifs, np.array(center, dtype=float), float(window),
-                      None if camera is None else np.array(camera, dtype=float), float(outline_within), float(height)))
+                      None if camera is None else np.array(camera, dtype=float), float(outline_within), float(height),
+                      bool(box), None if cover_reach is None else float(cover_reach)))
     return real(world, faces, level, motifs, center, window, box=box, camera=camera, outline_within=outline_within,
                 height=height, cover_reach=cover_reach)
 
@@ -47,7 +49,7 @@ def level_bars(world, faces, level, motifs, center, window, box=False, camera=No
 SS.level_bars = level_bars
 
 
-def case_of(source, world, faces, level, motifs, center, window, camera, outline_within, height):
+def case_of(source, world, faces, level, motifs, center, window, camera, outline_within, height, box, cover_reach):
     top, rule = world.topology, level.rule
     # The tiles nearest the camera (or the center): the ones a bar is cut on
     rows = np.arange(len(level.face))
@@ -55,8 +57,9 @@ def case_of(source, world, faces, level, motifs, center, window, camera, outline
     near = np.argsort(np.linalg.norm(middles - (center if camera is None else camera), axis=1), kind="stable")[:MOST_TILES]
     level.take(np.sort(near))
     rows = np.arange(len(level.face))
-    corners, sizes, codes, split, lift, _cover = real(world, faces, level, motifs, center, window, box=False,
-                                                        camera=camera, outline_within=outline_within, height=height)
+    corners, sizes, codes, split, lift, cover = real(world, faces, level, motifs, center, window, box=box,
+                                                       camera=camera, outline_within=outline_within, height=height,
+                                                       cover_reach=cover_reach)
     face = level.face.astype(np.int64)
     place, ur, vr = level.face_params(world, faces, rows)
     sides = [B(a) for a in level.face_sides(faces, rows)] if faces.clip else None
@@ -94,12 +97,14 @@ def case_of(source, world, faces, level, motifs, center, window, camera, outline
                        "radii": B(rule.radii)},
             "level": {"scale": bits(level.scale), "small": bits(rule.shrink_float(level.d)), "unit": bits(1 / world.N)},
             "outlined": bars(outlined), "cores": None if cores is outlined else bars(cores),
-            "view": {"center": B(center), "window": bits(window), "camera": None if camera is None else B(camera),
-                     "outline_within": bits(outline_within), "height": bits(height)},
+            "view": {"center": B(center), "window": bits(window), "boxed": box,
+                     "cover_reach": None if cover_reach is None else bits(cover_reach),
+                     "camera": None if camera is None else B(camera), "outline_within": bits(outline_within),
+                     "height": bits(height)},
             "measures": B([SS.BAR_FLATNESS, surface.PUSH_SHARE, SS.PUSH_STEP, surface.PUSH_LEAST_HEIGHT,
                            math.sin(surface.PUSH_LEAST_ANGLE), SS.SPLIT_AHEAD]),
             "out": {"corners": B(corners), "sizes": [int(s) for s in sizes], "codes": [int(c) for c in codes],
-                    "split": bool(split), "lift": bits(lift)}}
+                    "split": bool(split), "lift": bits(lift), "cover": None if cover is None else int(cover)}}
 
 
 cases = []
@@ -115,15 +120,20 @@ for folder in folders:
         if "built_level" in name:
             function, args = bg.loads(pickle.load(open(f"{folder}/{name}", "rb"))["call"])
             function(*args)
-    # Spread over the flight, the ones with a bar cut first
-    made = [case_of(os.path.basename(folder), *call) for call in calls[::max(1, len(calls) // (3 * A_FOLDER))]]
-    made.sort(key=lambda case: not case["out"]["split"])
-    for case in made[:A_FOLDER]:
-        cases.append(case)
-        print(case["from"], "tiles", len(case["tiles"]["face"]), "faces", len(case["surface"]["faces"]), "polygons",
-              len(case["out"]["sizes"]), "split", case["out"]["split"], "clip", case["surface"]["clip"], "cores",
-              case["cores"] is not None)
-json.dump({"about": "bars::plain_bars: a plain floor level's bars. Each case: the part of a map's surface (as "
+    # Spread over the flight, plain levels and coarse ones apart: the ones with a bar cut first, and of the coarse
+    # ones, those with a bar that holds the view
+    for boxed in (False, True):
+        some = [call for call in calls if call[9] == boxed]
+        made = [case_of(os.path.basename(folder), *call) for call in some[::max(1, len(some) // (3 * A_FOLDER))]]
+        made = [case for case in made if case["out"]["sizes"]]
+        made.sort(key=lambda case: (case["out"]["cover"] is None, not case["out"]["split"]))
+        for case in made[:A_FOLDER if not boxed else 2]:
+            cases.append(case)
+            print(case["from"], "boxed" if boxed else "plain", "tiles", len(case["tiles"]["face"]), "faces",
+                  len(case["surface"]["faces"]), "polygons", len(case["out"]["sizes"]), "split", case["out"]["split"],
+                  "cover", case["out"]["cover"], "clip", case["surface"]["clip"])
+json.dump({"about": "bars::level_bars: a floor level's bars (view.boxed: a coarse level's, cut to its box, with "
+                    "the code of a bar that holds the disk of cover_reach, or null). Each case: the part of a map's surface (as "
                     "keep.json's), its tiles with what their faces give them, the rule's tables, the motif's bars "
                     "(outlined, and cores unless they're the same), the view, the host's measures (bar flatness, push "
                     "share, push step, push least height, the least angle's sine, split ahead), and out: the "

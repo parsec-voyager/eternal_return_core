@@ -46,8 +46,8 @@ def test_clip_half_planes():
         raise AssertionError("a bad shape was taken")
 
 
-def test_plain_bars():
-    """level_plain_bars through the binding, on the vectors' calls: the same polygons as sets (each of the Python's
+def test_level_bars():
+    """level_bars through the binding, on the vectors' calls: the same polygons as sets (each of the Python's
     is one of the core's, its corners within a billionth of their size), whether a bar was cut, the lift"""
     from fractions import Fraction
     cases = json.loads((ROOT / "vectors/engine/bars.json").read_text())["cases"]
@@ -79,7 +79,7 @@ def test_plain_bars():
                                  floats(surface["sigma"]), floats(surface["sigma_hi"]), [pair(q) for q in surface["q_ev_x"]],
                                  [pair(q) for q in surface["q_ev_y"]], *clipped)
         sides = None if tiles["sides"] is None else (floats(tiles["sides"][0]), floats(tiles["sides"][1]))
-        corners, sizes, codes, lift, split, left = _native.level_plain_bars(
+        corners, sizes, codes, lift, split, cover, left = _native.level_bars(
             handle, whole(tiles["face"]), whole(tiles["kind"]), whole(tiles["rot"]), bytes(tiles["mirror"]),
             floats(tiles["rel"]), floats(tiles["place"]), floats(tiles["ur"]), floats(tiles["vr"]), floats(tiles["ev_x"]),
             floats(tiles["ev_y"]), floats(tiles["sigma"]), floats(tiles["sigma_hi"]), floats(tiles["twist"]), sides,
@@ -88,9 +88,10 @@ def test_plain_bars():
             number_of(case["level"]["unit"]), motif(case["outlined"]),
             None if case["cores"] is None else motif(case["cores"]), tuple(floats(view["center"])),
             number_of(view["window"]), None if view["camera"] is None else tuple(floats(view["camera"])),
-            number_of(view["outline_within"]), number_of(view["height"]), tuple(floats(case["measures"])))
+            number_of(view["outline_within"]), number_of(view["height"]), tuple(floats(case["measures"])),
+            view["boxed"], None if view["cover_reach"] is None else number_of(view["cover_reach"]))
         where, out = f"case {number} ({case['from']})", case["out"]
-        assert not len(left), f"{where}: tiles left"
+        assert not len(left) and cover == out["cover"], f"{where}: tiles left, or cover {cover}"
         assert split == out["split"], f"{where}: whether a bar was cut"
         wanted_lift = number_of(out["lift"])
         assert lift == wanted_lift or abs(lift - wanted_lift) <= 1e-9 * abs(wanted_lift), f"{where}: lift {lift}"
@@ -109,7 +110,7 @@ def test_plain_bars():
                 raise AssertionError(f"{where}: a polygon of {size} corners, code {code}, isn't among those drawn")
     # A chart that's neither kind is refused
     try:
-        _native.level_plain_bars(None, *[None] * 28)
+        _native.level_bars(None, *[None] * 28)
     except (TypeError, ValueError):
         pass
     else:
@@ -473,7 +474,7 @@ if __name__ == "__main__":
     print("engine: split_near matches its vectors")
     test_clip_half_planes()
     print("engine: clip_half_planes matches its vectors")
-    test_plain_bars()
-    print("engine: a plain level's bars match their vectors")
+    test_level_bars()
+    print("engine: a level's bars match their vectors")
     test_patch()
     print("engine: the patch kernels match their vectors")

@@ -60,7 +60,7 @@ cases and on the calls that builds recorded in flight make (the add-on's `tools/
 - Two results are the same when their bits are, or when they're equal (a zero of either sign).
 
 `split_near.json`: `cases` is a list of calls of `tiling::split_near`.
-`bars.json`: `cases` is a list of calls of `bars::plain_bars` on maps with flat charts, each a recorded floor build cut
+`bars.json`: `cases` is a list of calls of `bars::level_bars` (plain levels, and coarse ones cut to their box) on maps with flat charts, each a recorded floor build cut
 down to the tiles nearest the camera. The polygons are held as sets (each of the Python's is one of the engine's),
 their corners to a billionth of their size: numpy sums a tile's products in another order than a loop does.
 `clip.json`: `cases` is a list of calls of `tiling::clip_half_planes`, on polygons made by the script (two, three and
