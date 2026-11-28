@@ -46,6 +46,76 @@ def test_clip_half_planes():
         raise AssertionError("a bad shape was taken")
 
 
+def test_plain_bars():
+    """level_plain_bars through the binding, on the vectors' calls: the same polygons as sets (each of the Python's
+    is one of the core's, its corners within a billionth of their size), whether a bar was cut, the lift"""
+    from fractions import Fraction
+    cases = json.loads((ROOT / "vectors/engine/bars.json").read_text())["cases"]
+    assert len(cases) >= 10
+    pair = lambda q: (Fraction(int(q[0][0]), int(q[0][1])), Fraction(int(q[1][0]), int(q[1][1])))
+    number_of = lambda b: floats([b])[0]
+    whole = lambda values: array.array("q", values)
+
+    def motif(bars):
+        return [(b["kind"], b["mirror"], floats(b["polygons"]), whole(b["counts"]), array.array("b", b["codes"]),
+                 b["width"], number_of(b["span"]), whole(b["probe"])) for b in bars]
+
+    def polygons(corners, sizes, codes):
+        found, at = [], 0
+        for size, code in zip(sizes, codes):
+            found.append((size, code, list(corners[at:at + 3 * size])))
+            at += 3 * size
+        return found
+
+    for number, case in enumerate(cases):
+        surface, tiles, view = case["surface"], case["tiles"], case["view"]
+        faces = surface["faces"]
+        clipped = ()
+        if surface["clip"]:
+            clipped = ([[[int(c) for c in corner] for corner in face] for face in surface["polygon"]],
+                       floats(surface["side_normals"]), floats(surface["side_lengths"]))
+        handle = _native.Surface(case["rule"], floats(surface["positions"]), whole([len(f) for f in faces]),
+                                 whole([v for f in faces for v in f]), floats(surface["ev_x"]), floats(surface["ev_y"]),
+                                 floats(surface["sigma"]), floats(surface["sigma_hi"]), [pair(q) for q in surface["q_ev_x"]],
+                                 [pair(q) for q in surface["q_ev_y"]], *clipped)
+        sides = None if tiles["sides"] is None else (floats(tiles["sides"][0]), floats(tiles["sides"][1]))
+        corners, sizes, codes, lift, split, left = _native.level_plain_bars(
+            handle, whole(tiles["face"]), whole(tiles["kind"]), whole(tiles["rot"]), bytes(tiles["mirror"]),
+            floats(tiles["rel"]), floats(tiles["place"]), floats(tiles["ur"]), floats(tiles["vr"]), floats(tiles["ev_x"]),
+            floats(tiles["ev_y"]), floats(tiles["sigma"]), floats(tiles["sigma_hi"]), floats(tiles["twist"]), sides,
+            case["tables"]["kinds"], floats(case["tables"]["orient"]), floats(case["tables"]["middles"]),
+            floats(case["tables"]["radii"]), number_of(case["level"]["scale"]), number_of(case["level"]["small"]),
+            number_of(case["level"]["unit"]), motif(case["outlined"]),
+            None if case["cores"] is None else motif(case["cores"]), tuple(floats(view["center"])),
+            number_of(view["window"]), None if view["camera"] is None else tuple(floats(view["camera"])),
+            number_of(view["outline_within"]), number_of(view["height"]), tuple(floats(case["measures"])))
+        where, out = f"case {number} ({case['from']})", case["out"]
+        assert not len(left), f"{where}: tiles left"
+        assert split == out["split"], f"{where}: whether a bar was cut"
+        wanted_lift = number_of(out["lift"])
+        assert lift == wanted_lift or abs(lift - wanted_lift) <= 1e-9 * abs(wanted_lift), f"{where}: lift {lift}"
+        got = polygons(array.array("d", bytes(corners)), array.array("q", bytes(sizes)), array.array("b", bytes(codes)))
+        wanted = polygons(floats(out["corners"]), out["sizes"], out["codes"])
+        assert len(got) == len(wanted), f"{where}: {len(got)} polygons against {len(wanted)}"
+        taken = [False] * len(got)
+        for size, code, own in wanted:
+            scale = max([1.0] + [abs(x) for x in own])
+            for i, (other_size, other_code, other) in enumerate(got):
+                if (not taken[i] and other_size == size and other_code == code
+                        and all(abs(a - b) <= 1e-9 * scale for a, b in zip(other, own))):
+                    taken[i] = True
+                    break
+            else:
+                raise AssertionError(f"{where}: a polygon of {size} corners, code {code}, isn't among those drawn")
+    # A chart that's neither kind is refused
+    try:
+        _native.level_plain_bars(None, *[None] * 28)
+    except (TypeError, ValueError):
+        pass
+    else:
+        raise AssertionError("a chart that isn't one was taken")
+
+
 def test_split_near():
     cases = json.loads((ROOT / "vectors/engine/split_near.json").read_text())["cases"]
     assert len(cases) >= 10
@@ -403,5 +473,7 @@ if __name__ == "__main__":
     print("engine: split_near matches its vectors")
     test_clip_half_planes()
     print("engine: clip_half_planes matches its vectors")
+    test_plain_bars()
+    print("engine: a plain level's bars match their vectors")
     test_patch()
     print("engine: the patch kernels match their vectors")

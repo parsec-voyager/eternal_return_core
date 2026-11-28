@@ -1213,3 +1213,126 @@ mod smooth_chart {
         assert!(torus.evaluate(&[0], &[0.2], &[0.5], &[(2, 1)], None).is_ok());
     }
 }
+
+// ----- bars.json: a plain floor level's bars, from the Python on recorded builds (flat charts) -----
+
+mod plain_bars {
+    use super::keep_near::surface_of;
+    use super::{float, floats, ints, vectors};
+    use eternal_return_engine::bars::{Bars, Chart, Level, Measures, Tables, Tiles, View, plain_bars};
+    use serde_json::Value;
+
+    struct Owned {
+        kind: i64,
+        mirror: bool,
+        polygons: Vec<f64>,
+        counts: Vec<i64>,
+        codes: Vec<i8>,
+        width: usize,
+        span: f64,
+        probe: Vec<usize>,
+    }
+
+    fn motif(value: &Value) -> Vec<Owned> {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| Owned {
+                kind: b["kind"].as_i64().unwrap(),
+                mirror: b["mirror"].as_bool().unwrap(),
+                polygons: floats(&b["polygons"]),
+                counts: ints(&b["counts"]),
+                codes: ints(&b["codes"]).iter().map(|&c| c as i8).collect(),
+                width: b["width"].as_u64().unwrap() as usize,
+                span: float(&b["span"]),
+                probe: ints(&b["probe"]).iter().map(|&q| q as usize).collect(),
+            })
+            .collect()
+    }
+
+    fn borrowed(motif: &[Owned]) -> Vec<Bars<'_>> {
+        motif
+            .iter()
+            .map(|b| Bars { kind: b.kind, mirror: b.mirror, polygons: &b.polygons, counts: &b.counts, codes: &b.codes, width: b.width, span: b.span, probe: &b.probe })
+            .collect()
+    }
+
+    /// A build's polygons: (corners' count, code, corners).
+    fn polygons(corners: &[f64], sizes: &[i64], codes: &[i8]) -> Vec<(i64, i8, Vec<f64>)> {
+        let mut at = 0;
+        sizes
+            .iter()
+            .zip(codes)
+            .map(|(&size, &code)| {
+                let own = corners[at..at + 3 * size as usize].to_vec();
+                at += 3 * size as usize;
+                (size, code, own)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_plain_levels_bars_are_pythons_whole_and_cut() {
+        let cases = vectors("bars.json");
+        assert!(cases.len() >= 10);
+        let (mut cut, mut clipped) = (0, 0);
+        for (number, case) in cases.iter().enumerate() {
+            let from = &case["from"];
+            let (chart, _frames) = surface_of(&case["surface"]);
+            let t = &case["tiles"];
+            let (face, kind, rot) = (ints(&t["face"]), ints(&t["kind"]), ints(&t["rot"]));
+            let mirror: Vec<u8> = ints(&t["mirror"]).iter().map(|&m| m as u8).collect();
+            let (rel, place, ur, vr) = (floats(&t["rel"]), floats(&t["place"]), floats(&t["ur"]), floats(&t["vr"]));
+            let (ev_x, ev_y, sigma, sigma_hi, twist) = (floats(&t["ev_x"]), floats(&t["ev_y"]), floats(&t["sigma"]), floats(&t["sigma_hi"]), floats(&t["twist"]));
+            let sides = if t["sides"].is_null() { None } else { Some((floats(&t["sides"][0]), floats(&t["sides"][1]))) };
+            let tiles = Tiles {
+                face: &face, kind: &kind, rot: &rot, mirror: &mirror, rel: &rel, place: &place, ur: &ur, vr: &vr, ev_x: &ev_x, ev_y: &ev_y,
+                sigma: &sigma, sigma_hi: &sigma_hi, twist: &twist, sides: sides.as_ref().map(|(normals, offsets)| (normals.as_slice(), offsets.as_slice())),
+            };
+            let (kinds, orient, middles, radii) = (ints(&case["tables"]["kinds"]), floats(&case["tables"]["orient"]), floats(&case["tables"]["middles"]), floats(&case["tables"]["radii"]));
+            let tables = Tables { kinds: &kinds, rots: orient.len() / 8, orient: &orient, middles: &middles, radii: &radii };
+            let level = Level { scale: float(&case["level"]["scale"]), small: float(&case["level"]["small"]), unit: Some(float(&case["level"]["unit"])) };
+            let outlined = motif(&case["outlined"]);
+            let cores = if case["cores"].is_null() { None } else { Some(motif(&case["cores"])) };
+            let (outlined, cores) = (borrowed(&outlined), cores.as_deref().map(borrowed));
+            let v = &case["view"];
+            let triple = |value: &Value| -> [f64; 3] { floats(value).try_into().unwrap() };
+            let view = View {
+                center: triple(&v["center"]),
+                window: float(&v["window"]),
+                camera: if v["camera"].is_null() { None } else { Some(triple(&v["camera"])) },
+                outline_within: float(&v["outline_within"]),
+                height: float(&v["height"]),
+            };
+            let m = floats(&case["measures"]);
+            let measures = Measures { bar_flatness: m[0], push_share: m[1], push_step: m[2], push_least_height: m[3], push_least_sin: m[4], split_ahead: m[5] };
+            let found = plain_bars(&Chart::Flat(&chart), &tiles, &tables, &level, &outlined, cores.as_deref(), &view, &measures)
+                .unwrap_or_else(|_| panic!("case {number} ({from}): not drawn"));
+            let out = &case["out"];
+            assert!(found.left.is_empty(), "case {number} ({from}): tiles left");
+            assert_eq!(found.split, out["split"].as_bool().unwrap(), "case {number} ({from}): whether a bar was cut");
+            let (lift, wanted_lift) = (found.lift, float(&out["lift"]));
+            assert!(lift == wanted_lift || (lift - wanted_lift).abs() <= 1e-9 * wanted_lift.abs(), "case {number} ({from}): lift {lift} against {wanted_lift}");
+            // The same polygons, in any order: each of the Python's is one of these, its corners within a billionth
+            // of their size
+            let wanted_codes: Vec<i8> = ints(&out["codes"]).iter().map(|&c| c as i8).collect();
+            let wanted = polygons(&floats(&out["corners"]), &ints(&out["sizes"]), &wanted_codes);
+            let got = polygons(&found.corners, &found.sizes, &found.codes);
+            assert_eq!(got.len(), wanted.len(), "case {number} ({from}): how many polygons");
+            let mut taken = vec![false; got.len()];
+            for (size, code, corners) in &wanted {
+                let scale = corners.iter().fold(1.0f64, |most, x| most.max(x.abs()));
+                let same = (0..got.len()).find(|&i| {
+                    !taken[i] && got[i].0 == *size && got[i].1 == *code && got[i].2.iter().zip(corners).all(|(a, b)| (a - b).abs() <= 1e-9 * scale)
+                });
+                let i = same.unwrap_or_else(|| panic!("case {number} ({from}): a polygon of {size} corners, code {code}, isn't among those drawn"));
+                taken[i] = true;
+            }
+            cut += found.split as usize;
+            clipped += sides.is_some() as usize;
+        }
+        // (the cases cover what the module does: bars cut into pieces, and tiles cut to their faces)
+        assert!(cut >= 1 && clipped >= 1);
+    }
+}
