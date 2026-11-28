@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{chart, keep, level, near, patch, rule, smooth, tiling};
+use eternal_return_engine::{bars, chart, keep, level, near, patch, rule, smooth, tiling};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -1155,6 +1155,163 @@ struct SmoothChart {
     chart: smooth::Smooth,
 }
 
+/// A motif's bars as `bars::Bars` borrows them: (kind, mirror, polygons, counts, codes, width, span, probe).
+struct OwnedBars {
+    kind: i64,
+    mirror: bool,
+    polygons: Vec<f64>,
+    counts: Vec<i64>,
+    codes: Vec<i8>,
+    width: usize,
+    span: f64,
+    probe: Vec<usize>,
+}
+
+fn bars_of(motif: &Bound<'_, PyAny>) -> PyResult<Vec<OwnedBars>> {
+    let mut out = Vec::new();
+    for item in motif.try_iter()? {
+        let item = item?;
+        let probe = numbers::<i64>(&item.get_item(7)?, "probe", "int64")?;
+        if probe.iter().any(|&q| q < 0) {
+            return Err(PyValueError::new_err("a probe corner before the first"));
+        }
+        out.push(OwnedBars {
+            kind: item.get_item(0)?.extract()?,
+            mirror: item.get_item(1)?.extract()?,
+            polygons: numbers::<f64>(&item.get_item(2)?, "polygons", "float64")?,
+            counts: numbers::<i64>(&item.get_item(3)?, "counts", "int64")?,
+            codes: numbers::<i8>(&item.get_item(4)?, "codes", "int8")?,
+            width: item.get_item(5)?.extract()?,
+            span: item.get_item(6)?.extract()?,
+            probe: probe.iter().map(|&q| q as usize).collect(),
+        });
+    }
+    Ok(out)
+}
+
+/// `bars::plain_bars`: a floor level's bars whose tiles can be drawn whole. chart: the map's `Surface` (a flat
+/// chart) or `SmoothChart`. The tiles' arrays, one row a tile: face, kind, rot (int64), mirror (uint8), rel
+/// (float64, 2), their faces' roots' place (3), ur, vr, and their faces' ev_x, ev_y, sigma_hi, twist (float64);
+/// sides: None, or (normals, 8 a tile; offsets, 4). The rule's kinds, orient (8 a turn), middles (2 a kind), radii.
+/// outlined, cores (None: outlined for all): [(kind, mirror, polygons, counts, codes, width, span, probe)].
+/// measures: (bar flatness, push share, push step, push least height, push least angle's sine, split ahead).
+/// Returns (corners, sizes, codes, lift, left): bytearrays of float64, int64, int8; a float; and the tiles left for
+/// a polygon at a time (int64 rows). A smooth chart that lacks something for it returns what, by name, as its
+/// other calls do.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (chart, face, kind, rot, mirror, rel, place, ur, vr, ev_x, ev_y, sigma_hi, twist, sides, kinds, orient, middles, radii, scale, small, unit, outlined, cores, center, window, camera, outline_within, height, measures))]
+fn level_plain_bars<'py>(
+    py: Python<'py>,
+    chart: &Bound<'py, PyAny>,
+    face: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    rot: &Bound<'py, PyAny>,
+    mirror: &Bound<'py, PyAny>,
+    rel: &Bound<'py, PyAny>,
+    place: &Bound<'py, PyAny>,
+    ur: &Bound<'py, PyAny>,
+    vr: &Bound<'py, PyAny>,
+    ev_x: &Bound<'py, PyAny>,
+    ev_y: &Bound<'py, PyAny>,
+    sigma_hi: &Bound<'py, PyAny>,
+    twist: &Bound<'py, PyAny>,
+    sides: Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>,
+    kinds: Vec<i64>,
+    orient: &Bound<'py, PyAny>,
+    middles: &Bound<'py, PyAny>,
+    radii: &Bound<'py, PyAny>,
+    scale: f64,
+    small: f64,
+    unit: Option<f64>,
+    outlined: &Bound<'py, PyAny>,
+    cores: Option<Bound<'py, PyAny>>,
+    center: &Bound<'py, PyAny>,
+    window: f64,
+    camera: Option<Bound<'py, PyAny>>,
+    outline_within: f64,
+    height: f64,
+    measures: (f64, f64, f64, f64, f64, f64),
+) -> PyResult<Bound<'py, PyAny>> {
+    let floats_of = |value: &Bound<'py, PyAny>, name: &str| numbers::<f64>(value, name, "float64");
+    let whole_of = |value: &Bound<'py, PyAny>, name: &str| numbers::<i64>(value, name, "int64");
+    let (face, kind, rot) = (whole_of(face, "face")?, whole_of(kind, "kind")?, whole_of(rot, "rot")?);
+    let mirror = numbers::<u8>(mirror, "mirror", "uint8")?;
+    let (rel, place, ur, vr) = (floats_of(rel, "rel")?, floats_of(place, "place")?, floats_of(ur, "ur")?, floats_of(vr, "vr")?);
+    let (ev_x, ev_y, sigma_hi, twist) = (floats_of(ev_x, "ev_x")?, floats_of(ev_y, "ev_y")?, floats_of(sigma_hi, "sigma_hi")?, floats_of(twist, "twist")?);
+    let sides = match &sides {
+        Some((normals, offsets)) => Some((floats_of(normals, "side normals")?, floats_of(offsets, "side offsets")?)),
+        None => None,
+    };
+    let (orient, middles, radii) = (floats_of(orient, "orient")?, floats_of(middles, "middles")?, floats_of(radii, "radii")?);
+    let outlined = bars_of(outlined)?;
+    let cores = match &cores {
+        Some(cores) => Some(bars_of(cores)?),
+        None => None,
+    };
+    let view = bars::View {
+        center: floats::<3>(center, "center")?,
+        window,
+        camera: match &camera {
+            Some(camera) => Some(floats::<3>(camera, "camera")?),
+            None => None,
+        },
+        outline_within,
+        height,
+    };
+    let measures = bars::Measures {
+        bar_flatness: measures.0,
+        push_share: measures.1,
+        push_step: measures.2,
+        push_least_height: measures.3,
+        push_least_sin: measures.4,
+        split_ahead: measures.5,
+    };
+    if face.iter().any(|&f| f < 0) {
+        return Err(PyValueError::new_err("a face before the first"));
+    }
+    let (flat, smooth) = (chart.cast::<Surface>().ok(), chart.cast::<SmoothChart>().ok());
+    let handle = match (&flat, &smooth) {
+        (Some(surface), _) => bars::Chart::Flat(flat_chart(surface.get())?),
+        (None, Some(chart)) => bars::Chart::Smooth(&chart.get().chart),
+        (None, None) => return Err(PyTypeError::new_err("chart must be a Surface or a SmoothChart")),
+    };
+    if let bars::Chart::Flat(chart) = &handle {
+        if face.iter().any(|&f| f as usize >= chart.len()) {
+            return Err(PyValueError::new_err("a face the chart hasn't"));
+        }
+    }
+    fn borrowed(motif: &[OwnedBars]) -> Vec<bars::Bars<'_>> {
+        motif
+            .iter()
+            .map(|b| bars::Bars { kind: b.kind, mirror: b.mirror, polygons: &b.polygons, counts: &b.counts, codes: &b.codes, width: b.width, span: b.span, probe: &b.probe })
+            .collect()
+    }
+    let (outlined, cores) = (borrowed(&outlined), cores.as_deref().map(borrowed));
+    let tiles = bars::Tiles {
+        face: &face, kind: &kind, rot: &rot, mirror: &mirror, rel: &rel, place: &place, ur: &ur, vr: &vr, ev_x: &ev_x, ev_y: &ev_y,
+        sigma_hi: &sigma_hi, twist: &twist, sides: sides.as_ref().map(|(normals, offsets)| (normals.as_slice(), offsets.as_slice())),
+    };
+    let tables = bars::Tables { kinds: &kinds, rots: orient.len() / 8, orient: &orient, middles: &middles, radii: &radii };
+    let level = bars::Level { scale, small, unit };
+    match py.detach(|| bars::plain_bars(&handle, &tiles, &tables, &level, &outlined, cores.as_deref(), &view, &measures)) {
+        Ok(found) => {
+            let left: Vec<i64> = found.left.iter().map(|&t| t as i64).collect();
+            Ok((
+                bytearray_of(py, &found.corners, f64::to_ne_bytes)?,
+                bytearray_of(py, &found.sizes, i64::to_ne_bytes)?,
+                bytearray_of(py, &found.codes, i8::to_ne_bytes)?,
+                found.lift,
+                bytearray_of(py, &left, i64::to_ne_bytes)?,
+            )
+                .into_pyobject(py)?
+                .into_any())
+        }
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
+}
+
 fn stop(error: smooth::Stop) -> PyErr {
     match error {
         smooth::Stop::Bad(text) => PyValueError::new_err(text),
@@ -1380,7 +1537,7 @@ impl SmoothChart {
         let faces = numbers::<i64>(faces, "faces", "int64")?;
         let (ur, vr) = (numbers::<f64>(ur, "ur", "float64")?, numbers::<f64>(vr, "vr", "float64")?);
         let (du, dv) = (numbers::<f64>(du, "du", "float64")?, numbers::<f64>(dv, "dv", "float64")?);
-        match py.detach(|| self.chart.step(&faces, &ur, &vr, &du, &dv, per, small)) {
+        match py.detach(|| self.chart.step(&faces, &ur, &vr, &du, &dv, per, small, None)) {
             Ok(found) => Ok(bytearray_of(py, &found, f64::to_ne_bytes)?.into_any()),
             Err(smooth::Stop::Need(need)) => needed(py, need),
             Err(error) => Err(stop(error)),
@@ -1604,7 +1761,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, clip_half_planes, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, clip_half_planes, level_plain_bars, step, sticks_to_commands,
     };
 
     use pyo3::prelude::*;

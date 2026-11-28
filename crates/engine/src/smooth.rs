@@ -23,7 +23,7 @@ use crate::patch;
 use dashu::base::BitTest;
 use dashu::integer::IBig;
 use dashu::rational::RBig;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 
 /// How many levels toward an extraordinary corner floats look.
@@ -1400,8 +1400,15 @@ impl Smooth {
     /// (ur, vr) (an end past its sides, where floats hold small: the surface's there); an irregular face's, where
     /// floats hold small, from its points; deeper, from the patch of the leaf the tile is in if that's far bigger
     /// than the tile, else exactly ([`Smooth::offsets`]).
+    ///
+    /// `unit`: the size the points are looked at from, in the faces' parameters (a world's unit: the drone's
+    /// scale), if that may be finer than the tiles. An irregular face's points in floats are good to some 1e-15 of
+    /// the face whatever the step: a tenth of the height of a drone 2^-45 of it. Where floats don't hold `unit`,
+    /// an irregular face's steps are exact whatever `small`, the tiles stepped from one point of it all at once.
     #[allow(clippy::too_many_arguments)]
-    pub fn step(&self, faces: &[i64], ur: &[f64], vr: &[f64], du: &[f64], dv: &[f64], per: usize, small: f64) -> Result<Vec<f64>, Stop> {
+    pub fn step(
+        &self, faces: &[i64], ur: &[f64], vr: &[f64], du: &[f64], dv: &[f64], per: usize, small: f64, unit: Option<f64>,
+    ) -> Result<Vec<f64>, Stop> {
         let tiles = faces.len();
         if ur.len() != tiles || vr.len() != tiles || du.len() != tiles * per || dv.len() != tiles * per {
             return bad("tiles' steps that don't fit their tiles");
@@ -1412,10 +1419,18 @@ impl Smooth {
         let n = self.order;
         let size = n * n * 3;
         let coarse = small >= FLOAT_STEP;
+        let exact = coarse && unit.is_some_and(|unit| unit < FLOAT_STEP);
+        // (Each root's tiles, for the exact way: where they are in the answer)
+        let mut by_root: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
         let mut out = Vec::with_capacity(tiles * per * 3);
         for t in 0..tiles {
             let f = faces[t] as usize;
             let (du, dv) = (&du[t * per..(t + 1) * per], &dv[t * per..(t + 1) * per]);
+            if exact && !self.regular[f] {
+                by_root.entry((f, ur[t].to_bits(), vr[t].to_bits())).or_default().push(t);
+                out.resize(out.len() + per * 3, 0.0);
+                continue;
+            }
             if self.regular[f] {
                 let mut steps = patch::taylor_steps(&self.patches[f * size..(f + 1) * size], n, &[ur[t]], &[vr[t]], du, dv, per, small).map_err(|error| Stop::Bad(error.0))?;
                 if coarse {
@@ -1463,6 +1478,19 @@ impl Smooth {
                 } else {
                     let found = self.offsets(f, &of_float(ur[t])?, &of_float(vr[t])?, &of_float(small)?, du, dv)?;
                     out.extend(found.iter().flatten());
+                }
+            }
+        }
+        for ((f, u, v), rows) in by_root {
+            let (mut gi, mut gj) = (Vec::with_capacity(rows.len() * per), Vec::with_capacity(rows.len() * per));
+            for &t in &rows {
+                gi.extend_from_slice(&du[t * per..(t + 1) * per]);
+                gj.extend_from_slice(&dv[t * per..(t + 1) * per]);
+            }
+            let found = self.offsets(f, &of_float(f64::from_bits(u))?, &of_float(f64::from_bits(v))?, &of_float(small)?, &gi, &gj)?;
+            for (k, &t) in rows.iter().enumerate() {
+                for (q, point) in found[k * per..(k + 1) * per].iter().enumerate() {
+                    out[(t * per + q) * 3..(t * per + q) * 3 + 3].copy_from_slice(point);
                 }
             }
         }

@@ -1011,7 +1011,7 @@ mod smooth_chart {
                     // Tiles' steps: floats, within the call's allowance of its biggest
                     let (faces, ur, vr, du, dv) = (ints(&ask["faces"]), floats(&ask["ur"]), floats(&ask["vr"]), floats(&ask["du"]), floats(&ask["dv"]));
                     let (per, small, within) = (ask["per"].as_u64().unwrap() as usize, float(&ask["small"]), float(&ask["within"]));
-                    let found = asked(&chart, case, name, || chart.step(&faces, &ur, &vr, &du, &dv, per, small)).unwrap();
+                    let found = asked(&chart, case, name, || chart.step(&faces, &ur, &vr, &du, &dv, per, small, None)).unwrap();
                     let wanted = floats(&ask["out"]);
                     let most = wanted.iter().fold(0.0f64, |m, x| m.max(x.abs()));
                     assert!(found.len() == wanted.len() && found.iter().zip(&wanted).all(|(a, b)| (a - b).abs() <= within * most), "{name}: tiles' steps of {small}");

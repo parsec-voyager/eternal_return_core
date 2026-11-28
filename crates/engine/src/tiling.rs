@@ -77,7 +77,7 @@ impl Polygons {
 /// bit may differ); a corner that isn't a number is on neither side.
 pub fn clip_half_planes(polygons: &Polygons, normals: &[f64], offsets: &[f64]) -> Result<Polygons, BadShape> {
     polygons.fits()?;
-    let (n, width, d) = (polygons.len(), polygons.width, polygons.d);
+    let (n, d) = (polygons.len(), polygons.d);
     if normals.len() != n * d || offsets.len() != n {
         return Err(BadShape(format!("{n} polygons of {d} coordinates need {} normals' numbers and {n} offsets, got {} and {}", n * d, normals.len(), offsets.len())));
     }
