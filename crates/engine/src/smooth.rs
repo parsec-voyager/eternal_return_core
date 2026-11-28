@@ -18,7 +18,11 @@
 //! leaves by, into the face there (a face's own polynomial carried on past its sides is nowhere near the surface).
 
 use crate::chart::V3;
+use crate::numbers::{Q5, integer_ratio, quotient};
 use crate::patch;
+use dashu::base::BitTest;
+use dashu::integer::IBig;
+use dashu::rational::RBig;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -34,6 +38,8 @@ pub const PAST_SIDE: f64 = 1e-12;
 pub const MOST_HOPS: usize = 8;
 /// How many nodes the trees keep before they're let go of (the roots and the corner leaves stay).
 pub const NODES_KEPT: usize = 60000;
+/// How many levels an exact walk goes at most.
+pub const EXACT_DEPTH: usize = 1 << 16;
 
 /// What a face is: a quad (Catmull-Clark's) or a triangle (Loop's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -172,8 +178,29 @@ struct Node {
     points: Vec<V3>,
 }
 
+/// A patch exactly: its coefficients are whole numbers over one denominator, `c[(a n + b) 3 + k] / d`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExactPatch {
+    pub d: IBig,
+    pub c: Vec<IBig>,
+}
+
+/// What's at a node of an irregular face's exact tree: a leaf (a regular piece: its patch), or a split (and,
+/// where there are no borders, its corner that's an extraordinary vertex, if one is, with the vertex's limit point).
+#[derive(Debug, Clone)]
+enum ExactNode {
+    Leaf(Arc<ExactPatch>),
+    Split(Option<(usize, [RBig; 3])>),
+}
+
 #[derive(Debug, Default)]
 struct Trees {
+    /// The exact trees' nodes, as given: by face and path (the children's numbers from the root)
+    exact: HashMap<(usize, Vec<u8>), ExactNode>,
+    /// Regular faces' patches exactly, as given
+    exact_patches: HashMap<usize, Arc<ExactPatch>>,
+    /// By a border: nodes' corners' limit points, as given
+    exact_corners: HashMap<(usize, Vec<u8>, usize), [RBig; 3]>,
     shapes: Vec<Shape>,
     /// Each irregular face's root, and which of its corners are regular
     roots: HashMap<usize, (Arc<Node>, Vec<bool>)>,
@@ -193,6 +220,12 @@ pub enum Need {
     Child(usize, usize),
     /// A shape's corners' limit masks
     Limits(usize),
+    /// A regular face's patch exactly
+    Patch(usize),
+    /// What's at a node of an irregular face's exact tree (the face, the path)
+    Node(usize, Vec<u8>),
+    /// By a border: the limit point of a corner of a node of a face's exact tree (the face, the path, the corner)
+    Corner(usize, Vec<u8>, usize),
 }
 
 /// Why an evaluation stopped.
@@ -225,6 +258,9 @@ pub struct Sides {
     pub point: Vec<[[f64; 2]; 4]>,
     pub beyond: Vec<[i64; 4]>,
     pub map: Vec<[[[f64; 3]; 2]; 4]>,
+    /// Which side of the face beyond each side that is (-1: none): for the exact questions, whose maps are worked
+    /// out from the two faces' corners
+    pub beyond_side: Vec<[i64; 4]>,
 }
 
 /// A smooth chart, for points in floats.
@@ -256,8 +292,11 @@ impl Smooth {
         if sides.normal.len() != faces || sides.point.len() != faces || sides.beyond.len() != faces || sides.map.len() != faces {
             return bad("a smooth chart's sides don't fit its faces");
         }
-        if sides.beyond.iter().flatten().any(|&g| g >= faces as i64) {
+        if sides.beyond.iter().flatten().any(|&g| g >= faces as i64) || sides.beyond_side.len() != faces {
             return bad("a smooth chart's sides name faces it hasn't");
+        }
+        if sides.beyond_side.iter().flatten().any(|&j| j >= 4) {
+            return bad("a smooth chart's sides name sides a face hasn't");
         }
         for patch in quad.iter().chain(triangle.iter()) {
             if patch.controls == 0 || patch.m.len() != order * order * patch.controls {
@@ -708,5 +747,574 @@ impl Smooth {
             }
         }
         Ok(outs)
+    }
+}
+
+// ----- exactly -----
+
+/// A number the exact questions are asked in: a fraction, or `a + b sqrt 5` (a Penrose or girih point of a face).
+pub trait Number: Clone {
+    fn of(r: &RBig) -> Self;
+    fn plus(&self, y: &Self) -> Self;
+    fn minus(&self, y: &Self) -> Self;
+    fn times(&self, k: &RBig) -> Self;
+    fn product(&self, y: &Self) -> Self;
+    fn less(&self, y: &Self) -> bool;
+    /// How many halvings its denominator holds at most
+    fn den_bits(&self) -> usize;
+}
+
+impl Number for RBig {
+    fn of(r: &RBig) -> RBig {
+        r.clone()
+    }
+    fn plus(&self, y: &RBig) -> RBig {
+        self + y
+    }
+    fn minus(&self, y: &RBig) -> RBig {
+        self - y
+    }
+    fn times(&self, k: &RBig) -> RBig {
+        self * k
+    }
+    fn product(&self, y: &RBig) -> RBig {
+        self * y
+    }
+    fn less(&self, y: &RBig) -> bool {
+        self < y
+    }
+    fn den_bits(&self) -> usize {
+        self.denominator().bit_len()
+    }
+}
+
+/// The sign of `a + b sqrt 5`, exactly.
+fn q5_sign(x: &Q5) -> i8 {
+    let zero = RBig::ZERO;
+    if x.a >= zero && x.b >= zero {
+        return if x.a == zero && x.b == zero { 0 } else { 1 };
+    }
+    if x.a <= zero && x.b <= zero {
+        return -1;
+    }
+    // Opposite signs: whichever of a^2 and 5 b^2 is bigger wins
+    let big = &x.a * &x.a - RBig::from(5) * &x.b * &x.b;
+    if big > zero {
+        if x.a > zero { 1 } else { -1 }
+    } else if big < zero {
+        if x.b > zero { 1 } else { -1 }
+    } else {
+        0
+    }
+}
+
+impl Number for Q5 {
+    fn of(r: &RBig) -> Q5 {
+        Q5::new(r.clone(), RBig::ZERO)
+    }
+    fn plus(&self, y: &Q5) -> Q5 {
+        self.add(y)
+    }
+    fn minus(&self, y: &Q5) -> Q5 {
+        self.sub(y)
+    }
+    fn times(&self, k: &RBig) -> Q5 {
+        self.scale(k)
+    }
+    fn product(&self, y: &Q5) -> Q5 {
+        self.mul(y)
+    }
+    fn less(&self, y: &Q5) -> bool {
+        q5_sign(&self.sub(y)) < 0
+    }
+    fn den_bits(&self) -> usize {
+        self.a.denominator().bit_len().max(self.b.denominator().bit_len())
+    }
+}
+
+fn whole(x: i64) -> RBig {
+    RBig::from(x)
+}
+
+fn half() -> RBig {
+    RBig::from_parts(IBig::ONE, dashu::integer::UBig::from(2u8))
+}
+
+impl Kind {
+    /// The corners' places as whole numbers.
+    fn corners_whole(self) -> &'static [(i64, i64)] {
+        match self {
+            Kind::Quad => &[(0, 0), (1, 0), (1, 1), (0, 1)],
+            Kind::Triangle => &[(0, 0), (1, 0), (0, 1)],
+        }
+    }
+
+    /// Whether the face holds the exact point (s, t) of its parameters.
+    fn holds<N: Number>(self, s: &N, t: &N) -> bool {
+        let (zero, one) = (N::of(&RBig::ZERO), N::of(&RBig::ONE));
+        match self {
+            Kind::Quad => !(s.less(&zero) || t.less(&zero) || one.less(s) || one.less(t)),
+            Kind::Triangle => !(s.less(&zero) || t.less(&zero) || one.less(&s.plus(t))),
+        }
+    }
+
+    /// [`Kind::child`] for exact numbers.
+    fn child_exactly<N: Number>(self, s: &N, t: &N) -> usize {
+        let half = N::of(&half());
+        match self {
+            Kind::Quad => [[0, 3], [1, 2]][!s.less(&half) as usize][!t.less(&half) as usize],
+            Kind::Triangle => {
+                if !s.less(&half) {
+                    1
+                } else if !t.less(&half) {
+                    2
+                } else if s.plus(t).less(&half) {
+                    0
+                } else {
+                    3
+                }
+            }
+        }
+    }
+}
+
+/// The affine map from a face's parameters to those of the face beyond its side k, whose side j that is: ((L, a
+/// 2 x 2), t), q = L p + t, exactly. The two joined as the regular lattice joins them: a quad's neighbor the square
+/// beside it, a triangle's the triangle completing a parallelogram; a triangle beside a quad stands on its side, as
+/// far out as the quad's other side is in.
+fn side_map(here: Kind, k: usize, there: Kind, j: usize) -> ([[RBig; 2]; 2], [RBig; 2]) {
+    let corners = |kind: Kind| -> Vec<[RBig; 2]> { kind.corners_whole().iter().map(|&(a, b)| [whole(a), whole(b)]).collect() };
+    let (p, g) = (corners(here), corners(there));
+    let (m, n) = (p.len(), g.len());
+    let (a, b) = (&p[k], &p[(k + 1) % m]);
+    let half = half();
+    let out: [RBig; 2] = if m == 4 {
+        let before = &p[(k + m - 1) % m];
+        [&a[0] - &before[0], &a[1] - &before[1]]
+    } else {
+        let third = &p[(k + 2) % m];
+        [(&a[0] + &b[0]) * &half - &third[0], (&a[1] + &b[1]) * &half - &third[1]]
+    };
+    let far: [RBig; 2] = if n == 4 { [&a[0] + &out[0], &a[1] + &out[1]] } else { [(&a[0] + &b[0]) * &half + &out[0], (&a[1] + &b[1]) * &half + &out[1]] };
+    // Columns: the side back (a - b) and out to the far corner (far - b), here; their images there
+    let (f00, f10, f01, f11) = (&a[0] - &b[0], &a[1] - &b[1], &far[0] - &b[0], &far[1] - &b[1]);
+    let (g0, g1, g2) = (&g[j], &g[(j + 1) % n], &g[(j + 2) % n]);
+    let (h00, h10, h01, h11) = (&g1[0] - &g0[0], &g1[1] - &g0[1], &g2[0] - &g0[0], &g2[1] - &g0[1]);
+    let det = &f00 * &f11 - &f01 * &f10;
+    let (i00, i01, i10, i11) = (&f11 / &det, -&f01 / &det, -&f10 / &det, &f00 / &det);
+    let l = [[&h00 * &i00 + &h01 * &i10, &h00 * &i01 + &h01 * &i11], [&h10 * &i00 + &h11 * &i10, &h10 * &i01 + &h11 * &i11]];
+    let t = [&g0[0] - &l[0][0] * &b[0] - &l[0][1] * &b[1], &g0[1] - &l[1][0] * &b[0] - &l[1][1] * &b[1]];
+    (l, t)
+}
+
+/// A leaf of an exact tree where a walk found it: its patch, and where it is in the face's parameters (its own
+/// s = sign (u - u0) / size).
+#[derive(Debug, Clone)]
+pub struct ExactLeaf {
+    pub patch: Arc<ExactPatch>,
+    pub u0: RBig,
+    pub v0: RBig,
+    pub size: RBig,
+    pub sign: i64,
+}
+
+impl ExactLeaf {
+    /// The face's exact (u, v) in the leaf's own parameters.
+    fn local<N: Number>(&self, u: &N, v: &N) -> (N, N) {
+        let scale = whole(self.sign) / &self.size;
+        (u.minus(&N::of(&self.u0)).times(&scale), v.minus(&N::of(&self.v0)).times(&scale))
+    }
+}
+
+/// A patch's point at exact (s, t).
+fn exact_value<N: Number>(patch: &ExactPatch, n: usize, s: &N, t: &N) -> [N; 3] {
+    let one = N::of(&RBig::ONE);
+    let (mut sp, mut tp) = (vec![one.clone()], vec![one]);
+    for k in 1..n {
+        sp.push(sp[k - 1].product(s));
+        tp.push(tp[k - 1].product(t));
+    }
+    let zero = N::of(&RBig::ZERO);
+    let mut total = [zero.clone(), zero.clone(), zero];
+    for a in 0..n {
+        for b in 0..n {
+            let cell = &patch.c[(a * n + b) * 3..(a * n + b) * 3 + 3];
+            if cell.iter().all(|c| *c == IBig::ZERO) {
+                continue;
+            }
+            let power = sp[a].product(&tp[b]);
+            for k in 0..3 {
+                if cell[k] != IBig::ZERO {
+                    total[k] = total[k].plus(&power.times(&RBig::from(cell[k].clone())));
+                }
+            }
+        }
+    }
+    let under = RBig::ONE / RBig::from(patch.d.clone());
+    total.map(|x| x.times(&under))
+}
+
+impl Smooth {
+    // ----- what the exact questions are given -----
+
+    fn patch_fits(&self, d: &IBig, c: &[IBig]) -> Result<(), Stop> {
+        if *d == IBig::ZERO || c.len() != self.order * self.order * 3 {
+            return bad("an exact patch that doesn't fit the chart's order");
+        }
+        Ok(())
+    }
+
+    /// A regular face's patch exactly: its coefficients times d.
+    pub fn set_patch(&self, face: usize, d: IBig, c: Vec<IBig>) -> Result<(), Stop> {
+        self.patch_fits(&d, &c)?;
+        if face >= self.len() {
+            return bad("no such face");
+        }
+        self.trees.write().unwrap().exact_patches.insert(face, Arc::new(ExactPatch { d, c }));
+        Ok(())
+    }
+
+    /// What's at a node of an irregular face's exact tree: its patch (its coefficients times d) if it's a regular
+    /// piece; else, where there are no borders, its corner that's an extraordinary vertex and the vertex's limit
+    /// point, if it has one.
+    pub fn set_node(&self, face: usize, path: &[u8], leaf: Option<(IBig, Vec<IBig>)>, corner: Option<(usize, [RBig; 3])>) -> Result<(), Stop> {
+        if face >= self.len() || path.iter().any(|&c| c >= 4) || corner.as_ref().is_some_and(|(k, _)| *k >= self.kinds[face].corners().len()) {
+            return bad("no such face, child or corner");
+        }
+        let node = match leaf {
+            Some((d, c)) => {
+                self.patch_fits(&d, &c)?;
+                ExactNode::Leaf(Arc::new(ExactPatch { d, c }))
+            }
+            None => ExactNode::Split(corner),
+        };
+        self.trees.write().unwrap().exact.insert((face, path.to_vec()), node);
+        Ok(())
+    }
+
+    /// By a border: the limit point of a corner of a node of a face's exact tree.
+    pub fn set_corner(&self, face: usize, path: &[u8], corner: usize, point: [RBig; 3]) -> Result<(), Stop> {
+        if face >= self.len() || corner >= self.kinds[face].corners().len() {
+            return bad("no such face or corner");
+        }
+        self.trees.write().unwrap().exact_corners.insert((face, path.to_vec(), corner), point);
+        Ok(())
+    }
+
+    // ----- the exact questions -----
+
+    /// [`Smooth::relocated`] exactly: face f's point (u, v) as (the face it's on, its u and v there).
+    pub fn relocated_exactly<N: Number>(&self, face: usize, u: &N, v: &N) -> Result<(usize, N, N), Stop> {
+        let (mut f, mut u, mut v) = (face, u.clone(), v.clone());
+        let zero = N::of(&RBig::ZERO);
+        for _ in 0..=MOST_HOPS {
+            let kind = self.kinds[f];
+            if kind.holds(&u, &v) {
+                return Ok((f, u, v));
+            }
+            let p = kind.corners_whole();
+            let m = p.len();
+            let (mu, mv) = (whole(p.iter().map(|c| c.0).sum::<i64>()) / whole(m as i64), whole(p.iter().map(|c| c.1).sum::<i64>()) / whole(m as i64));
+            // The side the way from the middle leaves by: the least room / toward
+            let mut best: Option<(usize, N, RBig)> = None;
+            for k in 0..m {
+                let (a, b) = (p[k], p[(k + 1) % m]);
+                let (n0, n1) = (whole(b.1 - a.1), whole(a.0 - b.0));
+                let toward = u.minus(&N::of(&mu)).times(&n0).plus(&v.minus(&N::of(&mv)).times(&n1));
+                if !zero.less(&toward) {
+                    continue;
+                }
+                let room = &n0 * (whole(a.0) - &mu) + &n1 * (whole(a.1) - &mv);
+                if best.as_ref().is_none_or(|(_, most, least)| most.times(&room).less(&toward.times(least))) {
+                    best = Some((k, toward, room));
+                }
+            }
+            let Some((k, _, _)) = best else { return bad(format!("face {f}: a point off it past no side")) };
+            let g = self.sides.beyond[f][k];
+            if g < 0 {
+                break;
+            }
+            let j = self.sides.beyond_side[f][k];
+            if j < 0 || j as usize >= self.kinds[g as usize].corners().len() {
+                return bad(format!("face {f}: no side of the face beyond its side {k}"));
+            }
+            let (l, t) = side_map(kind, k, self.kinds[g as usize], j as usize);
+            let moved = (u.times(&l[0][0]).plus(&v.times(&l[0][1])).plus(&N::of(&t[0])), u.times(&l[1][0]).plus(&v.times(&l[1][1])).plus(&N::of(&t[1])));
+            (u, v) = moved;
+            f = g as usize;
+        }
+        bad(format!("face {f}: a point past its sides too far to place"))
+    }
+
+    /// An irregular face's point at exact (u, v): the leaf it's in, or its point if it's an extraordinary vertex's.
+    fn exact_at<N: Number>(&self, face: usize, u: &N, v: &N) -> Result<(Option<ExactLeaf>, Option<[RBig; 3]>), Stop> {
+        let kind = self.kinds[face];
+        if !kind.holds(u, v) {
+            // Off the face, the walk toward an extraordinary corner beside it never ends
+            return bad(format!("face {face}: a point that is off it"));
+        }
+        // A split puts a vertex at every multiple of its pieces' size: by a border a point a whole number over 2^k
+        // is a corner by k levels down or in a regular piece before; any other may walk along a border for ever
+        let deepest = if self.border { u.den_bits().max(v.den_bits()) + 64 } else { EXACT_DEPTH };
+        let same = |a: &N, b: &N| !a.less(b) && !b.less(a);
+        let (two, children) = (whole(2), kind.children());
+        let (mut path, mut s, mut t) = (Vec::new(), u.clone(), v.clone());
+        let (mut u0, mut v0, mut size, mut sign) = (RBig::ZERO, RBig::ZERO, RBig::ONE, 1i64);
+        while path.len() < deepest {
+            let node = self.trees.read().unwrap().exact.get(&(face, path.clone())).cloned().ok_or_else(|| Stop::Need(Need::Node(face, path.clone())))?;
+            match node {
+                ExactNode::Leaf(patch) => return Ok((Some(ExactLeaf { patch, u0, v0, size, sign }), None)),
+                ExactNode::Split(corner) => {
+                    if self.border {
+                        for (k, &(cs, ct)) in kind.corners_whole().iter().enumerate() {
+                            if same(&s, &N::of(&whole(cs))) && same(&t, &N::of(&whole(ct))) {
+                                let point = self.trees.read().unwrap().exact_corners.get(&(face, path.clone(), k)).cloned();
+                                return Ok((None, Some(point.ok_or(Stop::Need(Need::Corner(face, path, k)))?)));
+                            }
+                        }
+                    } else if let Some((k, point)) = corner {
+                        let (cs, ct) = kind.corners_whole()[k];
+                        if same(&s, &N::of(&whole(cs))) && same(&t, &N::of(&whole(ct))) {
+                            return Ok((None, Some(point)));
+                        }
+                    }
+                }
+            }
+            let c = kind.child_exactly(&s, &t);
+            let ((ou, ov), turn) = children[c];
+            let (ou, ov, turn) = (whole(ou as i64), whole(ov as i64), whole(turn as i64));
+            s = s.times(&two).minus(&N::of(&ou)).times(&turn);
+            t = t.times(&two).minus(&N::of(&ov)).times(&turn);
+            let step = whole(sign) * &size / &two;
+            u0 += &step * &ou;
+            v0 += &step * &ov;
+            size /= &two;
+            sign *= turn_sign(&turn);
+            path.push(c as u8);
+        }
+        if self.border {
+            return bad(format!("face {face}: no exact point there: near a border between quads and triangles, only at halves, quarters, ... of the face"));
+        }
+        bad(format!("face {face}: no leaf within {EXACT_DEPTH} levels"))
+    }
+
+    fn exact_patch(&self, face: usize) -> Result<Arc<ExactPatch>, Stop> {
+        self.trees.read().unwrap().exact_patches.get(&face).cloned().ok_or(Stop::Need(Need::Patch(face)))
+    }
+
+    /// Face f's point at exact (u, v), in fractions or in Q(sqrt 5): past its sides, the surface's there.
+    pub fn exact_point<N: Number>(&self, face: usize, u: &N, v: &N) -> Result<[N; 3], Stop> {
+        if face >= self.len() {
+            return bad(format!("face {face} of {}", self.len()));
+        }
+        let (f, u, v) = self.relocated_exactly(face, u, v)?;
+        if self.regular[f] {
+            return Ok(exact_value(&*self.exact_patch(f)?, self.order, &u, &v));
+        }
+        match self.exact_at(f, &u, &v)? {
+            (Some(leaf), _) => {
+                let (s, t) = leaf.local(&u, &v);
+                Ok(exact_value(&leaf.patch, self.order, &s, &t))
+            }
+            (None, Some(point)) => Ok(point.map(|c| N::of(&c))),
+            (None, None) => bad("an exact walk that found nothing"),
+        }
+    }
+}
+
+fn turn_sign(turn: &RBig) -> i64 {
+    if *turn < RBig::ZERO { -1 } else { 1 }
+}
+
+// ----- a lattice's steps, exactly -----
+
+/// A fraction as the nearest float.
+fn to_float(x: &RBig) -> f64 {
+    quotient(x.numerator(), &IBig::from(x.denominator().clone()))
+}
+
+/// A float as the fraction it is.
+fn of_float(x: f64) -> Result<RBig, Stop> {
+    let (top, shift) = integer_ratio(x).ok_or_else(|| Stop::Bad("an offset that isn't a number".into()))?;
+    Ok(RBig::from(top) / RBig::from(IBig::ONE << shift))
+}
+
+/// A polynomial's coefficients (of u^a v^b, n x n x 3) about (u0, v0): the coefficients of du^a dv^b.
+fn shifted(coefficients: &[f64], n: usize, u0: f64, v0: f64) -> Vec<f64> {
+    let binomial = |i: usize, a: usize| -> f64 { (0..a).fold(1.0, |c, k| c * (i - k) as f64 / (k + 1) as f64).round() };
+    let up: Vec<f64> = (0..n).map(|k| u0.powf(k as f64)).collect();
+    let vp: Vec<f64> = (0..n).map(|k| v0.powf(k as f64)).collect();
+    let mut out = vec![0.0; n * n * 3];
+    for i in 0..n {
+        for j in 0..n {
+            let c = &coefficients[(i * n + j) * 3..(i * n + j) * 3 + 3];
+            if c.iter().all(|&x| x == 0.0) {
+                continue;
+            }
+            for a in 0..=i {
+                let ka = binomial(i, a) * up[i - a];
+                for b in 0..=j {
+                    let k = ka * binomial(j, b) * vp[j - b];
+                    for (x, value) in c.iter().enumerate() {
+                        out[(a * n + b) * 3 + x] += k * value;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+impl ExactLeaf {
+    /// The patch's coefficients as floats (each a whole number over a whole number, rounded once).
+    fn floats(&self) -> Vec<f64> {
+        self.patch.c.iter().map(|c| quotient(c, &self.patch.d)).collect()
+    }
+
+    /// About the face's point (U, V) + h anchor (a point of this leaf's near the points asked), in steps of h: (E, c),
+    /// so the point h (gi, gj) from (U, V) is S0 + h (c + sum E[a][b] (gi - anchor_0)^a (gj - anchor_1)^b): this
+    /// patch's Taylor coefficients at the anchor in floats (about a point inside the piece nothing cancels), and
+    /// the exact difference of its value there from the surface's at (U, V) (S0), over h, rounded once: a few steps
+    /// of h, as small as 2^-1000 of the face.
+    fn expansion(&self, n: usize, u: &RBig, v: &RBig, h: &RBig, s0: &[RBig; 3], anchor: [f64; 2]) -> Result<(Vec<f64>, V3), Stop> {
+        let (s, t) = self.local(&(u + h * of_float(anchor[0])?), &(v + h * of_float(anchor[1])?));
+        let mut e = shifted(&self.floats(), n, to_float(&s), to_float(&t));
+        // h^(a + b - 1) step^(a + b), as step times (h step)^(a + b - 1): h step, the lattice's step in the piece's
+        // own parameters, is a number of ordinary size, where step's powers alone overflow (a piece 2^-130 of its
+        // face across, a quartic's eighth power)
+        let step = self.sign as f64 / to_float(&self.size);
+        let ratio = to_float(&(h * whole(self.sign) / &self.size));
+        for a in 0..n {
+            for b in 0..n {
+                let k = if a + b > 0 { step * ratio.powf((a + b) as f64 - 1.0) } else { 0.0 };
+                for x in 0..3 {
+                    e[(a * n + b) * 3 + x] *= k;
+                }
+            }
+        }
+        let value = exact_value(&self.patch, n, &s, &t);
+        let c = [0, 1, 2].map(|i| to_float(&((&value[i] - &s0[i]) / h)));
+        Ok((e, c))
+    }
+}
+
+impl Smooth {
+    /// What's at a node of a face's exact tree: its leaf (None: a split).
+    fn exact_leaf(&self, face: usize, path: &[u8]) -> Result<Option<Arc<ExactPatch>>, Stop> {
+        match self.trees.read().unwrap().exact.get(&(face, path.to_vec())) {
+            Some(ExactNode::Leaf(patch)) => Ok(Some(patch.clone())),
+            Some(ExactNode::Split(_)) => Ok(None),
+            None => Err(Stop::Need(Need::Node(face, path.to_vec()))),
+        }
+    }
+
+    /// An irregular face's points (U, V) + h (gi, gj) (exact base and step, small float offsets in steps) from its
+    /// point at (U, V), over h: three floats each. A leaf's points from its patch's expansion about a point of its
+    /// own among them; a point within h / 8 of an extraordinary vertex exactly, on its own.
+    pub fn offsets(&self, face: usize, u: &RBig, v: &RBig, h: &RBig, gi: &[f64], gj: &[f64]) -> Result<Vec<V3>, Stop> {
+        if face >= self.len() || gj.len() != gi.len() {
+            return bad("a face the chart hasn't, or offsets that don't pair");
+        }
+        if *h == RBig::ZERO {
+            return bad("a lattice with no step");
+        }
+        let (kind, n) = (self.kinds[face], self.order);
+        let s0 = self.exact_point(face, u, v)?;
+        let mut out = vec![[0.0; 3]; gi.len()];
+        let (half, two, four) = (half(), whole(2), whole(4));
+        // Down the tree: a node's own parameters of the points are A + B (gi, gj), A exact, B its step: which child
+        // each is in, from the middle's place in steps, (1/2 - A) / B, exactly, then against the floats
+        let mut stack: Vec<(Vec<u8>, Vec<usize>, RBig, RBig, RBig, ExactPlace)> = vec![(Vec::new(), (0..gi.len()).collect(), u.clone(), v.clone(), h.clone(), ExactPlace::root())];
+        while let Some((path, rows, a_s, a_t, b, place)) = stack.pop() {
+            if rows.is_empty() {
+                continue;
+            }
+            if let Some(patch) = self.exact_leaf(face, &path)? {
+                // Expanded about a point of the leaf's own among these (the middle one asked, in whole steps)
+                let leaf = place.leaf(patch);
+                let middle = rows[rows.len() / 2];
+                let anchor = [gi[middle].round_ties_even(), gj[middle].round_ties_even()];
+                let (mut e, c) = leaf.expansion(n, u, v, h, &s0, anchor)?;
+                e[..3].fill(0.0);
+                for &row in &rows {
+                    let sum = patch::value(&e, n, gi[row] - anchor[0], gj[row] - anchor[1], 0, 0);
+                    out[row] = [c[0] + sum[0], c[1] + sum[1], c[2] + sum[2]];
+                }
+                continue;
+            }
+            let positive = b > RBig::ZERO;
+            let sign = if positive { 1.0 } else { -1.0 };
+            let (middle_s, middle_t) = (to_float(&((&half - &a_s) / &b)), to_float(&((&half - &a_t) / &b)));
+            let size = if positive { b.clone() } else { -b.clone() };
+            let half_steps = to_float(&(&half / &size));
+            let mut parts: [Vec<usize>; 4] = Default::default();
+            for &row in &rows {
+                let (ds, dt) = (sign * (gi[row] - middle_s), sign * (gj[row] - middle_t));
+                let c = match kind {
+                    Kind::Quad => match (ds >= 0.0, dt >= 0.0) {
+                        (true, true) => 2,
+                        (true, false) => 1,
+                        (false, true) => 3,
+                        (false, false) => 0,
+                    },
+                    Kind::Triangle => {
+                        if ds >= 0.0 {
+                            1
+                        } else if dt >= 0.0 {
+                            2
+                        } else if ds + dt < -half_steps {
+                            0
+                        } else {
+                            3
+                        }
+                    }
+                };
+                parts[c].push(row);
+            }
+            for (c, ((ou, ov), turn)) in kind.children().into_iter().enumerate() {
+                let sub = std::mem::take(&mut parts[c]);
+                if sub.is_empty() {
+                    continue;
+                }
+                let mut down = path.clone();
+                down.push(c as u8);
+                // (A child under h / 8: |B|, h over the node's size, past 4)
+                if size > four && self.exact_leaf(face, &down)?.is_none() {
+                    // Within h / 8 of an extraordinary vertex (at it, on a lattice): exactly, a point at a time
+                    for row in sub {
+                        let p = self.exact_point(face, &(u + h * of_float(gi[row])?), &(v + h * of_float(gj[row])?))?;
+                        out[row] = [0, 1, 2].map(|k| to_float(&((&p[k] - &s0[k]) / h)));
+                    }
+                    continue;
+                }
+                let (ou, ov, turn) = (whole(ou as i64), whole(ov as i64), whole(turn as i64));
+                stack.push((down, sub, &turn * (&two * &a_s - &ou), &turn * (&two * &a_t - &ov), &two * &turn * &b, place.child(&ou, &ov, &turn)));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Where a node of an exact tree is in its face's parameters.
+#[derive(Debug, Clone)]
+struct ExactPlace {
+    u0: RBig,
+    v0: RBig,
+    size: RBig,
+    sign: i64,
+}
+
+impl ExactPlace {
+    fn root() -> ExactPlace {
+        ExactPlace { u0: RBig::ZERO, v0: RBig::ZERO, size: RBig::ONE, sign: 1 }
+    }
+
+    fn child(&self, ou: &RBig, ov: &RBig, turn: &RBig) -> ExactPlace {
+        let step = whole(self.sign) * &self.size / whole(2);
+        ExactPlace { u0: &self.u0 + &step * ou, v0: &self.v0 + &step * ov, size: &self.size / whole(2), sign: self.sign * turn_sign(turn) }
+    }
+
+    fn leaf(&self, patch: Arc<ExactPatch>) -> ExactLeaf {
+        ExactLeaf { patch, u0: self.u0.clone(), v0: self.v0.clone(), size: self.size.clone(), sign: self.sign }
     }
 }

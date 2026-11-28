@@ -15,8 +15,14 @@ Floats as their 64 bits; a child's matrix as its entries that aren't 0, (row, co
 The two differ in the last bits, and a derivative multiplies that by its piece's size's inverse for each order: an
 answer's "slack" is what that allows a point (see the add-on's tools/checks/chart_points.py), beside 1e-9 of the
 value's own size.
+
+And the exact questions ("exact"): what the exact trees were given (regular faces' patches, nodes, corners' limit
+points: whole numbers in decimal, fractions as [numerator, denominator]), and points asked in fractions ("point"),
+in Q(sqrt 5) ("q5": pairs of fractions) and lattices' steps ("offsets": floats again, within 1e-9 of the biggest of a
+call's): the fractions must be the same to the last digit; null where there's no answer.
 """
 import importlib, importlib.util, json, os, struct, sys, types
+from fractions import Fraction
 import numpy as np
 out, core_folder = sys.argv[1], sys.argv[2]
 REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return"))
@@ -37,15 +43,45 @@ MESHES = (("cube", check.cube, "catmull_clark"), ("torus of quads", check.torus,
           ("tetrahedron", check.tetrahedron, "loop"), ("capped cylinder", check.cylinder, "stam_loop"))
 
 
+I = lambda x: str(int(x))
+F = lambda x: [str(Fraction(x).numerator), str(Fraction(x).denominator)]
+
+
 class Given:
     """The core's chart, noting what its trees are given"""
 
     def __init__(self, real):
         self.real, self.shapes, self.children, self.limits, self.roots = real, [], {}, {}, []
         self.weights = {}
+        self.patches, self.nodes, self.corners = [], [], []
 
     def evaluate(self, *args):
         return self.real.evaluate(*args)
+
+    def exact_point(self, *args):
+        return self.real.exact_point(*args)
+
+    def point_q5(self, *args):
+        return self.real.point_q5(*args)
+
+    def offsets(self, *args):
+        return self.real.offsets(*args)
+
+    def exact_offset(self, *args):
+        return self.real.exact_offset(*args)
+
+    def set_patch(self, face, d, c):
+        self.patches.append([int(face), I(d), [I(x) for x in c]])
+        return self.real.set_patch(face, d, c)
+
+    def set_node(self, face, path, d=None, c=None, corner=None, point=None):
+        self.nodes.append([int(face), list(path), None if d is None else I(d), None if c is None else [I(x) for x in c],
+                           corner, None if point is None else [F(x) for x in point]])
+        return self.real.set_node(face, path, d, c, corner, point)
+
+    def set_corner(self, face, path, corner, point):
+        self.corners.append([int(face), list(path), int(corner), [F(x) for x in point]])
+        return self.real.set_corner(face, path, corner, point)
 
     def add_shape(self, n, control):
         self.shapes.append({"n": int(n), "control": None if control is None else [int(x) for x in control]})
@@ -98,6 +134,58 @@ def asks_of(chart, rng):
     return [(kind, np.asarray(f, dtype=np.int64), np.asarray(u, dtype=float), np.asarray(v, dtype=float)) for kind, f, u, v in out]
 
 
+def exact_asks(own, cored, rng):
+    """The exact questions, a few of each kind, with the Python's answers (the core's the same, or the vectors
+    aren't written)"""
+    F_ = len(own.sides)
+    faces = rng.permutation(F_)[:min(F_, 2)].tolist()
+    asks = []
+
+    def both(question):
+        answers = []
+        for chart, on in ((own, False), (cored, True)):
+            subdivision._native = native if on else None
+            try:
+                answers.append(question(chart))
+            except subdivision.ExtraordinaryError:
+                answers.append(None)
+        subdivision._native = native
+        return answers
+    for f in faces:
+        triangle = own.sides[f] == 3
+        mu, mv = (Fraction(1, 3), Fraction(1, 3)) if triangle else (Fraction(1, 2), Fraction(1, 2))
+        spots = [(Fraction(1, 4), Fraction(1, 2)), (Fraction(3, 8), Fraction(5, 64)), (Fraction(-1, 8), Fraction(3, 8)),
+                 (Fraction(5, 8), Fraction(5, 8) if triangle else Fraction(9, 8))]
+        spots += [] if own.border else [(Fraction(1, 3), Fraction(2, 7))]
+        for cu, cv in own.schemes[f].corners:
+            spots += [(Fraction(cu), Fraction(cv)), (cu + (mu - cu) / 8, cv + (mv - cv) / 8)]
+        for u, v in spots:
+            a, b = both(lambda chart: chart._exact_point(f, u, v))
+            assert a == b, (f, u, v)
+            asks.append({"kind": "point", "face": f, "u": F(u), "v": F(v), "out": None if a is None else [F(x) for x in a]})
+            q = lambda x, part: (x - part * 2, part * Fraction(8, 9))
+            qu, qv = (u, Fraction(0)) if own.border else q(u, Fraction(1, 64)), (v, Fraction(0)) if own.border else q(v, Fraction(-1, 128))
+            a, b = both(lambda chart: chart.point_q5(f, qu, qv))
+            assert a == b, (f, qu, qv)
+            asks.append({"kind": "q5", "face": f, "u": [F(qu[0]), F(qu[1])], "v": [F(qv[0]), F(qv[1])],
+                         "out": None if a is None else [[F(x[0]), F(x[1])] for x in a]})
+        if own.regular[f]:
+            continue
+        for M in (1 << 26,) + (() if own.border else (3 ** 16,)):
+            for I_, J_ in ((M // 3, M // 5), (0, 0), (1, 0)):
+                gi, gj = rng.uniform(-3.0, 3.0, 6), rng.uniform(-3.0, 3.0, 6)
+                gi[:3], gj[:3] = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+                gi, gj = np.clip(gi, -I_, M - I_), np.clip(gj, -J_, M - J_ - (I_ if triangle else 0))
+                if triangle:
+                    over = np.maximum(I_ + gi + J_ + gj - M, 0.0)
+                    gi, gj = gi - over / 2.0, gj - over / 2.0
+                a, b = both(lambda chart: chart._offsets(f, Fraction(I_, M), Fraction(J_, M), Fraction(1, M), gi, gj))
+                assert a is not None and np.all(np.abs(a - b) <= 1e-9 * np.abs(a).max()), (f, I_, J_, M)
+                asks.append({"kind": "offsets", "face": f, "u": F(Fraction(I_, M)), "v": F(Fraction(J_, M)), "h": F(Fraction(1, M)),
+                             "gi": B(gi), "gj": B(gj), "out": B(a)})
+    return asks
+
+
 cases = []
 for name, make, kind in MESHES:
     positions, faces = make()
@@ -129,18 +217,21 @@ for name, make, kind in MESHES:
                     assert np.all(np.abs(a - b) <= 1e-9 * np.abs(a) + room[:, None]), (name, kind_of, orders, depth)
                 asks.append({"points": kind_of, "faces": W(f), "u": B(u), "v": B(v), "wanted": [list(o) for o in orders], "depth": depth,
                              "out": [B(a) for a in wanted], "slack": [B(room) for room in slack]})
+    exact = exact_asks(own, cored, rng)
     weights = [0] * len(given.weights)
     for value, index in given.weights.items():
         weights[index] = value
     cases.append({"name": name, "order": cored.order, "border": bool(cored.border), "sides": W(cored.sides), "regular": [bool(r) for r in cored.regular],
                   "patches": B(cored.C), "side_normal": B(cored._side_normal), "side_point": B(cored._side_point), "beyond": W(cored._beyond),
-                  "beyond_map": B(cored._beyond_map),
+                  "beyond_map": B(cored._beyond_map), "beyond_side": W(cored._beyond_side),
+                  "exact": {"patches": given.patches, "nodes": given.nodes, "corners": given.corners, "asks": exact},
                   "quad": None if 4 not in schemes else [B(schemes[4][0]), bits(schemes[4][1])],
                   "triangle": None if 3 not in schemes else [B(schemes[3][0]), bits(schemes[3][1])],
                   "shapes": given.shapes, "children": given.children, "limits": given.limits, "roots": given.roots, "weights": weights, "asks": asks})
     print(name, kind, len(cored.sides), "faces,", int((~cored.regular).sum()), "irregular,", "borders," if cored.border else "", len(given.shapes), "shapes,",
           len(given.children), "children,", len(given.limits), "limit masks,", len(given.roots), "roots,", len(weights), "weights,", len(asks), "asks of",
-          sum(len(a["faces"]) for a in asks), "points")
+          sum(len(a["faces"]) for a in asks), "points; exactly:", len(given.patches), "patches,", len(given.nodes), "nodes,", len(given.corners),
+          "corners,", len(exact), "asks,", sum(a["out"] is None for a in exact), "with no answer")
 json.dump({"about": "smooth::Smooth::evaluate against Eternal Return's Python (subdivision.SubdivisionChart._evaluate()) on "
                     "small meshes of every kind: the chart as it's given, what its trees were given as the asks went (shapes, "
                     "children as sparse matrices of the case's weights, limit masks, roots), and the asks with the Python's "

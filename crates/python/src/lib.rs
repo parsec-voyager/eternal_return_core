@@ -1139,11 +1139,11 @@ fn stop(error: smooth::Stop) -> PyErr {
 impl SmoothChart {
     /// order: the patches' order; border: whether no split makes some pieces regular; sides: each face's (3 or 4,
     /// int64); regular: bytes, one a face; patches: float64, order x order x 3 a face; side_normal and side_point:
-    /// float64, 8 a face; beyond: int64, 4 a face; beyond_map: float64, 24 a face; quad and triangle: each kind's
+    /// float64, 8 a face; beyond and beyond_side: int64, 4 a face; beyond_map: float64, 24 a face; quad and triangle: each kind's
     /// regular patch as (M: float64, order x order x controls, D), or None.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (order, border, sides, regular, patches, side_normal, side_point, beyond, beyond_map, quad=None, triangle=None))]
+    #[pyo3(signature = (order, border, sides, regular, patches, side_normal, side_point, beyond, beyond_map, beyond_side, quad=None, triangle=None))]
     fn new(
         order: usize,
         border: bool,
@@ -1154,6 +1154,7 @@ impl SmoothChart {
         side_point: &Bound<'_, PyAny>,
         beyond: &Bound<'_, PyAny>,
         beyond_map: &Bound<'_, PyAny>,
+        beyond_side: &Bound<'_, PyAny>,
         quad: Option<(Bound<'_, PyAny>, f64)>,
         triangle: Option<(Bound<'_, PyAny>, f64)>,
     ) -> PyResult<Self> {
@@ -1180,6 +1181,7 @@ impl SmoothChart {
             normal: pairs(side_normal, "side_normal")?,
             point: pairs(side_point, "side_point")?,
             beyond: rows_of::<4>(beyond, "beyond")?,
+            beyond_side: rows_of::<4>(beyond_side, "beyond_side")?,
             map: maps.chunks_exact(24).map(|m| std::array::from_fn(|k| [[m[6 * k], m[6 * k + 1], m[6 * k + 2]], [m[6 * k + 3], m[6 * k + 4], m[6 * k + 5]]])).collect(),
         };
         let scheme = |found: Option<(Bound<'_, PyAny>, f64)>| -> PyResult<Option<smooth::Patch>> {
@@ -1242,14 +1244,160 @@ impl SmoothChart {
                 let arrays = outs.iter().map(|out| bytearray_of(py, out, f64::to_ne_bytes)).collect::<PyResult<Vec<_>>>()?;
                 Ok(pyo3::types::PyList::new(py, arrays)?.into_any())
             }
-            Err(smooth::Stop::Need(need)) => Ok(match need {
-                smooth::Need::Root(face) => ("root", face).into_pyobject(py)?.into_any(),
-                smooth::Need::Child(shape, child) => ("child", shape, child).into_pyobject(py)?.into_any(),
-                smooth::Need::Limits(shape) => ("limits", shape).into_pyobject(py)?.into_any(),
-            }),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
             Err(error) => Err(stop(error)),
         }
     }
+
+    /// A regular face's patch exactly: its coefficients (order x order x 3 whole numbers) times d.
+    fn set_patch(&self, face: usize, d: &Bound<'_, PyAny>, c: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.chart.set_patch(face, big(d)?, bigs(c)?).map_err(stop)
+    }
+
+    /// What's at a node of an irregular face's exact tree (path: bytes, the children's numbers from the root): its
+    /// patch (d and c, as `set_patch` takes them) if it's a regular piece; else None, and where there are no borders
+    /// its corner that's an extraordinary vertex with the vertex's limit point (three ints or Fractions), if any.
+    #[pyo3(signature = (face, path, d=None, c=None, corner=None, point=None))]
+    fn set_node(
+        &self,
+        face: usize,
+        path: Vec<u8>,
+        d: Option<&Bound<'_, PyAny>>,
+        c: Option<&Bound<'_, PyAny>>,
+        corner: Option<usize>,
+        point: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let leaf = match (d, c) {
+            (Some(d), Some(c)) => Some((big(d)?, bigs(c)?)),
+            (None, None) => None,
+            _ => return Err(PyValueError::new_err("a leaf's d and c come together")),
+        };
+        let corner = match (corner, point) {
+            (Some(corner), Some(point)) => Some((corner, rationals3(point)?)),
+            (None, None) => None,
+            _ => return Err(PyValueError::new_err("a corner and its point come together")),
+        };
+        self.chart.set_node(face, &path, leaf, corner).map_err(stop)
+    }
+
+    /// By a border: the limit point (three ints or Fractions) of a corner of a node of a face's exact tree.
+    fn set_corner(&self, face: usize, path: Vec<u8>, corner: usize, point: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.chart.set_corner(face, &path, corner, rationals3(point)?).map_err(stop)
+    }
+
+    /// `smooth::Smooth::exact_point` in fractions: face's point at exact (u, v) (ints or Fractions), as three
+    /// (numerator, denominator); or what's needed first (as `evaluate` says it: also ("patch", face), ("node", face,
+    /// path) and ("corner", face, path, corner)).
+    fn exact_point<'py>(&self, py: Python<'py>, face: usize, u: &Bound<'py, PyAny>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (u, v) = (rational(u)?, rational(v)?);
+        match py.detach(|| self.chart.exact_point(face, &u, &v)) {
+            Ok(point) => Ok((fraction_out(py, &point[0])?, fraction_out(py, &point[1])?, fraction_out(py, &point[2])?).into_pyobject(py)?.into_any()),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
+
+    /// `smooth::Smooth::exact_point` in Q(sqrt 5): face's point at exact (u, v), each a pair (a, b) meaning a + b sqrt
+    /// 5, as three pairs of (numerator, denominator); or what's needed first.
+    fn point_q5<'py>(&self, py: Python<'py>, face: usize, u: &Bound<'py, PyAny>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (u, v) = (q5(u)?, q5(v)?);
+        match py.detach(|| self.chart.exact_point(face, &u, &v)) {
+            Ok(point) => {
+                let pair = |x: &Q5| -> PyResult<_> { Ok((fraction_out(py, &x.a)?, fraction_out(py, &x.b)?)) };
+                Ok((pair(&point[0])?, pair(&point[1])?, pair(&point[2])?).into_pyobject(py)?.into_any())
+            }
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
+
+    /// `smooth::Smooth::offsets`: an irregular face's points (u, v) + h (gi, gj) (u, v, h: ints or Fractions; gi, gj:
+    /// float64, offsets in steps) from its point at (u, v), over h: a bytearray of float64, three a point; or what's
+    /// needed first.
+    #[allow(clippy::too_many_arguments)]
+    fn offsets<'py>(
+        &self,
+        py: Python<'py>,
+        face: usize,
+        u: &Bound<'py, PyAny>,
+        v: &Bound<'py, PyAny>,
+        h: &Bound<'py, PyAny>,
+        gi: &Bound<'py, PyAny>,
+        gj: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (u, v, h) = (rational(u)?, rational(v)?, rational(h)?);
+        let (gi, gj) = (numbers::<f64>(gi, "gi", "float64")?, numbers::<f64>(gj, "gj", "float64")?);
+        match py.detach(|| self.chart.offsets(face, &u, &v, &h, &gi, &gj)) {
+            Ok(found) => Ok(bytearray_of(py, &found.concat(), f64::to_ne_bytes)?.into_any()),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
+
+    /// Face's point at exact (u, v) in Q(sqrt 5) from an anchor's (its exact point: (three whole numbers),
+    /// denominator), times rho 2^n, as three floats (each difference rounded once); or what's needed first.
+    #[allow(clippy::too_many_arguments)]
+    fn exact_offset<'py>(
+        &self,
+        py: Python<'py>,
+        face: usize,
+        u: &Bound<'py, PyAny>,
+        v: &Bound<'py, PyAny>,
+        anchor: &Bound<'py, PyAny>,
+        n: i64,
+        rho: f64,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let (u, v) = (q5(u)?, q5(v)?);
+        let world = world_of(n, rho, anchor)?;
+        let found = py.detach(|| {
+            self.chart.exact_point(face, &u, &v).map(|point| {
+                let two_n = RBig::from(IBig::ONE << n.max(0) as usize);
+                [0, 1, 2].map(|k| {
+                    let at = RBig::from(world.anchor.x[k].clone()) / RBig::from(world.anchor.d.clone());
+                    rho * eternal_return_engine::numbers::float_sqrt(&((&point[k].a - at) * &two_n), &(&point[k].b * &two_n), 5, 64)
+                })
+            })
+        });
+        match found {
+            Ok(place) => Ok((place[0], place[1], place[2]).into_pyobject(py)?.into_any()),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
+}
+
+/// What a smooth chart needs before it can answer, as it's told: a tuple that starts with its name.
+fn needed<'py>(py: Python<'py>, need: smooth::Need) -> PyResult<Bound<'py, PyAny>> {
+    Ok(match need {
+        smooth::Need::Root(face) => ("root", face).into_pyobject(py)?.into_any(),
+        smooth::Need::Child(shape, child) => ("child", shape, child).into_pyobject(py)?.into_any(),
+        smooth::Need::Limits(shape) => ("limits", shape).into_pyobject(py)?.into_any(),
+        smooth::Need::Patch(face) => ("patch", face).into_pyobject(py)?.into_any(),
+        smooth::Need::Node(face, path) => ("node", face, pyo3::types::PyBytes::new(py, &path)).into_pyobject(py)?.into_any(),
+        smooth::Need::Corner(face, path, corner) => ("corner", face, pyo3::types::PyBytes::new(py, &path), corner).into_pyobject(py)?.into_any(),
+    })
+}
+
+/// A list of Python ints of any size.
+fn bigs(values: &Bound<'_, PyAny>) -> PyResult<Vec<IBig>> {
+    values.try_iter()?.map(|value| big(&value?)).collect()
+}
+
+/// Three Python ints or Fractions.
+fn rationals3(values: &Bound<'_, PyAny>) -> PyResult<[RBig; 3]> {
+    Ok([rational(&values.get_item(0)?)?, rational(&values.get_item(1)?)?, rational(&values.get_item(2)?)?])
+}
+
+/// A whole number of any size as a Python int.
+fn int_out<'py>(py: Python<'py>, value: &IBig) -> PyResult<Bound<'py, PyAny>> {
+    let (sign, size) = value.clone().into_parts();
+    let text = format!("{}{:x}", if sign == dashu::base::Sign::Negative { "-" } else { "" }, size);
+    py.import("builtins")?.getattr("int")?.call1((text, 16))
+}
+
+/// A fraction as (numerator, denominator), Python ints.
+fn fraction_out<'py>(py: Python<'py>, value: &RBig) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    Ok((int_out(py, value.numerator())?, int_out(py, &IBig::from(value.denominator().clone()))?))
 }
 
 /// `near::lattice_given`: [`level_lattice_near`]'s corners and edges of the tiles rows (int64) of a level, their

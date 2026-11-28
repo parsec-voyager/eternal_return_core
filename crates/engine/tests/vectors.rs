@@ -916,9 +916,123 @@ mod lattice_near {
 // ----- smooth.json: a smooth chart's points in floats -----
 
 mod smooth_chart {
+    use super::keep_near::big;
     use super::{float, floats, ints, vectors};
-    use eternal_return_engine::smooth::{Kind, Need, Patch, Sides, Smooth, Stop};
+    use dashu::integer::{IBig, UBig};
+    use dashu::rational::RBig;
+    use eternal_return_engine::numbers::Q5;
+    use eternal_return_engine::smooth::{Kind, Need, Number, Patch, Sides, Smooth, Stop};
     use serde_json::Value;
+
+    fn fraction(value: &Value) -> RBig {
+        RBig::from_parts(big(&value[0]), value[1].as_str().unwrap().parse::<UBig>().unwrap())
+    }
+
+    fn bigs(value: &Value) -> Vec<IBig> {
+        value.as_array().unwrap().iter().map(big).collect()
+    }
+
+    fn path_of(value: &Value) -> Vec<u8> {
+        ints(value).into_iter().map(|c| c as u8).collect()
+    }
+
+    /// What a chart's exact trees ask for, given from the case: false if the case hasn't it.
+    fn give_exact(chart: &Smooth, case: &Value, need: &Need) -> bool {
+        let exact = &case["exact"];
+        match need {
+            Need::Patch(face) => {
+                let Some(found) = exact["patches"].as_array().unwrap().iter().find(|p| p[0].as_u64() == Some(*face as u64)) else { return false };
+                chart.set_patch(*face, big(&found[1]), bigs(&found[2])).unwrap();
+            }
+            Need::Node(face, path) => {
+                let Some(found) = exact["nodes"].as_array().unwrap().iter().find(|n| n[0].as_u64() == Some(*face as u64) && &path_of(&n[1]) == path) else { return false };
+                let leaf = if found[2].is_null() { None } else { Some((big(&found[2]), bigs(&found[3]))) };
+                let corner = if found[4].is_null() { None } else { Some((found[4].as_u64().unwrap() as usize, [fraction(&found[5][0]), fraction(&found[5][1]), fraction(&found[5][2])])) };
+                chart.set_node(*face, path, leaf, corner).unwrap();
+            }
+            Need::Corner(face, path, corner) => {
+                let Some(found) = exact["corners"].as_array().unwrap().iter().find(|c| c[0].as_u64() == Some(*face as u64) && &path_of(&c[1]) == path && c[2].as_u64() == Some(*corner as u64))
+                else {
+                    return false;
+                };
+                chart.set_corner(*face, path, *corner, [fraction(&found[3][0]), fraction(&found[3][1]), fraction(&found[3][2])]).unwrap();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// An exact question asked until it's answered, what it needs given from the case.
+    fn asked<T>(chart: &Smooth, case: &Value, name: &str, ask: impl Fn() -> Result<T, Stop>) -> Result<T, String> {
+        loop {
+            match ask() {
+                Ok(found) => return Ok(found),
+                Err(Stop::Need(need)) => assert!(give_exact(chart, case, &need), "{name}: the chart asked for {need:?}, which the Python never needed"),
+                Err(Stop::Bad(text)) => return Err(text),
+            }
+        }
+    }
+
+    #[test]
+    fn exact_points_and_lattice_steps_are_pythons() {
+        let cases = vectors("smooth.json");
+        let (mut points, mut q5s, mut steps, mut corners) = (0, 0, 0, 0);
+        for case in &cases {
+            let name = case["name"].as_str().unwrap();
+            let chart = chart_of(case);
+            for ask in case["exact"]["asks"].as_array().unwrap() {
+                let face = ask["face"].as_u64().unwrap() as usize;
+                match ask["kind"].as_str().unwrap() {
+                    "point" => {
+                        let (u, v) = (fraction(&ask["u"]), fraction(&ask["v"]));
+                        let found = asked(&chart, case, name, || chart.exact_point(face, &u, &v));
+                        let wanted: Vec<RBig> = ask["out"].as_array().unwrap().iter().map(fraction).collect();
+                        assert_eq!(found.unwrap().to_vec(), wanted, "{name}: face {face}'s point at ({u}, {v})");
+                        points += 1;
+                    }
+                    "q5" => {
+                        let pair = |value: &Value| Q5::new(fraction(&value[0]), fraction(&value[1]));
+                        let (u, v) = (pair(&ask["u"]), pair(&ask["v"]));
+                        let found = asked(&chart, case, name, || chart.exact_point(face, &u, &v));
+                        let wanted: Vec<Q5> = ask["out"].as_array().unwrap().iter().map(pair).collect();
+                        assert_eq!(found.unwrap().to_vec(), wanted, "{name}: face {face}'s point at {u:?}, {v:?}");
+                        q5s += 1;
+                    }
+                    _ => {
+                        let (u, v, h) = (fraction(&ask["u"]), fraction(&ask["v"]), fraction(&ask["h"]));
+                        let (gi, gj) = (floats(&ask["gi"]), floats(&ask["gj"]));
+                        let found = asked(&chart, case, name, || chart.offsets(face, &u, &v, &h, &gi, &gj)).unwrap().concat();
+                        let wanted = floats(&ask["out"]);
+                        let most = wanted.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+                        assert!(found.len() == wanted.len() && found.iter().zip(&wanted).all(|(a, b)| (a - b).abs() <= 1e-9 * most), "{name}: face {face}'s steps from ({u}, {v}) by {h}");
+                        steps += 1;
+                    }
+                }
+            }
+            corners += case["exact"]["corners"].as_array().unwrap().len();
+        }
+        assert!(points >= 60 && q5s >= 60 && steps >= 20 && corners >= 1, "the cases ask {points} points, {q5s} in Q(sqrt 5), {steps} lattices' steps, and give {corners} corners by borders");
+    }
+
+    #[test]
+    fn exact_numbers_compare_and_a_point_off_an_open_rim_has_no_answer() {
+        // a + b sqrt 5 in order: 1 - sqrt 5 / 2 < 0 < 9/4 - sqrt 5 (0.0139...)
+        let q = |a: (i64, u64), b: (i64, u64)| Q5::new(RBig::from_parts(IBig::from(a.0), UBig::from(a.1)), RBig::from_parts(IBig::from(b.0), UBig::from(b.1)));
+        let zero = q((0, 1), (0, 1));
+        assert!(q((1, 1), (-1, 2)).less(&zero) && zero.less(&q((9, 4), (-1, 1))) && !zero.less(&zero));
+        assert_eq!(q((3, 8), (1, 64)).den_bits(), 7);
+        // A torus has no rim: a point far past a face's sides is still on the mesh, a few faces on
+        let cases = vectors("smooth.json");
+        let case = cases.iter().find(|c| c["name"] == "torus of quads").unwrap();
+        let chart = chart_of(case);
+        let (u, v) = (RBig::from_parts(IBig::from(9), UBig::from(4u8)), RBig::from_parts(IBig::from(-5), UBig::from(4u8)));
+        match chart.relocated_exactly(0, &u, &v) {
+            Ok((face, s, t)) => assert!(face != 0 && s >= RBig::ZERO && s <= RBig::ONE && t >= RBig::ZERO && t <= RBig::ONE),
+            Err(stop) => panic!("{stop:?}"),
+        }
+        assert!(matches!(chart.exact_point(99, &u, &v), Err(Stop::Bad(_))));
+        assert!(matches!(chart.offsets(0, &u, &v, &RBig::ZERO, &[0.0], &[0.0]), Err(Stop::Bad(_))));
+    }
 
     fn chart_of(case: &Value) -> Smooth {
         let kinds: Vec<Kind> = ints(&case["sides"]).into_iter().map(|s| if s == 4 { Kind::Quad } else { Kind::Triangle }).collect();
@@ -928,6 +1042,7 @@ mod smooth_chart {
             normal: pairs(&case["side_normal"]),
             point: pairs(&case["side_point"]),
             beyond: ints(&case["beyond"]).chunks_exact(4).map(|b| [b[0], b[1], b[2], b[3]]).collect(),
+            beyond_side: ints(&case["beyond_side"]).chunks_exact(4).map(|b| [b[0], b[1], b[2], b[3]]).collect(),
             map: floats(&case["beyond_map"])
                 .chunks_exact(24)
                 .map(|m| std::array::from_fn(|k| [[m[6 * k], m[6 * k + 1], m[6 * k + 2]], [m[6 * k + 3], m[6 * k + 4], m[6 * k + 5]]]))
@@ -973,6 +1088,8 @@ mod smooth_chart {
                 let Some(limits) = case["limits"].get(shape.to_string()) else { return false };
                 chart.set_limits(*shape, floats(limits)).unwrap();
             }
+            // (the exact trees': give_exact())
+            _ => return false,
         }
         true
     }

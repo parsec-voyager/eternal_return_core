@@ -271,20 +271,40 @@ def test_near():
 def test_smooth():
     """SmoothChart through the binding, on the vectors' charts and asks: what its trees lack asked for by name and
     given, then the Python's points and derivatives, each within 1e-9 of its size or its slack"""
+    from fractions import Fraction
     cases = json.loads((ROOT / "vectors/engine/smooth.json").read_text())["cases"]
     whole = lambda values: array.array("q", values)
     for case in cases:
         scheme = lambda found: None if found is None else (floats(found[0]), floats([found[1]])[0])
         chart = _native.SmoothChart(case["order"], case["border"], whole(case["sides"]), bytes(case["regular"]), floats(case["patches"]),
                                     floats(case["side_normal"]), floats(case["side_point"]), whole(case["beyond"]), floats(case["beyond_map"]),
-                                    scheme(case["quad"]), scheme(case["triangle"]))
+                                    whole(case["beyond_side"]), scheme(case["quad"]), scheme(case["triangle"]))
         for shape in case["shapes"]:
             chart.add_shape(shape["n"], shape["control"])
         weights = floats(case["weights"])
         roots = {root[0]: root for root in case["roots"]}
+        exact = case["exact"]
+        fraction = lambda x: Fraction(int(x[0]), int(x[1]))
+
+        def answered(ask):
+            while True:
+                found = ask()
+                if not (type(found) is tuple and found and type(found[0]) is str):
+                    return found
+                give(found)
 
         def give(need):
-            if need[0] == "root":
+            if need[0] == "patch":
+                _face, d, c = next(p for p in exact["patches"] if p[0] == need[1])
+                chart.set_patch(need[1], int(d), [int(x) for x in c])
+            elif need[0] == "node":
+                _face, _path, d, c, corner, point = next(n for n in exact["nodes"] if n[0] == need[1] and bytes(n[1]) == need[2])
+                chart.set_node(need[1], need[2], None if d is None else int(d), None if c is None else [int(x) for x in c], corner,
+                               None if point is None else [fraction(x) for x in point])
+            elif need[0] == "corner":
+                point = next(c[3] for c in exact["corners"] if c[0] == need[1] and bytes(c[1]) == need[2] and c[2] == need[3])
+                chart.set_corner(need[1], need[2], need[3], [fraction(x) for x in point])
+            elif need[0] == "root":
                 _face, shape, points, regular = roots[need[1]]
                 chart.set_root(need[1], shape, floats(points), regular)
             elif need[0] == "child":
@@ -313,6 +333,21 @@ def test_smooth():
                 assert len(got) == len(want)
                 assert all(a == b or abs(a - b) <= 1e-9 * abs(b) + slack[i // 3] for i, (a, b) in enumerate(zip(got, want))), \
                     f"smooth {case['name']}, {ask['points']}, depth {ask['depth']}"
+        # The exact questions: fractions the same to the last digit, lattices' steps to 1e-9 of a call's biggest
+        for ask in exact["asks"]:
+            face, u, v = ask["face"], ask["u"], ask["v"]
+            if ask["kind"] == "point":
+                found = answered(lambda: chart.exact_point(face, fraction(u), fraction(v)))
+                assert [Fraction(a, b) for a, b in found] == [fraction(x) for x in ask["out"]], f"smooth {case['name']}: a point exactly"
+            elif ask["kind"] == "q5":
+                pair = lambda x: (fraction(x[0]), fraction(x[1]))
+                found = answered(lambda: chart.point_q5(face, pair(u), pair(v)))
+                assert [(Fraction(*a), Fraction(*b)) for a, b in found] == [pair(x) for x in ask["out"]], f"smooth {case['name']}: a point in Q(sqrt 5)"
+            else:
+                found = answered(lambda: chart.offsets(face, fraction(u), fraction(v), fraction(ask["h"]), floats(ask["gi"]), floats(ask["gj"])))
+                got, want = array.array("d", bytes(found)), floats(ask["out"])
+                most = max(abs(x) for x in want)
+                assert len(got) == len(want) and all(abs(a - b) <= 1e-9 * most for a, b in zip(got, want)), f"smooth {case['name']}: a lattice's steps"
         try:
             chart.evaluate(whole([len(case["sides"])]), floats([0]), floats([0]), [(0, 0)])
         except ValueError:

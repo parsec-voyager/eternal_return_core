@@ -76,6 +76,9 @@ roots placed). From calls recorded in flight, shallow and deep, thinned to a few
 were given as the asks went (shapes, children as sparse matrices of the case's `weights`, limit masks, roots), and the
 asks (faces, u, v, the derivatives wanted, the depth) with the answers and each point's `slack`. A value passes within
 1e-9 of its size, or within its point's slack.
+Under `exact`: what the exact trees were given (`patches`, `nodes`, `corners`) and the exact asks (`point` in fractions,
+`q5` in pairs of fractions, `offsets`: a lattice's steps, floats within 1e-9 of a call's biggest). Fractions must match to
+the last digit.
 `near.json`: `cases` is a list of calls of `near::lattice_near`: a level cut down to the tiles round a point, on the
 part of a map's mesh they're on (faces, edges and vertices renumbered in order), and for every tile given and for a
 smaller reach, the corners, edges and neighbors found; on rhomb meshes also with the corners on faces' sides taken one
