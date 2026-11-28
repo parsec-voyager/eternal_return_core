@@ -60,6 +60,8 @@ cases and on the calls that builds recorded in flight make (the add-on's `tools/
 - Two results are the same when their bits are, or when they're equal (a zero of either sign).
 
 `split_near.json`: `cases` is a list of calls of `tiling::split_near`.
+`clip.json`: `cases` is a list of calls of `tiling::clip_half_planes`, on polygons made by the script (two, three and
+five coordinates, padding that isn't a number, corners on the plane, offsets at infinity). To the bit.
 `chart_bilinear.json`: `cases` is a list of meshes, each with what the chart makes of it and calls of its methods.
 All to the bit except `nearest`: the Python solves its least squares with LAPACK, so the nearest point is held to
 1e-9 of the face's size (and the sides it's past, exactly).

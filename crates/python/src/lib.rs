@@ -632,6 +632,33 @@ fn split_near<'py>(
     ))
 }
 
+/// `tiling::clip_half_planes` on `count` polygons of `width` corners of `d` coordinates: `points` (float64),
+/// `counts` (int64), each polygon's `normals` (float64, d numbers) and `offsets` (float64). Returns (points, width,
+/// counts) of what's left of each: bytearrays of float64 and int64, and their own width.
+#[pyfunction]
+fn clip_half_planes<'py>(
+    py: Python<'py>,
+    points: &Bound<'py, PyAny>,
+    counts: &Bound<'py, PyAny>,
+    width: usize,
+    d: usize,
+    normals: &Bound<'py, PyAny>,
+    offsets: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyByteArray>, usize, Bound<'py, PyByteArray>)> {
+    let polygons = tiling::Polygons {
+        points: numbers::<f64>(points, "points", "float64")?,
+        counts: numbers::<i64>(counts, "counts", "int64")?,
+        width,
+        d,
+    };
+    let normals = numbers::<f64>(normals, "normals", "float64")?;
+    let offsets = numbers::<f64>(offsets, "offsets", "float64")?;
+    let pieces = py
+        .detach(|| tiling::clip_half_planes(&polygons, &normals, &offsets))
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    Ok((bytearray_of(py, &pieces.points, f64::to_ne_bytes)?, pieces.width, bytearray_of(py, &pieces.counts, i64::to_ne_bytes)?))
+}
+
 // Polynomial patches (a smooth chart's pieces): arrays of float64 in, a bytearray of float64 out, three numbers a
 // point. A patch is n * n * 3 numbers, its coefficient of u^a v^b at [a][b].
 
@@ -1577,7 +1604,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, clip_half_planes, step, sticks_to_commands,
     };
 
     use pyo3::prelude::*;

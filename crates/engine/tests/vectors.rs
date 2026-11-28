@@ -1,7 +1,7 @@
 //! The golden vectors of `vectors/engine/`: what the engine's builds gave for inputs taken from real flights, to
 //! the bit. The same vectors check the Python binding (`python/tests/test_engine.py`).
 
-use eternal_return_engine::tiling::{Polygons, split_near};
+use eternal_return_engine::tiling::{Polygons, clip_half_planes, split_near};
 use serde_json::Value;
 
 fn vectors(name: &str) -> Vec<Value> {
@@ -51,6 +51,27 @@ fn split_near_matches_the_recorded_builds() {
         assert_eq!(pieces.points.len(), wanted.len(), "case {number} ({from}): how many numbers");
         let off = pieces.points.iter().zip(&wanted).filter(|&(&a, &b)| !same(a, b)).count();
         assert_eq!(off, 0, "case {number} ({from}): {off} of {} numbers differ", wanted.len());
+    }
+}
+
+#[test]
+fn clip_half_planes_matches_the_python() {
+    let cases = vectors("clip.json");
+    assert!(cases.len() >= 40);
+    for (number, case) in cases.iter().enumerate() {
+        let polygons = Polygons {
+            points: floats(&case["points"]),
+            counts: ints(&case["counts"]),
+            width: case["width"].as_u64().unwrap() as usize,
+            d: case["d"].as_u64().unwrap() as usize,
+        };
+        let pieces = clip_half_planes(&polygons, &floats(&case["normals"]), &floats(&case["offsets"])).unwrap();
+        assert_eq!(pieces.width as u64, case["out_width"].as_u64().unwrap(), "case {number}: width");
+        assert_eq!(pieces.counts, ints(&case["out_counts"]), "case {number}: counts");
+        let wanted = floats(&case["out_points"]);
+        assert_eq!(pieces.points.len(), wanted.len(), "case {number}: how many numbers");
+        let off = pieces.points.iter().zip(&wanted).filter(|&(&a, &b)| !same(a, b)).count();
+        assert_eq!(off, 0, "case {number}: {off} of {} numbers differ", wanted.len());
     }
 }
 

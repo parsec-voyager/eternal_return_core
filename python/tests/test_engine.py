@@ -27,6 +27,25 @@ def same(a, b):
     return len(a) == len(b) and all(x == y or struct.pack("<d", x) == struct.pack("<d", y) for x, y in zip(a, b))
 
 
+def test_clip_half_planes():
+    cases = json.loads((ROOT / "vectors/engine/clip.json").read_text())["cases"]
+    assert len(cases) >= 40
+    for number, case in enumerate(cases):
+        points, width, counts = _native.clip_half_planes(
+            floats(case["points"]), array.array("q", case["counts"]), case["width"], case["d"],
+            floats(case["normals"]), floats(case["offsets"]))
+        assert width == case["out_width"], f"case {number}: width {width}"
+        assert list(array.array("q", bytes(counts))) == case["out_counts"], f"case {number}: counts"
+        assert same(array.array("d", bytes(points)), floats(case["out_points"])), f"case {number}: points"
+    for bad in (lambda: _native.clip_half_planes(array.array("d", [0.0] * 7), array.array("q", [4]), 4, 2, array.array("d", [1.0, 0.0]), array.array("d", [0.0])),
+                lambda: _native.clip_half_planes(array.array("d", [0.0] * 8), array.array("q", [4]), 4, 2, array.array("d", [1.0]), array.array("d", [0.0]))):
+        try:
+            bad()
+        except ValueError:
+            continue
+        raise AssertionError("a bad shape was taken")
+
+
 def test_split_near():
     cases = json.loads((ROOT / "vectors/engine/split_near.json").read_text())["cases"]
     assert len(cases) >= 10
@@ -382,5 +401,7 @@ if __name__ == "__main__":
     print("engine: a level's children match their vectors")
     test_split_near()
     print("engine: split_near matches its vectors")
+    test_clip_half_planes()
+    print("engine: clip_half_planes matches its vectors")
     test_patch()
     print("engine: the patch kernels match their vectors")

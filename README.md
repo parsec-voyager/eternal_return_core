@@ -10,7 +10,8 @@ First modules:
 
 The endless-map engine is moving here too, a build at a time (`crates/engine`): what a map shows at the drone's
 scale (its floors and frames at every level), worked out as flat arrays for the host to draw. First in:
-- **Tiling:** convex polygons cut near the camera for depth precision (`tiling::split_near`).
+- **Tiling:** convex polygons cut by half planes (`tiling::clip_half_planes`), and cut near the camera for depth
+  precision (`tiling::split_near`).
 - **Charts:** the shape a mesh's faces stand for, in floats and exactly (`chart::Bilinear`: flat and twisted faces).
 - **Patches:** the polynomial pieces of a smooth chart's faces: values, steps from a point, nearest points (`patch`).
 - **Rules:** substitution rules as data (`crates/engine/rules/`: Penrose's rhombs, Darb-i Imam's girih tiles) and the

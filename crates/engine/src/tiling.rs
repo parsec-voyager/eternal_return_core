@@ -1,4 +1,5 @@
-//! Convex polygons as padded corner arrays, and the cut that keeps their depth right near the camera.
+//! Convex polygons as padded corner arrays: cut by half planes, and the cut that keeps their depth right near the
+//! camera.
 //!
 //! A batch of polygons is one flat array of `n * width * d` numbers: `n` polygons, each given `width` corners of
 //! `d` coordinates, of which only its first `count` are its own (the rest is padding, and may hold anything). A
@@ -45,9 +46,79 @@ impl Polygons {
         Ok(())
     }
 
+    /// The arrays must be as long as the shape says, and no polygon may claim more corners than it has room for
+    /// (corners of any number of coordinates: a cut by half planes needs no place).
+    fn fits(&self) -> Result<(), BadShape> {
+        let wanted = self.counts.len().checked_mul(self.width).and_then(|x| x.checked_mul(self.d));
+        if wanted != Some(self.points.len()) {
+            return Err(BadShape(format!(
+                "{} polygons of {} corners of {} coordinates need {:?} numbers, got {}",
+                self.counts.len(), self.width, self.d, wanted, self.points.len()
+            )));
+        }
+        if let Some(bad) = self.counts.iter().find(|&&c| c < 0 || c as usize > self.width) {
+            return Err(BadShape(format!("a polygon claims {bad} corners of {}", self.width)));
+        }
+        Ok(())
+    }
+
     fn row(&self, i: usize) -> &[f64] {
         &self.points[i * self.width * self.d..(i + 1) * self.width * self.d]
     }
+}
+
+/// Each polygon cut to `normal . p <= offset`, by its own normal (`d` numbers, all the corners' coordinates) and
+/// offset: its corners in order, and where an edge crosses the plane a new corner on it, every coordinate
+/// interpolated. The pieces are as wide as the one with the most corners (one at least); past a piece's count,
+/// zeros. A polygon cut away whole has no corners left.
+///
+/// The arithmetic is the add-on's numpy's, to the bit: a corner's side is its coordinates' products summed in
+/// order, less the offset (numpy's own order up to seven coordinates: from eight it sums in blocks, and the last
+/// bit may differ); a corner that isn't a number is on neither side.
+pub fn clip_half_planes(polygons: &Polygons, normals: &[f64], offsets: &[f64]) -> Result<Polygons, BadShape> {
+    polygons.fits()?;
+    let (n, width, d) = (polygons.len(), polygons.width, polygons.d);
+    if normals.len() != n * d || offsets.len() != n {
+        return Err(BadShape(format!("{n} polygons of {d} coordinates need {} normals' numbers and {n} offsets, got {} and {}", n * d, normals.len(), offsets.len())));
+    }
+    if n == 0 {
+        return Ok(polygons.clone());
+    }
+    let mut corners: Vec<f64> = Vec::with_capacity(polygons.points.len() + n * d);
+    let mut counts = Vec::with_capacity(n);
+    let mut widest = 1;
+    for i in 0..n {
+        let (row, normal, offset) = (polygons.row(i), &normals[i * d..(i + 1) * d], offsets[i]);
+        let own = polygons.counts[i] as usize;
+        let past = |corner: &[f64]| corner.iter().zip(normal).fold(0.0, |sum, (c, n)| sum + c * n) - offset;
+        let mut count = 0;
+        for k in 0..own {
+            let corner = &row[k * d..(k + 1) * d];
+            let j = (k + own - 1) % own;
+            let previous = &row[j * d..(j + 1) * d];
+            let (f, g) = (past(corner), past(previous));
+            let (inside, was_inside) = (f <= 0.0, g <= 0.0);
+            if inside != was_inside {
+                let t = g / (g - f);
+                corners.extend(previous.iter().zip(corner).map(|(&p, &c)| p + t * (c - p)));
+                count += 1;
+            }
+            if inside {
+                corners.extend_from_slice(corner);
+                count += 1;
+            }
+        }
+        widest = widest.max(count);
+        counts.push(count as i64);
+    }
+    let mut points = vec![0.0; n * widest * d];
+    let mut at = 0;
+    for (i, &count) in counts.iter().enumerate() {
+        let own = count as usize * d;
+        points[i * widest * d..i * widest * d + own].copy_from_slice(&corners[at..at + own]);
+        at += own;
+    }
+    Ok(Polygons { points, counts, width: widest, d })
 }
 
 /// The smaller of two numbers, NaN if either is: a polygon with a corner that isn't a number is left alone, not
@@ -271,6 +342,23 @@ mod tests {
                 assert!((corner[0] - corner[3]).abs() < 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn a_square_cut_by_a_half_plane() {
+        // x <= 0.25 of the unit square, in two coordinates, beside a triangle wholly outside its own
+        let points = vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 2.0, 0.0, 3.0, 0.0, 2.0, 1.0, f64::NAN, f64::NAN];
+        let polygons = Polygons { points, counts: vec![4, 3], width: 4, d: 2 };
+        let out = clip_half_planes(&polygons, &[1.0, 0.0, 1.0, 0.0], &[0.25, 0.25]).unwrap();
+        assert_eq!(out.counts, vec![4, 0]);
+        assert_eq!(out.width, 4);
+        assert_eq!(&out.points[..8], &[0.0, 0.0, 0.25, 0.0, 0.25, 1.0, 0.0, 1.0]);
+        assert!(out.points[8..].iter().all(|&x| x == 0.0));
+        // A corner cut off: a pentagon, wider than what came in
+        let polygons = Polygons { points: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0], counts: vec![4], width: 4, d: 2 };
+        let out = clip_half_planes(&polygons, &[1.0, 1.0], &[1.5]).unwrap();
+        assert_eq!((out.counts[0], out.width), (5, 5));
+        assert!(clip_half_planes(&polygons, &[1.0], &[1.5]).is_err());
     }
 
     #[test]
