@@ -17,8 +17,8 @@
 //! A point past its face's sides is the surface's beyond them: across the side the way from the face's middle
 //! leaves by, into the face there (a face's own polynomial carried on past its sides is nowhere near the surface).
 
-use crate::chart::V3;
-use crate::numbers::{Q5, integer_ratio, quotient};
+use crate::chart::{Nearest, V3};
+use crate::numbers::{Q5, int_float, integer_ratio, quotient};
 use crate::patch;
 use dashu::base::BitTest;
 use dashu::integer::IBig;
@@ -52,6 +52,8 @@ pub const FLOAT_STEP: f64 = 1.0 / (1u64 << 24) as f64;
 pub const LEAF_SHARE: f64 = 1.0 / 64.0;
 pub const LEAF_LEAST: f64 = 1.0 / 16384.0;
 pub const LEAF_SLACK: f64 = 1e-9;
+/// A point of a triangle is on its long side when its offsets add up to the side's room to within this share of it.
+pub const ON_LONG_SIDE: f64 = 1e-12;
 
 /// What a face is: a quad (Catmull-Clark's) or a triangle (Loop's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -246,6 +248,9 @@ pub enum Need {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
     Need(Need),
+    /// A case this module leaves to whoever has the rest of the chart (by a border, an expansion fitted to exact
+    /// points round a lattice point where no piece is regular)
+    NotHere,
     /// Arrays that don't fit, a face the chart hasn't, a tree that can't be walked
     Bad(String),
 }
@@ -1462,5 +1467,320 @@ impl Smooth {
             }
         }
         Ok(out)
+    }
+}
+
+// ----- the point of a face nearest a point -----
+
+/// A face's sides in level-N steps from its point (I, J): each as (a point on it, its direction, the range of the
+/// parameter along it), in the order walks number them (a quad's v = 0, u = 1, v = 1, u = 0; a triangle's v = 0,
+/// u + v = 1, u = 0), and the box: lo_u, hi_u, lo_v, hi_v (a triangle's hi_u, hi_v its long side's room, N - I - J).
+type Side = ([f64; 2], [f64; 2], f64, f64);
+
+fn sides_in_steps(kind: Kind, i: &IBig, j: &IBig, n: &IBig) -> (Vec<Side>, [f64; 4]) {
+    let (lo_u, lo_v) = (-int_float(i), -int_float(j));
+    match kind {
+        Kind::Quad => {
+            let (hi_u, hi_v) = (int_float(&(n - i)), int_float(&(n - j)));
+            (
+                vec![([0.0, lo_v], [1.0, 0.0], lo_u, hi_u), ([hi_u, 0.0], [0.0, 1.0], lo_v, hi_v), ([0.0, hi_v], [1.0, 0.0], lo_u, hi_u), ([lo_u, 0.0], [0.0, 1.0], lo_v, hi_v)],
+                [lo_u, hi_u, lo_v, hi_v],
+            )
+        }
+        Kind::Triangle => {
+            let room = int_float(&(n - i - j));
+            (
+                vec![([0.0, lo_v], [1.0, 0.0], lo_u, room - lo_v), ([0.0, room], [1.0, -1.0], lo_u, room - lo_v), ([lo_u, 0.0], [0.0, 1.0], lo_v, room - lo_u)],
+                [lo_u, room, lo_v, room],
+            )
+        }
+    }
+}
+
+/// Offsets d (steps) onto the face.
+fn clip_steps(kind: Kind, d: [f64; 2], limits: [f64; 4]) -> [f64; 2] {
+    let [lo_u, hi_u, lo_v, hi_v] = limits;
+    let mut d = [d[0].max(lo_u).min(hi_u), d[1].max(lo_v).min(hi_v)];
+    if kind == Kind::Triangle && d[0] + d[1] > hi_u {
+        let over = d[0] + d[1] - hi_u;
+        d = [(d[0] - over / 2.0).max(lo_u), (d[1] - over / 2.0).max(lo_v)];
+        let over = d[0] + d[1] - hi_u;
+        if over > 0.0 {
+            d = if d[0] - lo_u > d[1] - lo_v { [d[0] - over, d[1]] } else { [d[0], d[1] - over] };
+        }
+    }
+    d
+}
+
+/// Which sides offsets d (steps) is past, the furthest first. With a gradient (the step's derivatives of half the
+/// distance squared to the target: the target nearer across a side if they point out), the sides d sits on with the
+/// surface still nearer across them; without, by d alone (ju, jv: units a step).
+fn past_sides_of(kind: Kind, d: [f64; 2], limits: [f64; 4], gradient: Option<[f64; 2]>, units: [f64; 2], slack: f64) -> Vec<usize> {
+    let [lo_u, hi_u, lo_v, hi_v] = limits;
+    let mut past: Vec<(usize, f64)> = Vec::new();
+    match (kind, gradient) {
+        (Kind::Quad, None) => {
+            let values = [(lo_v - d[1]) * units[1], (d[0] - hi_u) * units[0], (d[1] - hi_v) * units[1], (lo_u - d[0]) * units[0]];
+            past.extend(values.iter().enumerate().filter(|(_, x)| **x > 0.0).map(|(s, x)| (s, *x)));
+        }
+        (Kind::Triangle, None) => {
+            let values = [(lo_v - d[1]) * units[1], (d[0] + d[1] - hi_u) * units[0].min(units[1]), (lo_u - d[0]) * units[0]];
+            past.extend(values.iter().enumerate().filter(|(_, x)| **x > 0.0).map(|(s, x)| (s, *x)));
+        }
+        (Kind::Quad, Some([gu, gv])) => {
+            if d[1] <= lo_v && gv > 0.0 {
+                past.push((0, gv));
+            }
+            if d[0] >= hi_u && gu < 0.0 {
+                past.push((1, -gu));
+            }
+            if d[1] >= hi_v && gv < 0.0 {
+                past.push((2, -gv));
+            }
+            if d[0] <= lo_u && gu > 0.0 {
+                past.push((3, gu));
+            }
+        }
+        (Kind::Triangle, Some([gu, gv])) => {
+            if d[1] <= lo_v && gv > 0.0 {
+                past.push((0, gv));
+            }
+            // (on the long side to within rounding: clipped onto it, d's two parts add up to its room or a last
+            // bit less)
+            // (slack: what d's own rounding is worth, where it comes of float parameters: steps)
+            if d[0] + d[1] >= hi_u - (ON_LONG_SIDE * hi_u.abs().max(1.0)).max(slack) && gu + gv < 0.0 {
+                past.push((1, -(gu + gv)));
+            }
+            if d[0] <= lo_u && gu > 0.0 {
+                past.push((2, gu));
+            }
+        }
+    }
+    past.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    past.into_iter().map(|(s, _)| s).collect()
+}
+
+fn dot3(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+impl Smooth {
+    fn newton_error(error: patch::BadShape) -> Stop {
+        Stop::Bad(error.0)
+    }
+
+    /// The leaf an irregular face's lattice point (U, V) is in; right at an extraordinary vertex, the one half a
+    /// step h in toward the face's middle (its patch stands in for the vertex's expansion, which there isn't).
+    fn leaf_near(&self, face: usize, u: &RBig, v: &RBig, h: &RBig) -> Result<Option<ExactLeaf>, Stop> {
+        if let (Some(leaf), _) = self.exact_at(face, u, v)? {
+            return Ok(Some(leaf));
+        }
+        let (mu, mv) = self.kinds[face].middle();
+        let inward = |x: &RBig, m: f64| -> Result<RBig, Stop> { Ok(if *x < of_float(m)? { x + h / whole(2) } else { x - h / whole(2) }) };
+        Ok(self.exact_at(face, &inward(u, mu)?, &inward(v, mv)?)?.0)
+    }
+
+    /// An irregular face's expansion in steps of h about its lattice point (U, V), from the patch the point d steps
+    /// further is in: (E, c) with the point d' steps out c + sum E[a][b] d'^a d'^b.
+    fn steps_expansion(&self, face: usize, u: &RBig, v: &RBig, h: &RBig, d: [f64; 2]) -> Result<(Vec<f64>, V3), Stop> {
+        let kind = self.kinds[face];
+        let (half, two, four) = (half(), whole(2), whole(4));
+        // Down the tree toward the point d steps out, while the nodes are bigger than a quarter step: a node's own
+        // parameters of it are A + B d
+        let (mut path, mut a_s, mut a_t, mut b, mut place) = (Vec::new(), u.clone(), v.clone(), h.clone(), ExactPlace::root());
+        let leaf = loop {
+            if let Some(patch) = self.exact_leaf(face, &path)? {
+                break Some(place.leaf(patch));
+            }
+            let positive = b > RBig::ZERO;
+            let size = if positive { b.clone() } else { -b.clone() };
+            if size > four {
+                // (A node under h / 4 with a child that isn't regular: the point is taken as by an extraordinary
+                // vertex, whichever child it's in)
+                let mut all = true;
+                for c in 0..4u8 {
+                    let mut down = path.clone();
+                    down.push(c);
+                    all &= self.exact_leaf(face, &down)?.is_some();
+                }
+                if !all {
+                    break None;
+                }
+            }
+            let sign = if positive { 1.0 } else { -1.0 };
+            let (ds, dt) = (sign * (d[0] - to_float(&((&half - &a_s) / &b))), sign * (d[1] - to_float(&((&half - &a_t) / &b))));
+            let c = match kind {
+                Kind::Quad => match (ds >= 0.0, dt >= 0.0) {
+                    (true, true) => 2,
+                    (true, false) => 1,
+                    (false, true) => 3,
+                    (false, false) => 0,
+                },
+                Kind::Triangle => {
+                    if ds >= 0.0 {
+                        1
+                    } else if dt >= 0.0 {
+                        2
+                    } else if ds + dt < -to_float(&(&half / &size)) {
+                        0
+                    } else {
+                        3
+                    }
+                }
+            };
+            let ((ou, ov), turn) = kind.children()[c];
+            let (ou, ov, turn) = (whole(ou as i64), whole(ov as i64), whole(turn as i64));
+            (a_s, a_t, b) = (&turn * (&two * &a_s - &ou), &turn * (&two * &a_t - &ov), &two * &turn * &b);
+            place = place.child(&ou, &ov, &turn);
+            path.push(c as u8);
+        };
+        let leaf = match leaf {
+            Some(leaf) => Some(leaf),
+            None => self.leaf_near(face, u, v, h)?,
+        };
+        // (No regular piece there at all, by a border: an expansion fitted to exact points, not this module's)
+        let Some(leaf) = leaf else { return Err(Stop::NotHere) };
+        leaf.expansion(self.order, u, v, h, &self.exact_point(face, u, v)?, [0.0, 0.0])
+    }
+
+    /// A point's place and Jacobian in its face (not past its sides), as a walk's Newton steps want them.
+    fn point_frame(&self, face: usize, u: f64, v: f64, depth: usize) -> Result<(V3, V3, V3), Stop> {
+        let mut found = [[0.0; 3]; 3];
+        let depth = if self.border { depth } else { FLOAT_DEPTH };
+        self.at(face, u, v, &[(0, 0), (1, 0), (0, 1)], depth, &mut found)?;
+        Ok((found[0], found[1], found[2]))
+    }
+
+    /// Face f's point nearest r (units from its point (I, J) of a level of N cells across): Newton's steps on the
+    /// patch's expansion there, then, if that's past the face's sides, the best point along the sides it's past. An
+    /// irregular face's patch is piecewise: from the surface itself in the face's parameters where the level's steps
+    /// are big enough for floats to tell apart (N < 2^40), else on the leaf the point is in, in steps.
+    pub fn nearest(&self, face: usize, i: &IBig, j: &IBig, n: &IBig, r: V3) -> Result<Nearest, Stop> {
+        if face >= self.len() || *n <= IBig::ZERO {
+            return bad("a face the chart hasn't, or a level of no cells");
+        }
+        let (kind, order) = (self.kinds[face], self.order);
+        let (u, v, h) = (RBig::from(i.clone()) / RBig::from(n.clone()), RBig::from(j.clone()) / RBig::from(n.clone()), RBig::ONE / RBig::from(n.clone()));
+        let (sides, limits) = sides_in_steps(kind, i, j, n);
+        if self.regular[face] {
+            let size = order * order * 3;
+            let mut e = shifted(&self.patches[face * size..(face + 1) * size], order, to_float(&u), to_float(&v));
+            let inverse = to_float(&h);
+            for a in 0..order {
+                for b in 0..order {
+                    let k = if a + b > 0 { inverse.powf((a + b) as f64 - 1.0) } else { 0.0 };
+                    for x in 0..3 {
+                        e[(a * order + b) * 3 + x] *= k;
+                    }
+                }
+            }
+            let free = patch::newton(&e, order, r, [0.0, 0.0]).map_err(Self::newton_error)?;
+            let mut d = free;
+            let length = |x: V3| dot3(x, x).sqrt();
+            let units = [length([e[order * 3], e[order * 3 + 1], e[order * 3 + 2]]), length([e[3], e[4], e[5]])];
+            let past = past_sides_of(kind, d, limits, None, units, 0.0);
+            if !past.is_empty() {
+                let mut best: Option<([f64; 2], f64)> = None;
+                for (origin, direction, low, high) in &sides {
+                    if !(origin[0].is_finite() && origin[1].is_finite() && low.is_finite() && high.is_finite()) {
+                        continue;
+                    }
+                    let along = ((free[0] - origin[0]) * direction[0] + (free[1] - origin[1]) * direction[1]) / (direction[0] * direction[0] + direction[1] * direction[1]);
+                    let t = patch::side_newton(&e, order, r, *origin, *direction, *low, *high, along.max(*low).min(*high)).map_err(Self::newton_error)?;
+                    let candidate = [origin[0] + t * direction[0], origin[1] + t * direction[1]];
+                    let at = patch::evaluate(&e, order, candidate, 0, 0).map_err(Self::newton_error)?;
+                    let square = (at[0] - r[0]).powi(2) + (at[1] - r[1]).powi(2) + (at[2] - r[2]).powi(2);
+                    if square.is_finite() && best.is_none_or(|(_, least)| square < least) {
+                        best = Some((candidate, square));
+                    }
+                }
+                if let Some((candidate, _)) = best {
+                    d = candidate;
+                }
+            }
+            let place = patch::evaluate(&e, order, d, 0, 0).map_err(Self::newton_error)?;
+            return Ok(Nearest { d, free, past, place });
+        }
+        // By a border, the float walks as deep as the level's steps need: half the level's bits and some
+        let depth = BORDER_DEPTH.min(COARSE_DEPTH.max(n.bit_len() / 2 + 12));
+        let shallow = n.bit_len() <= 40;
+        let (uf, vf, count) = (to_float(&u), to_float(&v), int_float(n));
+        let mut d = [0.0, 0.0];
+        let mut uv = [uf, vf];
+        let mut base = [0.0; 3];
+        if shallow {
+            base = self.point_frame(face, uf, vf, depth)?.0;
+            let target = [base[0] + r[0] / count, base[1] + r[1] / count, base[2] + r[2] / count];
+            let mut best: Option<(f64, [f64; 2])> = None;
+            for (first, start) in [(true, (uf, vf)), (false, kind.middle())] {
+                let (mut s, mut t) = kind.clamp(start.0, start.1);
+                for _ in 0..24 {
+                    let (x, ju, jv) = self.point_frame(face, s, t, depth)?;
+                    let e = [x[0] - target[0], x[1] - target[1], x[2] - target[2]];
+                    let (g11, g12, g22) = (dot3(ju, ju), dot3(ju, jv), dot3(jv, jv));
+                    let (c1, c2) = (dot3(ju, e), dot3(jv, e));
+                    let det = g11 * g22 - g12 * g12;
+                    if !(det > 1e-300) {
+                        break;
+                    }
+                    let (du, dv) = (-(g22 * c1 - g12 * c2) / det, -(g11 * c2 - g12 * c1) / det);
+                    let (nu, nv) = kind.clamp(s + du, t + dv);
+                    let done = !((nu - s).abs().max((nv - t).abs()) > 1e-15);
+                    (s, t) = (nu, nv);
+                    if done {
+                        break;
+                    }
+                }
+                let x = self.point_frame(face, s, t, depth)?.0;
+                let square = (x[0] - target[0]).powi(2) + (x[1] - target[1]).powi(2) + (x[2] - target[2]).powi(2);
+                if best.is_none_or(|(least, _)| square < least) {
+                    best = Some((square, [s, t]));
+                }
+                // From the base it came out on the surface's own point, with the target over it: no need of another
+                let inside = match kind {
+                    Kind::Quad => 0.0 < s && s < 1.0 && 0.0 < t && t < 1.0,
+                    Kind::Triangle => s > 0.0 && t > 0.0 && s + t < 1.0,
+                };
+                if square <= 1e-24 * (1.0 + dot3(target, target)) || (inside && first) {
+                    break;
+                }
+            }
+            uv = best.map(|(_, at)| at).unwrap_or(uv);
+            let steps = |x: f64, from: &RBig| -> Result<f64, Stop> { Ok(to_float(&((of_float(x)? - from) * RBig::from(n.clone())))) };
+            d = [steps(uv[0], &u)?, steps(uv[1], &v)?];
+        }
+        // Deep down, polished on the leaf it's in (again if a step crosses into the next leaf); shallower, the
+        // surface's own point stands
+        let mut free = d;
+        if !shallow {
+            for _ in 0..3 {
+                let (e, c) = self.steps_expansion(face, &u, &v, &h, d)?;
+                free = patch::newton(&e, order, [r[0] - c[0], r[1] - c[1], r[2] - c[2]], d).map_err(Self::newton_error)?;
+                let moved = clip_steps(kind, free, limits);
+                let room = 1e-12 * (1.0 + d[0].abs().max(d[1].abs()));
+                let same = (moved[0] - d[0]).abs() <= room && (moved[1] - d[1]).abs() <= room;
+                d = moved;
+                if same {
+                    break;
+                }
+            }
+        }
+        let (place, gradient) = if shallow {
+            // From the surface's own point (the leaf's expansion about the base, stretched to a far leaf, cancels)
+            let (p, ju, jv) = self.point_frame(face, uv[0], uv[1], depth)?;
+            let x = [(p[0] - base[0]) * count, (p[1] - base[1]) * count, (p[2] - base[2]) * count];
+            let off = [x[0] - r[0], x[1] - r[1], x[2] - r[2]];
+            (x, [dot3(ju, off), dot3(jv, off)])
+        } else {
+            let (e, c) = self.steps_expansion(face, &u, &v, &h, d)?;
+            let at = patch::evaluate(&e, order, d, 0, 0).map_err(Self::newton_error)?;
+            let x = [c[0] + at[0], c[1] + at[1], c[2] + at[2]];
+            let off = [x[0] - r[0], x[1] - r[1], x[2] - r[2]];
+            let (by_u, by_v) = (patch::evaluate(&e, order, d, 1, 0).map_err(Self::newton_error)?, patch::evaluate(&e, order, d, 0, 1).map_err(Self::newton_error)?);
+            (x, [dot3(by_u, off), dot3(by_v, off)])
+        };
+        // (Shallow, d is the float parameters' difference in steps: good to the face's 2^-53, a few of them)
+        let past = past_sides_of(kind, d, limits, Some(gradient), [0.0, 0.0], if shallow { count * (0.5f64).powi(50) } else { 0.0 });
+        Ok(Nearest { d, free, past, place })
     }
 }

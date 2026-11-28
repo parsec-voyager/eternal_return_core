@@ -20,7 +20,9 @@ And the exact questions ("exact"): what the exact trees were given (regular face
 points: whole numbers in decimal, fractions as [numerator, denominator]), and points asked in fractions ("point"),
 in Q(sqrt 5) ("q5": pairs of fractions) and lattices' steps ("offsets": floats again, within 1e-9 of the biggest of a
 call's): the fractions must be the same to the last digit; null where there's no answer. And tiles' steps ("step":
-faces, ur, vr, per offsets a tile in du and dv, small; floats within "within" of the biggest of a call's).
+faces, ur, vr, per offsets a tile in du and dv, small; floats within "within" of the biggest of a call's), and the
+point of a face nearest a point ("nearest": the face, its lattice point I, J of N cells across in decimal, the target
+r; the sides past must be the same, the offsets, free offsets and place within "within" of a step).
 """
 import importlib, importlib.util, json, os, struct, sys, types
 from fractions import Fraction
@@ -70,6 +72,9 @@ class Given:
 
     def step(self, *args):
         return self.real.step(*args)
+
+    def nearest(self, *args):
+        return self.real.nearest(*args)
 
     def exact_offset(self, *args):
         return self.real.exact_offset(*args)
@@ -204,6 +209,22 @@ def exact_asks(own, cored, rng):
         assert a is not None and np.all(np.abs(a - b) <= within * np.abs(a).max()), ("step", small)
         asks.append({"kind": "step", "faces": W(f), "ur": B(ur), "vr": B(vr), "du": B(du), "dv": B(dv), "per": 4, "small": bits(small),
                      "within": bits(within), "out": B(a)})
+    # The nearest point of a face: targets a few steps from lattice points, shallow and deep, over the face and off it
+    for f in faces:
+        triangle = own.sides[f] == 3
+        for N in (1 << 5, 1 << 20, 1 << 45) + (() if own.border else (3 ** 30,)):
+            for I_, J_ in ((N // 3, N // 5), (N // 2, 0), (N // 2 if triangle else N - 1, N // 2 - 1)) + (((0, 0),) if N <= 1 << 20 else ()):
+                g, lift = rng.uniform(-2.5, 2.5, 2), rng.uniform(-0.5, 0.5, 3)
+
+                def question(chart):
+                    a, b, _w = chart.frame(f, I_, J_, N)
+                    r = g[0] * np.asarray(a) + g[1] * np.asarray(b) + lift * (np.linalg.norm(a) + np.linalg.norm(b))
+                    return (r,) + tuple(chart.nearest(f, I_, J_, N, r))
+                a, b = both(question)
+                within = max(1e-7, 8.0 * 2.0 ** -53 * N if N < 1 << 40 else 0.0)
+                assert a is not None and a[3] == b[3] and all(np.all(np.abs(x - y) <= within * max(1.0, np.abs(x).max())) for x, y in zip(a, b) if isinstance(x, np.ndarray)), ("nearest", f, I_, J_, N)
+                asks.append({"kind": "nearest", "face": f, "I": I(I_), "J": I(J_), "N": I(N), "r": B(a[0]), "within": bits(within),
+                             "out": {"d": B(a[1]), "free": B(a[2]), "order": [int(s) for s in a[3]], "place": B(a[4])}})
     return asks
 
 

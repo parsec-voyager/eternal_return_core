@@ -1131,6 +1131,7 @@ struct SmoothChart {
 fn stop(error: smooth::Stop) -> PyErr {
     match error {
         smooth::Stop::Bad(text) => PyValueError::new_err(text),
+        smooth::Stop::NotHere => PyValueError::new_err("a smooth chart's case that isn't worked out here"),
         smooth::Stop::Need(need) => PyValueError::new_err(format!("a smooth chart needs {need:?}")),
     }
 }
@@ -1355,6 +1356,21 @@ impl SmoothChart {
         match py.detach(|| self.chart.step(&faces, &ur, &vr, &du, &dv, per, small)) {
             Ok(found) => Ok(bytearray_of(py, &found, f64::to_ne_bytes)?.into_any()),
             Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
+
+    /// `smooth::Smooth::nearest`: face's point nearest r (three floats: units from its point (I, J) of a level of N
+    /// cells across; I, J, N whole numbers of any size), as (d, free, the sides past, the place): two floats, two
+    /// floats, a list, three floats. None for a case that isn't worked out here (by a border, where no piece is
+    /// regular); or what's needed first.
+    fn nearest<'py>(&self, py: Python<'py>, face: usize, i: &Bound<'py, PyAny>, j: &Bound<'py, PyAny>, n: &Bound<'py, PyAny>, r: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (i, j, n) = (big(i)?, big(j)?, big(n)?);
+        let r = floats::<3>(r, "r")?;
+        match py.detach(|| self.chart.nearest(face, &i, &j, &n, r)) {
+            Ok(found) => Ok(((found.d[0], found.d[1]), (found.free[0], found.free[1]), found.past, (found.place[0], found.place[1], found.place[2])).into_pyobject(py)?.into_any()),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(smooth::Stop::NotHere) => Ok(py.None().into_bound(py)),
             Err(error) => Err(stop(error)),
         }
     }

@@ -342,6 +342,14 @@ def test_smooth():
                 most = max(abs(x) for x in want)
                 assert len(got) == len(want) and all(abs(a - b) <= within * most for a, b in zip(got, want)), f"smooth {case['name']}: tiles' steps"
                 continue
+            if ask["kind"] == "nearest":
+                found = answered(lambda: chart.nearest(ask["face"], int(ask["I"]), int(ask["J"]), int(ask["N"]), tuple(floats(ask["r"]))))
+                d, free, order, place = found
+                within, out = floats([ask["within"]])[0], ask["out"]
+                near = lambda got, want: all(abs(a - b) <= within * max(1.0, max(abs(x) for x in want)) for a, b in zip(got, want))
+                assert list(order) == out["order"] and near(d, floats(out["d"])) and near(free, floats(out["free"])) and near(place, floats(out["place"])), \
+                    f"smooth {case['name']}: a face's nearest point"
+                continue
             face, u, v = ask["face"], ask["u"], ask["v"]
             if ask["kind"] == "point":
                 found = answered(lambda: chart.exact_point(face, fraction(u), fraction(v)))

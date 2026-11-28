@@ -969,6 +969,7 @@ mod smooth_chart {
                 Ok(found) => return Ok(found),
                 Err(Stop::Need(need)) => assert!(give_exact(chart, case, &need) || give(chart, case, &need), "{name}: the chart asked for {need:?}, which the Python never needed"),
                 Err(Stop::Bad(text)) => return Err(text),
+                Err(Stop::NotHere) => return Err("not worked out here".into()),
             }
         }
     }
@@ -976,7 +977,7 @@ mod smooth_chart {
     #[test]
     fn exact_points_and_lattice_steps_are_pythons() {
         let cases = vectors("smooth.json");
-        let (mut points, mut q5s, mut steps, mut corners, mut tiles) = (0, 0, 0, 0, 0);
+        let (mut points, mut q5s, mut steps, mut corners, mut tiles, mut nearest) = (0, 0, 0, 0, 0, 0);
         for case in &cases {
             let name = case["name"].as_str().unwrap();
             let chart = chart_of(case);
@@ -994,6 +995,22 @@ mod smooth_chart {
                     let most = wanted.iter().fold(0.0f64, |m, x| m.max(x.abs()));
                     assert!(found.len() == wanted.len() && found.iter().zip(&wanted).all(|(a, b)| (a - b).abs() <= within * most), "{name}: tiles' steps of {small}");
                     tiles += 1;
+                    continue;
+                }
+                if ask["kind"] == "nearest" {
+                    // The nearest point of a face: the same sides past, the numbers within the call's allowance
+                    let face = ask["face"].as_u64().unwrap() as usize;
+                    let (i, j, n) = (big(&ask["I"]), big(&ask["J"]), big(&ask["N"]));
+                    let r = floats(&ask["r"]);
+                    let found = asked(&chart, case, name, || chart.nearest(face, &i, &j, &n, [r[0], r[1], r[2]])).unwrap();
+                    let (within, out) = (float(&ask["within"]), &ask["out"]);
+                    let near = |got: &[f64], want: &[f64]| {
+                        let size = want.iter().fold(1.0f64, |m, x| m.max(x.abs()));
+                        got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() <= within * size)
+                    };
+                    assert_eq!(found.past, ints(&out["order"]).into_iter().map(|s| s as usize).collect::<Vec<_>>(), "{name}: face {face}'s sides past, from ({i}, {j}) of {n}");
+                    assert!(near(&found.d, &floats(&out["d"])) && near(&found.free, &floats(&out["free"])) && near(&found.place, &floats(&out["place"])), "{name}: face {face}'s nearest point from ({i}, {j}) of {n}");
+                    nearest += 1;
                     continue;
                 }
                 let face = ask["face"].as_u64().unwrap() as usize;
@@ -1027,8 +1044,8 @@ mod smooth_chart {
             corners += case["exact"]["corners"].as_array().unwrap().len();
         }
         assert!(
-            points >= 60 && q5s >= 60 && steps >= 20 && corners >= 1 && tiles >= 9,
-            "the cases ask {points} points, {q5s} in Q(sqrt 5), {steps} lattices' steps and {tiles} sets of tiles' steps, and give {corners} corners by borders"
+            points >= 60 && q5s >= 60 && steps >= 20 && corners >= 1 && tiles >= 9 && nearest >= 40,
+            "the cases ask {points} points, {q5s} in Q(sqrt 5), {steps} lattices' steps, {tiles} sets of tiles' steps and {nearest} nearest points, and give {corners} corners by borders"
         );
     }
 
@@ -1135,6 +1152,7 @@ mod smooth_chart {
                             given += 1;
                         }
                         Err(Stop::Bad(text)) => panic!("{name}, {}: {text}", ask["points"]),
+                        Err(Stop::NotHere) => panic!("{name}, {}: not worked out here", ask["points"]),
                     }
                 };
                 for (k, order) in wanted.iter().enumerate() {
