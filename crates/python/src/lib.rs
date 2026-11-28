@@ -1191,16 +1191,16 @@ fn bars_of(motif: &Bound<'_, PyAny>) -> PyResult<Vec<OwnedBars>> {
 
 /// `bars::plain_bars`: a floor level's bars whose tiles can be drawn whole. chart: the map's `Surface` (a flat
 /// chart) or `SmoothChart`. The tiles' arrays, one row a tile: face, kind, rot (int64), mirror (uint8), rel
-/// (float64, 2), their faces' roots' place (3), ur, vr, and their faces' ev_x, ev_y, sigma_hi, twist (float64);
+/// (float64, 2), their faces' roots' place (3), ur, vr, and their faces' ev_x, ev_y, sigma, sigma_hi, twist (float64);
 /// sides: None, or (normals, 8 a tile; offsets, 4). The rule's kinds, orient (8 a turn), middles (2 a kind), radii.
 /// outlined, cores (None: outlined for all): [(kind, mirror, polygons, counts, codes, width, span, probe)].
 /// measures: (bar flatness, push share, push step, push least height, push least angle's sine, split ahead).
-/// Returns (corners, sizes, codes, lift, left): bytearrays of float64, int64, int8; a float; and the tiles left for
-/// a polygon at a time (int64 rows). A smooth chart that lacks something for it returns what, by name, as its
+/// Returns (corners, sizes, codes, lift, split, left): bytearrays of float64, int64, int8; a float; whether any bar
+/// was cut into pieces; and the tiles left undrawn (int64 rows). A smooth chart that lacks something for it returns what, by name, as its
 /// other calls do.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (chart, face, kind, rot, mirror, rel, place, ur, vr, ev_x, ev_y, sigma_hi, twist, sides, kinds, orient, middles, radii, scale, small, unit, outlined, cores, center, window, camera, outline_within, height, measures))]
+#[pyo3(signature = (chart, face, kind, rot, mirror, rel, place, ur, vr, ev_x, ev_y, sigma, sigma_hi, twist, sides, kinds, orient, middles, radii, scale, small, unit, outlined, cores, center, window, camera, outline_within, height, measures))]
 fn level_plain_bars<'py>(
     py: Python<'py>,
     chart: &Bound<'py, PyAny>,
@@ -1214,6 +1214,7 @@ fn level_plain_bars<'py>(
     vr: &Bound<'py, PyAny>,
     ev_x: &Bound<'py, PyAny>,
     ev_y: &Bound<'py, PyAny>,
+    sigma: &Bound<'py, PyAny>,
     sigma_hi: &Bound<'py, PyAny>,
     twist: &Bound<'py, PyAny>,
     sides: Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>,
@@ -1239,6 +1240,7 @@ fn level_plain_bars<'py>(
     let mirror = numbers::<u8>(mirror, "mirror", "uint8")?;
     let (rel, place, ur, vr) = (floats_of(rel, "rel")?, floats_of(place, "place")?, floats_of(ur, "ur")?, floats_of(vr, "vr")?);
     let (ev_x, ev_y, sigma_hi, twist) = (floats_of(ev_x, "ev_x")?, floats_of(ev_y, "ev_y")?, floats_of(sigma_hi, "sigma_hi")?, floats_of(twist, "twist")?);
+    let sigma = floats_of(sigma, "sigma")?;
     let sides = match &sides {
         Some((normals, offsets)) => Some((floats_of(normals, "side normals")?, floats_of(offsets, "side offsets")?)),
         None => None,
@@ -1290,7 +1292,7 @@ fn level_plain_bars<'py>(
     let (outlined, cores) = (borrowed(&outlined), cores.as_deref().map(borrowed));
     let tiles = bars::Tiles {
         face: &face, kind: &kind, rot: &rot, mirror: &mirror, rel: &rel, place: &place, ur: &ur, vr: &vr, ev_x: &ev_x, ev_y: &ev_y,
-        sigma_hi: &sigma_hi, twist: &twist, sides: sides.as_ref().map(|(normals, offsets)| (normals.as_slice(), offsets.as_slice())),
+        sigma: &sigma, sigma_hi: &sigma_hi, twist: &twist, sides: sides.as_ref().map(|(normals, offsets)| (normals.as_slice(), offsets.as_slice())),
     };
     let tables = bars::Tables { kinds: &kinds, rots: orient.len() / 8, orient: &orient, middles: &middles, radii: &radii };
     let level = bars::Level { scale, small, unit };
@@ -1302,6 +1304,7 @@ fn level_plain_bars<'py>(
                 bytearray_of(py, &found.sizes, i64::to_ne_bytes)?,
                 bytearray_of(py, &found.codes, i8::to_ne_bytes)?,
                 found.lift,
+                found.split,
                 bytearray_of(py, &left, i64::to_ne_bytes)?,
             )
                 .into_pyobject(py)?

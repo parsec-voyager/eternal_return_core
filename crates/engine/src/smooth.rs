@@ -1420,11 +1420,17 @@ impl Smooth {
         let size = n * n * 3;
         let coarse = small >= FLOAT_STEP;
         let exact = coarse && unit.is_some_and(|unit| unit < FLOAT_STEP);
+        let (all_du, all_dv) = (du, dv);
         // (Each root's tiles, for the exact way: where they are in the answer)
         let mut by_root: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
         let mut out = Vec::with_capacity(tiles * per * 3);
+        let mut run_end = 0;
         for t in 0..tiles {
             let f = faces[t] as usize;
+            if t < run_end {
+                // (one of a regular face's tiles from one point of it, stepped with the first of them)
+                continue;
+            }
             let (du, dv) = (&du[t * per..(t + 1) * per], &dv[t * per..(t + 1) * per]);
             if exact && !self.regular[f] {
                 by_root.entry((f, ur[t].to_bits(), vr[t].to_bits())).or_default().push(t);
@@ -1432,6 +1438,15 @@ impl Smooth {
                 continue;
             }
             if self.regular[f] {
+                // A level's tiles on a face are stepped from one point of it: the tiles that follow from the same
+                // point share this one's expansion (a tile's own, every time, was most of a level's steps: a
+                // plain level is 15,000 tiles of one point or six each)
+                run_end = t + 1;
+                while run_end < tiles && faces[run_end] == faces[t] && ur[run_end].to_bits() == ur[t].to_bits() && vr[run_end].to_bits() == vr[t].to_bits() {
+                    run_end += 1;
+                }
+                let (du, dv) = (&all_du[t * per..run_end * per], &all_dv[t * per..run_end * per]);
+                let per = (run_end - t) * per;
                 let mut steps = patch::taylor_steps(&self.patches[f * size..(f + 1) * size], n, &[ur[t]], &[vr[t]], du, dv, per, small).map_err(|error| Stop::Bad(error.0))?;
                 if coarse {
                     // Ends past the face's sides: the surface's there, not the patch's carried on

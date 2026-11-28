@@ -1,9 +1,11 @@
 //! A floor level's bars: each tile's share of its motif, as polygons of map points for the host to draw.
 //!
-//! [`plain_bars`] draws the tiles whose bars can stay whole: each one's place and frame on the surface (its chart's
-//! expansion about it, to its second terms) times its prototile's bars, the corners of a kind's bars one product for
-//! all its tiles. The tiles it can't draw so (a bar too long for how the surface bends there, a tile across its
-//! face's side, an expansion that strays from the surface) are named, for whoever cuts bars into pieces.
+//! [`plain_bars`] draws a plain level (one drawn within a window round the drone). The tiles whose bars can stay
+//! whole: each one's place and frame on the surface (its chart's expansion about it, to its second terms) times its
+//! prototile's bars, the corners of a kind's bars one product for all its tiles. The rest (a bar too long for how
+//! the surface bends there, a tile across its face's side, an expansion that strays from the surface) a polygon at
+//! a time: cut to its face, cut across its long way into pieces short enough for their distance from the camera,
+//! each piece's corners put on the surface, and a piece that still stands off it halved until it doesn't.
 
 // (Comparisons are written as numpy's: `!(a <= b)` takes a number that isn't one as not within, where `a > b`
 // would take it as within.)
@@ -21,7 +23,7 @@ pub enum Chart<'a> {
 /// A level's tiles, each with what its face gives it: its kind, turn and mirroring, its place from its face's root in
 /// level units (`rel`), the root's map place and (u, v) (`place`, `ur`, `vr`), the face's frame (`ev_x`, `ev_y`: its
 /// second side's direction), the most a step of its parameters moves its point (`sigma_hi`) and how much it bends
-/// (`twist`), and, on a mesh whose tiles are cut to their faces, the face's sides as half planes in level units from
+/// (`twist`; `sigma`: how far such a step moves it where the drone is), and, on a mesh whose tiles are cut to their faces, the face's sides as half planes in level units from
 /// its root (`sides`: four outward unit normals and four offsets a tile).
 pub struct Tiles<'a> {
     pub face: &'a [i64],
@@ -34,6 +36,7 @@ pub struct Tiles<'a> {
     pub vr: &'a [f64],
     pub ev_x: &'a [f64],
     pub ev_y: &'a [f64],
+    pub sigma: &'a [f64],
     pub sigma_hi: &'a [f64],
     pub twist: &'a [f64],
     pub sides: Option<(&'a [f64], &'a [f64])>,
@@ -94,14 +97,28 @@ pub struct Measures {
 
 /// What [`plain_bars`] drew: polygons as corners in a row (three numbers each), how many corners each has, each
 /// one's code; how far the camera may come down before a bar stands off toward it by more than the layer over it
-/// has room for (`lift`: -inf where none was measured); and the tiles left (`left`: rows of the level's tiles).
+/// has room for (`lift`: -inf where none was measured); whether any bar was cut into pieces (its geometry then
+/// holds for a camera this near); and the tiles left undrawn, for the caller (`left`: rows of the level's tiles;
+/// none as it is).
 pub struct Plain {
     pub corners: Vec<f64>,
     pub sizes: Vec<i64>,
     pub codes: Vec<i8>,
     pub lift: f64,
+    pub split: bool,
     pub left: Vec<usize>,
 }
+
+/// A polygon left where a bar's side lies along a face's side is dropped under this area (level units squared).
+const SLIVER: f64 = 1e-9;
+/// Cutting a bar along its length: at most this many pieces a band, and bands.
+const MAX_PIECES: f64 = 64.0;
+const MAX_BANDS: usize = 8;
+/// Halving pieces that stand off the surface: at most this many rounds, and this many times the pieces given
+/// (HALVED_LEAST at least).
+const HALVINGS: usize = 16;
+const HALVED_MOST: usize = 4;
+const HALVED_LEAST: usize = 64;
 
 fn bad<T>(message: impl Into<String>) -> Result<T, Stop> {
     Err(Stop::Bad(message.into()))
@@ -206,6 +223,130 @@ impl Frame {
 /// A group's tiles' frames, with each one's allowance, rise and the camera's height over it in layers.
 type Measured = (Vec<Frame>, Vec<f64>, Vec<f64>, Vec<f64>);
 
+/// A convex polygon of level units cut to `normal . p <= offset` (tiling::clip_half_planes's arithmetic).
+fn clip(polygon: &[[f64; 2]], normal: [f64; 2], offset: f64) -> Vec<[f64; 2]> {
+    let past = |p: &[f64; 2]| 0.0 + p[0] * normal[0] + p[1] * normal[1] - offset;
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    for k in 0..polygon.len() {
+        let (corner, previous) = (&polygon[k], &polygon[(k + polygon.len() - 1) % polygon.len()]);
+        let (f, g) = (past(corner), past(previous));
+        if (f <= 0.0) != (g <= 0.0) {
+            let t = g / (g - f);
+            out.push([previous[0] + t * (corner[0] - previous[0]), previous[1] + t * (corner[1] - previous[1])]);
+        }
+        if f <= 0.0 {
+            out.push(*corner);
+        }
+    }
+    out
+}
+
+fn area(polygon: &[[f64; 2]]) -> f64 {
+    let mut sum = 0.0;
+    for k in 0..polygon.len() {
+        let (a, b) = (polygon[k], polygon[if k + 1 < polygon.len() { k + 1 } else { 0 }]);
+        sum += a[0] * b[1] - b[0] * a[1];
+    }
+    0.5 * sum
+}
+
+/// A polygon's longest side's direction (the first of the longest), a unit vector.
+fn long_way(polygon: &[[f64; 2]]) -> [f64; 2] {
+    let mut best = ([0.0, 0.0], f64::NEG_INFINITY);
+    for k in 0..polygon.len() {
+        let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+        let edge = [b[0] - a[0], b[1] - a[1]];
+        let length = edge[0].hypot(edge[1]);
+        // (numpy's argmax: the first that isn't a number, else the first of the greatest)
+        if !best.1.is_nan() && (length.is_nan() || length > best.1) {
+            best = (edge, length);
+        }
+    }
+    let length = most(best.0[0].hypot(best.0[1]), 1e-300);
+    [best.0[0] / length, best.0[1] / length]
+}
+
+/// How far a polygon reaches along a direction, from and to (numpy's nanmin and nanmax: a corner that isn't a
+/// number is passed over).
+fn along(polygon: &[[f64; 2]], direction: [f64; 2]) -> (f64, f64) {
+    let mut reach = (f64::NAN, f64::NAN);
+    for p in polygon {
+        let at = p[0] * direction[0] + p[1] * direction[1];
+        if !at.is_nan() {
+            reach = if reach.0.is_nan() { (at, at) } else { (reach.0.min(at), reach.1.max(at)) };
+        }
+    }
+    reach
+}
+
+/// A convex polygon cut across its long way into pieces `spacing` long where the camera is nearest (`seen`, its
+/// point in level units, taken onto that way), each band further out twice as long: band j reaches 4^j `step` from
+/// there. The cuts are whole multiples of each band's length along the way, so a bar's core and its strips are cut
+/// in the same places. None: it stays whole.
+fn split_along(polygon: &[[f64; 2]], spacing: f64, seen: [f64; 2], step: f64, span: f64) -> Option<Vec<Vec<[f64; 2]>>> {
+    if !(spacing.is_finite() && spacing > 0.0 && spacing < span && step.is_finite()) || polygon.is_empty() {
+        return None;
+    }
+    let mut direction = long_way(polygon);
+    if direction[0] < 0.0 || (direction[0] == 0.0 && direction[1] < 0.0) {
+        direction = [-direction[0], -direction[1]];
+    }
+    let (lo, hi) = along(polygon, direction);
+    let mid = seen[0] * direction[0] + seen[1] * direction[1];
+    if !(spacing < hi - lo) {
+        return None;
+    }
+    let spacing = most(spacing, (hi - lo) / MAX_PIECES);
+    let mut cuts = Vec::new();
+    for j in 0..MAX_BANDS {
+        let s = spacing * 2.0f64.powi(j as i32);
+        let inner = if j == 0 { 0.0 } else { step * 4.0f64.powi(j as i32 - 1) };
+        let outer = if j < MAX_BANDS - 1 { step * 4.0f64.powi(j as i32) } else { f64::INFINITY };
+        for (a, b) in [(mid + inner, mid + outer), (mid - outer, mid - inner)] {
+            let (a, b) = (most(a, lo), least(b, hi));
+            let (first, last) = ((a / s).ceil(), (b / s).floor());
+            let n = if b > a && first.is_finite() && last.is_finite() { last - first + 1.0 } else { 0.0 };
+            let n = if n.is_nan() { 0 } else { n.clamp(0.0, MAX_PIECES) as usize };
+            for index in 0..n {
+                let at = (first + index as f64) * s;
+                if at > lo && at < hi {
+                    cuts.push(at);
+                }
+            }
+        }
+    }
+    if cuts.is_empty() {
+        return None;
+    }
+    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    cuts.dedup();
+    let mut pieces = Vec::with_capacity(cuts.len() + 1);
+    for p in 0..=cuts.len() {
+        let low = if p == 0 { f64::NEG_INFINITY } else { cuts[p - 1] };
+        let high = if p == cuts.len() { f64::INFINITY } else { cuts[p] };
+        let piece = clip(&clip(polygon, [-direction[0], -direction[1]], -low), direction, high);
+        if piece.len() >= 3 {
+            pieces.push(piece);
+        }
+    }
+    Some(pieces)
+}
+
+/// A bar's piece: its tile (its row among the level's, and its place in its group), its code, its corners in level
+/// units and on the surface.
+struct Piece {
+    tile: usize,
+    j: usize,
+    code: i8,
+    ideal: Vec<[f64; 2]>,
+    places: Vec<V3>,
+}
+
+/// A number, or 0 for what isn't one (numpy's nan_to_num, of numbers that aren't infinite).
+fn number(x: f64) -> f64 {
+    if x.is_nan() { 0.0 } else { x }
+}
+
 struct Job<'a> {
     chart: &'a Chart<'a>,
     tiles: &'a Tiles<'a>,
@@ -242,6 +383,130 @@ impl Job<'_> {
             }
         }
         Ok(out)
+    }
+
+    /// Pieces' corners put on the surface.
+    fn place(&self, pieces: &mut [Piece]) -> Result<(), Stop> {
+        let (mut tiles, mut ideal) = (Vec::new(), Vec::new());
+        for piece in pieces.iter() {
+            for p in &piece.ideal {
+                tiles.push(piece.tile);
+                ideal.push([number(p[0]), number(p[1])]);
+            }
+        }
+        let mut places = self.map(&tiles, &ideal, 1)?.into_iter();
+        for piece in pieces.iter_mut() {
+            piece.places = places.by_ref().take(piece.ideal.len()).collect();
+        }
+        Ok(())
+    }
+
+    /// Bar pieces (on the surface at their corners, flat between) halved across their long way, again and again,
+    /// while a piece's middle stands off the surface toward the camera by more than the layer over it has room for
+    /// there, or strays either way by more than `bar_flatness` of its distance (its nearest point's): the pieces
+    /// as measured. Only those `check` says are measured; each round, only the halves it made. Returns them,
+    /// whether any was halved, and the lift (see [`Plain`]).
+    fn halve_off(&self, pieces: Vec<Piece>, check: &[bool], camera: V3, height: f64, m: &Measures) -> Result<(Vec<Piece>, bool, f64), Stop> {
+        let given = pieces.len();
+        let (mut done, mut now): (Vec<Piece>, Vec<Piece>) = (Vec::new(), Vec::new());
+        for (piece, &checked) in pieces.into_iter().zip(check) {
+            if checked {
+                now.push(piece);
+            } else {
+                done.push(piece);
+            }
+        }
+        let (mut halved, mut lift) = (false, f64::NEG_INFINITY);
+        if now.is_empty() {
+            return Ok((done, halved, lift));
+        }
+        for _ in 0..HALVINGS {
+            let middles: Vec<[f64; 2]> = now
+                .iter()
+                .map(|piece| {
+                    let weight = 1.0 / most(piece.ideal.len() as f64, 1.0);
+                    piece.ideal.iter().fold([0.0, 0.0], |sum, p| [sum[0] + weight * number(p[0]), sum[1] + weight * number(p[1])])
+                })
+                .collect();
+            let truth = self.map(&now.iter().map(|piece| piece.tile).collect::<Vec<_>>(), &middles, 1)?;
+            let mut bad = vec![false; now.len()];
+            let (mut up, mut room) = (vec![0.0; now.len()], vec![0.0; now.len()]);
+            for (i, piece) in now.iter().enumerate() {
+                let n = piece.places.len();
+                let weight = 1.0 / most(n as f64, 1.0);
+                let mut flat = [0.0; 3];
+                for p in &piece.places {
+                    for k in 0..3 {
+                        flat[k] += weight * number(p[k]);
+                    }
+                }
+                let c: Vec<V3> = piece.places.iter().map(|p| [0, 1, 2].map(|k| number(p[k]) - flat[k])).collect();
+                // The piece's normal (Newell's), toward the camera
+                let mut normal = [0.0; 3];
+                for k in 0..n {
+                    let (a, b) = (c[k], c[(k + 1) % n]);
+                    normal = [normal[0] + (a[1] * b[2] - a[2] * b[1]), normal[1] + (a[2] * b[0] - a[0] * b[2]), normal[2] + (a[0] * b[1] - a[1] * b[0])];
+                }
+                let length = most(norm(normal), 1e-300);
+                normal = normal.map(|x| x / length);
+                let toward = dot(normal, [camera[0] - truth[i][0], camera[1] - truth[i][1], camera[2] - truth[i][2]]);
+                let off = [flat[0] - truth[i][0], flat[1] - truth[i][1], flat[2] - truth[i][2]];
+                up[i] = dot(off, normal) * if toward < 0.0 { -1.0 } else { 1.0 };
+                // A piece's distance is its nearest point's (its middle's less its reach), not its middle's
+                let reach = c.iter().map(|p| dot(*p, *p)).fold(f64::NEG_INFINITY, most).sqrt();
+                let distance = most(away(truth[i], camera) - reach, height);
+                room[i] = push_room(m, toward.abs(), distance, height);
+                // Cut for the drone come down to height, measured for it as it is
+                let ahead = push_room(m, most(toward.abs() - height * (1.0 / m.split_ahead - 1.0), 0.0), distance, height);
+                bad[i] = (up[i] > ahead || norm(off) > m.bar_flatness * distance) && n >= 3;
+            }
+            // At most HALVED_MOST times the pieces it was given (HALVED_LEAST at least), the worst halved first
+            let room_for = (HALVED_MOST * given).max(HALVED_LEAST).saturating_sub(done.len() + now.len());
+            let mut worst: Vec<usize> = (0..now.len()).filter(|&i| bad[i]).collect();
+            if worst.len() > room_for {
+                worst.sort_by(|&a, &b| (-(up[a] / room[a])).partial_cmp(&-(up[b] / room[b])).unwrap_or(std::cmp::Ordering::Equal));
+                worst.truncate(room_for);
+                bad = vec![false; now.len()];
+                for &i in &worst {
+                    bad[i] = true;
+                }
+            }
+            let mut margin = f64::NEG_INFINITY;
+            let mut kept = false;
+            for i in (0..now.len()).filter(|&i| !bad[i]) {
+                margin = most(margin, (up[i] - room[i]) / (m.push_share * m.push_step));
+                kept = true;
+            }
+            if kept && margin > lift {
+                lift = margin;
+            }
+            let mut cut = Vec::new();
+            for (piece, &is_bad) in now.into_iter().zip(&bad) {
+                if is_bad {
+                    cut.push(piece);
+                } else {
+                    done.push(piece);
+                }
+            }
+            if cut.is_empty() {
+                return Ok((done, halved, lift));
+            }
+            halved = true;
+            // Across its longest side's direction, at the middle of its reach along it
+            let (mut low, mut high) = (Vec::with_capacity(cut.len()), Vec::with_capacity(cut.len()));
+            for piece in &cut {
+                let direction = long_way(&piece.ideal);
+                let (lo, hi) = along(&piece.ideal, direction);
+                let at = (lo + hi) / 2.0;
+                low.push(Piece { tile: piece.tile, j: piece.j, code: piece.code, ideal: clip(&piece.ideal, direction, at), places: Vec::new() });
+                high.push(Piece { tile: piece.tile, j: piece.j, code: piece.code, ideal: clip(&piece.ideal, [-direction[0], -direction[1]], -at), places: Vec::new() });
+            }
+            now = low.into_iter().chain(high).filter(|piece| piece.ideal.len() >= 3).collect();
+            self.place(&mut now)?;
+        }
+        // Still off after HALVINGS rounds: kept as they are
+        done.extend(now);
+        Ok((done, halved, lift))
     }
 
     /// The tiles' frames (the chart's expansion about each, to its second terms).
@@ -315,7 +580,7 @@ pub fn plain_bars(
     chart: &Chart, tiles: &Tiles, tables: &Tables, level: &Level, outlined: &[Bars], cores: Option<&[Bars]>, view: &View, m: &Measures,
 ) -> Result<Plain, Stop> {
     let n = tiles.face.len();
-    let fits = [tiles.kind.len(), tiles.rot.len(), tiles.mirror.len(), tiles.ur.len(), tiles.vr.len(), tiles.ev_x.len(), tiles.ev_y.len(), tiles.sigma_hi.len(), tiles.twist.len()]
+    let fits = [tiles.kind.len(), tiles.rot.len(), tiles.mirror.len(), tiles.ur.len(), tiles.vr.len(), tiles.ev_x.len(), tiles.ev_y.len(), tiles.sigma.len(), tiles.sigma_hi.len(), tiles.twist.len()]
         .iter()
         .all(|&len| len == n);
     if !fits || tiles.rel.len() != 2 * n || tiles.place.len() != 3 * n || tiles.sides.is_some_and(|(normals, offsets)| normals.len() != 8 * n || offsets.len() != 4 * n) {
@@ -335,7 +600,7 @@ pub fn plain_bars(
         }
     }
     let job = Job { chart, tiles, tables, level };
-    let mut out = Plain { corners: Vec::new(), sizes: Vec::new(), codes: Vec::new(), lift: f64::NEG_INFINITY, left: Vec::new() };
+    let mut out = Plain { corners: Vec::new(), sizes: Vec::new(), codes: Vec::new(), lift: f64::NEG_INFINITY, split: false, left: Vec::new() };
     let bars_of = |motif: &'_ [Bars<'_>], kind: i64, mirror: bool| motif.iter().position(|b| b.kind == kind && b.mirror == mirror);
     for &kind in tables.kinds {
         if kind < 0 || kind >= kinds {
@@ -401,6 +666,8 @@ pub fn plain_bars(
             // the layer over this one leaves toward the camera (each tile's frame's)
             let bend: Vec<f64> = which.iter().map(|&t| tiles.twist[t] * level.scale * level.small).collect();
             let mut longest: Vec<f64> = (0..count).map(|j| if bend[j] > 0.0 { (m.bar_flatness * distance[j] / bend[j]).sqrt() } else { f64::INFINITY }).collect();
+            // ... and how far along a bar the camera's distance has surely grown fourfold (its bands, split_along())
+            let mut step: Vec<f64> = (0..count).map(|j| 4.0 * distance[j] / (level.scale * most(tiles.sigma[which[j]], 1e-300))).collect();
             let mut measured: Option<Measured> = None;
             if let Some(camera) = view.camera {
                 if bend.iter().any(|&b| b > 0.0) {
@@ -411,12 +678,46 @@ pub fn plain_bars(
                         let by_push = if up > 0.0 { (4.0 * room / up).sqrt() } else { f64::INFINITY };
                         if by_push < longest[j] {
                             longest[j] = by_push;
+                            // Out along a bar the room grows with the camera's height over the surface: room for
+                            // pieces twice as long once the surface's rise is three times the height here
+                            step[j] = least(step[j], (3.0 * layers / if up > 0.0 { up } else { 1.0 }).sqrt());
                         }
                         allowed.push(least(m.bar_flatness * distance[j], room));
                         rise.push(up);
                         over.push(layers);
                     }
                     measured = Some((frames, allowed, rise, over));
+                }
+            }
+            // Where any bar is cut: each tile's camera point in its level units (its blend taken as affine there)
+            let span = [Some(outlined), if two { cores } else { None }]
+                .iter()
+                .flatten()
+                .filter_map(|motif| bars_of(motif, kind, mirror).map(|found| motif[found].span))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let mut seen = vec![[0.0, 0.0]; count];
+            if let Some(camera) = view.camera {
+                if longest.iter().any(|&long| long < span) {
+                    let corners: Vec<[f64; 2]> = which
+                        .iter()
+                        .flat_map(|&t| {
+                            let (x, y) = (tiles.rel[2 * t], tiles.rel[2 * t + 1]);
+                            [[x + 0.0, y + 0.0], [x + 1.0, y + 0.0], [x + 0.0, y + 1.0]]
+                        })
+                        .collect();
+                    let p = job.map(&which, &corners, 3)?;
+                    for (j, &t) in which.iter().enumerate() {
+                        let (o, e0, e1) = (p[3 * j], p[3 * j + 1], p[3 * j + 2]);
+                        let axes = [[0, 1, 2].map(|k| e0[k] - o[k]), [0, 1, 2].map(|k| e1[k] - o[k])];
+                        let to = [0, 1, 2].map(|k| camera[k] - o[k]);
+                        let gram = [dot(axes[0], axes[0]), dot(axes[0], axes[1]), dot(axes[1], axes[1])];
+                        let rhs = [dot(axes[0], to), dot(axes[1], to)];
+                        let det = gram[0] * gram[2] - gram[1] * gram[1];
+                        let (a, b) = ((gram[2] * rhs[0] - gram[1] * rhs[1]) / det, (gram[0] * rhs[1] - gram[1] * rhs[0]) / det);
+                        // (numpy's nan_to_num: what isn't a number 0, the infinite the greatest float)
+                        let finite = |x: f64| if x.is_nan() { 0.0 } else { x.clamp(f64::MIN, f64::MAX) };
+                        seen[j] = [tiles.rel[2 * t] + finite(a), tiles.rel[2 * t + 1] + finite(b)];
+                    }
                 }
             }
             for group in 0..if two { 2 } else { 1 } {
@@ -428,11 +729,10 @@ pub fn plain_bars(
                     continue;
                 }
                 // The tiles whose bars are all short enough to stay whole, and not across a side of their face
-                let (whole, rest): (Vec<usize>, Vec<usize>) = picked.iter().partition(|&&j| !(longest[j] < bars.span) && !crossing[j]);
-                out.left.extend(rest.iter().map(|&j| which[j]));
-                if whole.is_empty() {
-                    continue;
-                }
+                let (whole, mut rest): (Vec<usize>, Vec<usize>) = picked.iter().partition(|&&j| !(longest[j] < bars.span) && !crossing[j]);
+                let corner = |p: usize| [bars.polygons[2 * p], bars.polygons[2 * p + 1]];
+                let polygons = bars.counts.len();
+                if !whole.is_empty() {
                 let frames: Vec<Frame> = match &measured {
                     Some((frames, _allowed, rise, over)) => {
                         // A whole tile's longest bar rises rise span^2 / 4 off the surface toward the camera at most
@@ -456,7 +756,6 @@ pub fn plain_bars(
                 } else {
                     0
                 };
-                let corner = |p: usize| [bars.polygons[2 * p], bars.polygons[2 * p + 1]];
                 let mut good = vec![true; whole.len()];
                 if !chart.flat() && !bars.probe.is_empty() {
                     // A curved patch's expansion held against the surface at the prototile's outermost corners: a
@@ -484,12 +783,11 @@ pub fn plain_bars(
                         };
                         good[w] = off <= may;
                         if !good[w] {
-                            out.left.push(which[j]);
+                            rest.push(j);
                         }
                     }
                 }
                 // Each polygon's middle (of its own corners), and whether it's in the window
-                let polygons = bars.counts.len();
                 let middles: Vec<[f64; 2]> = (0..polygons)
                     .map(|p| {
                         let own = bars.counts[p] as usize;
@@ -521,6 +819,86 @@ pub fn plain_bars(
                         }
                     }
                 }
+                }
+                if rest.is_empty() {
+                    continue;
+                }
+                // The rest a polygon at a time: cut to its face, and across into pieces
+                rest.sort_unstable();
+                let mut pieces = Vec::new();
+                let mut rows = 0;
+                for &j in &rest {
+                    let t = which[j];
+                    let turn = job.turn(t);
+                    for p in 0..polygons {
+                        let mut polygon: Vec<[f64; 2]> = (0..bars.counts[p] as usize)
+                            .map(|k| {
+                                let c = corner(p * bars.width + k);
+                                [turn[0][0] * c[0] + turn[0][1] * c[1] + tiles.rel[2 * t], turn[1][0] * c[0] + turn[1][1] * c[1] + tiles.rel[2 * t + 1]]
+                            })
+                            .collect();
+                        if let Some((normals, offsets)) = tiles.sides {
+                            for s in 0..4 {
+                                polygon = clip(&polygon, [normals[8 * t + 2 * s], normals[8 * t + 2 * s + 1]], offsets[4 * t + s]);
+                            }
+                            // Slivers left where a bar's side lies along a face's side dropped
+                            if !(polygon.len() >= 3 && area(&polygon).abs() > SLIVER) {
+                                continue;
+                            }
+                        }
+                        rows += 1;
+                        match split_along(&polygon, longest[j], seen[j], step[j], span) {
+                            Some(cut) => pieces.extend(cut.into_iter().map(|ideal| Piece { tile: t, j, code: bars.codes[p], ideal, places: Vec::new() })),
+                            None => pieces.push(Piece { tile: t, j, code: bars.codes[p], ideal: polygon, places: Vec::new() }),
+                        }
+                    }
+                }
+                out.split |= pieces.len() > rows;
+                job.place(&mut pieces)?;
+                if let (Some((_frames, allowed, rise, _over)), Some(camera)) = (&measured, view.camera) {
+                    // Measured: a piece where its tile curves up toward the camera (elsewhere they sag away), unless
+                    // the face's bound on its bend already holds it to half its room either way
+                    let check: Vec<bool> = pieces
+                        .iter()
+                        .map(|piece| {
+                            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                            for p in &piece.ideal {
+                                for k in 0..2 {
+                                    lo[k] = least(lo[k], p[k]);
+                                    hi[k] = most(hi[k], p[k]);
+                                }
+                            }
+                            let size = (hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]);
+                            rise[piece.j] > 0.0 && !(bend[piece.j] * size <= 0.5 * allowed[piece.j])
+                        })
+                        .collect();
+                    let (kept, halved, piece_lift) = job.halve_off(pieces, &check, camera, view.height, m)?;
+                    pieces = kept;
+                    out.split |= halved;
+                    if piece_lift > out.lift {
+                        out.lift = piece_lift;
+                    }
+                }
+                let mut sizes: Vec<usize> = pieces.iter().map(|piece| piece.places.len()).collect();
+                sizes.sort_unstable();
+                sizes.dedup();
+                for size in sizes {
+                    for piece in pieces.iter().filter(|piece| piece.places.len() == size) {
+                        let mut middle = [0.0; 3];
+                        for p in &piece.places {
+                            middle = [middle[0] + p[0], middle[1] + p[1], middle[2] + p[2]];
+                        }
+                        middle = middle.map(|x| x / size as f64);
+                        if !(away(middle, view.center) <= view.window) {
+                            continue;
+                        }
+                        for p in &piece.places {
+                            out.corners.extend_from_slice(p);
+                        }
+                        out.sizes.push(size as i64);
+                        out.codes.push(piece.code);
+                    }
+                }
             }
         }
     }
@@ -536,7 +914,7 @@ mod tests {
         let chart = Bilinear::new(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]], &[vec![0, 1, 2, 3]]).unwrap();
         let tiles = Tiles {
             face: &[0], kind: &[0], rot: &[0], mirror: &[0], rel: &rel, place: &[0.0, 0.0, 0.0], ur: &[0.0], vr: &[0.0], ev_x: &[0.0], ev_y: &[1.0],
-            sigma_hi: &[1.0], twist: &[0.0], sides,
+            sigma: &[1.0], sigma_hi: &[1.0], twist: &[0.0], sides,
         };
         let tables = Tables { kinds: &[0], rots: 1, orient: &[1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, -1.0], middles: &[0.5, 0.5], radii: &[0.75] };
         // A square bar and a triangle, in the prototile's units
@@ -563,12 +941,15 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_across_its_faces_side_is_left() {
-        // The face's side x <= 2.25 level units: the tile's middle is 2.5, a quarter past it, within its reach
+    fn a_tile_across_its_faces_side_is_cut_to_it() {
+        // The face's side x <= 2.25 level units: the tile's middle is 2.5, a quarter past it, within its reach.
+        // Its square bar is cut to a quarter of its width, its triangle (from 2.25 on) to nothing
         let normals = [1.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, -1.0];
         let out = drawn([2.0, 0.0], Some((&normals, &[2.25, 0.0, 8.0, 0.0])), 10.0);
-        assert!(out.sizes.is_empty());
-        assert_eq!(out.left, vec![0]);
+        assert_eq!((out.sizes.clone(), out.codes.clone(), out.left.clone(), out.split), (vec![4], vec![0], vec![], false));
+        let (xs, ys): (Vec<f64>, Vec<f64>) = out.corners.chunks_exact(3).map(|c| (c[0], c[1])).unzip();
+        let reach = |v: &[f64]| (v.iter().cloned().fold(f64::INFINITY, f64::min), v.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+        assert_eq!((reach(&xs), reach(&ys)), ((0.25, 0.28125), (0.0, 0.125)));
         // Far past it (more than its reach): not the level's to draw at all
         let out = drawn([2.0, 0.0], Some((&normals, &[1.0, 0.0, 8.0, 0.0])), 10.0);
         assert!(out.sizes.is_empty() && out.left.is_empty());
