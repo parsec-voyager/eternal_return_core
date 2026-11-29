@@ -117,6 +117,78 @@ def test_level_bars():
         raise AssertionError("a chart that isn't one was taken")
 
 
+def test_giant_pieces():
+    """giant_pieces through the binding, on the vectors' calls: the same faces as sets (each of the Python's is one
+    of the core's, from the same piece of the shape, its corners within a billionth of the window); and split_shells
+    of what it cut loses none of any face"""
+    from fractions import Fraction
+    cases = json.loads((ROOT / "vectors/engine/pieces.json").read_text())["cases"]
+    assert len(cases) >= 10
+    whole = lambda values: array.array("q", values)
+    number_of = lambda b: floats([b])[0]
+    fraction = lambda f: Fraction(int(f[0]), int(f[1]))
+    split = 0
+    for number, case in enumerate(cases):
+        sh = case["shape"]
+        shape = _native.PiecesShape([(kind, index, floats(corners)) for kind, index, corners in sh["faces"]],
+                                    [(kind, a, b, floats(polygon), number_of(low), number_of(high))
+                                     for kind, a, b, polygon, low, high in sh["prisms"]],
+                                    number_of(sh["meet"]), number_of(sh["top"]))
+        p, c = case["pieces"], case["camera"]
+        if "exact" in c:
+            camera = dict(exact=[tuple(fraction(x) for x in r) for r in c["exact"]], unit=fraction(c["unit"]),
+                          rho=number_of(c["rho"]), n=int(c["n"]))
+        else:
+            camera = dict(relative=floats(c["relative"]), scale=number_of(c["scale"]))
+        window = number_of(case["window"])
+        corners, sizes, index, rows = _native.giant_pieces(
+            shape, whole(p["kind"]), whole(p["counts"]), floats(p["points"]), floats(p["normals"]),
+            floats(p["stretch"]), floats(p["scales"]), window, **camera)
+        corners, sizes, index = array.array("d", bytes(corners)), array.array("q", bytes(sizes)), array.array("q", bytes(index))
+        assert len(array.array("q", bytes(rows))) == len(sizes), f"case {number}: rows"
+
+        def faces(corners, sizes, index):
+            out, at = [], 0
+            for size, of in zip(sizes, index):
+                out.append((size, of, corners[at:at + 3 * size]))
+                at += 3 * size
+            return out
+
+        out = case["out"]
+        wanted = faces(floats(out["corners"]), out["sizes"], out["index"])
+        got = faces(corners, sizes, index)
+        assert len(got) == len(wanted), f"case {number}: {len(got)} faces against {len(wanted)}"
+        taken = [False] * len(got)
+        for size, of, own in wanted:
+            i = next((i for i, (s, o, c) in enumerate(got) if not taken[i] and s == size and o == of
+                      and all(abs(a - b) <= 1e-9 * window for a, b in zip(c, own))), None)
+            assert i is not None, f"case {number}: a face of {size} corners, of piece {of}, isn't among those cut"
+            taken[i] = True
+        # Split at cubes from a hundredth of the window up: every face's parts, its area
+        parts, part_sizes, part_of = _native.split_shells(corners, sizes, window / 100.0, window)
+        parts, part_sizes, part_of = (array.array("d", bytes(parts)), array.array("q", bytes(part_sizes)),
+                                      array.array("q", bytes(part_of)))
+        split += len(part_sizes) > len(sizes)
+
+        def area(c):
+            points = [c[3 * k:3 * k + 3] for k in range(len(c) // 3)]
+            total = [0.0, 0.0, 0.0]
+            for k in range(1, len(points) - 1):
+                u = [points[k][j] - points[0][j] for j in range(3)]
+                v = [points[k + 1][j] - points[0][j] for j in range(3)]
+                total = [total[0] + u[1] * v[2] - u[2] * v[1], total[1] + u[2] * v[0] - u[0] * v[2],
+                         total[2] + u[0] * v[1] - u[1] * v[0]]
+            return 0.5 * sum(x * x for x in total) ** 0.5
+
+        areas = [0.0] * len(sizes)
+        for size, of, own in faces(parts, part_sizes, part_of):
+            areas[of] += area(own)
+        for face, (size, of, own) in enumerate(got):
+            assert abs(areas[face] - area(own)) <= 1e-9 * max(area(own), window * window * 1e-12), \
+                f"case {number}: face {face} split into parts of another area"
+    assert split >= 1
+
+
 def test_split_near():
     cases = json.loads((ROOT / "vectors/engine/split_near.json").read_text())["cases"]
     assert len(cases) >= 10
@@ -478,3 +550,5 @@ if __name__ == "__main__":
     print("engine: a level's bars match their vectors")
     test_patch()
     print("engine: the patch kernels match their vectors")
+    test_giant_pieces()
+    print("engine: a level's giant pieces match their vectors, and split at the cubes lose nothing")

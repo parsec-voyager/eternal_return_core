@@ -9,6 +9,8 @@
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
+//! - [`pieces`]: the 3D parts' giant pieces, each worked out for the camera (in floats or exactly) and cut to a window
+//!   round it.
 //! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
 //! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
 //!   piece that holds a point, and points past a face's sides.
@@ -26,6 +28,7 @@ pub mod level;
 pub mod near;
 pub mod numbers;
 pub mod patch;
+pub mod pieces;
 pub mod rule;
 pub mod smooth;
 pub mod tiling;

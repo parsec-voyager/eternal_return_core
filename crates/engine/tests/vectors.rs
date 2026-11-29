@@ -1342,3 +1342,99 @@ mod level_bars {
         assert!(cut >= 1 && clipped >= 1 && boxed >= 1 && covered >= 1);
     }
 }
+
+mod giant_pieces {
+    use super::{float, floats, ints, vectors};
+    use dashu::integer::{IBig, UBig};
+    use dashu::rational::RBig;
+    use eternal_return_engine::pieces::{self, Cameras, Given, Kind, Prism, Shape};
+    use serde_json::Value;
+
+    fn big(value: &Value) -> IBig {
+        value.as_str().unwrap().parse().unwrap()
+    }
+
+    fn fraction(value: &Value) -> RBig {
+        let denominator: UBig = big(&value[1]).try_into().unwrap();
+        RBig::from_parts(big(&value[0]), denominator)
+    }
+
+    fn shape(value: &Value) -> Shape {
+        let mut shape = Shape { meet: float(&value["meet"]), top: float(&value["top"]), kinds: [Kind::default(), Kind::default()] };
+        for face in value["faces"].as_array().unwrap() {
+            let kind = &mut shape.kinds[face[0].as_u64().unwrap() as usize];
+            kind.index.push(face[1].as_i64().unwrap());
+            kind.faces.push(floats(&face[2]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect());
+        }
+        for prism in value["prisms"].as_array().unwrap() {
+            let (a, b) = (prism[1].as_u64().unwrap() as usize, prism[2].as_u64().unwrap() as usize);
+            shape.kinds[prism[0].as_u64().unwrap() as usize].prisms.push(Prism {
+                a,
+                b,
+                k: 3 - a - b,
+                polygon: floats(&prism[3]).chunks_exact(2).map(|p| [p[0], p[1]]).collect(),
+                low: float(&prism[4]),
+                high: float(&prism[5]),
+            });
+        }
+        shape
+    }
+
+    /// Faces in a row as (corner count, the piece of the shape it's of, corners).
+    fn faces(corners: &[f64], sizes: &[i64], index: &[i64]) -> Vec<(i64, i64, Vec<f64>)> {
+        let mut at = 0;
+        sizes
+            .iter()
+            .zip(index)
+            .map(|(&size, &index)| {
+                let own = corners[at..at + 3 * size as usize].to_vec();
+                at += 3 * size as usize;
+                (size, index, own)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_levels_giant_pieces_are_pythons_in_floats_and_exactly() {
+        let cases = vectors("pieces.json");
+        assert!(cases.len() >= 10);
+        let (mut float_cases, mut exact_cases, mut edges) = (0, 0, 0);
+        for (number, case) in cases.iter().enumerate() {
+            let from = &case["from"];
+            let shape = shape(&case["shape"]);
+            let p = &case["pieces"];
+            let (kind, counts) = (ints(&p["kind"]), ints(&p["counts"]));
+            let (points, normals, stretch, scales) = (floats(&p["points"]), floats(&p["normals"]), floats(&p["stretch"]), floats(&p["scales"]));
+            let given = Given { kind: &kind, counts: &counts, points: &points, normals: &normals, stretch: &stretch, scales: &scales };
+            let c = &case["camera"];
+            let window = float(&case["window"]);
+            let found = if c["exact"].is_null() {
+                float_cases += 1;
+                pieces::giant_pieces(&shape, &given, &Cameras::Float { relative: &floats(&c["relative"]), scale: float(&c["scale"]) }, window)
+            } else {
+                exact_cases += 1;
+                let relative: Vec<[RBig; 3]> = c["exact"].as_array().unwrap().iter().map(|r| [fraction(&r[0]), fraction(&r[1]), fraction(&r[2])]).collect();
+                let (unit, n) = (fraction(&c["unit"]), big(&c["n"]));
+                pieces::giant_pieces(&shape, &given, &Cameras::Exact { relative: &relative, unit: &unit, rho: float(&c["rho"]), n: &n }, window)
+            }
+            .unwrap_or_else(|error| panic!("case {number} ({from}): {error:?}"));
+            edges += kind.contains(&1) as usize;
+            // The same faces, in any order: each of the Python's is one of these, its corners within a billionth of
+            // the window
+            let out = &case["out"];
+            let wanted = faces(&floats(&out["corners"]), &ints(&out["sizes"]), &ints(&out["index"]));
+            let got = faces(&found.corners, &found.sizes, &found.index);
+            assert_eq!(got.len(), wanted.len(), "case {number} ({from}): how many faces");
+            let mut taken = vec![false; got.len()];
+            for (size, index, corners) in &wanted {
+                let same = (0..got.len()).find(|&i| {
+                    !taken[i] && got[i].0 == *size && got[i].1 == *index && got[i].2.iter().zip(corners).all(|(a, b)| (a - b).abs() <= 1e-9 * window)
+                });
+                let i = same.unwrap_or_else(|| panic!("case {number} ({from}): a face of {size} corners, of piece {index}, isn't among those cut"));
+                taken[i] = true;
+            }
+        }
+        // (the cases cover both ways of placing the camera, and edge pieces as well as vertex pieces)
+        assert!(float_cases >= 1 && exact_cases >= 1 && edges >= 1);
+    }
+}

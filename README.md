@@ -23,6 +23,9 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
   into pieces short enough for their distance from the camera; a coarse level's cut to a box round the view.
 - **Frames' lattice:** a level's corners and edges near a point, each corner once however many tiles and faces have
   it, on rhomb meshes and on meshes whose tiles are cut to their faces (`near`).
+- **Giant frames:** a giant level's 3D pieces, too big to be instances, worked out for the camera in floats or
+  exactly and cut to a window round it (`pieces::giant_pieces`), and a wide window's faces split at cubes round the
+  camera so the parts near it have their corners near (`pieces::split_shells`).
 - **Smooth charts:** a subdivision surface's points and derivatives in floats: regular faces' patches, irregular
   faces' trees walked down to the piece that holds a point, and points past a face's sides (`smooth`).
 - **Numbers:** exact numbers and their way back to floats (`numbers`): the tilings' rings Z[zeta8] and Z[zeta10],
