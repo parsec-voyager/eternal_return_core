@@ -533,7 +533,33 @@ def test_smooth():
             raise AssertionError("a point of a face the chart hasn't was worked out")
 
 
+def test_smooth_levels():
+    """The level calls on a smooth chart: the module says it has them, and a SmoothChart takes where normals are
+    taken by its extraordinary corners (the level calls themselves are held against the add-on's own on recorded
+    levels: its tools/checks/keep_near.py and lattice_near.py)"""
+    assert getattr(_native, "LEVEL_SMOOTH", False) is True
+    case = json.loads((ROOT / "vectors/engine/smooth.json").read_text())["cases"][0]
+    whole = lambda values: array.array("q", values)
+    scheme = lambda found: None if found is None else (floats(found[0]), floats([found[1]])[0])
+    faces = len(case["sides"])
+    plain = lambda values: array.array("d", values)
+    off = (plain([0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0] * faces), plain([0.5, 0.5] * faces), plain([0.0] * (4 * faces)))
+    _native.SmoothChart(case["order"], case["border"], whole(case["sides"]), bytes(case["regular"]), floats(case["patches"]),
+                        floats(case["side_normal"]), floats(case["side_point"]), whole(case["beyond"]), floats(case["beyond_map"]),
+                        whole(case["beyond_side"]), scheme(case["quad"]), scheme(case["triangle"]), off_corners=off)
+    try:
+        _native.SmoothChart(case["order"], case["border"], whole(case["sides"]), bytes(case["regular"]), floats(case["patches"]),
+                            floats(case["side_normal"]), floats(case["side_point"]), whole(case["beyond"]), floats(case["beyond_map"]),
+                            whole(case["beyond_side"]), scheme(case["quad"]), scheme(case["triangle"]), off_corners=(off[0], off[1], plain([0.0])))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("off_corners that don't fit the chart's faces were taken")
+
+
 if __name__ == "__main__":
+    test_smooth_levels()
+    print("engine: the level calls take a smooth chart")
     test_smooth()
     print("engine: a smooth chart's points match their vectors")
     test_near()

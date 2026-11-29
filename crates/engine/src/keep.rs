@@ -7,11 +7,15 @@
 //! face's ideal coordinates, in the level's units, from the point below as that face sees it (exactly, once a
 //! face), which never overflows however big the level's tiles are in map units; then by their map places too,
 //! where those are good enough.
+//!
+//! On a smooth chart ([`Chart::Smooth`]) the same, its points worked out by its trees: a call may stop at
+//! [`Stop::Need`], and is made again once what it names is given.
 
-use crate::chart::{Bilinear, V3};
+use crate::chart::{Bilinear, Chart, V3};
 use crate::level::Tiles;
 use crate::numbers::{Element, ExactPoint, Q5, float_sqrt, int_float, ldexp};
 use crate::rule::Rule;
+use crate::smooth::Stop;
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 use std::cell::OnceCell;
@@ -77,6 +81,20 @@ pub struct Center {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadLevel(pub String);
 
+impl From<BadLevel> for Stop {
+    fn from(error: BadLevel) -> Stop {
+        Stop::Bad(error.0)
+    }
+}
+
+/// A flat chart's stop as a [`BadLevel`] (it never needs anything given).
+pub(crate) fn bad_of(stop: Stop) -> BadLevel {
+    match stop {
+        Stop::Bad(text) => BadLevel(text),
+        other => BadLevel(format!("{other:?}")),
+    }
+}
+
 /// The tiles kept, and what was found out on the way.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
@@ -119,7 +137,7 @@ pub struct Level<'a> {
 
 pub(crate) struct Ctx<'a> {
     pub(crate) rule: &'a Rule,
-    pub(crate) chart: &'a Bilinear,
+    pub(crate) chart: &'a Chart<'a>,
     pub(crate) frames: &'a Frames,
     world: &'a World,
     d: i64,
@@ -139,13 +157,13 @@ fn uv_exact(rule: &Rule, frames: &Frames, f: usize, z: &Element, shrink: &Q5) ->
 }
 
 impl<'a> Ctx<'a> {
-    pub(crate) fn new(rule: &'a Rule, chart: &'a Bilinear, frames: &'a Frames, world: &'a World, d: i64) -> Self {
+    pub(crate) fn new(rule: &'a Rule, chart: &'a Chart<'a>, frames: &'a Frames, world: &'a World, d: i64) -> Self {
         Ctx { rule, chart, frames, world, d, small: rule.shrink_float(d, 0), shrink: OnceCell::new(), anchor: OnceCell::new() }
     }
 
     /// A root's (face f's, the ring point tau) map place and (u, v): exactly from the anchor deep down, in float64
     /// from the mesh's own coordinates shallow.
-    fn root_place(&self, f: i64, tau: &Element) -> Result<(V3, f64, f64), BadLevel> {
+    fn root_place(&self, f: i64, tau: &Element) -> Result<(V3, f64, f64), Stop> {
         let face = f as usize;
         if self.world.n < FLOAT_N {
             let (x, y) = self.rule.ring.xy_float(tau);
@@ -153,7 +171,7 @@ impl<'a> Ctx<'a> {
             let dv = y / self.frames.ev_y[face];
             let du = x - dv * self.frames.ev_x[face];
             let (ur, vr) = (du * scale, dv * scale);
-            let mesh = self.chart.point(face, ur, vr);
+            let mesh = self.chart.points(&[f], &[ur], &[vr])?[0];
             let anchor = self.world.anchor.float(&IBig::ONE);
             let unit = self.world.rho * ldexp(1.0, self.world.n);
             Ok(([0, 1, 2].map(|k| unit * (mesh[k] - anchor[k])), ur, vr))
@@ -164,7 +182,7 @@ impl<'a> Ctx<'a> {
             // Its place from the anchor's, in map units
             let anchor = self.anchor.get_or_init(|| [0, 1, 2].map(|k| whole(&self.world.anchor.x[k]) / whole(&self.world.anchor.d)));
             let two_n = RBig::from(IBig::ONE << self.world.n as usize);
-            let point = self.chart.point_q5(face, &u, &v);
+            let point = self.chart.point_q5(face, &u, &v)?;
             let mut place = [0.0; 3];
             for k in 0..3 {
                 let a = &point[k].a - &anchor[k];
@@ -175,7 +193,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// A level's face's root placed, once.
-    pub(crate) fn place_root(&self, level: &mut Level, f: i64, placed: &mut Vec<i64>) -> Result<(V3, f64, f64), BadLevel> {
+    pub(crate) fn place_root(&self, level: &mut Level, f: i64, placed: &mut Vec<i64>) -> Result<(V3, f64, f64), Stop> {
         let root = level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?;
         if let Some(found) = root.placed {
             return Ok(found);
@@ -186,14 +204,30 @@ impl<'a> Ctx<'a> {
         Ok(found)
     }
 
-    /// Ideal points of tiles (level units, from each one's face's root) as map points.
-    pub(crate) fn map_point(&self, level: &Level, face: i64, params: (V3, f64, f64), ideal: [f64; 2]) -> V3 {
-        let f = face as usize;
-        let (place, ur, vr) = params;
-        let dv = ideal[1] / self.frames.ev_y[f];
-        let du = ideal[0] - dv * self.frames.ev_x[f];
-        let offset = self.chart.step(f, ur, vr, du, dv, self.small);
-        [0, 1, 2].map(|k| place[k] + level.scale * offset[k])
+    /// Ideal points of tiles (level units, from each one's face's root; their faces' roots placed in `params`) as
+    /// map points, all in one walk of the chart (a smooth chart steps a face's tiles from one point of it at once,
+    /// in the order given, as the host's do).
+    pub(crate) fn map_points(
+        &self, level: &Level, faces: &[i64], params: &BTreeMap<i64, (V3, f64, f64)>, ideal: &[[f64; 2]],
+    ) -> Result<Vec<V3>, Stop> {
+        let count = faces.len();
+        let (mut ur, mut vr, mut du, mut dv) = (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
+        for (t, &face) in faces.iter().enumerate() {
+            let f = face as usize;
+            let (_place, u, v) = params[&face];
+            ur.push(u);
+            vr.push(v);
+            let step_v = ideal[t][1] / self.frames.ev_y[f];
+            dv.push(step_v);
+            du.push(ideal[t][0] - step_v * self.frames.ev_x[f]);
+        }
+        let offsets = self.chart.steps(faces, &ur, &vr, &du, &dv, 1, self.small, None)?;
+        Ok((0..count)
+            .map(|t| {
+                let place = params[&faces[t]].0;
+                [0, 1, 2].map(|k| place[k] + level.scale * offsets[3 * t + k])
+            })
+            .collect())
     }
 
     /// A face's sides' distances from its root (the level's units): for a point p inside, normal . p <= offset on
@@ -248,8 +282,9 @@ fn face_of(f: i64, chart: &Bilinear, frames: &Frames) -> Result<usize, BadLevel>
 pub fn place_roots(
     rule: &Rule, chart: &Bilinear, frames: &Frames, world: &World, d: i64, roots: &[(i64, Element)],
 ) -> Result<Vec<(V3, f64, f64)>, BadLevel> {
-    let ctx = Ctx::new(rule, chart, frames, world, d);
-    roots.iter().map(|(f, tau)| face_of(*f, chart, frames).and_then(|_| ctx.root_place(*f, tau))).collect()
+    let flat = Chart::Flat(chart);
+    let ctx = Ctx::new(rule, &flat, frames, world, d);
+    roots.iter().map(|(f, tau)| face_of(*f, chart, frames).and_then(|_| ctx.root_place(*f, tau).map_err(bad_of))).collect()
 }
 
 /// For roots of level d of a rule whose tiles are cut to their faces: each one's face's sides' distances from it
@@ -286,16 +321,16 @@ pub fn from_point(
 /// The tiles of a level whose pieces come within `window` (map units) of the point below (`center`, map units; deep
 /// down also `centers`: the point below as each face near it sees it).
 pub fn keep_near(
-    rule: &Rule, chart: &Bilinear, frames: &Frames, world: &World, level: &mut Level, centers: &BTreeMap<i64, Center>,
+    rule: &Rule, chart: &Chart, frames: &Frames, world: &World, level: &mut Level, centers: &BTreeMap<i64, Center>,
     window: f64, center: V3,
-) -> Result<Kept, BadLevel> {
+) -> Result<Kept, Stop> {
     let tiles = level.tiles;
-    tiles.validate(rule).map_err(|error| BadLevel(error.0))?;
+    tiles.validate(rule).map_err(|error| Stop::Bad(error.0))?;
     if level.rel.len() != tiles.len() {
-        return Err(BadLevel(format!("{} tiles, {} places", tiles.len(), level.rel.len())));
+        return Err(Stop::Bad(format!("{} tiles, {} places", tiles.len(), level.rel.len())));
     }
     if let Some(bad) = tiles.face.iter().find(|&&f| f < 0 || f as usize >= chart.len() || f as usize >= frames.ev_y.len()) {
-        return Err(BadLevel(format!("face {bad} of {}", chart.len())));
+        return Err(Stop::Bad(format!("face {bad} of {}", chart.len())));
     }
     let ctx = Ctx::new(rule, chart, frames, world, level.d);
     let mut placed = Vec::new();
@@ -315,7 +350,7 @@ pub fn keep_near(
         // by its pad at most) are its
         let grow = rule.power(level.d);
         if grow.shift != 0 {
-            return Err(BadLevel(format!("level {} has no whole power of the loop factor", level.d)));
+            return Err(Stop::Bad(format!("level {} has no whole power of the loop factor", level.d)));
         }
         let mut offsets: BTreeMap<i64, [f64; 4]> = BTreeMap::new();
         let mut mine = Vec::with_capacity(rows.len());
@@ -357,11 +392,12 @@ pub fn keep_near(
         for &f in &faces {
             params.insert(f, ctx.place_root(level, f, &mut placed)?);
         }
-        for &t in &rows {
-            let f = tiles.face[t];
-            let place = ctx.map_point(level, f, params[&f], cent(t));
-            let reach = radius(t) * level.scale * frames.sigma_hi[f as usize];
-            away[t] = off(place) - reach;
+        let faces_of: Vec<i64> = rows.iter().map(|&t| tiles.face[t]).collect();
+        let cents: Vec<[f64; 2]> = rows.iter().map(|&t| cent(t)).collect();
+        let places = ctx.map_points(level, &faces_of, &params, &cents)?;
+        for (i, &t) in rows.iter().enumerate() {
+            let reach = radius(t) * level.scale * frames.sigma_hi[tiles.face[t] as usize];
+            away[t] = off(places[i]) - reach;
             keep[t] = away[t] <= window;
         }
         covered = window;
@@ -375,7 +411,7 @@ pub fn keep_near(
         }
         for &f in &faces {
             let Some(seen) = centers.get(&f) else { continue };
-            let root = &level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?.tau;
+            let root = &level.roots.get(&f).ok_or_else(|| Stop::Bad(format!("no root for face {f}")))?.tau;
             let (x, y) = exact_xy(rule, root);
             let here = [seen.x.mul(&grow).sub(&x).float(), seen.y.mul(&grow).sub(&y).float() * rule.ring.stretch];
             // Map units an ideal level unit, at least
@@ -412,11 +448,14 @@ pub fn keep_near(
             }
             let mut least = f64::INFINITY;
             let mut any = false;
-            for &t in &kept {
+            let faces_of: Vec<i64> = kept.iter().map(|&t| tiles.face[t]).collect();
+            let cents: Vec<[f64; 2]> = kept.iter().map(|&t| cent(t)).collect();
+            let places = ctx.map_points(level, &faces_of, &params, &cents)?;
+            for (i, &t) in kept.iter().enumerate() {
                 let f = tiles.face[t];
                 let size = level.scale * frames.sigma_hi[f as usize];
                 least = least.min(size);
-                let out = off(ctx.map_point(level, f, params[&f], cent(t))) - radius(t) * size;
+                let out = off(places[i]) - radius(t) * size;
                 if out.is_finite() && out > window.max(MIN_KEEP * size) {
                     keep[t] = false;
                     any = true;

@@ -282,6 +282,18 @@ pub struct Sides {
     pub beyond_side: Vec<[i64; 4]>,
 }
 
+/// Where a normal is taken near a face's extraordinary corners: each face's corners' (u, v) (padded to four with
+/// its last), its middle's, and how near each corner a point is moved off it (0: a regular corner, left alone). At
+/// an extraordinary vertex the surface has a normal, but its derivatives in a face's own (u, v) are 0 or unbounded
+/// there, and their cross product rounding: a little way off, the normal is the vertex's to within the surface's
+/// bend over that way.
+#[derive(Debug, Clone, Default)]
+pub struct OffCorners {
+    pub corner: Vec<[[f64; 2]; 4]>,
+    pub middle: Vec<[f64; 2]>,
+    pub nudge: Vec<[f64; 4]>,
+}
+
 /// A smooth chart, for points in floats.
 #[derive(Debug)]
 pub struct Smooth {
@@ -296,6 +308,8 @@ pub struct Smooth {
     pub sides: Sides,
     pub quad: Option<Patch>,
     pub triangle: Option<Patch>,
+    /// Where normals are taken near extraordinary corners (none given: wherever they're asked for)
+    pub off_corners: Option<OffCorners>,
     trees: RwLock<Trees>,
 }
 
@@ -322,11 +336,37 @@ impl Smooth {
                 return bad("a scheme's patch doesn't fit the chart's order");
             }
         }
-        Ok(Smooth { order, border, kinds, regular, patches, sides, quad, triangle, trees: RwLock::new(Trees::default()) })
+        Ok(Smooth { order, border, kinds, regular, patches, sides, quad, triangle, off_corners: None, trees: RwLock::new(Trees::default()) })
     }
 
     pub fn len(&self) -> usize {
         self.kinds.len()
+    }
+
+    /// A point (u, v) of face f as a normal is taken at it ([`OffCorners`]): one nearer an extraordinary corner of
+    /// its face than that corner's nudge (in either parameter) is moved that far from it, the way it lies from the
+    /// corner (right at it: toward the face's middle); the first such corner.
+    pub fn off_corner(&self, f: usize, u: f64, v: f64) -> (f64, f64) {
+        let Some(off) = &self.off_corners else { return (u, v) };
+        let (Some(corners), Some(middle), Some(nudge)) = (off.corner.get(f), off.middle.get(f), off.nudge.get(f)) else {
+            return (u, v);
+        };
+        for k in 0..4 {
+            let way = [u - corners[k][0], v - corners[k][1]];
+            let reach = way[0].abs().max(way[1].abs());
+            if reach < nudge[k] {
+                let toward = if reach > 0.0 {
+                    let over = reach.max(1e-300);
+                    [way[0] / over, way[1] / over]
+                } else {
+                    let inward = [middle[0] - corners[k][0], middle[1] - corners[k][1]];
+                    let most = inward[0].abs().max(inward[1].abs());
+                    [inward[0] / most, inward[1] / most]
+                };
+                return (corners[k][0] + nudge[k] * toward[0], corners[k][1] + nudge[k] * toward[1]);
+            }
+        }
+        (u, v)
     }
 
     pub fn is_empty(&self) -> bool {

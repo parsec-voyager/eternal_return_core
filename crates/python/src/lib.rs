@@ -911,9 +911,12 @@ impl Surface {
 /// The level: d, scale, its tiles' arrays (as `level_children` takes them) and rel (float64, two a tile); roots: a
 /// list of (face, (four whole numbers), None or (x, y, z, u_r, v_r)). The world: n, rho, and its anchor's exact
 /// point ((three whole numbers), denominator). centers: deep down, a list of (face, (xa, xb), (ya, yb), extra).
-/// Returns (rows as a bytearray of int64, the window covered, the roots placed on the way as (face, x, y, z, u_r,
-/// v_r), whether no tile was the level's own to begin with).
+/// chart: the map's SmoothChart if its chart is smooth (the surface's own, flat one, without). Returns (rows as a
+/// bytearray of int64, the window covered, the roots placed on the way as (face, x, y, z, u_r, v_r), whether no
+/// tile was the level's own to begin with); or, on a smooth chart, what it needs first (a tuple that starts with its
+/// name: given it, ask again).
 #[pyfunction]
+#[pyo3(signature = (surface, d, scale, face, kind, rot, mirror, coef, rel, roots, n, rho, anchor, centers, window, center, chart=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn level_keep_near<'py>(
     py: Python<'py>,
@@ -933,7 +936,8 @@ fn level_keep_near<'py>(
     centers: &Bound<'py, PyAny>,
     window: f64,
     center: &Bound<'py, PyAny>,
-) -> PyResult<(Bound<'py, PyByteArray>, f64, Vec<(i64, f64, f64, f64, f64, f64)>, bool)> {
+    chart: Option<&Bound<'py, SmoothChart>>,
+) -> PyResult<Bound<'py, PyAny>> {
     let tiles = tiles_of(face, kind, rot, mirror, coef)?;
     let rel: Vec<[f64; 2]> = numbers::<f64>(rel, "rel", "float64")?.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
     let level_roots = level_roots_of(roots)?;
@@ -948,16 +952,23 @@ fn level_keep_near<'py>(
     }
     let center = floats::<3>(center, "center")?;
     let surface = surface.get();
-    let chart = flat_chart(surface)?;
-    let (kept, level_roots) = py
-        .detach(|| {
-            let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
-            keep::keep_near(surface.rule, chart, &surface.frames, &world, &mut level, &seen, window, center).map(|kept| (kept, level.roots))
-        })
-        .map_err(|error| PyValueError::new_err(error.0))?;
-    let placed = placed_of(&kept.placed, &level_roots);
-    let rows: Vec<i64> = kept.rows.iter().map(|&row| row as i64).collect();
-    Ok((bytearray_of(py, &rows, i64::to_ne_bytes)?, kept.window, placed, kept.none_its_own))
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(flat_chart(surface)?),
+    };
+    let found = py.detach(|| {
+        let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
+        keep::keep_near(surface.rule, &handle, &surface.frames, &world, &mut level, &seen, window, center).map(|kept| (kept, level.roots))
+    });
+    match found {
+        Ok((kept, level_roots)) => {
+            let placed = placed_of(&kept.placed, &level_roots);
+            let rows: Vec<i64> = kept.rows.iter().map(|&row| row as i64).collect();
+            Ok((bytearray_of(py, &rows, i64::to_ne_bytes)?, kept.window, placed, kept.none_its_own).into_pyobject(py)?.into_any())
+        }
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
 }
 
 /// A level's tiles from its arrays (as `level_children` takes them).
@@ -1110,7 +1121,10 @@ impl Lattice {
 /// The level and the world as `level_keep_near` takes them. Returns bytearrays: places and normals (float64, three
 /// a corner), slopes (float64), copy_face, copy_rel (four a corner) and home (int64), edges (int64, two an edge),
 /// neighbors (int64, width a corner); then width, and the roots placed on the way as (face, x, y, z, u_r, v_r).
+/// chart: the map's SmoothChart if its chart is smooth (the surface's own, flat one, without); on it, the answer may
+/// be what it needs first (a tuple that starts with its name: given it, ask again).
 #[pyfunction]
+#[pyo3(signature = (surface, lattice, d, scale, face, kind, rot, mirror, coef, rel, roots, n, rho, anchor, center, reach, chart=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn level_lattice_near<'py>(
     py: Python<'py>,
@@ -1130,20 +1144,28 @@ fn level_lattice_near<'py>(
     anchor: &Bound<'py, PyAny>,
     center: &Bound<'py, PyAny>,
     reach: f64,
-) -> PyResult<(Vec<Bound<'py, PyByteArray>>, usize, Vec<(i64, f64, f64, f64, f64, f64)>)> {
+    chart: Option<&Bound<'py, SmoothChart>>,
+) -> PyResult<Bound<'py, PyAny>> {
     let tiles = tiles_of(face, kind, rot, mirror, coef)?;
     let rel: Vec<[f64; 2]> = numbers::<f64>(rel, "rel", "float64")?.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
     let (level_roots, world) = (level_roots_of(roots)?, world_of(n, rho, anchor)?);
     let center = floats::<3>(center, "center")?;
     let (surface, lattice) = (surface.get(), lattice.get());
-    let chart = flat_chart(surface)?;
-    let (found, level_roots) = py
-        .detach(|| {
-            let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
-            near::lattice_near(surface.rule, chart, &surface.frames, &lattice.mesh, &world, &mut level, center, reach).map(|found| (found, level.roots))
-        })
-        .map_err(|error| PyValueError::new_err(error.0))?;
-    Ok((near_arrays(py, &found)?, found.width, placed_of(&found.placed, &level_roots)))
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(flat_chart(surface)?),
+    };
+    let found = py.detach(|| {
+        let mut level = keep::Level { d, scale, tiles: &tiles, rel: &rel, roots: level_roots };
+        near::lattice_near(surface.rule, &handle, &surface.frames, &lattice.mesh, &world, &mut level, center, reach).map(|found| (found, level.roots))
+    });
+    match found {
+        Ok((found, level_roots)) => {
+            Ok((near_arrays(py, &found)?, found.width, placed_of(&found.placed, &level_roots)).into_pyobject(py)?.into_any())
+        }
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
 }
 
 // ----- a smooth chart -----
@@ -1336,10 +1358,12 @@ impl SmoothChart {
     /// order: the patches' order; border: whether no split makes some pieces regular; sides: each face's (3 or 4,
     /// int64); regular: bytes, one a face; patches: float64, order x order x 3 a face; side_normal and side_point:
     /// float64, 8 a face; beyond and beyond_side: int64, 4 a face; beyond_map: float64, 24 a face; quad and triangle: each kind's
-    /// regular patch as (M: float64, order x order x controls, D), or None.
+    /// regular patch as (M: float64, order x order x controls, D), or None. off_corners: where normals are taken
+    /// near extraordinary corners (`smooth::OffCorners`), as (corners' (u, v): float64, 8 a face; middles: 2 a face;
+    /// nudges: 4 a face), or None.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (order, border, sides, regular, patches, side_normal, side_point, beyond, beyond_map, beyond_side, quad=None, triangle=None))]
+    #[pyo3(signature = (order, border, sides, regular, patches, side_normal, side_point, beyond, beyond_map, beyond_side, quad=None, triangle=None, off_corners=None))]
     fn new(
         order: usize,
         border: bool,
@@ -1353,6 +1377,7 @@ impl SmoothChart {
         beyond_side: &Bound<'_, PyAny>,
         quad: Option<(Bound<'_, PyAny>, f64)>,
         triangle: Option<(Bound<'_, PyAny>, f64)>,
+        off_corners: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>, Bound<'_, PyAny>)>,
     ) -> PyResult<Self> {
         let kinds = numbers::<i64>(sides, "sides", "int64")?
             .into_iter()
@@ -1388,7 +1413,24 @@ impl SmoothChart {
         };
         let regular = numbers::<u8>(regular, "regular", "bytes")?.into_iter().map(|r| r != 0).collect();
         let patches = numbers::<f64>(patches, "patches", "float64")?;
-        let chart = smooth::Smooth::new(order, border, kinds, regular, patches, sides, scheme(quad)?, scheme(triangle)?).map_err(stop)?;
+        let off = match off_corners {
+            None => None,
+            Some((corner, middle, nudge)) => {
+                let corner = pairs(&corner, "off_corners' corners")?;
+                let middle = numbers::<f64>(&middle, "off_corners' middles", "float64")?;
+                let nudge = numbers::<f64>(&nudge, "off_corners' nudges", "float64")?;
+                if middle.len() != 2 * kinds.len() || nudge.len() != 4 * kinds.len() {
+                    return Err(PyValueError::new_err("off_corners: 2 middles' and 4 nudges' numbers a face"));
+                }
+                Some(smooth::OffCorners {
+                    corner,
+                    middle: middle.chunks_exact(2).map(|m| [m[0], m[1]]).collect(),
+                    nudge: nudge.chunks_exact(4).map(|n| [n[0], n[1], n[2], n[3]]).collect(),
+                })
+            }
+        };
+        let mut chart = smooth::Smooth::new(order, border, kinds, regular, patches, sides, scheme(quad)?, scheme(triangle)?).map_err(stop)?;
+        chart.off_corners = off;
         Ok(SmoothChart { chart })
     }
 
@@ -1890,6 +1932,8 @@ mod _native {
 
     #[pymodule_init]
     fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        // What the level calls take beyond their first version: a smooth chart for level_keep_near
+        m.add("LEVEL_SMOOTH", true)?;
         m.add("__version__", env!("CARGO_PKG_VERSION"))
     }
 }

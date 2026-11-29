@@ -741,7 +741,7 @@ mod keep_near {
             }
             let center = floats(&case["center"]);
             let mut state = Level { d: level["d"].as_i64().unwrap(), scale: float(&level["scale"]), tiles: &tiles, rel: &rel, roots };
-            let kept = keep_near(rule, &chart, &frames, &world, &mut state, &centers, float(&case["window"]), [center[0], center[1], center[2]]).unwrap();
+            let kept = keep_near(rule, &eternal_return_engine::chart::Chart::Flat(&chart), &frames, &world, &mut state, &centers, float(&case["window"]), [center[0], center[1], center[2]]).unwrap();
             let wanted = &case["out"];
             let rows: Vec<i64> = kept.rows.iter().map(|&r| r as i64).collect();
             assert_eq!(rows, ints(&wanted["rows"]), "{name}: the tiles kept");
@@ -897,7 +897,7 @@ mod lattice_near {
                 let reach = answer["reach"].as_f64().unwrap_or(f64::INFINITY);
                 let name = format!("case {number} ({}, n {}, reach {reach})", case["from"], world.n);
                 let mut state = Level { d: level["d"].as_i64().unwrap(), scale: float(&level["scale"]), tiles: &tiles, rel: &rel, roots: roots.clone() };
-                let found = lattice_near(rule, &chart, &frames, &mesh_of(&case["mesh"], true), &world, &mut state, center, reach).unwrap();
+                let found = lattice_near(rule, &eternal_return_engine::chart::Chart::Flat(&chart), &frames, &mesh_of(&case["mesh"], true), &world, &mut state, center, reach).unwrap();
                 check(&name, &found, answer);
                 // The roots placed on the way: every face's with tiles, at the Python's places
                 let wanted = answer["placed"].as_array().unwrap();
@@ -920,7 +920,7 @@ mod lattice_near {
                 if !answer["slow"].is_null() {
                     // Every corner on a side taken one at a time, in whole numbers of any size
                     let mut state = Level { d: level["d"].as_i64().unwrap(), scale: float(&level["scale"]), tiles: &tiles, rel: &rel, roots: roots.clone() };
-                    let found = lattice_near(rule, &chart, &frames, &mesh_of(&case["mesh"], false), &world, &mut state, center, reach).unwrap();
+                    let found = lattice_near(rule, &eternal_return_engine::chart::Chart::Flat(&chart), &frames, &mesh_of(&case["mesh"], false), &world, &mut state, center, reach).unwrap();
                     check(&format!("{name}, one at a time"), &found, &answer["slow"]);
                     slow += (answer["slow"]["copy_rel"] != answer["copy_rel"]) as usize;
                 }
@@ -1148,6 +1148,26 @@ mod smooth_chart {
             _ => return false,
         }
         true
+    }
+
+    #[test]
+    fn normals_are_taken_off_extraordinary_corners() {
+        // A face's corner 0 extraordinary (nudge 1/8), its others regular: a point within the nudge of corner 0 is
+        // moved that far from it the way it lies (right at it: toward the face's middle); others stay
+        let cases = vectors("smooth.json");
+        let mut chart = chart_of(&cases[0]);
+        let faces = chart.len();
+        chart.off_corners = Some(eternal_return_engine::smooth::OffCorners {
+            corner: vec![[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]; faces],
+            middle: vec![[0.5, 0.5]; faces],
+            nudge: vec![[0.125, 0.0, 0.0, 0.0]; faces],
+        });
+        assert_eq!(chart.off_corner(0, 0.0, 0.0), (0.125, 0.125), "right at the corner: toward the middle");
+        assert_eq!(chart.off_corner(0, 0.05, 0.025), (0.125, 0.0625), "near it: along the way it lies");
+        assert_eq!(chart.off_corner(0, 0.5, 0.25), (0.5, 0.25), "far from it: left alone");
+        assert_eq!(chart.off_corner(0, 1.0, 1.0), (1.0, 1.0), "at a regular corner: left alone");
+        chart.off_corners = None;
+        assert_eq!(chart.off_corner(0, 0.0, 0.0), (0.0, 0.0), "without the tables: left alone");
     }
 
     #[test]

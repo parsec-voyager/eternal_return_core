@@ -13,14 +13,9 @@
 // would take it as within.)
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-use crate::chart::{Bilinear, V3};
-use crate::smooth::{Smooth, Stop};
-
-/// The shape the tiles are on: a mesh's flat or twisted faces, or its smooth limit surface.
-pub enum Chart<'a> {
-    Flat(&'a Bilinear),
-    Smooth(&'a Smooth),
-}
+pub use crate::chart::Chart;
+use crate::chart::V3;
+use crate::smooth::Stop;
 
 /// A level's tiles, each with what its face gives it: its kind, turn and mirroring, its place from its face's root in
 /// level units (`rel`), the root's map place and (u, v) (`place`, `ur`, `vr`), the face's frame (`ev_x`, `ev_y`: its
@@ -150,49 +145,6 @@ fn dot(a: V3, b: V3) -> f64 {
 
 fn away(a: V3, b: V3) -> f64 {
     norm([a[0] - b[0], a[1] - b[1], a[2] - b[2]])
-}
-
-impl Chart<'_> {
-    fn flat(&self) -> bool {
-        matches!(self, Chart::Flat(_))
-    }
-
-    /// Tiles' points (their faces' roots at `ur`, `vr`) `per` steps (du, dv) each of `small` from their roots,
-    /// over `small`: three numbers a point.
-    #[allow(clippy::too_many_arguments)]
-    fn steps(&self, face: &[i64], ur: &[f64], vr: &[f64], du: &[f64], dv: &[f64], per: usize, level: &Level) -> Result<Vec<f64>, Stop> {
-        match self {
-            Chart::Smooth(chart) => chart.step(face, ur, vr, du, dv, per, level.small, level.unit),
-            Chart::Flat(chart) => {
-                let mut out = Vec::with_capacity(du.len() * 3);
-                for t in 0..face.len() {
-                    for q in t * per..(t + 1) * per {
-                        out.extend_from_slice(&chart.step(face[t] as usize, ur[t], vr[t], du[q], dv[q], level.small));
-                    }
-                }
-                Ok(out)
-            }
-        }
-    }
-
-    /// Faces' first and second derivatives at (u, v): d/du, d/dv, d2/du2, d2/du dv, d2/dv2, three numbers a point
-    /// each.
-    fn derivatives(&self, face: &[i64], u: &[f64], v: &[f64]) -> Result<Vec<Vec<f64>>, Stop> {
-        match self {
-            Chart::Smooth(chart) => chart.evaluate(face, u, v, &[(1, 0), (0, 1), (2, 0), (1, 1), (0, 2)], None),
-            Chart::Flat(chart) => {
-                let mut out: Vec<Vec<f64>> = (0..5).map(|_| Vec::with_capacity(face.len() * 3)).collect();
-                for t in 0..face.len() {
-                    let (ju, jv) = chart.jacobian(face[t] as usize, u[t], v[t]);
-                    let (uu, uv, vv) = chart.hessian(face[t] as usize);
-                    for (k, vector) in [ju, jv, uu, uv, vv].iter().enumerate() {
-                        out[k].extend_from_slice(vector);
-                    }
-                }
-                Ok(out)
-            }
-        }
-    }
 }
 
 /// A tile's frame on the surface: the point p of its prototile is at `place + g0 p0 + g1 p1`, and further, with
@@ -438,7 +390,7 @@ impl Job<'_> {
                 du.push(p[0] - y * tiles.ev_x[t]);
             }
         }
-        let steps = self.chart.steps(&face, &ur, &vr, &du, &dv, per, self.level)?;
+        let steps = self.chart.steps(&face, &ur, &vr, &du, &dv, per, self.level.small, self.level.unit)?;
         let mut out = Vec::with_capacity(ideal.len());
         for (i, &t) in rows.iter().enumerate() {
             for q in i * per..(i + 1) * per {
@@ -1051,6 +1003,7 @@ pub fn level_bars(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chart::Bilinear;
 
     /// One flat unit square in the xy plane, its frame the square's own; a level of unit tiles, one map unit each.
     fn drawn(rel: [f64; 2], sides: Option<(&[f64], &[f64])>, window: f64) -> Plain {

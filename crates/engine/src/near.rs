@@ -17,8 +17,9 @@
 //! home face, so a level built again round another point turns no post. Places, normals and slopes are floats, from
 //! the copy that holds the corner.
 
-use crate::chart::{Bilinear, V3};
-use crate::keep::{BadLevel, Ctx, Frames, Level, World, sides_from};
+use crate::chart::{Bilinear, Chart, V3};
+use crate::keep::{BadLevel, Ctx, Frames, Level, World, bad_of, sides_from};
+use crate::smooth::Stop;
 use crate::numbers::{Element, ring_im, ring_re2};
 use crate::rule::Rule;
 use dashu::integer::IBig;
@@ -108,9 +109,6 @@ pub struct Near {
     pub placed: Vec<i64>,
 }
 
-fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
 
 fn norm3(a: V3) -> f64 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
@@ -178,7 +176,7 @@ enum Source<'a> {
 }
 
 impl Copies {
-    fn new(rule: &Rule, level: &Level, source: &Source, face: Vec<i64>, rel: Vec<[i64; 4]>) -> Result<Copies, BadLevel> {
+    fn new(rule: &Rule, level: &Level, source: &Source, face: Vec<i64>, rel: Vec<[i64; 4]>) -> Result<Copies, Stop> {
         let (bx, by) = (rule.basis_x, rule.basis_y);
         let dot = |c: &[i64; 4], b: &[f64; 4]| c[0] as f64 * b[0] + c[1] as f64 * b[1] + c[2] as f64 * b[2] + c[3] as f64 * b[3];
         let ideal: Vec<[f64; 2]> = rel.iter().map(|c| [dot(c, &bx), dot(c, &by)]).collect();
@@ -186,26 +184,41 @@ impl Copies {
             Source::Chart(ctx, params) => (ctx, params),
             Source::Given(places, normals) => {
                 if places.len() != face.len() || normals.len() != face.len() {
-                    return Err(BadLevel(format!("{} corners' copies, {} places and {} normals given", face.len(), places.len(), normals.len())));
+                    return Err(Stop::Bad(format!("{} corners' copies, {} places and {} normals given", face.len(), places.len(), normals.len())));
                 }
                 return Ok(Copies { face, rel, ideal, place: places.to_vec(), normal: normals.to_vec() });
             }
         };
-        let mut place = Vec::with_capacity(face.len());
-        let mut normal = Vec::with_capacity(face.len());
-        for (c, &f) in face.iter().enumerate() {
+        // A corner is three or four tiles' copies of one ring point from one face's root, so one place and one
+        // normal: each worked out once, for the first of its copies (every copy's own were three times the chart's
+        // work, a smooth chart's tree walks the most of it), and handed to them all
+        let mut first: HashMap<(i64, [i64; 4]), usize> = HashMap::with_capacity(face.len());
+        let mut own = Vec::new();
+        let copy_of: Vec<usize> = (0..face.len())
+            .map(|c| {
+                *first.entry((face[c], rel[c])).or_insert_with(|| {
+                    own.push(c);
+                    own.len() - 1
+                })
+            })
+            .collect();
+        // Their places, and normals at their (u, v), kept on their faces (a smooth chart's moved off its
+        // extraordinary corners), each from the chart in one walk
+        let own_face: Vec<i64> = own.iter().map(|&c| face[c]).collect();
+        let own_ideal: Vec<[f64; 2]> = own.iter().map(|&c| ideal[c]).collect();
+        let places = ctx.map_points(level, &own_face, params, &own_ideal)?;
+        let (mut u, mut v) = (Vec::with_capacity(own.len()), Vec::with_capacity(own.len()));
+        for (i, &f) in own_face.iter().enumerate() {
             let at = params[&f];
-            place.push(ctx.map_point(level, f, at, ideal[c]));
-            // The normal at the copy's (u, v), kept on its face
             let fi = f as usize;
-            let dv = ideal[c][1] / ctx.frames.ev_y[fi];
-            let du = ideal[c][0] - dv * ctx.frames.ev_x[fi];
-            let (u, v) = ((at.1 + ctx.small * du).clamp(0.0, 1.0), (at.2 + ctx.small * dv).clamp(0.0, 1.0));
-            let (ju, jv) = ctx.chart.jacobian(fi, u, v);
-            let n = cross(ju, jv);
-            let length = norm3(n).max(1e-300);
-            normal.push([n[0] / length, n[1] / length, n[2] / length]);
+            let dv = own_ideal[i][1] / ctx.frames.ev_y[fi];
+            let du = own_ideal[i][0] - dv * ctx.frames.ev_x[fi];
+            u.push((at.1 + ctx.small * du).clamp(0.0, 1.0));
+            v.push((at.2 + ctx.small * dv).clamp(0.0, 1.0));
         }
+        let normals = ctx.chart.normals(&own_face, &u, &v)?;
+        let place = copy_of.iter().map(|&i| places[i]).collect();
+        let normal = copy_of.iter().map(|&i| normals[i]).collect();
         Ok(Copies { face, rel, ideal, place, normal })
     }
 }
@@ -347,7 +360,7 @@ fn face_sides(rule: &Rule, k2: i64, root: &Element, length: &Element, length2: &
 
 /// A rhomb mesh's corners and edges: each half's corners A, B, C and its legs AB and AC, the rhombs' edges (its base
 /// BC is the rhomb's inside).
-fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows: &[usize]) -> Result<Near, BadLevel> {
+fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows: &[usize]) -> Result<Near, Stop> {
     let tiles = level.tiles;
     let n = rule.ring.n as i64;
     let pose = |t: usize| (tiles.kind[t] as usize * n as usize + tiles.rot[t] as usize) * 2 + tiles.mirror[t] as usize;
@@ -355,7 +368,7 @@ fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows:
     let mut fu = Vec::with_capacity(3 * rows.len());
     let mut rel = Vec::with_capacity(3 * rows.len());
     for &t in rows {
-        let (own, corners) = (coef(t), mesh.corners.get(pose(t)).ok_or_else(|| BadLevel("a tile the mesh's table hasn't".into()))?);
+        let (own, corners) = (coef(t), mesh.corners.get(pose(t)).ok_or_else(|| Stop::Bad("a tile the mesh's table hasn't".into()))?);
         for corner in corners {
             fu.push(tiles.face[t]);
             rel.push([0, 1, 2, 3].map(|j| own[j].wrapping_add(corner[j])));
@@ -366,15 +379,15 @@ fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows:
     // Which corners are on a face's side, exactly: Im(zeta^a rel) at the side's target
     let length = rule.power(level.d);
     if length.shift != 0 {
-        return Err(BadLevel(format!("level {} has no whole power of the loop factor", level.d)));
+        return Err(Stop::Bad(format!("level {} has no whole power of the loop factor", level.d)));
     }
     let length2 = ring_re2(&length.c);
     let long = [small(&length2.0), small(&length2.1)];
     let mut sides: BTreeMap<i64, FaceSides> = BTreeMap::new();
     for &f in &copies.face {
         if !sides.contains_key(&f) {
-            let k2 = *mesh.k2.get(f as usize).ok_or_else(|| BadLevel(format!("face {f} of the mesh's {}", mesh.k2.len())))?;
-            let root = &level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?.tau;
+            let k2 = *mesh.k2.get(f as usize).ok_or_else(|| Stop::Bad(format!("face {f} of the mesh's {}", mesh.k2.len())))?;
+            let root = &level.roots.get(&f).ok_or_else(|| Stop::Bad(format!("no root for face {f}")))?.tau;
             sides.insert(f, face_sides(rule, k2, root, &length.c, &length2, mesh.quick));
         }
     }
@@ -407,9 +420,9 @@ fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows:
     let mut homes: Vec<i64> = first_copy.iter().map(|&c| copies.face[c]).collect();
     let boundary: Vec<usize> = (0..total).filter(|&c| side_of[c] >= 0).collect();
     if !boundary.is_empty() {
-        let home_of = |code: i64, id: i64| -> Result<i64, BadLevel> {
+        let home_of = |code: i64, id: i64| -> Result<i64, Stop> {
             let table = if code == EDGE { &mesh.edge_home } else { &mesh.vertex_home };
-            table.get(id as usize).copied().ok_or_else(|| BadLevel(format!("no mesh edge or vertex {id}")))
+            table.get(id as usize).copied().ok_or_else(|| Stop::Bad(format!("no mesh edge or vertex {id}")))
         };
         // Along their sides in int64, where the numbers fit: 2 t = sign 2 Re(zeta^a rel) + base, from the side's
         // start, then from its mesh edge's smaller vertex
@@ -427,7 +440,7 @@ fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows:
             if !forward {
                 t = [long[0].wrapping_sub(t[0]), long[1].wrapping_sub(t[1])];
             }
-            let ends = mesh.edges.get(e as usize).ok_or_else(|| BadLevel(format!("no mesh edge {e}")))?;
+            let ends = mesh.edges.get(e as usize).ok_or_else(|| Stop::Bad(format!("no mesh edge {e}")))?;
             codes.push(if t == [0, 0] {
                 [VERTEX, ends[0], 0, 0]
             } else if t == long {
@@ -461,7 +474,7 @@ fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows:
             if !forward {
                 t = (&length2.0 - t.0, &length2.1 - t.1);
             }
-            let ends = mesh.edges.get(e as usize).ok_or_else(|| BadLevel(format!("no mesh edge {e}")))?;
+            let ends = mesh.edges.get(e as usize).ok_or_else(|| Stop::Bad(format!("no mesh edge {e}")))?;
             let key = if t.0 == IBig::ZERO && t.1 == IBig::ZERO {
                 (VERTEX, ends[0], IBig::ZERO, IBig::ZERO)
             } else if t == length2 {
@@ -515,7 +528,7 @@ fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows:
 /// in their group's frame, placed from the copy whose face holds it, and a corner past its group's edge is the next
 /// group's, through the gluing (its own tiles have it too, if they're kept). A corner on a gluing is the lowest
 /// group's.
-fn pieces_near(rule: &Rule, frames: &Frames, mesh: &Girih, level: &Level, source: &Source, rows: &[usize]) -> Result<Near, BadLevel> {
+fn pieces_near(rule: &Rule, frames: &Frames, mesh: &Girih, level: &Level, source: &Source, rows: &[usize]) -> Result<Near, Stop> {
     let tiles = level.tiles;
     let ring = &rule.ring;
     let n = ring.n as i64;
@@ -526,7 +539,7 @@ fn pieces_near(rule: &Rule, frames: &Frames, mesh: &Girih, level: &Level, source
     let mut rel = Vec::with_capacity(width * rows.len());
     let mut real = Vec::with_capacity(width * rows.len());
     for &t in rows {
-        let corners = mesh.corners.get(pose(t)).filter(|c| c.len() == width).ok_or_else(|| BadLevel("a tile the mesh's table hasn't".into()))?;
+        let corners = mesh.corners.get(pose(t)).filter(|c| c.len() == width).ok_or_else(|| Stop::Bad("a tile the mesh's table hasn't".into()))?;
         for (i, corner) in corners.iter().enumerate() {
             fu.push(tiles.face[t]);
             rel.push([0, 1, 2, 3].map(|j| tiles.coef[4 * t + j].wrapping_add(corner[j])));
@@ -538,7 +551,7 @@ fn pieces_near(rule: &Rule, frames: &Frames, mesh: &Girih, level: &Level, source
     // How far each copy is past each of its face's sides (level units; a triangle's third side twice)
     let grow = rule.power(level.d);
     if grow.shift != 0 {
-        return Err(BadLevel(format!("level {} has no whole power of the loop factor", level.d)));
+        return Err(Stop::Bad(format!("level {} has no whole power of the loop factor", level.d)));
     }
     let level_faces: Vec<i64> = {
         let mut found = copies.face.clone();
@@ -554,15 +567,15 @@ fn pieces_near(rule: &Rule, frames: &Frames, mesh: &Girih, level: &Level, source
     for &f in &level_faces {
         let fi = f as usize;
         if fi >= mesh.group.len() || fi >= frames.side_normals.len() {
-            return Err(BadLevel(format!("face {f} of the mesh's {}", mesh.group.len())));
+            return Err(Stop::Bad(format!("face {f} of the mesh's {}", mesh.group.len())));
         }
-        let root = &level.roots.get(&f).ok_or_else(|| BadLevel(format!("no root for face {f}")))?.tau;
+        let root = &level.roots.get(&f).ok_or_else(|| Stop::Bad(format!("no root for face {f}")))?.tau;
         offsets.insert(f, sides_from(rule, frames, f, root, &grow.c)?);
         let z = ring.add(&ring.rot(root, mesh.turn[fi]), &ring.mul(&mesh.label[fi], &grow.c));
         let frame = frame_of.entry(mesh.group[fi]).or_insert_with(|| z.clone());
         let shift = ring.sub(&z, frame);
         if !shift.iter().all(fits) {
-            return Err(BadLevel(format!("parts_substitution: face {f}'s root is too far from its group's ({})", level.d)));
+            return Err(Stop::Bad(format!("parts_substitution: face {f}'s root is too far from its group's ({})", level.d)));
         }
         shifts.insert(f, shift.map(|c| small(&c)));
     }
@@ -729,18 +742,19 @@ fn pieces_near(rule: &Rule, frames: &Frames, mesh: &Girih, level: &Level, source
 
 /// A level's corners and edges whose tiles come within `reach` of `center` (map units): reach in the level's ideal
 /// units (its tiles' edges), as far in map units as the face nearest center stretches them at most, and a tenth
-/// more. An infinite reach: every tile the level has.
+/// more. An infinite reach: every tile the level has. On a smooth chart a call may stop at [`Stop::Need`]: given
+/// what it names, it's made again.
 #[allow(clippy::too_many_arguments)]
 pub fn lattice_near(
-    rule: &Rule, chart: &Bilinear, frames: &Frames, mesh: &Mesh, world: &World, level: &mut Level, center: V3, reach: f64,
-) -> Result<Near, BadLevel> {
+    rule: &Rule, chart: &Chart, frames: &Frames, mesh: &Mesh, world: &World, level: &mut Level, center: V3, reach: f64,
+) -> Result<Near, Stop> {
     let tiles = level.tiles;
-    tiles.validate(rule).map_err(|error| BadLevel(error.0))?;
+    tiles.validate(rule).map_err(|error| Stop::Bad(error.0))?;
     if level.rel.len() != tiles.len() {
-        return Err(BadLevel(format!("{} tiles, {} places", tiles.len(), level.rel.len())));
+        return Err(Stop::Bad(format!("{} tiles, {} places", tiles.len(), level.rel.len())));
     }
     if let Some(bad) = tiles.face.iter().find(|&&f| f < 0 || f as usize >= chart.len() || f as usize >= frames.ev_y.len()) {
-        return Err(BadLevel(format!("face {bad} of {}", chart.len())));
+        return Err(Stop::Bad(format!("face {bad} of {}", chart.len())));
     }
     let ctx = Ctx::new(rule, chart, frames, world, level.d);
     // Every face's root placed (the faces of all the level's tiles)
@@ -754,17 +768,21 @@ pub fn lattice_near(
     }
     let mut rows: Vec<usize> = (0..tiles.len()).collect();
     if !rows.is_empty() && reach.is_finite() {
-        let mut away = Vec::with_capacity(rows.len());
-        for &t in &rows {
-            let turn = rule.orient[tiles.rot[t] as usize][tiles.mirror[t] as usize];
-            let middle = rule.middles[tiles.kind[t] as usize];
-            let cent = [
-                level.rel[t][0] + (turn[0][0] * middle[0] + turn[0][1] * middle[1]),
-                level.rel[t][1] + (turn[1][0] * middle[0] + turn[1][1] * middle[1]),
-            ];
-            let place = ctx.map_point(level, tiles.face[t], params[&tiles.face[t]], cent);
-            away.push(norm3([place[0] - center[0], place[1] - center[1], place[2] - center[2]]));
-        }
+        // Every tile's middle, all in one walk of the chart
+        let cents: Vec<[f64; 2]> = rows
+            .iter()
+            .map(|&t| {
+                let turn = rule.orient[tiles.rot[t] as usize][tiles.mirror[t] as usize];
+                let middle = rule.middles[tiles.kind[t] as usize];
+                [
+                    level.rel[t][0] + (turn[0][0] * middle[0] + turn[0][1] * middle[1]),
+                    level.rel[t][1] + (turn[1][0] * middle[0] + turn[1][1] * middle[1]),
+                ]
+            })
+            .collect();
+        let faces_of: Vec<i64> = rows.iter().map(|&t| tiles.face[t]).collect();
+        let places = ctx.map_points(level, &faces_of, &params, &cents)?;
+        let away: Vec<f64> = places.iter().map(|place| norm3([place[0] - center[0], place[1] - center[1], place[2] - center[2]])).collect();
         // (the nearest: the first that isn't a number, if any, as numpy's argmin has it)
         let nearest = (0..away.len()).find(|&t| away[t].is_nan()).unwrap_or_else(|| (0..away.len()).fold(0, |best, t| if away[t] < away[best] { t } else { best }));
         let stretch = level.scale * frames.sigma_hi[tiles.face[nearest] as usize];
@@ -793,13 +811,14 @@ pub fn copies_placed(
     if let Some(bad) = tiles.face.iter().find(|&&f| f < 0 || f as usize >= chart.len() || f as usize >= frames.ev_y.len()) {
         return Err(BadLevel(format!("face {bad} of {}", chart.len())));
     }
-    let ctx = Ctx::new(rule, chart, frames, world, level.d);
+    let flat = Chart::Flat(chart);
+    let ctx = Ctx::new(rule, &flat, frames, world, level.d);
     let mut params = BTreeMap::new();
     let mut faces = tiles.face.clone();
     faces.sort_unstable();
     faces.dedup();
     for &f in &faces {
-        params.insert(f, ctx.place_root(level, f, &mut Vec::new())?);
+        params.insert(f, ctx.place_root(level, f, &mut Vec::new()).map_err(bad_of)?);
     }
     let n = rule.ring.n as usize;
     let mut face = Vec::new();
@@ -819,7 +838,7 @@ pub fn copies_placed(
             rel.push([0, 1, 2, 3].map(|j| tiles.coef[4 * t + j].wrapping_add(corner[j])));
         }
     }
-    let copies = Copies::new(rule, level, &Source::Chart(&ctx, &params), face, rel)?;
+    let copies = Copies::new(rule, level, &Source::Chart(&ctx, &params), face, rel).map_err(bad_of)?;
     Ok((copies.place, copies.normal))
 }
 
@@ -843,4 +862,5 @@ pub fn lattice_given(
         Mesh::Rhombs(mesh) => rhombs_near(rule, mesh, level, &source, rows),
         Mesh::Girih(mesh) => pieces_near(rule, frames, mesh, level, &source, rows),
     }
+    .map_err(bad_of)
 }

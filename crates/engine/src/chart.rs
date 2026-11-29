@@ -4,8 +4,11 @@
 //! level's points step from one placed exactly, its normals and corners, and how much it stretches and bends.
 //!
 //! - [`Bilinear`]: each face a bilinear patch through its corners (a triangle, the plane through its three).
+//! - [`Chart`]: either that or a smooth limit surface ([`crate::smooth::Smooth`]), for the calls that work a level's
+//!   points out on whichever the map has.
 
 use crate::numbers::{ExactPoint, Q5, int_float, integer_ratio, quotient};
+use crate::smooth::{COARSE_DEPTH, Smooth, Stop};
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 
@@ -437,4 +440,119 @@ pub fn nearest_in_triangle(a: V3, b: V3, r: V3, lo_u: f64, lo_v: f64, room: f64)
     ];
     let place = |c: [f64; 2]| add(times(c[0], a), times(c[1], b));
     (best_on_sides(&sides, place, r).unwrap_or(d), d, order)
+}
+
+/// The shape the tiles are on: a mesh's flat or twisted faces, or its smooth limit surface. A smooth chart's
+/// irregular faces' trees are given as they're asked for, so its answer may be [`Stop::Need`] first: given what it
+/// names, the same question is asked again.
+pub enum Chart<'a> {
+    Flat(&'a Bilinear),
+    Smooth(&'a Smooth),
+}
+
+impl Chart<'_> {
+    pub fn flat(&self) -> bool {
+        matches!(self, Chart::Flat(_))
+    }
+
+    /// How many faces the chart has.
+    pub fn len(&self) -> usize {
+        match self {
+            Chart::Flat(chart) => chart.len(),
+            Chart::Smooth(chart) => chart.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Tiles' points (their faces' roots at `ur`, `vr`) `per` steps (du, dv) each of `small` from their roots,
+    /// over `small`: three numbers a point. `unit`: the world's unit in the faces' parameters (see
+    /// [`Smooth::step`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn steps(
+        &self, face: &[i64], ur: &[f64], vr: &[f64], du: &[f64], dv: &[f64], per: usize, small: f64, unit: Option<f64>,
+    ) -> Result<Vec<f64>, Stop> {
+        match self {
+            Chart::Smooth(chart) => chart.step(face, ur, vr, du, dv, per, small, unit),
+            Chart::Flat(chart) => {
+                let mut out = Vec::with_capacity(du.len() * 3);
+                for t in 0..face.len() {
+                    for q in t * per..(t + 1) * per {
+                        out.extend_from_slice(&chart.step(face[t] as usize, ur[t], vr[t], du[q], dv[q], small));
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// Faces' first and second derivatives at (u, v): d/du, d/dv, d2/du2, d2/du dv, d2/dv2, three numbers a point
+    /// each.
+    pub fn derivatives(&self, face: &[i64], u: &[f64], v: &[f64]) -> Result<Vec<Vec<f64>>, Stop> {
+        match self {
+            Chart::Smooth(chart) => chart.evaluate(face, u, v, &[(1, 0), (0, 1), (2, 0), (1, 1), (0, 2)], None),
+            Chart::Flat(chart) => {
+                let mut out: Vec<Vec<f64>> = (0..5).map(|_| Vec::with_capacity(face.len() * 3)).collect();
+                for t in 0..face.len() {
+                    let (ju, jv) = chart.jacobian(face[t] as usize, u[t], v[t]);
+                    let (uu, uv, vv) = chart.hessian(face[t] as usize);
+                    for (k, vector) in [ju, jv, uu, uv, vv].iter().enumerate() {
+                        out[k].extend_from_slice(vector);
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// Faces' points at float (u, v) (a smooth chart's walked down its irregular faces' trees as far as
+    /// [`COARSE_DEPTH`], as the host's own points are).
+    pub fn points(&self, face: &[i64], u: &[f64], v: &[f64]) -> Result<Vec<V3>, Stop> {
+        match self {
+            Chart::Flat(chart) => Ok((0..face.len()).map(|t| chart.point(face[t] as usize, u[t], v[t])).collect()),
+            Chart::Smooth(chart) => {
+                let found = chart.evaluate(face, u, v, &[(0, 0)], Some(COARSE_DEPTH))?;
+                Ok(found[0].chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect())
+            }
+        }
+    }
+
+    /// Faces' normals at (u, v) as the host takes them (a smooth chart's moved off its extraordinary corners first:
+    /// [`Smooth::off_corner`]), unit length (a cross product of 0 left at 0).
+    pub fn normals(&self, face: &[i64], u: &[f64], v: &[f64]) -> Result<Vec<V3>, Stop> {
+        let unit = |n: V3| {
+            let length = norm(n).max(1e-300);
+            [n[0] / length, n[1] / length, n[2] / length]
+        };
+        match self {
+            Chart::Flat(chart) => Ok((0..face.len()).map(|t| {
+                let (ju, jv) = chart.jacobian(face[t] as usize, u[t], v[t]);
+                unit(cross(ju, jv))
+            }).collect()),
+            Chart::Smooth(chart) => {
+                let (mut us, mut vs) = (Vec::with_capacity(face.len()), Vec::with_capacity(face.len()));
+                for t in 0..face.len() {
+                    let (a, b) = chart.off_corner(face[t] as usize, u[t], v[t]);
+                    us.push(a);
+                    vs.push(b);
+                }
+                let found = chart.evaluate(face, &us, &vs, &[(1, 0), (0, 1)], Some(COARSE_DEPTH))?;
+                Ok((0..face.len()).map(|t| {
+                    let ju = [found[0][3 * t], found[0][3 * t + 1], found[0][3 * t + 2]];
+                    let jv = [found[1][3 * t], found[1][3 * t + 1], found[1][3 * t + 2]];
+                    unit(cross(ju, jv))
+                }).collect())
+            }
+        }
+    }
+
+    /// Face f's point at exact (u, v) in Q(sqrt 5), exactly.
+    pub fn point_q5(&self, f: usize, u: &Q5, v: &Q5) -> Result<[Q5; 3], Stop> {
+        match self {
+            Chart::Flat(chart) => Ok(chart.point_q5(f, u, v)),
+            Chart::Smooth(chart) => chart.exact_point(f, u, v),
+        }
+    }
 }
