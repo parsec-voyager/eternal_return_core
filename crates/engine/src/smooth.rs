@@ -225,7 +225,23 @@ struct Trees {
     leaves: Map<(usize, Path), Option<Arc<Leaf>>>,
     rough: Map<(usize, Path), Arc<Leaf>>,
     corner_leaves: Map<(usize, usize), Option<Arc<Leaf>>>,
+    /// Deep searches' bases on irregular faces (face, I, J, N): the base's exact point and its patches' expansions
+    /// (Smooth::nearest()); the tick asks from the same base, the anchor's, until it moves
+    searches: Map<(usize, IBig, IBig, IBig), Base>,
 }
+
+/// A deep search's base on an irregular face: its exact point, and the expansions about it of the patches searched
+/// in, by their paths in the exact tree (None: the one by an extraordinary vertex)
+#[derive(Debug, Clone)]
+struct Base {
+    s0: [RBig; 3],
+    expansions: Expansions,
+}
+
+type Expansions = Vec<(Option<Vec<u8>>, (Vec<f64>, V3))>;
+
+/// How many deep searches' bases are kept (Trees::searches) before they're all let go
+const SEARCHES_KEPT: usize = 256;
 
 /// What an evaluation needs that hasn't been given yet: asked for, given ([`Smooth::set_root`],
 /// [`Smooth::set_child`], [`Smooth::set_limits`]), and the evaluation made again.
@@ -1668,9 +1684,22 @@ impl Smooth {
         Ok(self.exact_at(face, &inward(u, mu)?, &inward(v, mv)?)?.0)
     }
 
-    /// An irregular face's expansion in steps of h about its lattice point (U, V), from the patch the point d steps
-    /// further is in: (E, c) with the point d' steps out c + sum E[a][b] d'^a d'^b.
-    fn steps_expansion(&self, face: usize, u: &RBig, v: &RBig, h: &RBig, d: [f64; 2]) -> Result<(Vec<f64>, V3), Stop> {
+    /// An irregular face's expansion in steps of h about its lattice point (U, V) (its exact point s0), from the patch
+    /// the point d steps further is in: (E, c) with the point d' steps out c + sum E[a][b] d'^a d'^b. The expansion
+    /// depends on the patch alone, not on where in it d is: worked out only for a patch not in known (by its path in
+    /// the tree; None, the one by an extraordinary vertex), and added to it. A deep point below on an irregular face
+    /// took 130 us, most of it the base's exact point and the same expansion again every Newton round.
+    #[allow(clippy::too_many_arguments)]
+    fn steps_expansion(
+        &self,
+        face: usize,
+        u: &RBig,
+        v: &RBig,
+        h: &RBig,
+        s0: &[RBig; 3],
+        d: [f64; 2],
+        known: &mut Expansions,
+    ) -> Result<(Vec<f64>, V3), Stop> {
         let kind = self.kinds[face];
         let (half, two, four) = (half(), whole(2), whole(4));
         // Down the tree toward the point d steps out, while the nodes are bigger than a quarter step: a node's own
@@ -1722,13 +1751,19 @@ impl Smooth {
             place = place.child(&ou, &ov, &turn);
             path.push(c as u8);
         };
+        let key = leaf.as_ref().map(|_| path);
+        if let Some((_, found)) = known.iter().find(|(path, _)| *path == key) {
+            return Ok(found.clone());
+        }
         let leaf = match leaf {
             Some(leaf) => Some(leaf),
             None => self.leaf_near(face, u, v, h)?,
         };
         // (No regular piece there at all, by a border: an expansion fitted to exact points, not this module's)
         let Some(leaf) = leaf else { return Err(Stop::NotHere) };
-        leaf.expansion(self.order, u, v, h, &self.exact_point(face, u, v)?, [0.0, 0.0])
+        let found = leaf.expansion(self.order, u, v, h, s0, [0.0, 0.0])?;
+        known.push((key, found.clone()));
+        Ok(found)
     }
 
     /// A point's place and Jacobian in its face (not past its sides), as a walk's Newton steps want them.
@@ -1840,9 +1875,25 @@ impl Smooth {
         // Deep down, polished on the leaf it's in (again if a step crosses into the next leaf); shallower, the
         // surface's own point stands
         let mut free = d;
-        if !shallow {
+        // (Deep: the base's exact point and its patches' expansions, each once, and kept for the next search from it)
+        let base_key = (face, i.clone(), j.clone(), n.clone());
+        let kept = if shallow {
+            None
+        } else {
+            let found = self.trees.read().unwrap().searches.get(&base_key).cloned();
+            match found {
+                Some(kept) => Some(kept),
+                None => Some(Base { s0: self.exact_point(face, &u, &v)?, expansions: Vec::new() }),
+            }
+        };
+        let (s0, mut known) = match kept {
+            Some(Base { s0, expansions }) => (Some(s0), expansions),
+            None => (None, Vec::new()),
+        };
+        let had = known.len();
+        if let Some(s0) = &s0 {
             for _ in 0..3 {
-                let (e, c) = self.steps_expansion(face, &u, &v, &h, d)?;
+                let (e, c) = self.steps_expansion(face, &u, &v, &h, s0, d, &mut known)?;
                 free = patch::newton(&e, order, [r[0] - c[0], r[1] - c[1], r[2] - c[2]], d).map_err(Self::newton_error)?;
                 let moved = clip_steps(kind, free, limits);
                 let room = 1e-12 * (1.0 + d[0].abs().max(d[1].abs()));
@@ -1860,7 +1911,15 @@ impl Smooth {
             let off = [x[0] - r[0], x[1] - r[1], x[2] - r[2]];
             (x, [dot3(ju, off), dot3(jv, off)])
         } else {
-            let (e, c) = self.steps_expansion(face, &u, &v, &h, d)?;
+            let s0 = s0.as_ref().ok_or_else(|| Stop::Bad("a deep search without its base".into()))?;
+            let (e, c) = self.steps_expansion(face, &u, &v, &h, s0, d, &mut known)?;
+            if known.len() != had || had == 0 {
+                let mut trees = self.trees.write().unwrap();
+                if trees.searches.len() >= SEARCHES_KEPT {
+                    trees.searches.clear();
+                }
+                trees.searches.insert(base_key, Base { s0: s0.clone(), expansions: known });
+            }
             let at = patch::evaluate(&e, order, d, 0, 0).map_err(Self::newton_error)?;
             let x = [c[0] + at[0], c[1] + at[1], c[2] + at[2]];
             let off = [x[0] - r[0], x[1] - r[1], x[2] - r[2]];
