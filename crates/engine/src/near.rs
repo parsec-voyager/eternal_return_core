@@ -24,6 +24,7 @@ use crate::numbers::{Element, ring_im, ring_re2};
 use crate::rule::Rule;
 use dashu::integer::IBig;
 use std::cmp::Ordering;
+use crate::hash::{Map, map_with};
 use std::collections::{BTreeMap, HashMap};
 
 /// Whole numbers of a level's sides are worked with in int64 while they're under this (deep levels' are far
@@ -143,18 +144,29 @@ fn turned(z: &[i64; 4], table: &[[i64; 4]; 4]) -> [i64; 4] {
 
 /// The distinct rows among `rows` (whole-number keys), in order: each row's distinct one's number, and each distinct
 /// one's first row.
-fn distinct<K: Ord + Clone>(keys: &[K]) -> (Vec<usize>, Vec<usize>) {
-    // (keys and rows sorted together: sorting rows by looking their keys up was most of a level's time)
-    let mut order: Vec<(K, usize)> = keys.iter().cloned().zip(0..).collect();
-    order.sort_unstable();
-    let mut number = vec![0usize; keys.len()];
-    let mut first = Vec::new();
-    for i in 0..order.len() {
-        if i == 0 || order[i - 1].0 != order[i].0 {
-            first.push(order[i].1);
-        }
-        number[order[i].1] = first.len() - 1;
+fn distinct<K: Ord + Clone + std::hash::Hash>(keys: &[K]) -> (Vec<usize>, Vec<usize>) {
+    // Each key's first row by a hash, then only the distinct keys sorted (a corner's three or four copies sorted
+    // with it were a third of a smooth map's corner finding)
+    let mut seen: Map<&K, usize> = map_with(keys.len());
+    let mut firsts: Vec<usize> = Vec::new();
+    let provisional: Vec<usize> = keys
+        .iter()
+        .enumerate()
+        .map(|(row, key)| {
+            *seen.entry(key).or_insert_with(|| {
+                firsts.push(row);
+                firsts.len() - 1
+            })
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..firsts.len()).collect();
+    order.sort_unstable_by(|&a, &b| keys[firsts[a]].cmp(&keys[firsts[b]]));
+    let mut rank = vec![0usize; firsts.len()];
+    for (r, &p) in order.iter().enumerate() {
+        rank[p] = r;
     }
+    let number = provisional.iter().map(|&p| rank[p]).collect();
+    let first = order.iter().map(|&p| firsts[p]).collect();
     (number, first)
 }
 
@@ -192,7 +204,7 @@ impl Copies {
         // A corner is three or four tiles' copies of one ring point from one face's root, so one place and one
         // normal: each worked out once, for the first of its copies (every copy's own were three times the chart's
         // work, a smooth chart's tree walks the most of it), and handed to them all
-        let mut first: HashMap<(i64, [i64; 4]), usize> = HashMap::with_capacity(face.len());
+        let mut first: Map<(i64, [i64; 4]), usize> = map_with(face.len());
         let mut own = Vec::new();
         let copy_of: Vec<usize> = (0..face.len())
             .map(|c| {
@@ -280,37 +292,50 @@ fn finish(
             Some(group) => group[face as usize] != group[home as usize],
         }
     };
+    // (each corner's least (away, direction, which leg end) in one pass: what sorting them all and taking each
+    // corner's first gave)
     let legs_count = legs.len();
-    let mut order: Vec<(i64, bool, i64, usize, i64)> = Vec::with_capacity(2 * legs_count);
+    let mut least: Vec<Option<(bool, i64, usize, i64)>> = vec![None; count];
+    let mut offer = |tail: i64, candidate: (bool, i64, usize, i64)| {
+        let slot = &mut least[tail as usize];
+        if slot.is_none_or(|now| candidate < now) {
+            *slot = Some(candidate);
+        }
+    };
     for (i, leg) in legs.iter().enumerate() {
-        order.push((leg[0], away(leg[0], leg_faces[i]), directions[i], i, leg[1]));
+        offer(leg[0], (away(leg[0], leg_faces[i]), directions[i], i, leg[1]));
     }
     for (i, leg) in legs.iter().enumerate() {
-        order.push((leg[1], away(leg[1], leg_faces[i]), (directions[i] + n / 2).rem_euclid(n), legs_count + i, leg[0]));
+        offer(leg[1], (away(leg[1], leg_faces[i]), (directions[i] + n / 2).rem_euclid(n), legs_count + i, leg[0]));
     }
-    order.sort_unstable();
-    let mut first_neighbor = vec![-1i64; count];
-    for i in 0..order.len() {
-        if i == 0 || order[i - 1].0 != order[i].0 {
-            first_neighbor[order[i].0 as usize] = order[i].4;
+    let first_neighbor: Vec<i64> = least.iter().map(|found| found.map_or(-1, |(_, _, _, head)| head)).collect();
+    // Every neighbor from the edges, the first one first, then by number: each corner's row, its ends gathered by
+    // corner and each corner's few sorted
+    let mut starts = vec![0usize; count + 1];
+    for e in &out.edges {
+        starts[e[0] as usize + 1] += 1;
+        starts[e[1] as usize + 1] += 1;
+    }
+    for c in 0..count {
+        starts[c + 1] += starts[c];
+    }
+    let mut filled = starts.clone();
+    let mut heads = vec![0i64; starts[count]];
+    for e in &out.edges {
+        for (tail, head) in [(e[0], e[1]), (e[1], e[0])] {
+            heads[filled[tail as usize]] = head;
+            filled[tail as usize] += 1;
         }
     }
-    // Every neighbor from the edges, the first one first: each one's place in its corner's row
-    let mut ends: Vec<(i64, bool, i64)> = Vec::with_capacity(2 * out.edges.len());
-    for e in out.edges.iter().flat_map(|e| [[e[0], e[1]], [e[1], e[0]]]) {
-        ends.push((e[0], e[1] != first_neighbor[e[0] as usize], e[1]));
+    for c in 0..count {
+        heads[starts[c]..starts[c + 1]].sort_unstable_by_key(|&head| (head != first_neighbor[c], head));
     }
-    ends.sort_unstable();
-    let mut ranks = Vec::with_capacity(ends.len());
-    let mut rank = 0usize;
-    for i in 0..ends.len() {
-        rank = if i > 0 && ends[i - 1].0 == ends[i].0 { rank + 1 } else { 0 };
-        ranks.push(rank);
-    }
-    out.width = ranks.iter().max().map_or(1, |most| most + 1);
+    out.width = (0..count).map(|c| starts[c + 1] - starts[c]).max().unwrap_or(0).max(1);
     out.neighbors = vec![-1; count * out.width];
-    for (e, rank) in ends.iter().zip(ranks) {
-        out.neighbors[e.0 as usize * out.width + rank] = e.2;
+    for c in 0..count {
+        for (rank, &head) in heads[starts[c]..starts[c + 1]].iter().enumerate() {
+            out.neighbors[c * out.width + rank] = head;
+        }
     }
 }
 
@@ -426,7 +451,7 @@ fn rhombs_near(rule: &Rule, mesh: &Rhombs, level: &Level, source: &Source, rows:
         };
         // Along their sides in int64, where the numbers fit: 2 t = sign 2 Re(zeta^a rel) + base, from the side's
         // start, then from its mesh edge's smaller vertex
-        let mut by_key: HashMap<(i64, i64, IBig, IBig), i64> = HashMap::new();
+        let mut by_key: Map<(i64, i64, IBig, IBig), i64> = Map::default();
         let quick: Vec<usize> = boundary.iter().copied().filter(|&c| sides[&copies.face[c]].quick[side_of[c] as usize]).collect();
         let mut codes = Vec::with_capacity(quick.len());
         for &c in &quick {
@@ -619,7 +644,7 @@ fn pieces_near(rule: &Rule, frames: &Frames, mesh: &Girih, level: &Level, source
     } else {
         // Corners past a gluing, or on one to a lower group, are the other group's (if it has them here): through the
         // gluing of a side any copy of theirs is on, or past (the nearest past first)
-        let by_key: HashMap<(i64, [i64; 4]), usize> = best.iter().enumerate().map(|(i, &c)| ((group(c), keys[c]), i)).collect();
+        let by_key: Map<(i64, [i64; 4]), usize> = best.iter().enumerate().map(|(i, &c)| ((group(c), keys[c]), i)).collect();
         for i in 0..count {
             let on_side = outside[best[i]].abs() <= ON_SIDE;
             let glued = of_corner[i].iter().any(|&c| mesh.glued[copies.face[c] as usize]);

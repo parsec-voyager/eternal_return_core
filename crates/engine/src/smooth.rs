@@ -19,11 +19,12 @@
 
 use crate::chart::{Nearest, V3};
 use crate::numbers::{Q5, int_float, integer_ratio, quotient};
+use crate::hash::Map;
 use crate::patch;
 use dashu::base::BitTest;
 use dashu::integer::IBig;
 use dashu::rational::RBig;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 /// How many levels toward an extraordinary corner floats look.
@@ -212,18 +213,18 @@ enum ExactNode {
 #[derive(Debug, Default)]
 struct Trees {
     /// The exact trees' nodes, as given: by face and path (the children's numbers from the root)
-    exact: HashMap<(usize, Vec<u8>), ExactNode>,
+    exact: Map<(usize, Vec<u8>), ExactNode>,
     /// Regular faces' patches exactly, as given
-    exact_patches: HashMap<usize, Arc<ExactPatch>>,
+    exact_patches: Map<usize, Arc<ExactPatch>>,
     /// By a border: nodes' corners' limit points, as given
-    exact_corners: HashMap<(usize, Vec<u8>, usize), [RBig; 3]>,
+    exact_corners: Map<(usize, Vec<u8>, usize), [RBig; 3]>,
     shapes: Vec<Shape>,
     /// Each irregular face's root, and which of its corners are regular
-    roots: HashMap<usize, (Arc<Node>, Vec<bool>)>,
-    nodes: HashMap<(usize, Path), Arc<Node>>,
-    leaves: HashMap<(usize, Path), Option<Arc<Leaf>>>,
-    rough: HashMap<(usize, Path), Arc<Leaf>>,
-    corner_leaves: HashMap<(usize, usize), Option<Arc<Leaf>>>,
+    roots: Map<usize, (Arc<Node>, Vec<bool>)>,
+    nodes: Map<(usize, Path), Arc<Node>>,
+    leaves: Map<(usize, Path), Option<Arc<Leaf>>>,
+    rough: Map<(usize, Path), Arc<Leaf>>,
+    corner_leaves: Map<(usize, usize), Option<Arc<Leaf>>>,
 }
 
 /// What an evaluation needs that hasn't been given yet: asked for, given ([`Smooth::set_root`],

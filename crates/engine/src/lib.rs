@@ -23,6 +23,7 @@
 
 pub mod bars;
 pub mod chart;
+pub mod hash;
 pub mod keep;
 pub mod level;
 pub mod near;

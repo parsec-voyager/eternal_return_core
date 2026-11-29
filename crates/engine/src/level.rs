@@ -3,7 +3,7 @@
 //! a face; the tiles are whole-number arithmetic on these arrays.
 
 use crate::rule::Rule;
-use std::collections::HashSet;
+use crate::hash::Set;
 
 /// A level's tiles (see the module's notes). Every array has a row a tile; `coef` four numbers a row.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -73,7 +73,7 @@ pub fn children(rule: &Rule, parent: &Tiles) -> Result<Tiles, BadTiles> {
         }
     }
     let mut out = Tiles::default();
-    let mut seen: HashSet<(i64, i8, i8, bool, [i64; 4])> = HashSet::new();
+    let mut seen: Set<(i64, i8, i8, bool, [i64; 4])> = Set::default();
     for kind in 0..rule.kinds {
         let rows: Vec<usize> = (0..n).filter(|&t| parent.kind[t] as usize == kind).collect();
         if rows.is_empty() {
