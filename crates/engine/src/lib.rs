@@ -18,6 +18,7 @@
 //! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
 //!   piece that holds a point, and points past a face's sides.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
+//! - [`view`]: which of a frames level's pieces are shown: near the point below the camera, or in its view.
 //!
 //! Nothing here panics on bad numbers (NaN and infinity flow through as they would in the math), and the shapes of
 //! the arrays are checked by the functions that take them, because a panic must never cross into the host.
@@ -39,3 +40,4 @@ pub mod pieces;
 pub mod rule;
 pub mod smooth;
 pub mod tiling;
+pub mod view;

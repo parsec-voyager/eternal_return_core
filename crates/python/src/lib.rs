@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling};
+use eternal_return_engine::{bars, below, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2193,6 +2193,42 @@ fn lay_out_pieces<'py>(
     ])
 }
 
+// ----- the view's reach -----
+
+/// `view::shown`: which of a level's pieces are shown (points: float64, three a piece, its point its distance is
+/// measured from), for a camera at camera with axes (nine floats: right, up and back as columns, row-major), its
+/// widened tangents and window, and the level's point below it (center_point, center_up) and near: a bytearray of
+/// int16, steps for a piece shown, 0 else.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn view_shown<'py>(
+    py: Python<'py>,
+    points: &Bound<'py, PyAny>,
+    camera: &Bound<'py, PyAny>,
+    axes: &Bound<'py, PyAny>,
+    tangents: (f64, f64),
+    window: f64,
+    center_point: &Bound<'py, PyAny>,
+    center_up: &Bound<'py, PyAny>,
+    near: f64,
+    steps: i16,
+) -> PyResult<Bound<'py, PyByteArray>> {
+    let points: Vec<[f64; 3]> = numbers::<f64>(points, "points", "float64")?.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+    let axes = numbers::<f64>(axes, "axes", "float64")?;
+    let axes: [f64; 9] = axes.try_into().map_err(|_| PyValueError::new_err("axes must be nine numbers"))?;
+    let reach = view::Reach {
+        camera: floats::<3>(camera, "camera")?,
+        axes,
+        tangents: [tangents.0, tangents.1],
+        window,
+        center_point: floats::<3>(center_point, "center_point")?,
+        center_up: floats::<3>(center_up, "center_up")?,
+        near,
+    };
+    let found = py.detach(|| view::shown(&points, &reach, steps));
+    bytearray_of(py, &found, i16::to_ne_bytes)
+}
+
 #[pymodule]
 mod _native {
     #[pymodule_export]
@@ -2200,7 +2236,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, clip_half_planes, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below,
+        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 
     use pyo3::prelude::*;
