@@ -347,9 +347,143 @@ pub fn split_near_flat(
     Ok((out, out_sizes, rows))
 }
 
+/// A mesh's faces as Blender takes them, each polygon given by its corner count (its corners in a row after the last
+/// one's): which corner each written face corner is (`corner_vert`), where each written face starts, the edges (two
+/// corners each) and each written face corner's edge (from it to the next of its face). With `fan`, a polygon of five
+/// corners or more is written as quadrilaterals (and a triangle, for an odd count) fanned from its first corner, piece
+/// j its corners 0, 2j + 1, 2j + 2 and, unless that's past its last, 2j + 3: the add-on's tiling.write_mesh(), whose
+/// polygons are convex, for Blender's cutting of a polygon of five corners or more into triangles, ten times a
+/// quadrilateral's. The edges are each polygon's outline (edge c from corner c to the next of its polygon), then a
+/// fanned polygon's diagonals (from its first corner to its corner 2j + 3, between pieces j and j + 1), once each.
+/// Given, Blender doesn't work them out itself (Mesh.update(): for a floor level of 330,000 corners, 4.6 ms of its
+/// 8.3, every write).
+pub struct FaceTopology {
+    pub corner_vert: Vec<i32>,
+    pub face_starts: Vec<i32>,
+    pub edges: Vec<i32>,
+    pub corner_edge: Vec<i32>,
+}
+
+pub fn face_topology(sizes: &[i64], fan: bool) -> Result<FaceTopology, BadShape> {
+    if let Some(bad) = sizes.iter().find(|&&c| c < 3) {
+        return Err(BadShape(format!("a face claims {bad} corners")));
+    }
+    let count: i64 = sizes.iter().sum();
+    if count > i32::MAX as i64 {
+        return Err(BadShape(format!("{count} corners are more than a mesh holds")));
+    }
+    let mut topology = FaceTopology {
+        corner_vert: Vec::with_capacity(count as usize),
+        face_starts: Vec::with_capacity(sizes.len()),
+        edges: Vec::with_capacity(2 * count as usize),
+        corner_edge: Vec::with_capacity(count as usize),
+    };
+    // The outline: edge c from corner c to the next of its polygon
+    let mut start = 0i32;
+    for &size in sizes {
+        let size = size as i32;
+        for k in 0..size {
+            topology.edges.extend_from_slice(&[start + k, start + (k + 1) % size]);
+        }
+        start += size;
+    }
+    let mut diagonal = count as i32;
+    let mut start = 0i32;
+    for &size in sizes {
+        let size = size as i32;
+        if !fan || size <= 4 {
+            topology.face_starts.push(topology.corner_vert.len() as i32);
+            topology.corner_vert.extend(start..start + size);
+            topology.corner_edge.extend(start..start + size);
+            start += size;
+            continue;
+        }
+        let pieces = (size - 1) / 2;
+        let last = start + size - 1;
+        for j in 0..pieces {
+            let (one, two, three) = (start + 2 * j + 1, start + 2 * j + 2, start + 2 * j + 3);
+            topology.face_starts.push(topology.corner_vert.len() as i32);
+            // From the first corner: the outline's first edge for the first piece, else the diagonal before it
+            topology.corner_vert.push(start);
+            topology.corner_edge.push(if j == 0 { start } else { diagonal - 1 });
+            topology.corner_vert.extend_from_slice(&[one, two]);
+            topology.corner_edge.extend_from_slice(&[one, two]);
+            if three <= last {
+                topology.corner_vert.push(three);
+                if three == last {
+                    // The outline's closing edge, back to the first corner
+                    topology.corner_edge.push(last);
+                } else {
+                    topology.edges.extend_from_slice(&[start, three]);
+                    topology.corner_edge.push(diagonal);
+                    diagonal += 1;
+                }
+            }
+        }
+        start += size;
+    }
+    Ok(topology)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pentagon_fans_into_a_quadrilateral_and_a_triangle_sharing_a_diagonal() {
+        let found = face_topology(&[5, 4], true).unwrap();
+        assert_eq!(found.corner_vert, vec![0, 1, 2, 3, 0, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(found.face_starts, vec![0, 4, 7]);
+        // The outline's nine edges (each corner to the next of its polygon), then the pentagon's one diagonal
+        let outline = [0, 1, 1, 2, 2, 3, 3, 4, 4, 0, 5, 6, 6, 7, 7, 8, 8, 5];
+        assert_eq!(found.edges[..18], outline);
+        assert_eq!(found.edges[18..], [0, 3]);
+        assert_eq!(found.corner_edge, vec![0, 1, 2, 9, 9, 3, 4, 5, 6, 7, 8]);
+        // Not fanned: each polygon as it is
+        let plain = face_topology(&[5, 4], false).unwrap();
+        assert_eq!(plain.corner_vert, (0..9).collect::<Vec<i32>>());
+        assert_eq!(plain.face_starts, vec![0, 5]);
+        assert_eq!(plain.corner_edge, (0..9).collect::<Vec<i32>>());
+        assert_eq!(plain.edges, outline);
+        assert!(face_topology(&[2], true).is_err());
+    }
+
+    #[test]
+    fn every_corners_edge_joins_it_to_the_next_of_its_face_and_no_edge_twice() {
+        // Polygons of 3 to 12 corners, both ways (a small generator of our own: the same every run)
+        let mut state = 12345u64;
+        let mut next = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as i64
+        };
+        let sizes: Vec<i64> = (0..2000).map(|_| 3 + next() % 10).collect();
+        for fan in [false, true] {
+            let found = face_topology(&sizes, fan).unwrap();
+            let faces = found.face_starts.len();
+            let mut used = vec![false; found.edges.len() / 2];
+            for f in 0..faces {
+                let start = found.face_starts[f] as usize;
+                let end = if f + 1 < faces { found.face_starts[f + 1] as usize } else { found.corner_vert.len() };
+                assert!((3..=if fan { 4 } else { 12 }).contains(&(end - start)));
+                for c in start..end {
+                    let to = if c + 1 < end { c + 1 } else { start };
+                    let e = found.corner_edge[c] as usize;
+                    let mut pair = [found.edges[2 * e], found.edges[2 * e + 1]];
+                    let mut want = [found.corner_vert[c], found.corner_vert[to]];
+                    pair.sort();
+                    want.sort();
+                    assert_eq!(pair, want, "fan {fan}: face {f}'s corner {c}");
+                    used[e] = true;
+                }
+            }
+            assert!(used.iter().all(|&u| u), "fan {fan}: an edge no face uses");
+            let mut pairs: Vec<[i32; 2]> = found.edges.chunks_exact(2).map(|e| [e[0].min(e[1]), e[0].max(e[1])]).collect();
+            pairs.sort();
+            pairs.dedup();
+            assert_eq!(pairs.len(), found.edges.len() / 2, "fan {fan}: an edge twice");
+            assert_eq!(found.corner_vert.len(), found.corner_edge.len());
+        }
+    }
 
     fn square(low: f64, high: f64) -> Vec<f64> {
         vec![low, low, 0.0, high, low, 0.0, high, high, 0.0, low, high, 0.0]

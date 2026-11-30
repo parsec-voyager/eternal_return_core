@@ -757,6 +757,25 @@ def test_ring_giant_level():
         raise AssertionError("a count that doesn't fit the corners was taken")
 
 
+def test_face_topology():
+    """A mesh's faces as Blender takes them (face_topology): a pentagon fanned into a quadrilateral and a triangle
+    sharing a diagonal, beside a quadrilateral; not fanned, each as it is; a face of two corners refused"""
+    ints = lambda found: list(array.array("i", bytes(found)))
+    corner_vert, face_starts, edges, corner_edge = _native.face_topology(array.array("q", [5, 4]), True)
+    assert ints(corner_vert) == [0, 1, 2, 3, 0, 3, 4, 5, 6, 7, 8]
+    assert ints(face_starts) == [0, 4, 7]
+    assert ints(edges) == [0, 1, 1, 2, 2, 3, 3, 4, 4, 0, 5, 6, 6, 7, 7, 8, 8, 5, 0, 3]
+    assert ints(corner_edge) == [0, 1, 2, 9, 9, 3, 4, 5, 6, 7, 8]
+    corner_vert, face_starts, _edges, corner_edge = _native.face_topology(array.array("q", [5, 4]), False)
+    assert ints(corner_vert) == list(range(9)) and ints(face_starts) == [0, 5] and ints(corner_edge) == list(range(9))
+    try:
+        _native.face_topology(array.array("q", [2]), True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a face of two corners was taken")
+
+
 def test_floor_decide():
     """A floor's tick in flight (floor_decide) on ticks recorded in flight on every kind of map, with the add-on's own
     decisions (vectors/engine/settle.json, recorded by the add-on's tools/probes/floor_decide_check.py; numbers as their
@@ -794,6 +813,8 @@ def test_floor_decide():
 
 
 if __name__ == "__main__":
+    test_face_topology()
+    print("engine: a mesh's faces as Blender takes them, fanned and not")
     test_floor_decide()
     print("engine: a floor's tick in flight decides as the add-on did on recorded ticks")
     test_ring_giant_level()
