@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "eternal_return_core"
-version = "0.13.0"
+version = "0.14.0"
 description = "Eternal Return's engine-independent core: flight physics and stick rates in float64, and the endless-map engine."
 readme = "README.md"
 requires-python = ">=3.11"
