@@ -583,7 +583,39 @@ def test_mesh_lattice():
     assert type(found) is tuple and found and type(found[0]) is str, found
 
 
+
+def test_lay_out():
+    """The frames' pieces laid out (lay_out_pieces) on a flat 3 x 3 grid a unit apart: the middle post's size 1, its frame
+    the identity, its four beams along their edges (the layout itself is held against the add-on's numpy on recorded
+    maps: its tools/checks/lay_out.py; and by the engine's tests)"""
+    points = array.array("d", [c for r in range(9) for c in (float(r // 3), float(r % 3), 0.0)])
+    normals = array.array("d", [0.0, 0.0, 1.0] * 9)
+    neighbors = []
+    for r in range(9):
+        i, j = divmod(r, 3)
+        for di, dj in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            a, b = i + di, j + dj
+            neighbors.append(a * 3 + b if 0 <= a < 3 and 0 <= b < 3 else -1)
+    found = _native.lay_out_pieces(points, normals, array.array("q", [4]), array.array("q", neighbors), 4,
+                                   array.array("q", [4, 7, 4, 5]), 4, None, 2.0, -0.25, 0.5, 1.5, 0.75)
+    sizes, frames, places, middle, scales, edge_frames, edge_places, lengths, ups, tops = found
+    unpacked = lambda b: list(memoryview(b).cast("d"))
+    assert unpacked(sizes) == [1.0] and middle == 0
+    assert unpacked(frames) == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    assert unpacked(places) == [1.0, 1.0, 0.0]
+    assert unpacked(lengths) == [1.0, 1.0] and unpacked(scales) == [1.0, 0.0, 1.0, 0.0]
+    try:
+        _native.lay_out_pieces(points, normals, array.array("q", [4]), array.array("q", neighbors), 4,
+                               array.array("q", []), 5, None, 2.0, -0.25, 0.5, 1.5, 0.75)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a middle that isn't an inner point was taken")
+
+
 if __name__ == "__main__":
+    test_lay_out()
+    print("engine: the frames' pieces laid out on a flat grid")
     test_mesh_lattice()
     print("engine: a mesh's lattice asks its chart for what it needs")
     test_smooth_levels()

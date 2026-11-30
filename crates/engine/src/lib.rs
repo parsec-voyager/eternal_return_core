@@ -6,6 +6,7 @@
 //! - [`keep`]: which of a level's tiles are near the drone, shallow (by map places) and deep (exactly, a face at a time).
 //! - [`near`]: a level's corners and edges near a point, each corner once however many tiles and faces have it: what the
 //!   frames' pieces stand on.
+//! - [`layout`]: the 3D frames' pieces laid out on a level's lattice points: posts and beams, their frames and sizes.
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`mesh`]: a mesh's lattice near a point, face by face: what a surface map's frames stand on.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
@@ -26,6 +27,7 @@ pub mod bars;
 pub mod chart;
 pub mod hash;
 pub mod keep;
+pub mod layout;
 pub mod level;
 pub mod mesh;
 pub mod near;

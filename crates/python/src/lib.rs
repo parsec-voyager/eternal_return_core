@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, chart, keep, level, mesh, near, patch, pieces, rule, smooth, tiling};
+use eternal_return_engine::{bars, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2049,6 +2049,58 @@ fn mesh_lattice_near<'py>(
     }
 }
 
+// ----- the frames' pieces laid out -----
+
+/// `layout::lay_out`: the 3D frames' pieces on lattice points (points and normals float64, three a point; inner
+/// int64 rows; neighbors int64, width a point; edges int64, two each; middle a row; slopes float64 or None) for
+/// solids with a post's top, lowest point and plan reach, a beam's top and the height beams meet posts at. Returns
+/// bytearrays: the posts' sizes, frames (nine each, axes as columns) and places; the middle post's index; and the
+/// beams' scales (two each), frames, places, lengths, ups and tops.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn lay_out_pieces<'py>(
+    py: Python<'py>,
+    points: &Bound<'py, PyAny>,
+    normals: &Bound<'py, PyAny>,
+    inner: &Bound<'py, PyAny>,
+    neighbors: &Bound<'py, PyAny>,
+    width: usize,
+    edges: &Bound<'py, PyAny>,
+    middle: usize,
+    slopes: Option<&Bound<'py, PyAny>>,
+    vertex_top: f64,
+    vertex_low: f64,
+    vertex_plan: f64,
+    edge_top: f64,
+    meet: f64,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let triples = |value: &Bound<'py, PyAny>, name: &str| -> PyResult<Vec<[f64; 3]>> {
+        Ok(numbers::<f64>(value, name, "float64")?.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect())
+    };
+    let (points, normals) = (triples(points, "points")?, triples(normals, "normals")?);
+    let inner: Vec<usize> = numbers::<i64>(inner, "inner", "int64")?.iter().map(|&r| r.max(0) as usize).collect();
+    let neighbors = numbers::<i64>(neighbors, "neighbors", "int64")?;
+    let edges: Vec<[usize; 2]> = numbers::<i64>(edges, "edges", "int64")?.chunks_exact(2).map(|e| [e[0].max(0) as usize, e[1].max(0) as usize]).collect();
+    let slopes = slopes.map(|s| numbers::<f64>(s, "slopes", "float64")).transpose()?;
+    let solids = layout::Solids { vertex_top, vertex_low, vertex_plan, edge_top, meet };
+    let found = py
+        .detach(|| layout::lay_out(&points, &normals, &inner, &neighbors, width, &edges, middle, slopes.as_deref(), &solids))
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    let flat9 = |rows: &[[f64; 9]]| rows.concat();
+    PyTuple::new(py, [
+        bytearray_of(py, &found.sizes, f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &flat9(&found.frames), f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &found.places.concat(), f64::to_ne_bytes)?.into_any(),
+        found.middle.into_pyobject(py)?.into_any(),
+        bytearray_of(py, &found.edge_scales.concat(), f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &flat9(&found.edge_frames), f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &found.edge_places.concat(), f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &found.edge_lengths, f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &found.edge_ups.concat(), f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &found.edge_tops, f64::to_ne_bytes)?.into_any(),
+    ])
+}
+
 #[pymodule]
 mod _native {
     #[pymodule_export]
@@ -2056,7 +2108,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, clip_half_planes, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near,
+        MeshTopology, mesh_lattice_near, lay_out_pieces,
     };
 
     use pyo3::prelude::*;
