@@ -1477,44 +1477,56 @@ impl Smooth {
         let size = n * n * 3;
         let coarse = small >= FLOAT_STEP;
         let exact = coarse && unit.is_some_and(|unit| unit < FLOAT_STEP);
-        let (all_du, all_dv) = (du, dv);
-        // (Each root's tiles, for the exact way: where they are in the answer)
-        let mut by_root: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
-        let mut out = Vec::with_capacity(tiles * per * 3);
-        let mut run_end = 0;
+        // A level's tiles on a face are stepped from one point of it, its root: each root's tiles together, its
+        // expansion worked out once for all their points (a tile's own, every time, was most of a level's steps: a
+        // plain level is 15,000 tiles of one point or six each, on a few dozen roots, in no order of them)
+        let mut roots: Map<(usize, u64, u64), Vec<usize>> = Map::default();
+        let mut order: Vec<(usize, u64, u64)> = Vec::new();
         for t in 0..tiles {
-            let f = faces[t] as usize;
-            if t < run_end {
-                // (one of a regular face's tiles from one point of it, stepped with the first of them)
-                continue;
+            let key = (faces[t] as usize, ur[t].to_bits(), vr[t].to_bits());
+            roots.entry(key).or_insert_with(|| {
+                order.push(key);
+                Vec::new()
+            }).push(t);
+        }
+        // (Each root's tiles left to the exact way: where they are in the answer)
+        let mut by_root: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
+        let mut out = vec![0.0; tiles * per * 3];
+        // A root's tiles' points (du, dv), gathered, and their steps put back where each tile's go
+        let gather = |rows: &[usize]| -> (Vec<f64>, Vec<f64>) {
+            let (mut gu, mut gv) = (Vec::with_capacity(rows.len() * per), Vec::with_capacity(rows.len() * per));
+            for &t in rows {
+                gu.extend_from_slice(&du[t * per..(t + 1) * per]);
+                gv.extend_from_slice(&dv[t * per..(t + 1) * per]);
             }
-            let (du, dv) = (&du[t * per..(t + 1) * per], &dv[t * per..(t + 1) * per]);
+            (gu, gv)
+        };
+        let scatter = |out: &mut Vec<f64>, rows: &[usize], steps: &[f64]| {
+            for (k, &t) in rows.iter().enumerate() {
+                out[t * per * 3..(t + 1) * per * 3].copy_from_slice(&steps[k * per * 3..(k + 1) * per * 3]);
+            }
+        };
+        for key in order {
+            let rows = &roots[&key];
+            let (f, u0, v0) = (key.0, f64::from_bits(key.1), f64::from_bits(key.2));
             if exact && !self.regular[f] {
-                by_root.entry((f, ur[t].to_bits(), vr[t].to_bits())).or_default().push(t);
-                out.resize(out.len() + per * 3, 0.0);
+                by_root.entry(key).or_default().extend_from_slice(rows);
                 continue;
             }
             if self.regular[f] {
-                // A level's tiles on a face are stepped from one point of it: the tiles that follow from the same
-                // point share this one's expansion (a tile's own, every time, was most of a level's steps: a
-                // plain level is 15,000 tiles of one point or six each)
-                run_end = t + 1;
-                while run_end < tiles && faces[run_end] == faces[t] && ur[run_end].to_bits() == ur[t].to_bits() && vr[run_end].to_bits() == vr[t].to_bits() {
-                    run_end += 1;
-                }
-                let (du, dv) = (&all_du[t * per..run_end * per], &all_dv[t * per..run_end * per]);
-                let per = (run_end - t) * per;
-                let mut steps = patch::taylor_steps(&self.patches[f * size..(f + 1) * size], n, &[ur[t]], &[vr[t]], du, dv, per, small).map_err(|error| Stop::Bad(error.0))?;
+                let (gu, gv) = gather(rows);
+                let count = rows.len() * per;
+                let mut steps = patch::taylor_steps(&self.patches[f * size..(f + 1) * size], n, &[u0], &[v0], &gu, &gv, count, small).map_err(|error| Stop::Bad(error.0))?;
                 if coarse {
                     // Ends past the face's sides: the surface's there, not the patch's carried on
                     let mut start = None;
-                    for q in 0..per {
-                        let (u, v) = (ur[t] + small * du[q], vr[t] + small * dv[q]);
+                    for q in 0..count {
+                        let (u, v) = (u0 + small * gu[q], v0 + small * gv[q]);
                         if self.past_sides(f, u, v) {
                             let end = self.point(f, u, v, COARSE_DEPTH)?;
                             let from = match start {
                                 Some(from) => from,
-                                None => *start.insert(self.point(f, ur[t], vr[t], COARSE_DEPTH)?),
+                                None => *start.insert(self.point(f, u0, v0, COARSE_DEPTH)?),
                             };
                             for k in 0..3 {
                                 steps[q * 3 + k] = (end[k] - from[k]) / small;
@@ -1522,38 +1534,48 @@ impl Smooth {
                         }
                     }
                 }
-                out.extend_from_slice(&steps);
+                scatter(&mut out, rows, &steps);
             } else if coarse {
                 // (By a border, every piece is a split: as deep as the tiles need, STEP_EXTRA levels under them)
                 let depth = BORDER_DEPTH.min((-small.log2()).ceil().max(0.0) as usize + STEP_EXTRA);
-                let from = self.point(f, ur[t], vr[t], depth)?;
-                for q in 0..per {
-                    let end = self.point(f, ur[t] + small * du[q], vr[t] + small * dv[q], depth)?;
-                    out.extend_from_slice(&[(end[0] - from[0]) / small, (end[1] - from[1]) / small, (end[2] - from[2]) / small]);
+                let from = self.point(f, u0, v0, depth)?;
+                for &t in rows {
+                    for q in t * per..(t + 1) * per {
+                        let end = self.point(f, u0 + small * du[q], v0 + small * dv[q], depth)?;
+                        out[q * 3..q * 3 + 3].copy_from_slice(&[(end[0] - from[0]) / small, (end[1] - from[1]) / small, (end[2] - from[2]) / small]);
+                    }
                 }
             } else {
                 // Deeper than floats hold the tile's points: from its float leaf's patch, where that's a regular
                 // piece far bigger than the tile with the tile's point well in it (the patch's polynomial carried a
                 // tile's size past its piece is the surface's there to within the tile's size squared over the
-                // piece's); else exactly
-                let leaf = self.float_leaf(f, ur[t], vr[t], if self.border { COARSE_DEPTH } else { FLOAT_DEPTH })?;
-                let reach = small * du.iter().chain(dv).fold(0.0f64, |most, x| most.max(x.abs()));
+                // piece's); else exactly. The leaf and its expansion are the root's, whether a tile's points
+                // stay in it the tile's own.
+                let leaf = self.float_leaf(f, u0, v0, if self.border { COARSE_DEPTH } else { FLOAT_DEPTH })?;
                 let q = leaf.sign / leaf.size;
-                let (s, w) = (q * (ur[t] - leaf.u0), q * (vr[t] - leaf.v0));
+                let (s, w) = (q * (u0 - leaf.u0), q * (v0 - leaf.v0));
                 let within = match self.kinds[f] {
                     Kind::Triangle => s + w <= 1.0 + LEAF_SLACK,
                     Kind::Quad => s <= 1.0 + LEAF_SLACK && w <= 1.0 + LEAF_SLACK,
                 };
-                if leaf.proper && s >= -LEAF_SLACK && w >= -LEAF_SLACK && reach <= LEAF_SHARE * leaf.size && leaf.size >= LEAF_LEAST && within {
-                    let steps = patch::taylor_steps(&leaf.q, n, &[s], &[w], du, dv, per, q * small).map_err(|error| Stop::Bad(error.0))?;
-                    out.extend(steps.iter().map(|x| q * x));
-                } else {
+                let usable = leaf.proper && s >= -LEAF_SLACK && w >= -LEAF_SLACK && leaf.size >= LEAF_LEAST && within;
+                let (mut leafed, mut rest) = (Vec::new(), Vec::new());
+                for &t in rows {
+                    let reach = small * du[t * per..(t + 1) * per].iter().chain(&dv[t * per..(t + 1) * per]).fold(0.0f64, |most, x| most.max(x.abs()));
+                    if usable && reach <= LEAF_SHARE * leaf.size { leafed.push(t) } else { rest.push(t) }
+                }
+                if !leafed.is_empty() {
+                    let (gu, gv) = gather(&leafed);
+                    let steps = patch::taylor_steps(&leaf.q, n, &[s], &[w], &gu, &gv, leafed.len() * per, q * small).map_err(|error| Stop::Bad(error.0))?;
+                    let steps: Vec<f64> = steps.iter().map(|x| q * x).collect();
+                    scatter(&mut out, &leafed, &steps);
+                }
+                if !rest.is_empty() {
                     // (Exactly, with the others from its point of the face, all at once: a tile at a time, each
                     // one's exact point and its leaves' expansions anew, a level's tiles by a corner of three or
                     // five faces deep down took a millisecond each, ten seconds a level, with every build that
                     // wanted the level waiting on it)
-                    by_root.entry((f, ur[t].to_bits(), vr[t].to_bits())).or_default().push(t);
-                    out.resize(out.len() + per * 3, 0.0);
+                    by_root.entry(key).or_default().extend_from_slice(&rest);
                 }
             }
         }
