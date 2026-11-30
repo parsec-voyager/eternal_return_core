@@ -519,6 +519,15 @@ impl Chart<'_> {
         }
     }
 
+    /// Face f's unit normal at (u, v), a point at a time (the add-on's chart.normal(): a smooth chart's
+    /// [`crate::smooth::Smooth::normal`], NORMAL_DEPTH down with its corner walk; a flat one's as in normals())
+    pub fn normal(&self, f: usize, u: f64, v: f64) -> Result<V3, Stop> {
+        match self {
+            Chart::Flat(_) => Ok(self.normals(&[f as i64], &[u], &[v])?[0]),
+            Chart::Smooth(chart) => chart.normal(f, u, v),
+        }
+    }
+
     /// Faces' normals at (u, v) as the host takes them (a smooth chart's moved off its extraordinary corners first:
     /// [`Smooth::off_corner`]), unit length (a cross product of 0 left at 0).
     pub fn normals(&self, face: &[i64], u: &[f64], v: &[f64]) -> Result<Vec<V3>, Stop> {

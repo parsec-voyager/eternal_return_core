@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, giant, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2115,6 +2115,70 @@ fn surface_cells<'py>(
     }
 }
 
+/// `giant::giant_level`: a giant level's pieces on a mesh's lattice (m cells across a face), worked out for the camera
+/// exactly and cut to the window: each piece's kind (int64: 0 a vertex piece, 1 an edge piece), its keys (the add-on's
+/// tuples, every piece's in a row) and how many (counts, int64), the camera (three floats, units from the anchor's
+/// point), a vertex piece's foot (vertex top, low and plan reach: its stretch) and the window (map units), on a mesh
+/// (MeshTopology), its world (SurfaceWorld), its chart (a SmoothChart, or None for the mesh's flat one) and the pieces'
+/// shape (PiecesShape). Returns what giant_pieces does: (corners, sizes, index, row), or a need (the chart's).
+#[pyfunction]
+#[pyo3(signature = (topology, world, chart, shape, m, kinds, keys, counts, camera, foot, window))]
+#[allow(clippy::too_many_arguments)]
+fn giant_level<'py>(
+    py: Python<'py>,
+    topology: &Bound<'py, MeshTopology>,
+    world: &Bound<'py, SurfaceWorld>,
+    chart: Option<&Bound<'py, SmoothChart>>,
+    shape: &Bound<'py, PiecesShape>,
+    m: &Bound<'py, PyAny>,
+    kinds: &Bound<'py, PyAny>,
+    keys: &Bound<'py, PyAny>,
+    counts: &Bound<'py, PyAny>,
+    camera: &Bound<'py, PyAny>,
+    foot: &Bound<'py, PyAny>,
+    window: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let m = big(m)?;
+    let (kinds, counts) = (numbers::<i64>(kinds, "kinds", "int64")?, numbers::<i64>(counts, "counts", "int64")?);
+    if kinds.len() != counts.len() || counts.iter().any(|&c| c < 1) {
+        return Err(PyValueError::new_err("a count for each piece, of a key or more"));
+    }
+    let mut all = Vec::new();
+    for key in keys.try_iter()? {
+        all.push(key_of(&key?)?);
+    }
+    if counts.iter().sum::<i64>() as usize != all.len() {
+        return Err(PyValueError::new_err(format!("{} keys for counts adding up to {}", all.len(), counts.iter().sum::<i64>())));
+    }
+    let mut pieces = Vec::with_capacity(kinds.len());
+    let mut rest = all.into_iter();
+    for (&kind, &count) in kinds.iter().zip(&counts) {
+        pieces.push((kind, rest.by_ref().take(count as usize).collect::<Vec<_>>()));
+    }
+    let camera = floats::<3>(camera, "camera")?;
+    let foot = floats::<3>(foot, "foot")?;
+    let solids = layout::Solids { vertex_top: foot[0], vertex_low: foot[1], vertex_plan: foot[2], edge_top: 0.0, meet: 0.0 };
+    let (topology, world) = (topology.get(), world.get());
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
+    };
+    let shape = &shape.get().shape;
+    let asked = giant::Asked { m: &m, pieces: &pieces, camera, foot: &solids, window };
+    match py.detach(|| giant::giant_level(&topology.mesh, &handle, &world.world, shape, &asked)) {
+        Ok(found) => Ok((
+            bytearray_of(py, &found.corners, f64::to_ne_bytes)?,
+            bytearray_of(py, &found.sizes, i64::to_ne_bytes)?,
+            bytearray_of(py, &found.index, i64::to_ne_bytes)?,
+            bytearray_of(py, &found.row, i64::to_ne_bytes)?,
+        )
+            .into_pyobject(py)?
+            .into_any()),
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -2315,7 +2379,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, giant_level, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 

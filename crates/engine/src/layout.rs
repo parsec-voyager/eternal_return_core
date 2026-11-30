@@ -6,6 +6,7 @@
 //! substitution map's ([`crate::near`]): a few thousand pieces a build, each a handful of products.
 
 use crate::chart::V3;
+use crate::numbers::numpy_sum;
 
 /// An edge piece's ends' normals are folded back when their mean is shorter than this (174 degrees apart): it's
 /// stood rigid on the first one's (the add-on's parts.FOLDED_BACK)
@@ -162,14 +163,10 @@ pub fn lay_out(
     let mut size_of = vec![0.0; count];
     for &r in inner {
         let around = &neighbors[r * width..(r + 1) * width];
-        let (mut total, mut valid) = (0.0, 0usize);
-        for &nb in around {
-            // (A missing neighbor counts as 0 at the point it stands in for: numpy's sum over all of them)
-            let gap = if nb >= 0 { norm(sub(points[nb as usize], points[r])) } else { 0.0 };
-            total += gap;
-            valid += (nb >= 0) as usize;
-        }
-        let size = total / valid.max(1) as f64;
+        // (A missing neighbor counts as 0 at the point it stands in for: numpy's sum over all of them, in its order)
+        let gaps: Vec<f64> = around.iter().map(|&nb| if nb >= 0 { norm(sub(points[nb as usize], points[r])) } else { 0.0 }).collect();
+        let valid = around.iter().filter(|&&nb| nb >= 0).count();
+        let size = numpy_sum(&gaps) / valid.max(1) as f64;
         let up = normals[r];
         let x = perpendicular(sub(points[row(around[0])], points[r]), up);
         frames.push(columns(x, cross(up, x), up));

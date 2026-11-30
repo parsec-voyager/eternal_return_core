@@ -125,6 +125,16 @@ impl World {
         Ok(self.anchor.get_or_init(|| found))
     }
 
+    /// The anchor's point in the mesh's own units, exactly (three rationals)
+    pub(crate) fn anchor_rational(&self, chart: &Chart) -> Result<[RBig; 3], Stop> {
+        Ok(rational_of(self.anchor(chart)?))
+    }
+
+    /// Face f's point (I, J) of a level of M cells across in the mesh's own units, exactly (three rationals)
+    pub(crate) fn point_rational(chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig) -> Result<[RBig; 3], Stop> {
+        Ok(rational_of(&Self::exact(chart, f, i, j, m)?))
+    }
+
     /// The anchor's point in the mesh's own units, in floats (each coordinate rounded once)
     fn anchor_float(&self, chart: &Chart) -> Result<V3, Stop> {
         Ok(match self.anchor(chart)? {
@@ -170,6 +180,17 @@ impl World {
         }
         offsets.insert(key, found);
         Ok(found)
+    }
+}
+
+/// An exact point as three rationals, whichever chart's it is
+fn rational_of(point: &Exact) -> [RBig; 3] {
+    match point {
+        Exact::Ints(p) => {
+            let d = RBig::from(p.d.clone());
+            [0, 1, 2].map(|k| RBig::from(p.x[k].clone()) / &d)
+        }
+        Exact::Fractions(p) => p.clone(),
     }
 }
 

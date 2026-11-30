@@ -510,3 +510,31 @@ impl ExactPoint {
         Some(ExactPoint { x, d: scale << k })
     }
 }
+
+/// A sum of floats in the order numpy's sum takes them (its pairwise summation): left to right under 8 of them;
+/// from 8 on, eight running sums over blocks of 8, added in pairs, then the rest one by one; past 128, the two halves
+/// (the first a multiple of 8) each so, then added. So a mean or a total worked out here is numpy's to the last bit
+/// (a vertex's mean distance to its neighbors, for a vertex of 8 or more: left to right was a bit off now and then).
+pub fn numpy_sum(values: &[f64]) -> f64 {
+    let n = values.len();
+    if n < 8 {
+        return values.iter().fold(0.0, |total, &x| total + x);
+    }
+    if n <= 128 {
+        let mut r = [0.0; 8];
+        r.copy_from_slice(&values[..8]);
+        let blocks = n - n % 8;
+        for block in values[8..blocks].chunks_exact(8) {
+            for (sum, &x) in r.iter_mut().zip(block) {
+                *sum += x;
+            }
+        }
+        let mut total = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+        for &x in &values[blocks..] {
+            total += x;
+        }
+        return total;
+    }
+    let half = n / 2 - (n / 2) % 8;
+    numpy_sum(&values[..half]) + numpy_sum(&values[half..])
+}

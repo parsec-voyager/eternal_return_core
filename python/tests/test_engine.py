@@ -678,7 +678,40 @@ def test_surface_cells():
     assert roots == [(0, 4, 4, (0.0, 0.0, 0.0))], roots
 
 
+def test_giant_level():
+    """A giant level's pieces (giant_level) on a flat unit cube, a level of one cell a face: a vertex piece on a corner
+    and an edge piece along a side, in the window round a camera near the cube, come out as faces; a piece's count that
+    doesn't fit its keys is refused (what they stand on is held to hand-worked stands by the engine's tests, and to the
+    add-on's own on recorded builds)"""
+    faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    positions = array.array("d", [c for v in range(8) for c in (float(v & 1), float((v >> 1) & 1), float((v >> 2) & 1))])
+    ones = array.array("d", [1.0] * 6)
+    mesh = _native.MeshTopology(faces, ones, ones, array.array("d", [0.0] * 6), positions=positions)
+    world = _native.SurfaceWorld(1024, 1.0, 0, 512, 512)
+    sh = json.loads((ROOT / "vectors/engine/pieces.json").read_text())["cases"][0]["shape"]
+    shape = _native.PiecesShape([(kind, index, floats(corners)) for kind, index, corners in sh["faces"]],
+                                [(kind, a, b, floats(polygon), floats([low])[0], floats([high])[0])
+                                 for kind, a, b, polygon, low, high in sh["prisms"]],
+                                floats([sh["meet"]])[0], floats([sh["top"]])[0])
+    vertex = (0, 0, 0, 0)
+    keys = [vertex, (0, 1, 0, 0), (0, 2, 0, 0), (0, 4, 0, 0), vertex, (0, 1, 0, 0)]
+    corners, sizes, index, row = _native.giant_level(mesh, world, None, shape, 1, array.array("q", [0, 1]), keys,
+                                                     array.array("q", [4, 2]), (100.0, -300.0, -200.0), (1.0, -0.5, 0.5),
+                                                     2000.0)
+    assert len(array.array("q", bytes(sizes))) > 0
+    assert set(array.array("q", bytes(row))) <= {0, 1}
+    try:
+        _native.giant_level(mesh, world, None, shape, 1, array.array("q", [0, 1]), keys, array.array("q", [4, 3]),
+                            (100.0, -300.0, -200.0), (1.0, -0.5, 0.5), 2000.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("counts that don't fit the keys were taken")
+
+
 if __name__ == "__main__":
+    test_giant_level()
+    print("engine: a giant level's pieces on a cube")
     test_surface_cells()
     print("engine: a cells map's cells near a point on a cube")
     test_surface_below()

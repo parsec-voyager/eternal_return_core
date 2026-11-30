@@ -43,6 +43,13 @@ pub const NODES_KEPT: usize = 60000;
 pub const EXACT_DEPTH: usize = 1 << 16;
 /// How many levels down floats look for a regular piece by a border, for points in bulk.
 pub const COARSE_DEPTH: usize = 10;
+/// How many levels down floats look for a regular piece by a border, for a normal a point at a time ([`Smooth::normal`]).
+pub const NORMAL_DEPTH: usize = 14;
+/// By a border, a normal's walk that comes right to a corner of a piece goes this many levels further toward it, and
+/// down to the second level at least, before it takes the piece there (or its rough blend): a lattice point of level
+/// 2^k is a corner of a piece k levels down, and a coarse level's corners' normals from pieces three levels down were
+/// a degree off.
+pub const CORNER_NORMAL: (usize, usize) = (3, 8);
 /// By a border, a step's float points come from pieces this many levels finer than its tiles.
 pub const STEP_EXTRA: usize = 6;
 /// The least step floats hold a face's points apart at: under it, a tile's steps come from its leaf's patch or
@@ -655,6 +662,13 @@ impl Smooth {
 
     /// An irregular face's leaf for the point (u, v).
     fn float_leaf(&self, face: usize, u: f64, v: f64, depth: usize) -> Result<Arc<Leaf>, Stop> {
+        self.float_leaf_toward(face, u, v, depth, None)
+    }
+
+    /// An irregular face's leaf for the point (u, v); with corner, by a border, a walk that comes right to a corner of
+    /// a piece goes on toward it ([`CORNER_NORMAL`]: so many levels further, and down to so many at least) and takes
+    /// the piece there, or its rough blend
+    fn float_leaf_toward(&self, face: usize, u: f64, v: f64, depth: usize, corner: Option<(usize, usize)>) -> Result<Arc<Leaf>, Stop> {
         let kind = self.kinds[face];
         if let Some(corner) = kind.corners().iter().position(|&c| c == (u, v)) {
             if let Some(leaf) = self.corner_leaf(face, corner)? {
@@ -667,6 +681,20 @@ impl Smooth {
             if let Some(leaf) = self.leaf(face, path)? {
                 return Ok(leaf);
             }
+            if let (Some((extra, least)), true) = (corner, self.border) {
+                if let Some(k) = kind.corners().iter().position(|&c| c == (s, t)) {
+                    for _ in 0..extra.max(least.saturating_sub(path.len as usize)) {
+                        if self.leaf(face, path)?.is_some() {
+                            break;
+                        }
+                        path = path.with(k);
+                    }
+                    return match self.leaf(face, path)? {
+                        Some(leaf) => Ok(leaf),
+                        None => self.rough_leaf(face, path),
+                    };
+                }
+            }
             let c = kind.child(s, t);
             if path.len as usize >= depth && self.leaf(face, path.with(c))?.is_none() {
                 // Right by an extraordinary corner: the patch beside it (by a border: the piece's corners')
@@ -678,6 +706,51 @@ impl Smooth {
             let ((ou, ov), turn) = children[c];
             (path, s, t) = (path.with(c), turn * (2.0 * s - ou), turn * (2.0 * t - ov));
         }
+    }
+
+    /// Face f's unit normal at (u, v), a point at a time, as the add-on's SubdivisionChart.normal() works it out to
+    /// the last bit: off the face's nudged corners, from a regular face's patch or an irregular one's float leaf
+    /// ([`NORMAL_DEPTH`] down by a border, with the [`CORNER_NORMAL`] walk), its derivatives summed term by term in
+    /// its order. (The batch normals, [`crate::chart::Chart::normals`], are the coarse levels' lattices', taken
+    /// COARSE_DEPTH down: a giant piece's are this way.)
+    pub fn normal(&self, f: usize, u: f64, v: f64) -> Result<V3, Stop> {
+        if f >= self.len() {
+            return bad(format!("face {f} of {}", self.len()));
+        }
+        let (u, v) = self.off_corner(f, u, v);
+        let n = self.order;
+        let size = n * n * 3;
+        let leaf;
+        let (q, s, t, scale): (&[f64], f64, f64, f64) = if self.regular[f] {
+            (&self.patches[f * size..(f + 1) * size], u, v, 1.0)
+        } else {
+            leaf = self.float_leaf_toward(f, u, v, if self.border { NORMAL_DEPTH } else { FLOAT_DEPTH }, Some(CORNER_NORMAL))?;
+            let scale = leaf.sign / leaf.size;
+            (&leaf.q, (u - leaf.u0) * scale, (v - leaf.v0) * scale, scale)
+        };
+        let (mut sp, mut tp) = (vec![1.0], vec![1.0]);
+        for k in 1..n {
+            sp.push(sp[k - 1] * s);
+            tp.push(tp[k - 1] * t);
+        }
+        let dsp: Vec<f64> = (0..n).map(|k| if k == 0 { 0.0 } else { k as f64 * sp[k - 1] }).collect();
+        let dtp: Vec<f64> = (0..n).map(|k| if k == 0 { 0.0 } else { k as f64 * tp[k - 1] }).collect();
+        let (mut a, mut b) = ([0.0; 3], [0.0; 3]);
+        for i in 0..n {
+            for j in 0..n {
+                let c = &q[(i * n + j) * 3..(i * n + j) * 3 + 3];
+                let (ka, kb) = (dsp[i] * tp[j], sp[i] * dtp[j]);
+                for m in 0..3 {
+                    a[m] += ka * c[m];
+                    b[m] += kb * c[m];
+                }
+            }
+        }
+        let (a, b) = (a.map(|x| scale * x), b.map(|x| scale * x));
+        let normal = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        let length = if length == 0.0 { 1e-300 } else { length };
+        Ok(normal.map(|x| x / length))
     }
 
     // ----- past a face's sides -----
@@ -1259,7 +1332,7 @@ fn to_float(x: &RBig) -> f64 {
 }
 
 /// A float as the fraction it is.
-fn of_float(x: f64) -> Result<RBig, Stop> {
+pub(crate) fn of_float(x: f64) -> Result<RBig, Stop> {
     let (top, shift) = integer_ratio(x).ok_or_else(|| Stop::Bad("an offset that isn't a number".into()))?;
     Ok(RBig::from(top) / RBig::from(IBig::ONE << shift))
 }
