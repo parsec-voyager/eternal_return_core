@@ -61,7 +61,7 @@ pub struct World {
     pub u: IBig,
     pub v: IBig,
     anchor: OnceLock<Exact>,
-    offsets: Mutex<Map<(usize, IBig, IBig), V3>>,
+    offsets: Mutex<Map<(usize, IBig, IBig, IBig), V3>>,
 }
 
 /// A point below, as [`below`] finds it (the fields of the add-on's Below)
@@ -139,11 +139,17 @@ impl World {
     /// Face f's point (I, J)'s offset from the anchor's point in units (the mesh's times N), each coordinate rounded
     /// once: kept
     fn offset(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig) -> Result<V3, Stop> {
-        let key = (f, i.clone(), j.clone());
+        self.offset_at(chart, f, i, j, &self.n)
+    }
+
+    /// Face f's point (I, J) of a level of M cells across's offset from the anchor's point in units (the mesh's times
+    /// N, the add-on's World.units()), each coordinate rounded once: kept
+    pub(crate) fn offset_at(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig) -> Result<V3, Stop> {
+        let key = (f, i.clone(), j.clone(), m.clone());
         if let Some(found) = self.offsets.lock().unwrap().get(&key) {
             return Ok(*found);
         }
-        let point = Self::exact(chart, f, i, j, &self.n)?;
+        let point = Self::exact(chart, f, i, j, m)?;
         let found = match (point, self.anchor(chart)?) {
             (Exact::Ints(p), Exact::Ints(a)) => {
                 let x = p.sub(a).float(&self.n);

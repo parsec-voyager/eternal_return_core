@@ -30,6 +30,8 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
   standing on its posts (`layout`).
 - **The point below:** the point of a mesh's surface nearest a point, walked to over its faces from the anchor (or
   from the search of every face), with its face, lattice point, normal and height (`below`).
+- **Cells:** a square or triangle map's cells near a point at one of its levels, face by face from the one below it,
+  each face's root placed exactly from the anchor (`cells`).
 - **Giant frames:** a giant level's 3D pieces, too big to be instances, worked out for the camera in floats or
   exactly and cut to a window round it (`pieces::giant_pieces`), and a wide window's faces split at cubes round the
   camera so the parts near it have their corners near (`pieces::split_shells`).

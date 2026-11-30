@@ -112,13 +112,14 @@ pub struct Near {
 }
 
 /// A face's grid of points near a walk (face_grid()): its offsets from the point it's found from (whole steps either
-/// way), each point's place (row-major, I first; NaN where a curved triangle has no point), and for a triangle how
-/// far its long side is in steps of I + J
-struct Grid {
-    di: (i64, i64),
-    dj: (i64, i64),
-    places: Vec<V3>,
-    rem: f64,
+/// way), each point's place (row-major, I first; NaN where a curved triangle has no point), for a triangle how far
+/// its long side is in steps of I + J, and the most steps it was let reach either way (face_grid()'s D)
+pub(crate) struct Grid {
+    pub(crate) di: (i64, i64),
+    pub(crate) dj: (i64, i64),
+    pub(crate) places: Vec<V3>,
+    pub(crate) rem: f64,
+    pub(crate) steps: i64,
 }
 
 /// A face's grid as the walk numbered its points: its face and first point (I, J), each point's row (-1: none,
@@ -159,11 +160,11 @@ fn key_order(a: &Point, b: &Point) -> std::cmp::Ordering {
 }
 
 impl Grid {
-    fn width(&self) -> usize {
+    pub(crate) fn width(&self) -> usize {
         (self.dj.1 - self.dj.0 + 1) as usize
     }
 
-    fn rows(&self) -> usize {
+    pub(crate) fn rows(&self) -> usize {
         (self.di.1 - self.di.0 + 1) as usize
     }
 }
@@ -521,10 +522,10 @@ impl Mesh {
     }
 
     /// The grid of face f's points di and dj steps either way of its point (I, J) placed at reference (the walk's
-    /// units), cut at the face's sides; a curved triangle's points past its long side NaN (a subdivision surface has
-    /// no piece there)
+    /// units: scale times the level's own), cut at the face's sides; a curved triangle's points past its long side
+    /// NaN (a subdivision surface has no piece there)
     #[allow(clippy::too_many_arguments)]
-    fn grid(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig, reference: V3, di: i64, dj: i64) -> Result<Grid, Stop> {
+    fn grid(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig, reference: V3, di: i64, dj: i64, scale: f64) -> Result<Grid, Stop> {
         let span = |at: &IBig, d: i64| -> (i64, i64) {
             let d_big = whole(d);
             let low = if at < &d_big { small(at).unwrap_or(d) } else { d };
@@ -552,19 +553,21 @@ impl Mesh {
         let offsets = Self::grid_offsets(chart, f, i, j, m, &gi, &gj)?;
         let mut places = vec![[f64::NAN; 3]; count];
         for (&k, o) in at.iter().zip(&offsets) {
-            places[k] = [reference[0] + o[0], reference[1] + o[1], reference[2] + o[2]];
+            places[k] = [reference[0] + scale * o[0], reference[1] + scale * o[1], reference[2] + scale * o[2]];
         }
-        Ok(Grid { di: ri, dj: rj, places, rem })
+        Ok(Grid { di: ri, dj: rj, places, rem, steps: di.max(dj) })
     }
 
     /// The grid of face f's points within reach of the walk's origin, found from its point (I, J) placed at reference
-    /// (the add-on's surface.face_grid(), the level's own units): as many steps either way as the face's Jacobian there
-    /// takes to reach that far (local_steps()), unless a point where the grid stops short of the face's sides is
-    /// within reach; else as many as its least stretch anywhere takes; no more than cap
+    /// (the add-on's surface.face_grid(), in scale times the level's own units): as many steps either way as the face's
+    /// Jacobian there takes to reach that far (local_steps()), unless a point where the grid stops short of the face's
+    /// sides is within reach; else as many as its least stretch anywhere takes; no more than cap
     #[allow(clippy::too_many_arguments)]
-    fn face_grid(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig, reference: V3, reach: f64, cap: i64) -> Result<Grid, Stop> {
+    pub(crate) fn face_grid(
+        &self, chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig, reference: V3, reach: f64, cap: i64, scale: f64,
+    ) -> Result<Grid, Stop> {
         let distance = norm(reference) + reach;
-        let sigma = self.sigma_lo[f].max(1e-12 * self.sigma_hi[f]).max(1e-300);
+        let sigma = self.sigma_lo[f].max(1e-12 * self.sigma_hi[f]).max(1e-300) * scale;
         let far = distance / sigma;
         let d = if far.is_finite() { ((far.ceil() as i64).saturating_add(1)).min(cap) } else { cap };
         let extent = |at: &IBig| -> u128 {
@@ -575,17 +578,17 @@ impl Mesh {
             u128::try_from(low + high + IBig::ONE).unwrap_or(u128::MAX)
         };
         if extent(i).saturating_mul(extent(j)) > LOCAL_LEAST {
-            if let Some((di, dj, step)) = self.local_steps(chart, f, i, j, m, distance)? {
+            if let Some((di, dj, step)) = self.local_steps(chart, f, i, j, m, distance / scale)? {
                 if di < d || dj < d {
                     let (di, dj) = (di.min(d), dj.min(d));
-                    let grid = self.grid(chart, f, i, j, m, reference, di, dj)?;
-                    if !self.short_of(f, i, j, m, di, dj, &grid, reach + step) {
+                    let grid = self.grid(chart, f, i, j, m, reference, di, dj, scale)?;
+                    if !self.short_of(f, i, j, m, di, dj, &grid, reach + step * scale) {
                         return Ok(grid);
                     }
                 }
             }
         }
-        self.grid(chart, f, i, j, m, reference, d, d)
+        self.grid(chart, f, i, j, m, reference, d, d, scale)
     }
 
     /// Whether any of a grid's points where it stops short of the face's sides is within reach (within): then the
@@ -733,7 +736,7 @@ impl Mesh {
             }
             done[f] = true;
             let k = self.sides[f];
-            let grid = self.face_grid(chart, f, &ir, &jr, m, reference, r_out, cap)?;
+            let grid = self.face_grid(chart, f, &ir, &jr, m, reference, r_out, cap, 1.0)?;
             let (rows_n, width) = (grid.rows(), grid.width());
             let (di0, dj0) = (grid.di.0, grid.dj.0);
             let origin = (&ir + whole(di0), &jr + whole(dj0));

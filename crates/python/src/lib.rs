@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2061,6 +2061,60 @@ fn surface_below<'py>(
     }
 }
 
+/// `cells::cells`: a square or triangle map's cells of a level (m cells across a face, a whole number of any size;
+/// scale map units its own unit) near center (map units from the anchor) out to window, each face's grid no more than
+/// cap steps either way, the walk starting at start (face, I, J), on a mesh (MeshTopology), its world (SurfaceWorld)
+/// and its chart (a SmoothChart, or None for the mesh's flat one). Returns (faces, kinds, coefs: bytearrays of int64,
+/// int8 and int64 (two a cell), roots: [(face, I, J, (x, y, z))] in the walk's order, I and J Python ints), or a need
+/// (the chart's: answered, and asked again).
+#[pyfunction]
+#[pyo3(signature = (topology, world, chart, m, scale, center, window, cap, start))]
+#[allow(clippy::too_many_arguments)]
+fn surface_cells<'py>(
+    py: Python<'py>,
+    topology: &Bound<'py, MeshTopology>,
+    world: &Bound<'py, SurfaceWorld>,
+    chart: Option<&Bound<'py, SmoothChart>>,
+    m: &Bound<'py, PyAny>,
+    scale: f64,
+    center: &Bound<'py, PyAny>,
+    window: f64,
+    cap: i64,
+    start: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let m = big(m)?;
+    let center = floats::<3>(center, "center")?;
+    let start = (start.get_item(0)?.extract::<usize>()?, big(&start.get_item(1)?)?, big(&start.get_item(2)?)?);
+    let (topology, world) = (topology.get(), world.get());
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
+    };
+    let ask = cells::Ask { m: &m, scale, center, window, cap, start };
+    match py.detach(|| cells::cells(&topology.mesh, &handle, &world.world, &ask)) {
+        Ok(found) => {
+            let coefs: Vec<i64> = found.coef.iter().flatten().copied().collect();
+            let roots = found
+                .roots
+                .iter()
+                .map(|root| -> PyResult<_> {
+                    Ok((root.face, int_out(py, &root.i)?, int_out(py, &root.j)?, (root.place[0], root.place[1], root.place[2])))
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok((
+                bytearray_of(py, &found.face, i64::to_ne_bytes)?,
+                bytearray_of(py, &found.kind, i8::to_ne_bytes)?,
+                bytearray_of(py, &coefs, i64::to_ne_bytes)?,
+                roots,
+            )
+                .into_pyobject(py)?
+                .into_any())
+        }
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -2261,7 +2315,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 

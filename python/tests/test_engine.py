@@ -657,7 +657,30 @@ def test_surface_below():
         raise AssertionError("a mesh made without its search was taken")
 
 
+def test_surface_cells():
+    """A cells map's cells (surface_cells) on a flat unit cube, a world of 1024 cells across its faces anchored at the
+    bottom face's middle, its level of 8 cells a face (128 map units a cell): round the anchor, 300 map units out, the
+    32 cells of the bottom face whose middles are within their radius of it, and that face's root (the walk itself is
+    held against brute force by the engine's tests, and against the add-on's own on recorded builds: its
+    tools/checks/cells.py)"""
+    faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    positions = array.array("d", [c for v in range(8) for c in (float(v & 1), float((v >> 1) & 1), float((v >> 2) & 1))])
+    ones = array.array("d", [1.0] * 6)
+    mesh = _native.MeshTopology(faces, ones, ones, array.array("d", [0.0] * 6), positions=positions)
+    world = _native.SurfaceWorld(1024, 1.0, 0, 512, 512)
+    found_faces, kinds, coefs, roots = _native.surface_cells(mesh, world, None, 8, 128.0, (0.0, 0.0, 0.0), 300.0, 1024,
+                                                             (0, 4, 4))
+    faces_of = array.array("q", bytes(found_faces))
+    assert len(faces_of) == 32 and set(faces_of) == {0}, faces_of
+    assert set(bytes(kinds)) == {0}
+    offsets = array.array("q", bytes(coefs))
+    assert len(offsets) == 64 and max(offsets) == 2 and min(offsets) == -3, offsets
+    assert roots == [(0, 4, 4, (0.0, 0.0, 0.0))], roots
+
+
 if __name__ == "__main__":
+    test_surface_cells()
+    print("engine: a cells map's cells near a point on a cube")
     test_surface_below()
     print("engine: the point below on a cube")
     test_lay_out()
