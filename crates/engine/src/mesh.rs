@@ -435,7 +435,7 @@ impl Mesh {
     /// expansion about (I, J), an irregular one's from its leaves (in floats on a level of 2^24 cells or fewer,
     /// exactly past that), as the add-on's charts' grid_offsets() work them out.
     #[allow(clippy::too_many_arguments)]
-    fn grid_offsets(chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig, gi: &[f64], gj: &[f64]) -> Result<Vec<V3>, Stop> {
+    pub(crate) fn grid_offsets(chart: &Chart, f: usize, i: &IBig, j: &IBig, m: &IBig, gi: &[f64], gj: &[f64]) -> Result<Vec<V3>, Stop> {
         match chart {
             Chart::Flat(flat) => Ok(gi.iter().zip(gj).map(|(&x, &y)| flat.grid_offset(f, i, j, m, x, y)).collect()),
             Chart::Smooth(smooth) => {

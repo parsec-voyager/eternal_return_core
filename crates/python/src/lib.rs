@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, giant, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, floor, giant, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2179,6 +2179,54 @@ fn giant_level<'py>(
     }
 }
 
+/// `floor::floor`: a surface map's plain floor near the camera, its level m cells across a face (a whole number of any
+/// size; scale map units its own unit), the camera (three floats, units from the anchor's point), the window (map
+/// units), each face's grid no more than cap steps either way, the walk starting at start (face, I, J), the drone's
+/// height (map units) and the floor's limits (the most cells, the flatness, the most splits), on a mesh
+/// (MeshTopology), its world (SurfaceWorld) and its chart (a SmoothChart, or None for the mesh's flat one). Returns
+/// (corners, sizes, faces: bytearrays of float64, int64 and int64, whether any cell split), or a need (the chart's).
+#[pyfunction]
+#[pyo3(signature = (topology, world, chart, m, scale, camera, window, cap, start, height, most_cells, flatness, splits))]
+#[allow(clippy::too_many_arguments)]
+fn surface_floor<'py>(
+    py: Python<'py>,
+    topology: &Bound<'py, MeshTopology>,
+    world: &Bound<'py, SurfaceWorld>,
+    chart: Option<&Bound<'py, SmoothChart>>,
+    m: &Bound<'py, PyAny>,
+    scale: f64,
+    camera: &Bound<'py, PyAny>,
+    window: f64,
+    cap: i64,
+    start: &Bound<'py, PyAny>,
+    height: f64,
+    most_cells: usize,
+    flatness: f64,
+    splits: usize,
+) -> PyResult<Bound<'py, PyAny>> {
+    let m = big(m)?;
+    let camera = floats::<3>(camera, "camera")?;
+    let start = (start.get_item(0)?.extract::<usize>()?, big(&start.get_item(1)?)?, big(&start.get_item(2)?)?);
+    let (topology, world) = (topology.get(), world.get());
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
+    };
+    let ask = floor::FloorAsk { m: &m, scale, camera, window, cap, start, height, most_cells, flatness, splits };
+    match py.detach(|| floor::floor(&topology.mesh, &handle, &world.world, &ask)) {
+        Ok(found) => Ok((
+            bytearray_of(py, &found.corners, f64::to_ne_bytes)?,
+            bytearray_of(py, &found.sizes, i64::to_ne_bytes)?,
+            bytearray_of(py, &found.faces, i64::to_ne_bytes)?,
+            found.split,
+        )
+            .into_pyobject(py)?
+            .into_any()),
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -2379,7 +2427,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, giant_level, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, giant_level, surface_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 

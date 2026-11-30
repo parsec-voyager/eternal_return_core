@@ -5,6 +5,7 @@
 //! - [`below`]: the point of a mesh's surface nearest a point: its face, lattice point, normal and height.
 //! - [`cells`]: a square or triangle map's cells near a point at one of its levels: what its floor's bars stand on.
 //! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
+//! - [`floor`]: a surface map's plain floor near the camera, face by face, its bulging cells split near it.
 //! - [`giant`]: a giant level's 3D pieces on a mesh's lattice, what each stands on worked out exactly, then cut to the
 //!   window round the camera.
 //! - [`keep`]: which of a level's tiles are near the drone, shallow (by map places) and deep (exactly, a face at a time).
@@ -32,6 +33,7 @@ pub mod bars;
 pub mod below;
 pub mod cells;
 pub mod chart;
+pub mod floor;
 pub mod giant;
 pub mod hash;
 pub mod keep;

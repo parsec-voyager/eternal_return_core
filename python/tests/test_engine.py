@@ -709,7 +709,25 @@ def test_giant_level():
         raise AssertionError("counts that don't fit the keys were taken")
 
 
+def test_surface_floor():
+    """A plain floor (surface_floor) on a flat unit cube, a world of 1024 cells across its faces anchored at the bottom
+    face's middle, its level of 8 cells a face: with the camera 64 map units under the anchor, 300 out, the bottom
+    face's 32 quads within their radius of it, none split (the walk itself is held against brute force by the
+    engine's tests, and against the add-on's own on recorded builds)"""
+    faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    positions = array.array("d", [c for v in range(8) for c in (float(v & 1), float((v >> 1) & 1), float((v >> 2) & 1))])
+    ones = array.array("d", [1.0] * 6)
+    mesh = _native.MeshTopology(faces, ones, ones, array.array("d", [0.0] * 6), positions=positions)
+    world = _native.SurfaceWorld(1024, 1.0, 0, 512, 512)
+    corners, sizes, found_faces, split = _native.surface_floor(mesh, world, None, 8, 128.0, (0.0, 0.0, -64.0), 300.0,
+                                                               64, (0, 4, 4), 64.0, 20000, 1e-3, 24)
+    assert list(array.array("q", bytes(sizes))) == [4] * 32 and set(array.array("q", bytes(found_faces))) == {0}
+    assert not split and len(array.array("d", bytes(corners))) == 32 * 4 * 3
+
+
 if __name__ == "__main__":
+    test_surface_floor()
+    print("engine: a plain floor near the camera on a cube")
     test_giant_level()
     print("engine: a giant level's pieces on a cube")
     test_surface_cells()

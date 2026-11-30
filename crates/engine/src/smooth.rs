@@ -708,10 +708,11 @@ impl Smooth {
         }
     }
 
-    /// Face f's unit normal at (u, v), a point at a time, as the add-on's SubdivisionChart.normal() works it out to
-    /// the last bit: off the face's nudged corners, from a regular face's patch or an irregular one's float leaf
-    /// ([`NORMAL_DEPTH`] down by a border, with the [`CORNER_NORMAL`] walk), its derivatives summed term by term in
-    /// its order. (The batch normals, [`crate::chart::Chart::normals`], are the coarse levels' lattices', taken
+    /// Face f's unit normal at (u, v), a point at a time, as the add-on's SubdivisionChart.normal() works it out: off
+    /// the face's nudged corners, from a regular face's patch or an irregular one's float leaf ([`NORMAL_DEPTH`] down
+    /// by a border, with the [`CORNER_NORMAL`] walk), its derivatives summed term by term in its order. The same to
+    /// the bit but just off an irregular face's extraordinary corners, where the derivatives are small and the last
+    /// bits of the leaf's coefficients (numpy's are a BLAS product's) show: there within some 1e-8. (The batch normals, [`crate::chart::Chart::normals`], are the coarse levels' lattices', taken
     /// COARSE_DEPTH down: a giant piece's are this way.)
     pub fn normal(&self, f: usize, u: f64, v: f64) -> Result<V3, Stop> {
         if f >= self.len() {
