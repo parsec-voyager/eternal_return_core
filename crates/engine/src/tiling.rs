@@ -181,6 +181,67 @@ impl Piece {
     }
 }
 
+/// How far a polygon (its first `count` corners of `d` numbers) reaches from `middle` along any axis, if it's more
+/// than `ratio` times bigger than its distance from `middle` (or than `tile`, near it): too big for where it is.
+fn too_big(corners: &[f64], count: usize, d: usize, middle: [f64; 3], tile: f64, ratio: f64) -> Option<f64> {
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for corner in corners.chunks_exact(d).take(count) {
+        for axis in 0..3 {
+            let place = corner[axis] - middle[axis];
+            low[axis] = least(low[axis], place);
+            high[axis] = most(high[axis], place);
+        }
+    }
+    let mut extent = f64::NEG_INFINITY;
+    let mut bound = f64::NEG_INFINITY;
+    for axis in 0..3 {
+        extent = most(extent, high[axis] - low[axis]);
+        bound = most(bound, most(low[axis], -high[axis]));
+    }
+    bound = most(tile, bound);
+    if !(extent.is_finite() && extent > ratio * bound) {
+        return None;
+    }
+    let mut reach = f64::NEG_INFINITY;
+    for axis in 0..3 {
+        reach = most(reach, most(low[axis].abs(), high[axis].abs()));
+    }
+    Some(reach)
+}
+
+/// The too-big polygons' pieces (`work`), cut on the planes at `middle +- tile * 2^k` along each axis out to
+/// `reach`, and the most corners any piece made had (0 if none was made).
+fn cut_pieces(mut work: Vec<Piece>, d: usize, middle: [f64; 3], tile: f64, reach: f64) -> (Vec<Piece>, usize) {
+    // The planes: the middle's own, and tile * 2^k either side of it out to the furthest corner. (A tile of 0 or
+    // less would never get there: one plane each side then.)
+    let mut steps = vec![tile];
+    while *steps.last().unwrap() < reach && tile > 0.0 && steps.len() < 4096 {
+        steps.push(2.0 * steps.last().unwrap());
+    }
+    let cuts: Vec<f64> = steps.iter().rev().map(|s| -s).chain([0.0]).chain(steps.iter().copied()).collect();
+    let mut widest = 0;
+    for axis in 0..3 {
+        for &c in &cuts {
+            let at = middle[axis] + c;
+            let across = |piece: &Piece| piece.low[axis] < at && piece.high[axis] > at;
+            if !work.iter().any(across) {
+                continue;
+            }
+            let (cut, mut kept): (Vec<Piece>, Vec<Piece>) = work.into_iter().partition(across);
+            let below: Vec<Piece> = cut.iter().map(|piece| piece.side(d, axis, at, true)).collect();
+            let above: Vec<Piece> = cut.iter().map(|piece| piece.side(d, axis, at, false)).collect();
+            for piece in below.into_iter().chain(above) {
+                widest = widest.max(piece.count).max(1);
+                kept.push(piece);
+            }
+            kept.retain(|piece| piece.count >= 3);
+            work = kept;
+        }
+    }
+    (work, widest)
+}
+
 /// Polygons that are more than `ratio` times bigger than their distance from `middle` (or than `tile`, near it),
 /// cut on the planes at `middle +- tile * 2^k` along each axis, so that each piece is no more than about its
 /// distance from the camera across.
@@ -201,68 +262,20 @@ pub fn split_near(polygons: &Polygons, middle: [f64; 3], tile: f64, ratio: f64) 
         return unchanged();
     }
     // Which are too big for where they are, and how far those reach from the middle
-    let mut big = vec![false; n];
-    let mut reach = f64::NEG_INFINITY;
-    for i in 0..n {
-        let mut low = [f64::INFINITY; 3];
-        let mut high = [f64::NEG_INFINITY; 3];
-        for corner in polygons.row(i).chunks_exact(d).take(polygons.counts[i] as usize) {
-            for axis in 0..3 {
-                let place = corner[axis] - middle[axis];
-                low[axis] = least(low[axis], place);
-                high[axis] = most(high[axis], place);
-            }
-        }
-        let mut extent = f64::NEG_INFINITY;
-        let mut bound = f64::NEG_INFINITY;
-        for axis in 0..3 {
-            extent = most(extent, high[axis] - low[axis]);
-            bound = most(bound, most(low[axis], -high[axis]));
-        }
-        bound = most(tile, bound);
-        if extent.is_finite() && extent > ratio * bound {
-            big[i] = true;
-            for axis in 0..3 {
-                reach = most(reach, most(low[axis].abs(), high[axis].abs()));
-            }
-        }
-    }
-    if !big.iter().any(|&b| b) {
+    let reaches: Vec<Option<f64>> =
+        (0..n).map(|i| too_big(polygons.row(i), polygons.counts[i] as usize, d, middle, tile, ratio)).collect();
+    if reaches.iter().all(Option::is_none) {
         return unchanged();
     }
-    // The planes: the middle's own, and tile * 2^k either side of it out to the furthest corner. (A tile of 0 or
-    // less would never get there: one plane each side then.)
-    let mut steps = vec![tile];
-    while *steps.last().unwrap() < reach && tile > 0.0 && steps.len() < 4096 {
-        steps.push(2.0 * steps.last().unwrap());
-    }
-    let cuts: Vec<f64> = steps.iter().rev().map(|s| -s).chain([0.0]).chain(steps.iter().copied()).collect();
-
-    let mut work: Vec<Piece> = (0..n)
-        .filter(|&i| big[i])
+    let reach = reaches.iter().flatten().fold(f64::NEG_INFINITY, |a, &b| most(a, b));
+    let work: Vec<Piece> = (0..n)
+        .filter(|&i| reaches[i].is_some())
         .map(|i| Piece::new(polygons.row(i).to_vec(), polygons.counts[i] as usize, i as i64, d))
         .collect();
-    let mut widest = width;
-    for axis in 0..3 {
-        for &c in &cuts {
-            let at = middle[axis] + c;
-            let across = |piece: &Piece| piece.low[axis] < at && piece.high[axis] > at;
-            if !work.iter().any(across) {
-                continue;
-            }
-            let (cut, mut kept): (Vec<Piece>, Vec<Piece>) = work.into_iter().partition(across);
-            let below: Vec<Piece> = cut.iter().map(|piece| piece.side(d, axis, at, true)).collect();
-            let above: Vec<Piece> = cut.iter().map(|piece| piece.side(d, axis, at, false)).collect();
-            for piece in below.into_iter().chain(above) {
-                widest = widest.max(piece.count).max(1);
-                kept.push(piece);
-            }
-            kept.retain(|piece| piece.count >= 3);
-            work = kept;
-        }
-    }
+    let (work, made) = cut_pieces(work, d, middle, tile, reach);
+    let widest = width.max(made);
 
-    let total = big.iter().filter(|&&b| !b).count() + work.len();
+    let total = reaches.iter().filter(|r| r.is_none()).count() + work.len();
     let mut points = Vec::with_capacity(total * widest * d);
     let mut counts = Vec::with_capacity(total);
     let mut rows = Vec::with_capacity(total);
@@ -273,13 +286,65 @@ pub fn split_near(polygons: &Polygons, middle: [f64; 3], tile: f64, ratio: f64) 
         counts.push(count);
         rows.push(row);
     };
-    for i in (0..n).filter(|&i| !big[i]) {
+    for i in (0..n).filter(|&i| reaches[i].is_none()) {
         put(polygons.row(i), polygons.counts[i], i as i64);
     }
     for piece in &work {
         put(&piece.corners, piece.count as i64, piece.row);
     }
     Ok((Polygons { points, counts, width: widest, d }, rows))
+}
+
+/// Flat polygons' pieces ([`split_near_flat`]): their corners in a row, their sizes, and the polygon each is of.
+pub type FlatPieces = (Vec<f64>, Vec<i64>, Vec<i64>);
+
+/// [`split_near`] of polygons given flat, each one's corners in a row after the last one's (`corners`: as many
+/// corners of `d` numbers as `sizes` add up to), and answered the same way: the pieces' corners in a row, their
+/// sizes, and the polygon each is a piece of, in the same order as `split_near`'s. No padding either way: the
+/// add-on's floors and levels hold their bars flat, and padding them for the cut and taking it off again was a
+/// quarter of a floor build.
+pub fn split_near_flat(
+    corners: &[f64], sizes: &[i64], d: usize, middle: [f64; 3], tile: f64, ratio: f64,
+) -> Result<FlatPieces, BadShape> {
+    if d < 3 {
+        return Err(BadShape(format!("corners need at least 3 coordinates, got {d}")));
+    }
+    if let Some(bad) = sizes.iter().find(|&&c| c < 0) {
+        return Err(BadShape(format!("a polygon claims {bad} corners")));
+    }
+    let total: usize = sizes.iter().map(|&c| c as usize).sum();
+    if total.checked_mul(d) != Some(corners.len()) {
+        return Err(BadShape(format!("{} polygons of {total} corners of {d} coordinates, got {} numbers", sizes.len(), corners.len())));
+    }
+    let n = sizes.len();
+    let mut starts = Vec::with_capacity(n + 1);
+    starts.push(0usize);
+    for &c in sizes {
+        starts.push(starts.last().unwrap() + c as usize * d);
+    }
+    let own = |i: usize| &corners[starts[i]..starts[i + 1]];
+    let reaches: Vec<Option<f64>> = (0..n).map(|i| too_big(own(i), sizes[i] as usize, d, middle, tile, ratio)).collect();
+    if reaches.iter().all(Option::is_none) {
+        return Ok((corners.to_vec(), sizes.to_vec(), (0..n as i64).collect()));
+    }
+    let reach = reaches.iter().flatten().fold(f64::NEG_INFINITY, |a, &b| most(a, b));
+    let work: Vec<Piece> =
+        (0..n).filter(|&i| reaches[i].is_some()).map(|i| Piece::new(own(i).to_vec(), sizes[i] as usize, i as i64, d)).collect();
+    let (work, _made) = cut_pieces(work, d, middle, tile, reach);
+    let mut out = Vec::with_capacity(corners.len() + work.iter().map(|p| p.count * d).sum::<usize>());
+    let mut out_sizes = Vec::with_capacity(n + work.len());
+    let mut rows = Vec::with_capacity(n + work.len());
+    for i in (0..n).filter(|&i| reaches[i].is_none()) {
+        out.extend_from_slice(own(i));
+        out_sizes.push(sizes[i]);
+        rows.push(i as i64);
+    }
+    for piece in &work {
+        out.extend_from_slice(&piece.corners[..piece.count * d]);
+        out_sizes.push(piece.count as i64);
+        rows.push(piece.row);
+    }
+    Ok((out, out_sizes, rows))
 }
 
 #[cfg(test)]
@@ -367,5 +432,48 @@ mod tests {
         assert!(split_near(&polygons, [0.0; 3], 1.0, 4.0).is_err());
         let polygons = Polygons { points: square(0.0, 1.0), counts: vec![5], width: 4, d: 3 };
         assert!(split_near(&polygons, [0.0; 3], 1.0, 4.0).is_err());
+        assert!(split_near_flat(&[0.0; 11], &[4], 3, [0.0; 3], 1.0, 4.0).is_err());
+        assert!(split_near_flat(&square(0.0, 1.0), &[4], 2, [0.0; 3], 1.0, 4.0).is_err());
+    }
+
+    #[test]
+    fn flat_polygons_split_as_padded_ones_do() {
+        // Squares, triangles and a pentagon, small and far, big and near (cut), with a fourth number carried along,
+        // as the add-on's floors give them: flat, and padded as split_near takes them (the last corner repeated)
+        let mut flat = Vec::new();
+        let mut sizes = Vec::new();
+        let shapes: [(f64, f64, usize); 6] = [(0.0, 1.0, 4), (-50.0, 80.0, 4), (30.0, 31.0, 3), (-200.0, 5.0, 5), (2.0, 2.5, 3), (-9.0, 9.0, 4)];
+        for &(low, high, count) in &shapes {
+            for k in 0..count {
+                let angle = std::f64::consts::TAU * k as f64 / count as f64;
+                let (c, r) = ((low + high) / 2.0, (high - low) / 2.0);
+                flat.extend_from_slice(&[c + r * angle.cos(), c + r * angle.sin(), 0.25 * c, k as f64]);
+            }
+            sizes.push(count as i64);
+        }
+        let width = 5;
+        let mut points = Vec::new();
+        let mut at = 0;
+        for &count in &sizes {
+            let count = count as usize;
+            for k in 0..width {
+                let j = k.min(count - 1);
+                points.extend_from_slice(&flat[at + 4 * j..at + 4 * j + 4]);
+            }
+            at += 4 * count;
+        }
+        let middle = [1.0, -2.0, 0.5];
+        let (padded, rows) = split_near(&Polygons { points, counts: sizes.clone(), width, d: 4 }, middle, 0.5, 4.0).unwrap();
+        let (pieces, piece_sizes, flat_rows) = split_near_flat(&flat, &sizes, 4, middle, 0.5, 4.0).unwrap();
+        assert!(piece_sizes.len() > sizes.len(), "nothing was cut");
+        assert_eq!((piece_sizes.clone(), flat_rows), (padded.counts.clone(), rows));
+        let mut unpadded = Vec::new();
+        for (i, &count) in padded.counts.iter().enumerate() {
+            unpadded.extend_from_slice(&padded.row(i)[..count as usize * 4]);
+        }
+        assert_eq!(pieces, unpadded);
+        // Nothing to cut: handed back as it came
+        let (same, same_sizes, same_rows) = split_near_flat(&flat[..16], &sizes[..1], 4, [100.0; 3], 0.5, 4.0).unwrap();
+        assert_eq!((same, same_sizes, same_rows), (flat[..16].to_vec(), vec![4], vec![0]));
     }
 }

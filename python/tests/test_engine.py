@@ -216,6 +216,26 @@ def test_split_near():
         pass
     else:
         raise AssertionError("a list was taken for an array")
+    # The same cases flat (split_near_flat: each polygon's own corners in a row, no padding either way)
+    unpad = lambda points, counts, width, d: [x for i, c in enumerate(counts) for x in points[i * width * d:(i * width + c) * d]]
+    for number, case in enumerate(cases):
+        if case["d"] < 3:
+            continue
+        corners = floats(unpad(case["points"], case["counts"], case["width"], case["d"]))
+        pieces, sizes, rows = _native.split_near_flat(corners, array.array("q", case["counts"]), case["d"],
+                                                      tuple(floats(case["middle"])), floats([case["tile"]])[0],
+                                                      floats([case["ratio"]])[0])
+        where = f"flat case {number} ({case['from']})"
+        assert list(array.array("q", bytes(sizes))) == case["out_counts"], f"{where}: sizes"
+        assert list(array.array("q", bytes(rows))) == case["out_rows"], f"{where}: rows"
+        wanted = unpad(case["out_points"], case["out_counts"], case["out_width"], case["d"])
+        assert same(array.array("d", bytes(pieces)), floats(wanted)), f"{where}: corners"
+    try:
+        _native.split_near_flat(array.array("d", [0.0] * 11), array.array("q", [4]), 3, (0, 0, 0), 1.0, 4.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a bad shape was taken")
 
 
 def close(got, wanted, share):

@@ -632,6 +632,32 @@ fn split_near<'py>(
     ))
 }
 
+/// tiling::split_near_flat(): polygons given flat (corners in a row, float64; sizes, int64), the pieces answered
+/// so: (corners, sizes, rows), each a bytearray.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn split_near_flat<'py>(
+    py: Python<'py>,
+    corners: &Bound<'py, PyAny>,
+    sizes: &Bound<'py, PyAny>,
+    d: usize,
+    middle: &Bound<'py, PyAny>,
+    tile: f64,
+    ratio: f64,
+) -> PyResult<(Bound<'py, PyByteArray>, Bound<'py, PyByteArray>, Bound<'py, PyByteArray>)> {
+    let corners = numbers::<f64>(corners, "corners", "float64")?;
+    let sizes = numbers::<i64>(sizes, "sizes", "int64")?;
+    let middle = floats::<3>(middle, "middle")?;
+    let (pieces, piece_sizes, rows) = py
+        .detach(|| tiling::split_near_flat(&corners, &sizes, d, middle, tile, ratio))
+        .map_err(|error| PyValueError::new_err(error.0))?;
+    Ok((
+        bytearray_of(py, &pieces, f64::to_ne_bytes)?,
+        bytearray_of(py, &piece_sizes, i64::to_ne_bytes)?,
+        bytearray_of(py, &rows, i64::to_ne_bytes)?,
+    ))
+}
+
 /// `tiling::clip_half_planes` on `count` polygons of `width` corners of `d` coordinates: `points` (float64),
 /// `counts` (int64), each polygon's `normals` (float64, d numbers) and `offsets` (float64). Returns (points, width,
 /// counts) of what's left of each: bytearrays of float64 and int64, and their own width.
@@ -2235,7 +2261,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, clip_half_planes, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 
