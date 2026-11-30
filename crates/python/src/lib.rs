@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, floor, giant, keep, layout, level, mesh, near, patch, pieces, rule, settle, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, keep, layout, level, mesh, near, patch, pieces, rule, settle, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2317,6 +2317,83 @@ fn ring_giant_level<'py>(
     }
 }
 
+/// `frames::due`: the 3D frames' builds due in a tick. tick: (h, q, soon, velocity, speed, facing, descent, n, margin,
+/// build, ahead, first, in_view, wait, cost_cells, cost_whole); tunables: (ink, refresh, view_reach, urgency_time,
+/// lead_most, loops_stale); levels: [(level, size, early or None, first_radius, built or None)], built: (level, n,
+/// radius, center, up, cell, offset, scale). Returns [(priority, level, radius, led, at or None)], the most worth first.
+#[pyfunction]
+fn frames_due<'py>(
+    py: Python<'py>,
+    tick: &Bound<'py, PyAny>,
+    tunables: &Bound<'py, PyAny>,
+    levels: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let t = |k: usize| tick.get_item(k);
+    let f = |k: usize| -> PyResult<f64> { t(k)?.extract::<f64>() };
+    let tick = frames::Tick {
+        h: f(0)?,
+        q: floats::<3>(&t(1)?, "q")?,
+        soon: floats::<3>(&t(2)?, "soon")?,
+        velocity: floats::<3>(&t(3)?, "velocity")?,
+        speed: f(4)?,
+        facing: f(5)?,
+        descent: f(6)?,
+        n: t(7)?.extract()?,
+        margin: f(8)?,
+        build: f(9)?,
+        ahead: f(10)?,
+        first: t(11)?.extract()?,
+        in_view: t(12)?.extract()?,
+        wait: f(13)?,
+        cost_cells: f(14)?,
+        cost_whole: f(15)?,
+    };
+    let u = |k: usize| -> PyResult<f64> { tunables.get_item(k)?.extract::<f64>() };
+    let tunables = frames::Tunables {
+        ink: u(0)?,
+        refresh: u(1)?,
+        view_reach: u(2)?,
+        urgency_time: u(3)?,
+        lead_most: u(4)?,
+        loops_stale: tunables.get_item(5)?.extract()?,
+    };
+    let mut found = Vec::new();
+    for item in levels.try_iter()? {
+        let item = item?;
+        let early = item.get_item(2)?;
+        let built = item.get_item(4)?;
+        let built = if built.is_none() {
+            None
+        } else {
+            let b = |k: usize| built.get_item(k);
+            Some(frames::Built {
+                level: b(0)?.extract()?,
+                n: b(1)?.extract()?,
+                radius: b(2)?.extract()?,
+                center: floats::<3>(&b(3)?, "a build's center")?,
+                up: floats::<3>(&b(4)?, "a build's up")?,
+                cell: b(5)?.extract()?,
+                offset: floats::<3>(&b(6)?, "a build's offset")?,
+                scale: b(7)?.extract()?,
+            })
+        };
+        found.push(frames::Level {
+            level: item.get_item(0)?.extract()?,
+            size: item.get_item(1)?.extract()?,
+            early: if early.is_none() { None } else { Some(early.extract()?) },
+            first_radius: item.get_item(3)?.extract()?,
+            built,
+        });
+    }
+    let due = py.detach(|| frames::due(&tick, &tunables, &found));
+    let answer = pyo3::types::PyList::empty(py);
+    for d in due {
+        let at = d.at.map(|a| (a[0], a[1], a[2]));
+        answer.append((d.priority, d.level, d.radius, d.led, at))?;
+    }
+    Ok(answer.into_any())
+}
+
 /// A floor level's record as a tuple: (center (3), camera (3) or None, scale, window, shown, coarse, cover, empty,
 /// split_height or None, holds or None, urgent or None, faces)
 fn settle_record(value: &Bound<'_, PyAny>) -> PyResult<settle::Record> {
@@ -2634,7 +2711,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 

@@ -110,11 +110,11 @@ pub struct Decided {
 }
 
 /// Python's min and max of two floats: the first unless the second is less (more)
-fn py_min(a: f64, b: f64) -> f64 {
+pub(crate) fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
-fn py_max(a: f64, b: f64) -> f64 {
+pub(crate) fn py_max(a: f64, b: f64) -> f64 {
     if b > a { b } else { a }
 }
 
@@ -229,15 +229,16 @@ fn py_pow(x: f64, y: f64) -> f64 {
 }
 
 /// The share of the view a disc of radius round the point below fills, the drone h high (schedule.view_share())
-fn view_share(radius: f64, h: f64, view_reach: f64) -> f64 {
+pub(crate) fn view_share(radius: f64, h: f64, view_reach: f64) -> f64 {
     let share = if h > 0.0 { py_pow(radius / (view_reach * h), 2.0) } else { 1.0 };
     if share == share { py_min(1.0, share) } else { 1.0 }
 }
 
-/// A build's priority (schedule.priority(): its value's negative, lower first)
-fn priority(stake: f64, needed_in: f64, wait: f64, cost: f64, tunables: &Tunables) -> f64 {
+/// A build's priority (schedule.priority(): its value's negative, lower first), wanted in needed_in s, a build's wait
+/// being wait s, late by urgency_time s halving its worth
+pub(crate) fn priority(stake: f64, needed_in: f64, wait: f64, cost: f64, urgency_time: f64) -> f64 {
     let late = py_max(0.0, needed_in - wait);
-    -(stake / (1.0 + late / tunables.urgency_time) / py_max(cost, 1e-4))
+    -(stake / (1.0 + late / urgency_time) / py_max(cost, 1e-4))
 }
 
 struct Levels<'a> {
@@ -360,7 +361,7 @@ impl Levels<'_> {
     fn ask(&self, actions: &mut Vec<Action>, d: i64, shown: f64, coarse: bool, (stake, needed_in): (f64, f64)) {
         let t = self.tick;
         let cost = if coarse { t.cost_coarse } else { t.cost_plain };
-        let priority = priority(stake, needed_in, t.floor_wait, cost, self.tunables);
+        let priority = priority(stake, needed_in, t.floor_wait, cost, self.tunables.urgency_time);
         if let Some(ready) = self.ready.get(&d) {
             if ready.coarse >= coarse && !self.due(d, ready) {
                 return;

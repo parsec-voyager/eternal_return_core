@@ -757,6 +757,26 @@ def test_ring_giant_level():
         raise AssertionError("a count that doesn't fit the corners was taken")
 
 
+def test_frames_due():
+    """The 3D frames' builds due in a tick (frames_due) on asks recorded in flight on every kind of map with frames,
+    with the add-on's own answers (vectors/engine/frames.json, recorded by the add-on's
+    tools/probes/frames_due_check.py; numbers as their bits): the same builds in the same order, to the bit"""
+    number = lambda bits: floats([bits])[0]
+    one = {"F": number, "I": int, "B": bool, "V": lambda p: tuple(floats(p))}
+    decoded = lambda kinds, values: tuple(one[kind](value) for kind, value in zip(kinds, values, strict=True))
+    cases = json.loads((ROOT / "vectors/engine/frames.json").read_text())["cases"]
+    assert len(cases) >= 40
+    for number_, case in enumerate(cases):
+        levels = [(level, number(size), None if early is None else number(early), number(reach),
+                   None if built is None else decoded("IIFVVFVF", built))
+                  for level, size, early, reach, built in case["levels"]]
+        found = _native.frames_due(decoded("FVVVFFFIFFFIBFFF", case["tick"]), decoded("FFFFFI", case["tunables"]),
+                                   levels)
+        wanted = [(number(p), level, number(radius), number(led), None if at is None else tuple(floats(at)))
+                  for p, level, radius, led, at in case["due"]]
+        assert found == wanted, f"case {number_}"
+
+
 def test_face_topology():
     """A mesh's faces as Blender takes them (face_topology): a pentagon fanned into a quadrilateral and a triangle
     sharing a diagonal, beside a quadrilateral; not fanned, each as it is; a face of two corners refused"""
@@ -813,6 +833,8 @@ def test_floor_decide():
 
 
 if __name__ == "__main__":
+    test_frames_due()
+    print("engine: the 3D frames' builds due come out as the add-on rated them on recorded asks")
     test_face_topology()
     print("engine: a mesh's faces as Blender takes them, fanned and not")
     test_floor_decide()
