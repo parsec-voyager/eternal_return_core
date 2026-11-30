@@ -606,7 +606,7 @@ def test_lay_out():
     assert unpacked(lengths) == [1.0, 1.0] and unpacked(scales) == [1.0, 0.0, 1.0, 0.0]
     try:
         _native.lay_out_pieces(points, normals, array.array("q", [4]), array.array("q", neighbors), 4,
-                               array.array("q", []), 5, None, 2.0, -0.25, 0.5, 1.5, 0.75)
+                               array.array("q", [4, 5]), 5, None, 2.0, -0.25, 0.5, 1.5, 0.75)
     except ValueError:
         pass
     else:
