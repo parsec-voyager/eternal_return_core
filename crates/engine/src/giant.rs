@@ -8,14 +8,18 @@
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 
+use std::collections::BTreeMap;
+
 use crate::below::World;
 use crate::chart::{Chart, V3};
 use crate::hash::Map;
+use crate::keep::{Frames, exact_point_on};
 use crate::layout::{Solids, foot_stretch};
 use crate::mesh::{Key, Mesh};
 use crate::near::NORMALS_CANCEL;
-use crate::numbers::{numpy_sum, quotient};
+use crate::numbers::{Element, Q5, numpy_sum, quotient};
 use crate::pieces::{self, Cameras, Faces, Given, Shape};
+use crate::rule::Rule;
 use crate::smooth::{Stop, of_float};
 
 /// What's asked of a giant level: its cells across a face (m), its pieces (each one's kind, 0 a vertex piece on its
@@ -180,5 +184,69 @@ pub fn giant_level(mesh: &Mesh, chart: &Chart, world: &World, shape: &Shape, ask
     let given = Given { kind: &kind, counts: &counts, points: &points, normals: &piece_normals, stretch: &stretch, scales: &scales };
     let unit = RBig::from(IBig::ONE) / RBig::from(m.clone());
     pieces::giant_pieces(shape, &given, &Cameras::Exact { relative: &relative, unit: &unit, rho: world.rho, n: &world.n }, asked.window)
+        .map_err(|error| Stop::Bad(error.0))
+}
+
+// ----- a substitution map's (Penrose's, Darb-i Imam's) -----
+
+/// What's asked of a substitution map's giant level, d: each face's root (a ring point of the level), its pieces
+/// (each one's kind and how many corners it stands on, those corners in a row: each one's face and ring offsets from
+/// that face's root; their normals, a vertex piece's stretch and an edge piece's scales, as its layout has them), the
+/// camera exactly (three rationals, the mesh's units), how many bits of sqrt 5 the camera's offsets are taken to, the
+/// window (map units), rho and N.
+pub struct RingAsked<'a> {
+    pub d: i64,
+    pub roots: &'a BTreeMap<i64, Element>,
+    pub kind: &'a [i64],
+    pub counts: &'a [i64],
+    pub corners: &'a [(i64, [i64; 4])],
+    pub normals: &'a [f64],
+    pub stretch: &'a [f64],
+    pub scales: &'a [f64],
+    pub camera: &'a [RBig; 3],
+    pub bits: usize,
+    pub window: f64,
+    pub rho: f64,
+    pub n: &'a IBig,
+}
+
+/// A substitution map's giant level's pieces worked out for the camera exactly (the add-on's
+/// parts_substitution.giant_faces(), its exact way): each piece's corners' exact points in Q(sqrt 5) (each corner
+/// worked out once), their differences from the piece's first in the level's own units, rounded once, and the
+/// camera's exact offset from that first corner with sqrt 5 to `bits` bits; then the pieces. In Python, Fractions a
+/// corner at a time.
+pub fn ring_level(rule: &Rule, frames: &Frames, chart: &Chart, shape: &Shape, asked: &RingAsked) -> Result<Faces, Stop> {
+    let total: i64 = asked.counts.iter().sum();
+    if asked.counts.len() != asked.kind.len() || asked.counts.iter().any(|&c| c < 1) || total as usize != asked.corners.len() {
+        return Err(Stop::Bad(format!("{} corners for counts adding up to {total}", asked.corners.len())));
+    }
+    let (grow, shrink) = (rule.q_grow(asked.d), rule.q_grow(-asked.d));
+    let mut known: Map<(i64, [i64; 4]), [Q5; 3]> = Map::default();
+    let mut point = |f: i64, rel: [i64; 4]| -> Result<[Q5; 3], Stop> {
+        if let Some(found) = known.get(&(f, rel)) {
+            return Ok(found.clone());
+        }
+        let root = asked.roots.get(&f).ok_or_else(|| Stop::Bad(format!("no root for face {f}")))?;
+        let z = rule.ring.add(root, &rel.map(IBig::from));
+        let found = exact_point_on(rule, chart, frames, asked.d, f, &z)?;
+        known.insert((f, rel), found.clone());
+        Ok(found)
+    };
+    let mut points = Vec::with_capacity(3 * asked.corners.len());
+    let mut relative = Vec::with_capacity(asked.kind.len());
+    let mut start = 0;
+    for &count in asked.counts {
+        let piece = &asked.corners[start..start + count as usize];
+        start += count as usize;
+        let first = point(piece[0].0, piece[0].1)?;
+        for &(f, rel) in piece {
+            let p = point(f, rel)?;
+            points.extend((0..3).map(|k| p[k].sub(&first[k]).mul(&grow).float()));
+        }
+        relative.push([0, 1, 2].map(|k| Q5::new(&asked.camera[k] - &first[k].a, -first[k].b.clone()).fraction(asked.bits)));
+    }
+    let given = Given { kind: asked.kind, counts: asked.counts, points: &points, normals: asked.normals, stretch: asked.stretch, scales: asked.scales };
+    let unit = shrink.fraction(asked.bits);
+    pieces::giant_pieces(shape, &given, &Cameras::Exact { relative: &relative, unit: &unit, rho: asked.rho, n: asked.n }, asked.window)
         .map_err(|error| Stop::Bad(error.0))
 }

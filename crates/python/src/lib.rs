@@ -2227,6 +2227,77 @@ fn surface_floor<'py>(
     }
 }
 
+/// `giant::ring_level`: a substitution map's giant level d's pieces worked out for the camera exactly and cut to the
+/// window: each face's root ([(face, tau)]), each piece's kind and count (int64), its corners in a row (their faces,
+/// int64, and ring offsets from their faces' roots, int64, four each), their normals (float64, three each), a vertex
+/// piece's stretch and an edge piece's scales (float64), the camera (three Fractions, the mesh's units), sqrt 5's bits,
+/// the window, rho and N, on a surface (Surface) and its chart (a SmoothChart, or None for the surface's flat one).
+/// Returns what giant_pieces does, or a need (the chart's).
+#[pyfunction]
+#[pyo3(signature = (surface, chart, shape, d, roots, kind, counts, faces, rels, normals, stretch, scales, camera, bits, window, rho, n))]
+#[allow(clippy::too_many_arguments)]
+fn ring_giant_level<'py>(
+    py: Python<'py>,
+    surface: &Bound<'py, Surface>,
+    chart: Option<&Bound<'py, SmoothChart>>,
+    shape: &Bound<'py, PiecesShape>,
+    d: i64,
+    roots: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    counts: &Bound<'py, PyAny>,
+    faces: &Bound<'py, PyAny>,
+    rels: &Bound<'py, PyAny>,
+    normals: &Bound<'py, PyAny>,
+    stretch: &Bound<'py, PyAny>,
+    scales: &Bound<'py, PyAny>,
+    camera: &Bound<'py, PyAny>,
+    bits: usize,
+    window: f64,
+    rho: f64,
+    n: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut face_roots = BTreeMap::new();
+    for item in roots.try_iter()? {
+        let item = item?;
+        face_roots.insert(item.get_item(0)?.extract::<i64>()?, element(&item.get_item(1)?)?);
+    }
+    let (kind, counts) = (numbers::<i64>(kind, "kind", "int64")?, numbers::<i64>(counts, "counts", "int64")?);
+    let (faces, rels) = (numbers::<i64>(faces, "faces", "int64")?, numbers::<i64>(rels, "rels", "int64")?);
+    if rels.len() != 4 * faces.len() {
+        return Err(PyValueError::new_err(format!("{} corners' faces, {} ring numbers", faces.len(), rels.len())));
+    }
+    let corners: Vec<(i64, [i64; 4])> = faces.iter().zip(rels.chunks_exact(4)).map(|(&f, r)| (f, [r[0], r[1], r[2], r[3]])).collect();
+    let (normals, stretch, scales) = (
+        numbers::<f64>(normals, "normals", "float64")?,
+        numbers::<f64>(stretch, "stretch", "float64")?,
+        numbers::<f64>(scales, "scales", "float64")?,
+    );
+    let camera = rationals3(camera)?;
+    let n = big(n)?;
+    let surface = surface.get();
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(flat_chart(surface)?),
+    };
+    let shape = &shape.get().shape;
+    let asked = giant::RingAsked {
+        d, roots: &face_roots, kind: &kind, counts: &counts, corners: &corners, normals: &normals, stretch: &stretch,
+        scales: &scales, camera: &camera, bits, window, rho, n: &n,
+    };
+    match py.detach(|| giant::ring_level(surface.rule, &surface.frames, &handle, shape, &asked)) {
+        Ok(found) => Ok((
+            bytearray_of(py, &found.corners, f64::to_ne_bytes)?,
+            bytearray_of(py, &found.sizes, i64::to_ne_bytes)?,
+            bytearray_of(py, &found.index, i64::to_ne_bytes)?,
+            bytearray_of(py, &found.row, i64::to_ne_bytes)?,
+        )
+            .into_pyobject(py)?
+            .into_any()),
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -2427,7 +2498,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, giant_level, surface_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 

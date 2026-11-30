@@ -725,7 +725,41 @@ def test_surface_floor():
     assert not split and len(array.array("d", bytes(corners))) == 32 * 4 * 3
 
 
+def test_ring_giant_level():
+    """A substitution map's giant level (ring_giant_level) on the near vectors' first surface: a vertex piece on three
+    of its corners, the camera by its first, comes out as faces cut to the window; a count that doesn't fit the
+    corners is refused (what the pieces stand on is held to the add-on's own on recorded builds:
+    tools/checks/replay_builds.py, parts_substitution.levels_pieces)"""
+    from fractions import Fraction
+    case = json.loads((ROOT / "vectors/engine/near.json").read_text())["cases"][0]
+    handle = surface_handle(case)
+    sh = json.loads((ROOT / "vectors/engine/pieces.json").read_text())["cases"][0]["shape"]
+    shape = _native.PiecesShape([(kind, index, floats(corners)) for kind, index, corners in sh["faces"]],
+                                [(kind, a, b, floats(polygon), floats([low])[0], floats([high])[0])
+                                 for kind, a, b, polygon, low, high in sh["prisms"]],
+                                floats([sh["meet"]])[0], floats([sh["top"]])[0])
+    answer = case["answers"][0]
+    faces, rels = answer["copy_face"][:3], answer["copy_rel"][:12]
+    roots = [(f, [int(c) for c in tau]) for f, tau in case["roots"]]
+    up = array.array("d", [0.0, 0.0, 1.0] * 3)
+    asked = lambda counts: _native.ring_giant_level(
+        handle, None, shape, case["level"]["d"], roots, array.array("q", [0]), array.array("q", counts),
+        array.array("q", faces), array.array("q", rels), up, array.array("d", [1.0]), array.array("d", [0.0, 0.0]),
+        (Fraction(1, 3), Fraction(1, 5), Fraction(1, 7)), 200, 1e6, 1.0, 1024)
+    corners, sizes, index, row = asked([3])
+    assert len(array.array("d", bytes(corners))) == 3 * sum(array.array("q", bytes(sizes)))
+    assert set(array.array("q", bytes(row))) <= {0}
+    try:
+        asked([4])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a count that doesn't fit the corners was taken")
+
+
 if __name__ == "__main__":
+    test_ring_giant_level()
+    print("engine: a substitution map's giant level on the near vectors' surface")
     test_surface_floor()
     print("engine: a plain floor near the camera on a cube")
     test_giant_level()

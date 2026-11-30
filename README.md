@@ -35,7 +35,8 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
 - **Giant frames:** a giant level's 3D pieces, too big to be instances, worked out for the camera in floats or
   exactly and cut to a window round it (`pieces::giant_pieces`), and a wide window's faces split at cubes round the
   camera so the parts near it have their corners near (`pieces::split_shells`); on a mesh's lattice, what each piece
-  stands on worked out exactly from its keys, then the pieces, all in one (`giant`).
+  stands on worked out exactly from its keys, then the pieces, all in one (`giant`); on a substitution map's, from its
+  corners' exact points in Q(sqrt 5) (`giant::ring_level`).
 - **Smooth charts:** a subdivision surface's points and derivatives in floats: regular faces' patches, irregular
   faces' trees walked down to the piece that holds a point, and points past a face's sides (`smooth`).
 - **Numbers:** exact numbers and their way back to floats (`numbers`): the tilings' rings Z[zeta8] and Z[zeta10],

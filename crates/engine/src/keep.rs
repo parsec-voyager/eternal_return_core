@@ -308,6 +308,16 @@ pub fn exact_point(rule: &Rule, chart: &Bilinear, frames: &Frames, d: i64, f: i6
     Ok(chart.point_q5(face, &u, &v))
 }
 
+/// A ring point of level d on face f (z: its root and its place from it, added) in the mesh's units, exactly, on any
+/// chart (a smooth one's asks for what it lacks)
+pub fn exact_point_on(rule: &Rule, chart: &Chart, frames: &Frames, d: i64, f: i64, z: &Element) -> Result<[Q5; 3], Stop> {
+    if f < 0 || f as usize >= chart.len() || f as usize >= frames.ev_y.len() {
+        return Err(Stop::Bad(format!("face {f} of {}", chart.len())));
+    }
+    let (u, v) = uv_exact(rule, frames, f as usize, z, &rule.q_grow(-d)).map_err(|error| Stop::Bad(error.0))?;
+    chart.point_q5(f as usize, &u, &v)
+}
+
 /// A point of the mesh's units (three fractions: the camera) from a ring point of level d on face f, in the level's
 /// units: both exact, rounded once.
 pub fn from_point(
