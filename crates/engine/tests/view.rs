@@ -21,9 +21,9 @@ fn what_a_camera_looking_down_shows() {
         [1.0, 1.0, 0.0],    // near the point below: shown
         [8.0, 0.0, 0.0],    // in view (8 across at 10 down)
         [15.0, 0.0, 0.0],   // past the view's side
-        [0.0, 0.0, 20.0],   // behind the camera
-        [0.0, 0.0, -15.0],  // in view, but 25 away: past the window
-        [0.0, 0.0, 30.0],   // above the camera, but its point below along the level is the camera's: near
+        [5.0, 0.0, 20.0],   // behind the camera, 5 along the level
+        [0.0, 6.0, -20.0],  // in view, but 30 away: past the window
+        [0.0, 0.0, 30.0],   // above the camera: its point along the level is the camera's own, near
     ];
     assert_eq!(shown(&points, &reach, 7), vec![7, 7, 0, 0, 0, 7]);
 }
