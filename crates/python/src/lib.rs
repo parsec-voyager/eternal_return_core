@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, chart, keep, level, near, patch, pieces, rule, smooth, tiling};
+use eternal_return_engine::{bars, chart, keep, level, mesh, near, patch, pieces, rule, smooth, tiling};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -1919,6 +1919,136 @@ fn split_shells<'py>(
     Ok((bytearray_of(py, &out, f64::to_ne_bytes)?, bytearray_of(py, &out_sizes, i64::to_ne_bytes)?, bytearray_of(py, &of, i64::to_ne_bytes)?))
 }
 
+// ----- a mesh's lattice -----
+
+/// A mesh of quads and triangles as its lattice sees it (`mesh::Mesh`): made once from each face's corners (a list of
+/// vertex number tuples) and its chart's bounds, sigma_lo, sigma_hi and bend (float64, one a face).
+#[pyclass(frozen)]
+struct MeshTopology {
+    mesh: mesh::Mesh,
+}
+
+#[pymethods]
+impl MeshTopology {
+    #[new]
+    fn new(faces: Vec<Vec<usize>>, sigma_lo: &Bound<'_, PyAny>, sigma_hi: &Bound<'_, PyAny>, bend: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (lo, hi, bend) = (numbers::<f64>(sigma_lo, "sigma_lo", "float64")?, numbers::<f64>(sigma_hi, "sigma_hi", "float64")?,
+                              numbers::<f64>(bend, "bend", "float64")?);
+        let mesh = mesh::Mesh::new(faces, lo, hi, bend).map_err(|error| PyValueError::new_err(error.0))?;
+        Ok(MeshTopology { mesh })
+    }
+
+    fn __len__(&self) -> usize {
+        self.mesh.len()
+    }
+}
+
+/// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
+fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
+    let kind: i64 = key.get_item(0)?.extract()?;
+    let a: usize = key.get_item(1)?.extract()?;
+    Ok(match kind {
+        0 => mesh::Key::Vertex(a),
+        1 => mesh::Key::Edge(a, big(&key.get_item(2)?)?),
+        2 => mesh::Key::Face(a, big(&key.get_item(2)?)?, big(&key.get_item(3)?)?),
+        _ => return Err(PyValueError::new_err(format!("a key of kind {kind}"))),
+    })
+}
+
+/// `mesh::Mesh::near`: a level's points (m cells across a face, a whole number of any size) near its point center (a
+/// key tuple) out to radius cells, on a mesh (MeshTopology) and its chart (a SmoothChart). Returns their keys (kind,
+/// a, b, c) as arrays: kinds (int8), a (int64), and b and c as int64 offsets from their face's or edge's least ones,
+/// given once each in a dict {(kind, a): (b, c)} of Python ints (a deep level's are past int64, and made one by one,
+/// a Python int a key's number, they were most of the call); then places, normals and slopes (float64: three, three
+/// and one a point), inner (uint8), neighbors (int64, width a point), the width, edges (int64, two each) and the
+/// center's row; or what the chart needs first.
+#[pyfunction]
+fn mesh_lattice_near<'py>(
+    py: Python<'py>,
+    topology: &Bound<'py, MeshTopology>,
+    chart: &Bound<'py, SmoothChart>,
+    m: &Bound<'py, PyAny>,
+    center: &Bound<'py, PyAny>,
+    radius: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let (m, center) = (big(m)?, key_of(center)?);
+    let (topology, chart) = (topology.get(), chart.get());
+    let handle = chart::Chart::Smooth(&chart.chart);
+    match py.detach(|| topology.mesh.near(&handle, &m, &center, radius)) {
+        Ok(found) => {
+            let count = found.points.len();
+            // A shared point's key whole; one inside a face as its offsets from the face's grid's first point
+            let parts: Vec<(i8, usize, IBig, IBig)> = found
+                .points
+                .iter()
+                .map(|point| match point {
+                    mesh::Point::Shared(mesh::Key::Vertex(v)) => (0i8, *v, IBig::ZERO, IBig::ZERO),
+                    mesh::Point::Shared(mesh::Key::Edge(e, t)) => (1, *e, t.clone(), IBig::ZERO),
+                    mesh::Point::Shared(mesh::Key::Face(f, i, j)) => (2, *f, i.clone(), j.clone()),
+                    mesh::Point::Inside(f, x, y) => (3, *f, IBig::from(*x), IBig::from(*y)),
+                })
+                .collect();
+            // Each face's and edge's least numbers (a face's: its grid's first point), and every key's from them
+            let mut bases: BTreeMap<(i8, usize), (IBig, IBig)> = BTreeMap::new();
+            for (f, origin) in found.origins.iter().enumerate() {
+                if let Some((i, j)) = origin {
+                    bases.insert((2, f), (i.clone(), j.clone()));
+                }
+            }
+            for (kind, first, second, third) in &parts {
+                // (A face walked keeps its grid's first point: what its inside points are offsets from)
+                if *kind == 3 || (*kind == 2 && found.origins[*first].is_some()) {
+                    continue;
+                }
+                let base = bases.entry((*kind, *first)).or_insert_with(|| (second.clone(), third.clone()));
+                if *second < base.0 {
+                    base.0 = second.clone();
+                }
+                if *third < base.1 {
+                    base.1 = third.clone();
+                }
+            }
+            let (mut kinds, mut a, mut b, mut c) = (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
+            let offset = |x: &IBig, from: &IBig| i64::try_from(x - from).map_err(|_| PyValueError::new_err("a lattice wider than int64 round its face"));
+            for (kind, first, second, third) in &parts {
+                kinds.push((*kind).min(2));
+                a.push(*first as i64);
+                if *kind == 3 {
+                    b.push(offset(second, &IBig::ZERO)?);
+                    c.push(offset(third, &IBig::ZERO)?);
+                } else {
+                    let base = &bases[&(*kind, *first)];
+                    b.push(offset(second, &base.0)?);
+                    c.push(offset(third, &base.1)?);
+                }
+            }
+            let given = PyDict::new(py);
+            for ((kind, first), (second, third)) in &bases {
+                given.set_item((*kind, *first), (int_out(py, second)?, int_out(py, third)?))?;
+            }
+            let inner: Vec<u8> = found.inner.iter().map(|&x| x as u8).collect();
+            let edges: Vec<i64> = found.edges.iter().flatten().copied().collect();
+            Ok(PyTuple::new(py, [
+                bytearray_of(py, &kinds, i8::to_ne_bytes)?.into_any(),
+                bytearray_of(py, &a, i64::to_ne_bytes)?.into_any(),
+                bytearray_of(py, &b, i64::to_ne_bytes)?.into_any(),
+                bytearray_of(py, &c, i64::to_ne_bytes)?.into_any(),
+                given.into_any(),
+                bytearray_of(py, &found.places.concat(), f64::to_ne_bytes)?.into_any(),
+                bytearray_of(py, &found.normals.concat(), f64::to_ne_bytes)?.into_any(),
+                bytearray_of(py, &found.slopes, f64::to_ne_bytes)?.into_any(),
+                bytearray_of(py, &inner, u8::to_ne_bytes)?.into_any(),
+                bytearray_of(py, &found.neighbors, i64::to_ne_bytes)?.into_any(),
+                found.width.into_pyobject(py)?.into_any(),
+                bytearray_of(py, &edges, i64::to_ne_bytes)?.into_any(),
+                found.center_row.into_pyobject(py)?.into_any(),
+            ])?.into_any())
+        }
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
+}
+
 #[pymodule]
 mod _native {
     #[pymodule_export]
@@ -1926,6 +2056,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, clip_half_planes, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        MeshTopology, mesh_lattice_near,
     };
 
     use pyo3::prelude::*;

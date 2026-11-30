@@ -1265,7 +1265,7 @@ fn of_float(x: f64) -> Result<RBig, Stop> {
 }
 
 /// A polynomial's coefficients (of u^a v^b, n x n x 3) about (u0, v0): the coefficients of du^a dv^b.
-fn shifted(coefficients: &[f64], n: usize, u0: f64, v0: f64) -> Vec<f64> {
+pub(crate) fn shifted(coefficients: &[f64], n: usize, u0: f64, v0: f64) -> Vec<f64> {
     let binomial = |i: usize, a: usize| -> f64 { (0..a).fold(1.0, |c, k| c * (i - k) as f64 / (k + 1) as f64).round() };
     let up: Vec<f64> = (0..n).map(|k| u0.powf(k as f64)).collect();
     let vp: Vec<f64> = (0..n).map(|k| v0.powf(k as f64)).collect();

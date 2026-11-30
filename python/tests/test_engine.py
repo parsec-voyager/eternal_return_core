@@ -557,7 +557,35 @@ def test_smooth_levels():
         raise AssertionError("off_corners that don't fit the chart's faces were taken")
 
 
+
+def test_mesh_lattice():
+    """A mesh's lattice near a point (mesh_lattice_near) on a smooth chart: a MeshTopology from a mesh of quads (one
+    with a face of five corners refused), and the walk on a cube's chart whose trees nothing has given yet asks for
+    what it needs first, as the chart's own calls do (the walk itself is held against the add-on's own on recorded
+    maps: its tools/checks/mesh_lattice.py; and on flat meshes by the engine's tests)"""
+    faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
+    ones = array.array("d", [1.0] * 6)
+    mesh = _native.MeshTopology([list(f) for f in faces], ones, ones, array.array("d", [0.0] * 6))
+    assert len(mesh) == 6
+    try:
+        _native.MeshTopology([[0, 1, 2, 3, 4]], array.array("d", [1.0]), array.array("d", [1.0]), array.array("d", [0.0]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a face of five corners was taken")
+    case = next(c for c in json.loads((ROOT / "vectors/engine/smooth.json").read_text())["cases"] if c["name"] == "cube")
+    whole = lambda values: array.array("q", values)
+    scheme = lambda found: None if found is None else (floats(found[0]), floats([found[1]])[0])
+    chart = _native.SmoothChart(case["order"], case["border"], whole(case["sides"]), bytes(case["regular"]), floats(case["patches"]),
+                                floats(case["side_normal"]), floats(case["side_point"]), whole(case["beyond"]), floats(case["beyond_map"]),
+                                whole(case["beyond_side"]), scheme(case["quad"]), scheme(case["triangle"]))
+    found = _native.mesh_lattice_near(mesh, chart, 1 << 30, (2, 0, 1 << 29, 1 << 29), 4.0)
+    assert type(found) is tuple and found and type(found[0]) is str, found
+
+
 if __name__ == "__main__":
+    test_mesh_lattice()
+    print("engine: a mesh's lattice asks its chart for what it needs")
     test_smooth_levels()
     print("engine: the level calls take a smooth chart")
     test_smooth()

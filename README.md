@@ -23,6 +23,9 @@ scale (its floors and frames at every level), worked out as flat arrays for the 
   into pieces short enough for their distance from the camera; a coarse level's cut to a box round the view.
 - **Frames' lattice:** a level's corners and edges near a point, each corner once however many tiles and faces have
   it, on rhomb meshes and on meshes whose tiles are cut to their faces (`near`).
+- **A mesh's lattice:** a level's points near a point on a mesh of quads and triangles (each face split M x M), found
+  face by face, with their keys, places, normals, slopes, neighbors and edges: what a surface map's frames stand on
+  (`mesh`).
 - **Giant frames:** a giant level's 3D pieces, too big to be instances, worked out for the camera in floats or
   exactly and cut to a window round it (`pieces::giant_pieces`), and a wide window's faces split at cubes round the
   camera so the parts near it have their corners near (`pieces::split_shells`).

@@ -7,6 +7,7 @@
 //! - [`near`]: a level's corners and edges near a point, each corner once however many tiles and faces have it: what the
 //!   frames' pieces stand on.
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
+//! - [`mesh`]: a mesh's lattice near a point, face by face: what a surface map's frames stand on.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
 //! - [`pieces`]: the 3D parts' giant pieces, each worked out for the camera (in floats or exactly) and cut to a window
@@ -26,6 +27,7 @@ pub mod chart;
 pub mod hash;
 pub mod keep;
 pub mod level;
+pub mod mesh;
 pub mod near;
 pub mod numbers;
 pub mod patch;
