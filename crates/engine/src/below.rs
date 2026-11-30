@@ -1,0 +1,335 @@
+//! The point of a mesh's surface nearest a point (the add-on's `surface.Below`): its face, a lattice point of the
+//! world's level there (the base: (I, J), whole numbers of any size) and the point's offset from it in level steps,
+//! the point's place (foot) and the base's from the anchor's point in units (the mesh's times N), the surface's
+//! normal there and the point's height over it. Found by a walk over the faces: from the anchor's point (or a start
+//! given, or past a reach, the face the search of every face near it finds), down to the nearest point of the dip it
+//! starts in, crossing the side a face's nearest point is past.
+//!
+//! A tick asks a dozen of these (the drone's, the 3D frames' points ahead, auto scale's): in Python each was a walk of
+//! exact points and a chart search a step, some 100 to 500 us. Here the anchor's exact point and every base's offset
+//! from it are kept with the world (they come up again tick after tick), and the rest is floats.
+
+use crate::chart::{Chart, Nearest, V3};
+use crate::hash::Map;
+use crate::mesh::{Key, Mesh};
+use crate::numbers::{ExactPoint, int_float, quotient};
+use crate::patch;
+use crate::smooth::Stop;
+use dashu::integer::IBig;
+use dashu::rational::RBig;
+use std::sync::{Mutex, OnceLock};
+
+/// The walk crosses at most this many faces (the add-on's surface.WALK_HOPS)
+pub const WALK_HOPS: usize = 12;
+/// From the anchor's point, a walk starts from the search of every face instead when the point is further than this
+/// many units, or this share of the anchor's face's least stretch times N (surface.WALK_REACH, WALK_SHARE)
+pub const WALK_REACH: f64 = 2.0;
+pub const WALK_SHARE: f64 = 0.25;
+/// ... and never on a level of 2^40 cells across or more (surface.GLOBAL_UNITS)
+pub const GLOBAL_BITS: usize = 40;
+/// Gauss-Newton steps of the search for the face below (surface.Below.nearest_face())
+const SEARCH_STEPS: usize = 4;
+/// How many bases' offsets a world keeps before it lets them all go
+const OFFSETS_KEPT: usize = 4096;
+
+/// What the search for the face below a far point needs of a mesh: a ball round each face (middle, radius) and each
+/// face's polynomial for the search (a smooth chart's: a regular face's own, an irregular one's fitted to it, order x
+/// order x 3 each; a flat chart searches its own patches)
+#[derive(Debug, Clone)]
+pub struct Search {
+    pub middle: Vec<V3>,
+    pub radius: Vec<f64>,
+    pub order: usize,
+    pub patches: Option<Vec<f64>>,
+}
+
+/// An exact point as either chart has it: a flat one's whole numbers over one denominator, a smooth one's fractions
+#[derive(Debug, Clone)]
+enum Exact {
+    Ints(ExactPoint),
+    Fractions([RBig; 3]),
+}
+
+/// A world (the add-on's surface.World): N cells across a face at its level, rho map units a unit, and its anchor, a
+/// point of the level (face, U, V); its anchor's exact point and the bases' offsets from it in units, kept as the
+/// walks work them out.
+#[derive(Debug)]
+pub struct World {
+    pub n: IBig,
+    pub rho: f64,
+    pub face: usize,
+    pub u: IBig,
+    pub v: IBig,
+    anchor: OnceLock<Exact>,
+    offsets: Mutex<Map<(usize, IBig, IBig), V3>>,
+}
+
+/// A point below, as [`below`] finds it (the fields of the add-on's Below)
+#[derive(Debug, Clone)]
+pub struct Below {
+    pub face: usize,
+    pub base: (IBig, IBig),
+    pub d: [f64; 2],
+    pub base_offset: V3,
+    pub foot: V3,
+    /// None by a border between quads and triangles: there the host takes the normal itself (its depth there differs)
+    pub normal: Option<V3>,
+    pub height: f64,
+}
+
+fn norm(a: V3) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+fn bad<T>(text: impl Into<String>) -> Result<T, Stop> {
+    Err(Stop::Bad(text.into()))
+}
+
+/// The nearest point of a face a walk looked at: how far it is (squared), the face, its base, the offset from it in
+/// steps, the base's offset from the anchor and the point's place from the base
+struct Looked {
+    square: f64,
+    face: usize,
+    base: (IBig, IBig),
+    d: [f64; 2],
+    base_offset: V3,
+    place: V3,
+}
+
+/// A float rounded as Python's round() does: halves to even
+fn round_even(x: f64) -> f64 {
+    x.round_ties_even()
+}
+
+impl World {
+    pub fn new(n: IBig, rho: f64, face: usize, u: IBig, v: IBig) -> World {
+        World { n, rho, face, u, v, anchor: OnceLock::new(), offsets: Mutex::new(Map::default()) }
+    }
+
+    /// Face f's point (I, J) of the world's level, exactly
+    fn exact(chart: &Chart, f: usize, i: &IBig, j: &IBig, n: &IBig) -> Result<Exact, Stop> {
+        Ok(match chart {
+            Chart::Flat(flat) => Exact::Ints(flat.exact_point(f, i, j, n)),
+            Chart::Smooth(smooth) => {
+                let (u, v) = (RBig::from(i.clone()) / RBig::from(n.clone()), RBig::from(j.clone()) / RBig::from(n.clone()));
+                Exact::Fractions(smooth.exact_point(f, &u, &v)?)
+            }
+        })
+    }
+
+    fn anchor(&self, chart: &Chart) -> Result<&Exact, Stop> {
+        if let Some(found) = self.anchor.get() {
+            return Ok(found);
+        }
+        let found = Self::exact(chart, self.face, &self.u, &self.v, &self.n)?;
+        Ok(self.anchor.get_or_init(|| found))
+    }
+
+    /// The anchor's point in the mesh's own units, in floats (each coordinate rounded once)
+    fn anchor_float(&self, chart: &Chart) -> Result<V3, Stop> {
+        Ok(match self.anchor(chart)? {
+            Exact::Ints(point) => {
+                let x = point.float(&IBig::ONE);
+                [x[0], x[1], x[2]]
+            }
+            Exact::Fractions(point) => point.clone().map(|x| quotient(x.numerator(), &IBig::from(x.denominator().clone()))),
+        })
+    }
+
+    /// Face f's point (I, J)'s offset from the anchor's point in units (the mesh's times N), each coordinate rounded
+    /// once: kept
+    fn offset(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig) -> Result<V3, Stop> {
+        let key = (f, i.clone(), j.clone());
+        if let Some(found) = self.offsets.lock().unwrap().get(&key) {
+            return Ok(*found);
+        }
+        let point = Self::exact(chart, f, i, j, &self.n)?;
+        let found = match (point, self.anchor(chart)?) {
+            (Exact::Ints(p), Exact::Ints(a)) => {
+                let x = p.sub(a).float(&self.n);
+                [x[0], x[1], x[2]]
+            }
+            (Exact::Fractions(p), Exact::Fractions(a)) => {
+                let n = RBig::from(self.n.clone());
+                [0, 1, 2].map(|k| {
+                    let x = (&p[k] - &a[k]) * &n;
+                    quotient(x.numerator(), &IBig::from(x.denominator().clone()))
+                })
+            }
+            _ => return bad("an anchor of another chart"),
+        };
+        let mut offsets = self.offsets.lock().unwrap();
+        if offsets.len() >= OFFSETS_KEPT {
+            offsets.clear();
+        }
+        offsets.insert(key, found);
+        Ok(found)
+    }
+}
+
+/// The point of a face of k sides' lattice of M cells across nearest (u, v) (in cells, floats): rounded (halves to
+/// even, as Python's round()), kept in the face (the add-on's surface.nearest_point())
+fn nearest_point(k: usize, u: f64, v: f64, m: f64) -> (f64, f64) {
+    let (mut i, mut j) = (round_even(u).max(0.0).min(m), round_even(v).max(0.0).min(m));
+    while k == 3 && i + j > m {
+        // Past the long side: back off along whichever was rounded up the more
+        if (i - u >= j - v && i > 0.0) || j == 0.0 {
+            i -= 1.0;
+        } else {
+            j -= 1.0;
+        }
+    }
+    (i, j)
+}
+
+/// Faces' points and Jacobians for the search: a smooth chart's from the search polynomials, a flat one's own
+fn search_frame(chart: &Chart, search: &Search, f: usize, u: f64, v: f64) -> Result<(V3, V3, V3), Stop> {
+    match (chart, &search.patches) {
+        (Chart::Flat(flat), _) => {
+            let (ju, jv) = flat.jacobian(f, u, v);
+            Ok((flat.point(f, u, v), ju, jv))
+        }
+        (Chart::Smooth(_), Some(patches)) => {
+            let n = search.order;
+            let c = &patches[f * n * n * 3..(f + 1) * n * n * 3];
+            let at = |a, b| patch::value(c, n, u, v, a, b);
+            Ok((at(0, 0), at(1, 0), at(0, 1)))
+        }
+        (Chart::Smooth(_), None) => bad("a smooth chart's search without its polynomials"),
+    }
+}
+
+/// The face nearest q (units from the anchor's point) among them all, in the mesh's own coordinates in floats, and
+/// the level point of it nearest there (the add-on's Below.global_face() and nearest_face()): only the faces whose
+/// balls reach nearer than the nearest middle, each searched by a few Gauss-Newton steps from its middle
+fn global_face(mesh: &Mesh, chart: &Chart, search: &Search, world: &World, q: V3) -> Result<(usize, IBig, IBig), Stop> {
+    let n = int_float(&world.n);
+    let a = world.anchor_float(chart)?;
+    let s = [a[0] + q[0] * (1.0 / n), a[1] + q[1] * (1.0 / n), a[2] + q[2] * (1.0 / n)];
+    let reach: Vec<f64> = search.middle.iter().map(|m| norm([m[0] - s[0], m[1] - s[1], m[2] - s[2]])).collect();
+    let least = reach.iter().cloned().fold(f64::INFINITY, f64::min);
+    let faces: Vec<usize> = (0..mesh.len()).filter(|&f| reach[f] - search.radius[f] <= least).collect();
+    let mut best: Option<(f64, usize, f64, f64)> = None;
+    for &f in &faces {
+        let triangle = mesh.sides(f) == 3;
+        let (mut u, mut v) = if triangle { (1.0 / 3.0, 1.0 / 3.0) } else { (0.5, 0.5) };
+        for _ in 0..SEARCH_STEPS {
+            let (x, ju, jv) = search_frame(chart, search, f, u, v)?;
+            let r = [s[0] - x[0], s[1] - x[1], s[2] - x[2]];
+            let dot = |p: V3, q: V3| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+            let (a11, a12, a22, b1, b2) = (dot(ju, ju), dot(ju, jv), dot(jv, jv), dot(ju, r), dot(jv, r));
+            let det = (a11 * a22 - a12 * a12).max(1e-300);
+            u = (u + (a22 * b1 - a12 * b2) / det).clamp(0.0, 1.0);
+            v = (v + (a11 * b2 - a12 * b1) / det).clamp(0.0, 1.0);
+            // Back into a triangle across its long side
+            let over = if triangle { (u + v - 1.0).max(0.0) / 2.0 } else { 0.0 };
+            u = (u - over).clamp(0.0, 1.0);
+            v = (v - over).clamp(0.0, 1.0);
+        }
+        let x = search_frame(chart, search, f, u, v)?.0;
+        let square = (x[0] - s[0]).powi(2) + (x[1] - s[1]).powi(2) + (x[2] - s[2]).powi(2);
+        if best.is_none_or(|(least, ..)| square < least) {
+            best = Some((square, f, u, v));
+        }
+    }
+    let Some((_, f, u, v)) = best else { return bad("no face near the point") };
+    let (i, j) = nearest_point(mesh.sides(f), u * n, v * n, n);
+    Ok((f, IBig::from(i as i64), IBig::from(j as i64)))
+}
+
+/// A face's point nearest r (units from its lattice point (I, J)), as either chart's nearest() finds it
+fn nearest(chart: &Chart, f: usize, i: &IBig, j: &IBig, n: &IBig, r: V3) -> Result<Nearest, Stop> {
+    match chart {
+        Chart::Flat(flat) => Ok(flat.nearest(f, i, j, n, r)),
+        Chart::Smooth(smooth) => smooth.nearest(f, i, j, n, r),
+    }
+}
+
+/// The point of the surface nearest map point p (from the anchor's point; map units), walked to from the anchor's
+/// point, or from start (face, I, J: a point of the world's level there), as the add-on's Below finds it.
+/// Stop::NotHere where a smooth chart leaves a search to the host (by a border where no piece is regular).
+pub fn below(mesh: &Mesh, chart: &Chart, search: &Search, world: &World, p: V3, start: Option<(usize, IBig, IBig)>) -> Result<Below, Stop> {
+    if chart.len() != mesh.len() || search.middle.len() != mesh.len() || search.radius.len() != mesh.len() {
+        return bad("a chart, search or mesh of other faces");
+    }
+    let n = &world.n;
+    let n_float = int_float(n);
+    let q = [p[0] / world.rho, p[1] / world.rho, p[2] / world.rho];
+    let (mut f, mut ub, mut vb, mut base_offset) = match start {
+        Some((f, i, j)) => {
+            let offset = world.offset(chart, f, &i, &j)?;
+            (f, i, j, offset)
+        }
+        None => {
+            let (f, i, j) = (world.face, world.u.clone(), world.v.clone());
+            let reach = if *n < (IBig::ONE << GLOBAL_BITS) {
+                WALK_REACH.min(WALK_SHARE * mesh.sigma_lo(f) * n_float)
+            } else {
+                f64::INFINITY
+            };
+            if norm(q) > reach {
+                let (f, i, j) = global_face(mesh, chart, search, world, q)?;
+                let offset = world.offset(chart, f, &i, &j)?;
+                (f, i, j, offset)
+            } else {
+                (f, i, j, [0.0; 3])
+            }
+        }
+    };
+    let mut best: Option<Looked> = None;
+    let mut visited = vec![false; mesh.len()];
+    for _hop in 0..WALK_HOPS {
+        visited[f] = true;
+        let r = [q[0] - base_offset[0], q[1] - base_offset[1], q[2] - base_offset[2]];
+        let found = nearest(chart, f, &ub, &vb, n, r)?;
+        let x = found.place;
+        let square = (x[0] - r[0]).powi(2) + (x[1] - r[1]).powi(2) + (x[2] - r[2]).powi(2);
+        if best.as_ref().is_none_or(|b| square < b.square) {
+            best = Some(Looked { square, face: f, base: (ub.clone(), vb.clone()), d: found.d, base_offset, place: x });
+        }
+        let Some(&s) = found.past.first() else { break };
+        // Across the side the face's nearest point is furthest past, if there's a face there not yet looked at, from
+        // the level point of that side nearest where it crosses
+        let Some(g) = mesh.across(f, s) else { break };
+        if visited[g] {
+            break;
+        }
+        let k = mesh.sides(f);
+        let d = found.d;
+        let (t_float, t0) = match (k, s) {
+            (4, 0) | (3, 0) => (d[0], ub.clone()),
+            (4, 1) | (3, 1) => (d[1], vb.clone()),
+            (4, 2) => (-d[0], n - &ub),
+            (4, _) => (-d[1], n - &vb),
+            _ => (-d[1], n - &vb),
+        };
+        let mut t = t0 + IBig::from(round_even(t_float) as i64);
+        if t < IBig::ZERO {
+            t = IBig::ZERO;
+        }
+        if &t > n {
+            t = n.clone();
+        }
+        let (i, j) = Mesh::side_point(k, s, &t, n);
+        let key: Key = mesh.key(f, &i, &j, n);
+        let Some((gi, gj)) = mesh.param_in(&key, n, g) else { break };
+        f = g;
+        ub = gi;
+        vb = gj;
+        base_offset = world.offset(chart, f, &ub, &vb)?;
+    }
+    let Looked { face: f, base: (ub, vb), d, base_offset, place: x, .. } = best.expect("at least one face looked at");
+    let foot = [base_offset[0] + x[0], base_offset[1] + x[1], base_offset[2] + x[2]];
+    let inv_n = quotient(&IBig::ONE, n);
+    let u = (quotient(&ub, n) + d[0] * inv_n).clamp(0.0, 1.0);
+    let v = (quotient(&vb, n) + d[1] * inv_n).clamp(0.0, 1.0);
+    let border = matches!(chart, Chart::Smooth(smooth) if smooth.border);
+    let normal = if border { None } else { Some(chart.normals(&[f as i64], &[u], &[v])?[0]) };
+    let out = [q[0] - foot[0], q[1] - foot[1], q[2] - foot[2]];
+    let distance = norm(out);
+    let height = match normal {
+        Some(nm) if out[0] * nm[0] + out[1] * nm[1] + out[2] * nm[2] < 0.0 => -distance,
+        _ => distance,
+    };
+    Ok(Below { face: f, base: (ub, vb), d, base_offset, foot, normal, height })
+}

@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling};
+use eternal_return_engine::{bars, below, chart, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -1922,24 +1922,116 @@ fn split_shells<'py>(
 // ----- a mesh's lattice -----
 
 /// A mesh of quads and triangles as its lattice sees it (`mesh::Mesh`): made once from each face's corners (a list of
-/// vertex number tuples) and its chart's bounds, sigma_lo, sigma_hi and bend (float64, one a face).
+/// vertex number tuples) and its chart's bounds, sigma_lo, sigma_hi and bend (float64, one a face). For the point
+/// below (surface_below), also each face's ball (middle, three a face, and radius, float64) and its search polynomial
+/// (search_order and search_patches: order x order x 3 float64 a face) for a smooth chart, or the vertices' positions
+/// (float64, three a vertex) for a flat one, whose own patches it searches.
 #[pyclass(frozen)]
 struct MeshTopology {
     mesh: mesh::Mesh,
+    flat: Option<chart::Bilinear>,
+    search: Option<below::Search>,
 }
 
 #[pymethods]
 impl MeshTopology {
     #[new]
-    fn new(faces: Vec<Vec<usize>>, sigma_lo: &Bound<'_, PyAny>, sigma_hi: &Bound<'_, PyAny>, bend: &Bound<'_, PyAny>) -> PyResult<Self> {
+    #[pyo3(signature = (faces, sigma_lo, sigma_hi, bend, positions=None, middle=None, radius=None, search_order=0, search_patches=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        faces: Vec<Vec<usize>>,
+        sigma_lo: &Bound<'_, PyAny>,
+        sigma_hi: &Bound<'_, PyAny>,
+        bend: &Bound<'_, PyAny>,
+        positions: Option<&Bound<'_, PyAny>>,
+        middle: Option<&Bound<'_, PyAny>>,
+        radius: Option<&Bound<'_, PyAny>>,
+        search_order: usize,
+        search_patches: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
         let (lo, hi, bend) = (numbers::<f64>(sigma_lo, "sigma_lo", "float64")?, numbers::<f64>(sigma_hi, "sigma_hi", "float64")?,
                               numbers::<f64>(bend, "bend", "float64")?);
+        let triples = |value: &Bound<'_, PyAny>, name: &str| -> PyResult<Vec<[f64; 3]>> {
+            Ok(numbers::<f64>(value, name, "float64")?.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect())
+        };
+        let flat = match positions {
+            Some(positions) => Some(chart::Bilinear::new(&triples(positions, "positions")?, &faces).map_err(|error| PyValueError::new_err(format!("{error:?}")))?),
+            None => None,
+        };
+        let search = match (middle, radius) {
+            (Some(middle), Some(radius)) => {
+                let patches = search_patches.map(|p| numbers::<f64>(p, "search_patches", "float64")).transpose()?;
+                let (middle, radius) = (triples(middle, "middle")?, numbers::<f64>(radius, "radius", "float64")?);
+                if middle.len() != faces.len() || radius.len() != faces.len()
+                    || patches.as_ref().is_some_and(|p| p.len() != faces.len() * search_order * search_order * 3) {
+                    return Err(PyValueError::new_err("a search that doesn't fit the mesh's faces"));
+                }
+                Some(below::Search { middle, radius, order: search_order, patches })
+            }
+            _ => None,
+        };
         let mesh = mesh::Mesh::new(faces, lo, hi, bend).map_err(|error| PyValueError::new_err(error.0))?;
-        Ok(MeshTopology { mesh })
+        Ok(MeshTopology { mesh, flat, search })
     }
 
     fn __len__(&self) -> usize {
         self.mesh.len()
+    }
+}
+
+/// A world (`below::World`): n cells across a face at its level (a whole number of any size), rho map units a unit,
+/// its anchor (face, U, V); its anchor's exact point and the bases' offsets from it kept as the walks find them.
+#[pyclass(frozen)]
+struct SurfaceWorld {
+    world: below::World,
+}
+
+#[pymethods]
+impl SurfaceWorld {
+    #[new]
+    fn new(n: &Bound<'_, PyAny>, rho: f64, face: usize, u: &Bound<'_, PyAny>, v: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(SurfaceWorld { world: below::World::new(big(n)?, rho, face, big(u)?, big(v)?) })
+    }
+}
+
+/// `below::below`: the point of the surface nearest map point p (three floats, map units from the anchor's point), on
+/// a mesh (MeshTopology made with its search) in a world (SurfaceWorld), its chart a SmoothChart or (None) the mesh's
+/// own flat one, walked from the anchor or from start (face, I, J). Returns (face, I, J, d (two floats), the base's
+/// offset, the foot (three floats each), the normal (three floats, or None by a border between quads and triangles,
+/// where the host takes it), height); None where the chart leaves the search to the host; or what the chart needs
+/// first.
+#[pyfunction]
+#[pyo3(signature = (topology, world, chart, p, start=None))]
+fn surface_below<'py>(
+    py: Python<'py>,
+    topology: &Bound<'py, MeshTopology>,
+    world: &Bound<'py, SurfaceWorld>,
+    chart: Option<&Bound<'py, SmoothChart>>,
+    p: &Bound<'py, PyAny>,
+    start: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let p = floats::<3>(p, "p")?;
+    let start = match start {
+        Some(start) => Some((start.get_item(0)?.extract::<usize>()?, big(&start.get_item(1)?)?, big(&start.get_item(2)?)?)),
+        None => None,
+    };
+    let (topology, world) = (topology.get(), world.get());
+    let search = topology.search.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its search"))?;
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
+    };
+    match py.detach(|| below::below(&topology.mesh, &handle, search, &world.world, p, start)) {
+        Ok(found) => {
+            let triple = |x: [f64; 3]| (x[0], x[1], x[2]);
+            Ok((found.face, int_out(py, &found.base.0)?, int_out(py, &found.base.1)?, (found.d[0], found.d[1]),
+                triple(found.base_offset), triple(found.foot), found.normal.map(triple), found.height)
+                .into_pyobject(py)?
+                .into_any())
+        }
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(smooth::Stop::NotHere) => Ok(py.None().into_bound(py)),
+        Err(error) => Err(stop(error)),
     }
 }
 
@@ -2108,7 +2200,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, clip_half_planes, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near, lay_out_pieces,
+        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below,
     };
 
     use pyo3::prelude::*;

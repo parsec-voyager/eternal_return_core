@@ -2,6 +2,7 @@
 //! (Blender, Godot) to draw.
 //!
 //! - [`bars`]: a floor level's bars, each tile's share of its motif as polygons of map points.
+//! - [`below`]: the point of a mesh's surface nearest a point: its face, lattice point, normal and height.
 //! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
 //! - [`keep`]: which of a level's tiles are near the drone, shallow (by map places) and deep (exactly, a face at a time).
 //! - [`near`]: a level's corners and edges near a point, each corner once however many tiles and faces have it: what the
@@ -24,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bars;
+pub mod below;
 pub mod chart;
 pub mod hash;
 pub mod keep;

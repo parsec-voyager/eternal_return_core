@@ -260,6 +260,16 @@ impl Mesh {
         self.sides.len()
     }
 
+    /// Face f's sides (3 or 4)
+    pub fn sides(&self, f: usize) -> usize {
+        self.sides[f]
+    }
+
+    /// How far a step of face f's parameters moves its point at least, anywhere on it
+    pub fn sigma_lo(&self, f: usize) -> f64 {
+        self.sigma_lo[f]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.sides.is_empty()
     }
@@ -307,7 +317,7 @@ impl Mesh {
     }
 
     /// The point t along side s of a face of k sides (from its corner s), as (I, J)
-    fn side_point(k: usize, s: usize, t: &IBig, m: &IBig) -> (IBig, IBig) {
+    pub(crate) fn side_point(k: usize, s: usize, t: &IBig, m: &IBig) -> (IBig, IBig) {
         let zero = IBig::ZERO;
         match (k, s) {
             (4, 0) | (3, 0) => (t.clone(), zero),
@@ -351,7 +361,7 @@ impl Mesh {
     }
 
     /// A key's (I, J) in a face it's on
-    fn param_in(&self, key: &Key, m: &IBig, face: usize) -> Option<(IBig, IBig)> {
+    pub(crate) fn param_in(&self, key: &Key, m: &IBig, face: usize) -> Option<(IBig, IBig)> {
         self.params(key, m).into_iter().find(|(f, _, _)| *f == face).map(|(_, i, j)| (i, j))
     }
 

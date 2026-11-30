@@ -613,7 +613,33 @@ def test_lay_out():
         raise AssertionError("a middle that isn't an inner point was taken")
 
 
+
+def test_surface_below():
+    """The point below (surface_below) on a flat unit cube a world of 1024 cells across its faces, anchored at the
+    bottom face's middle: a point under it has its foot straight up and its height the distance (the walk itself is
+    held against the add-on's own on recorded worlds: its tools/checks/below.py; and by the engine's tests)"""
+    faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    positions = array.array("d", [c for v in range(8) for c in (float(v & 1), float((v >> 1) & 1), float((v >> 2) & 1))])
+    ones = array.array("d", [1.0] * 6)
+    middle = array.array("d", [0.5, 0.5, 0.0, 0.5, 0.5, 1.0, 0.5, 0.0, 0.5, 0.5, 1.0, 0.5, 0.0, 0.5, 0.5, 1.0, 0.5, 0.5])
+    mesh = _native.MeshTopology(faces, ones, ones, array.array("d", [0.0] * 6), positions=positions, middle=middle,
+                                radius=array.array("d", [0.7071] * 6))
+    world = _native.SurfaceWorld(1024, 1.0, 0, 512, 512)
+    face, i, j, d, base_offset, foot, normal, height = _native.surface_below(mesh, world, None, (10.0, 20.0, -5.0))
+    assert face == 0 and abs(height - 5.0) < 1e-9, (face, height)
+    assert all(abs(a - b) < 1e-9 for a, b in zip(foot, (10.0, 20.0, 0.0))), foot
+    assert normal == (0.0, 0.0, -1.0) or all(abs(a - b) < 1e-12 for a, b in zip(normal, (0.0, 0.0, -1.0)))
+    try:
+        _native.surface_below(_native.MeshTopology(faces, ones, ones, ones), world, None, (0.0, 0.0, 1.0))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a mesh made without its search was taken")
+
+
 if __name__ == "__main__":
+    test_surface_below()
+    print("engine: the point below on a cube")
     test_lay_out()
     print("engine: the frames' pieces laid out on a flat grid")
     test_mesh_lattice()
