@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, floor, giant, keep, layout, level, mesh, near, patch, pieces, rule, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, floor, giant, keep, layout, level, mesh, near, patch, pieces, rule, settle, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2298,6 +2298,123 @@ fn ring_giant_level<'py>(
     }
 }
 
+/// A floor level's record as a tuple: (center (3), camera (3) or None, scale, window, shown, coarse, cover, empty,
+/// split_height or None, holds or None, urgent or None, faces)
+fn settle_record(value: &Bound<'_, PyAny>) -> PyResult<settle::Record> {
+    let item = |k: usize| value.get_item(k);
+    let optional = |k: usize| -> PyResult<Option<f64>> {
+        let x = item(k)?;
+        if x.is_none() { Ok(None) } else { Ok(Some(x.extract::<f64>()?)) }
+    };
+    let camera = item(1)?;
+    Ok(settle::Record {
+        center: floats::<3>(&item(0)?, "a record's center")?,
+        camera: if camera.is_none() { None } else { Some(floats::<3>(&camera, "a record's camera")?) },
+        scale: item(2)?.extract()?,
+        window: item(3)?.extract()?,
+        shown: item(4)?.extract()?,
+        coarse: item(5)?.extract()?,
+        cover: item(6)?.extract()?,
+        empty: item(7)?.extract()?,
+        split_height: optional(8)?,
+        holds: optional(9)?,
+        urgent: optional(10)?,
+        faces: item(11)?.extract()?,
+    })
+}
+
+/// `settle::decide`: a floor's tick in flight, its decisions. tick: (height, foot, foot_soon, camera_soon, velocity,
+/// speed, flown, descent, floor_wait, sight, sight_ahead, radius, tile0, px0, finest, plain, drawable, shrink and
+/// outline_within (lists, a level each from drawable to finest), fade (a list), min_bar_px, cost_coarse, cost_plain);
+/// tunables: (fade_steps, fade_grain, fade_hold, ink, urgent_share, refresh, view_reach, urgency_time, build_slack,
+/// overbuilt, split_follow, write_faces); drawn: [(d, has_object, record)]; ready: [(d, record)]; jobs: the levels with builds
+/// under way. Returns (actions: ("write", d, shown), ("drop", d), ("recolor", d, shown), ("ask", d, shown, coarse,
+/// priority, urgent, center, reach), ("free", d), ("cancel", d); wanted: [(d, shown, coarse)] finest first; covered).
+#[pyfunction]
+fn floor_decide<'py>(
+    py: Python<'py>,
+    tick: &Bound<'py, PyAny>,
+    tunables: &Bound<'py, PyAny>,
+    drawn: &Bound<'py, PyAny>,
+    ready: &Bound<'py, PyAny>,
+    jobs: Vec<i64>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let t = |k: usize| tick.get_item(k);
+    let f = |k: usize| -> PyResult<f64> { t(k)?.extract::<f64>() };
+    let (drawable, finest) = (t(16)?.extract::<i64>()?, t(14)?.extract::<i64>()?);
+    let tick = settle::Tick {
+        height: f(0)?,
+        foot: floats::<3>(&t(1)?, "foot")?,
+        foot_soon: floats::<3>(&t(2)?, "foot_soon")?,
+        camera_soon: floats::<3>(&t(3)?, "camera_soon")?,
+        velocity: floats::<3>(&t(4)?, "velocity")?,
+        speed: f(5)?,
+        flown: f(6)?,
+        descent: f(7)?,
+        floor_wait: f(8)?,
+        sight: f(9)?,
+        sight_ahead: f(10)?,
+        radius: f(11)?,
+        tile0: f(12)?,
+        px0: f(13)?,
+        finest,
+        plain: t(15)?.extract()?,
+        drawable,
+        first_level: drawable,
+        shrink: t(17)?.extract()?,
+        outline_within: t(18)?.extract()?,
+        fade: t(19)?.extract()?,
+        min_bar_px: f(20)?,
+        cost_coarse: f(21)?,
+        cost_plain: f(22)?,
+    };
+    if finest >= drawable && (tick.shrink.len() as i64) < finest - drawable + 1 || tick.outline_within.len() != tick.shrink.len() {
+        return Err(PyValueError::new_err("shrink and outline_within: a level each from drawable to finest"));
+    }
+    let u = |k: usize| -> PyResult<f64> { tunables.get_item(k)?.extract::<f64>() };
+    let tunables = settle::Tunables {
+        fade_steps: u(0)?,
+        fade_grain: u(1)?,
+        fade_hold: u(2)?,
+        ink: u(3)?,
+        urgent_share: u(4)?,
+        refresh: u(5)?,
+        view_reach: u(6)?,
+        urgency_time: u(7)?,
+        build_slack: u(8)?,
+        overbuilt: u(9)?,
+        split_follow: u(10)?,
+        write_faces: tunables.get_item(11)?.extract()?,
+    };
+    let mut drawn_levels = Vec::new();
+    for item in drawn.try_iter()? {
+        let item = item?;
+        drawn_levels.push((item.get_item(0)?.extract::<i64>()?, item.get_item(1)?.extract::<bool>()?, settle_record(&item.get_item(2)?)?));
+    }
+    let mut ready_levels = Vec::new();
+    for item in ready.try_iter()? {
+        let item = item?;
+        ready_levels.push((item.get_item(0)?.extract::<i64>()?, settle_record(&item.get_item(1)?)?));
+    }
+    let decided = py.detach(|| settle::decide(&tick, &tunables, drawn_levels, ready_levels, &jobs));
+    let triple = |x: [f64; 3]| (x[0], x[1], x[2]);
+    let actions = pyo3::types::PyList::empty(py);
+    for action in decided.actions {
+        let item = match action {
+            settle::Action::Write { d, shown } => ("write", d, shown).into_pyobject(py)?.into_any(),
+            settle::Action::Drop { d } => ("drop", d).into_pyobject(py)?.into_any(),
+            settle::Action::Recolor { d, shown } => ("recolor", d, shown).into_pyobject(py)?.into_any(),
+            settle::Action::Ask { d, shown, coarse, priority, urgent, center, reach } => {
+                ("ask", d, shown, coarse, priority, urgent, triple(center), reach).into_pyobject(py)?.into_any()
+            }
+            settle::Action::Free { d } => ("free", d).into_pyobject(py)?.into_any(),
+            settle::Action::Cancel { d } => ("cancel", d).into_pyobject(py)?.into_any(),
+        };
+        actions.append(item)?;
+    }
+    Ok((actions, decided.wanted, decided.covered).into_pyobject(py)?.into_any())
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -2498,7 +2615,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 

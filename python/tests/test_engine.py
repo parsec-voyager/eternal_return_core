@@ -757,7 +757,45 @@ def test_ring_giant_level():
         raise AssertionError("a count that doesn't fit the corners was taken")
 
 
+def test_floor_decide():
+    """A floor's tick in flight (floor_decide) on ticks recorded in flight on every kind of map, with the add-on's own
+    decisions (vectors/engine/settle.json, recorded by the add-on's tools/probes/floor_decide_check.py; numbers as their
+    bits, each part of a tick as its kind letter says): the same writes, recolors and requests in the same order to the
+    bit, the same finished builds dropped, levels let go and builds cancelled; a tick short of its levels' sizes is
+    refused"""
+    number = lambda bits: floats([bits])[0]
+    one = {"F": number, "I": int, "B": bool, "V": lambda p: tuple(floats(p)), "L": lambda xs: list(floats(xs)),
+           "O": lambda x: None if x is None else number(x), "P": lambda p: None if p is None else tuple(floats(p))}
+    decoded = lambda kinds, values: tuple(one[kind](value) for kind, value in zip(kinds, values, strict=True))
+    tick_kinds, tunables_kinds, record_kinds = "FVVVVFFFFFFFFFIIILLLFFF", "FFFFFFFFFFFI", "VPFFFBBBOOOI"
+    action_kinds = {"write": "IF", "recolor": "IF", "ask": "IFBFBVF"}
+    cases = json.loads((ROOT / "vectors/engine/settle.json").read_text())["cases"]
+    assert len(cases) >= 40
+
+    def decide(case, tick):
+        return _native.floor_decide(tick, decoded(tunables_kinds, case["tunables"]),
+                                    [(d, has_object, decoded(record_kinds, r)) for d, has_object, r in case["drawn"]],
+                                    [(d, decoded(record_kinds, r)) for d, r in case["ready"]], case["jobs"])
+    for number_, case in enumerate(cases):
+        actions, _wanted, covered = decide(case, decoded(tick_kinds, case["tick"]))
+        wanted = [(a[0],) + decoded(action_kinds[a[0]], a[1:]) for a in case["ordered"]]
+        assert [a for a in actions if a[0] in action_kinds] == wanted, f"case {number_}: writes, recolors, requests"
+        for kind in ("cancel", "drop", "free"):
+            assert sorted(a[1] for a in actions if a[0] == kind) == case[kind], f"case {number_}: {kind}"
+        assert covered == case["covered"], f"case {number_}: covered"
+    short = list(decoded(tick_kinds, cases[0]["tick"]))
+    short[17] = short[17][:-1]
+    try:
+        decide(cases[0], tuple(short))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a tick short of its levels' sizes was taken")
+
+
 if __name__ == "__main__":
+    test_floor_decide()
+    print("engine: a floor's tick in flight decides as the add-on did on recorded ticks")
     test_ring_giant_level()
     print("engine: a substitution map's giant level on the near vectors' surface")
     test_surface_floor()

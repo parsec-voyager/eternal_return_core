@@ -19,6 +19,7 @@
 //! - [`pieces`]: the 3D parts' giant pieces, each worked out for the camera (in floats or exactly) and cut to a window
 //!   round it.
 //! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
+//! - [`settle`]: a floor's tick in flight, its decisions: what to write, recolor, ask for, let go and cancel.
 //! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
 //!   piece that holds a point, and points past a face's sides.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
@@ -45,6 +46,7 @@ pub mod numbers;
 pub mod patch;
 pub mod pieces;
 pub mod rule;
+pub mod settle;
 pub mod smooth;
 pub mod tiling;
 pub mod view;
