@@ -1,6 +1,8 @@
 //! A surface map as the add-on's tools/export_map.py writes it (R7a's first cut), loaded: what the engine's floor
 //! needs and never changes in flight. A flat-faced cells map for now (its chart the mesh's own).
 
+use eternal_return_core::rates::{FlightMode, RotationAxes, StickAxes, StickSettings};
+use eternal_return_core::Quat;
 use eternal_return_engine::below::{Search, World};
 use eternal_return_engine::bars::Bars;
 use eternal_return_engine::cell_floor::BuildConstants;
@@ -49,6 +51,62 @@ pub struct Settings {
     pub fade: Vec<f64>,
 }
 
+/// The scene's flight as the core flies it: the stick settings, which controller axis is each stick (throttle, yaw,
+/// pitch, roll; None: unmapped) and whether each is inverted, the drone's physics (gravity: its pull's strength, toward
+/// the surface), and its camera: its rotation in the map's axes at the start, and on the drone
+pub struct Flight {
+    pub settings: StickSettings,
+    pub axes: [Option<i64>; 4],
+    pub invert: [bool; 4],
+    pub mass: f64,
+    pub drag_coefficient: f64,
+    pub air_density: f64,
+    pub reference_area: f64,
+    pub gravity: f64,
+    pub camera_rotation: Option<Quat>,
+    pub camera: Quat,
+}
+
+fn flight(value: &Value) -> Result<Flight, String> {
+    let per = |name: &str, axis: &str| -> Result<f64, String> { number(field(value, name)?, axis) };
+    let flag = |name: &str, axis: &str| -> Result<bool, String> { field(field(value, name)?, axis)?.as_bool().ok_or_else(|| format!("{name}.{axis}: not true or false")) };
+    let quat = |name: &str| -> Result<Option<Quat>, String> {
+        match value.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => floats(value, name)?.try_into().map(Some).map_err(|_| format!("{name}: not four numbers")),
+        }
+    };
+    let mode = field(value, "mode")?.as_str().ok_or("the flight mode")?;
+    let invert = StickAxes { throttle: flag("invert", "throttle")?, yaw: flag("invert", "yaw")?, pitch: flag("invert", "pitch")?, roll: flag("invert", "roll")? };
+    let settings = StickSettings {
+        mode: FlightMode::from_name(mode).ok_or_else(|| format!("a flight mode {mode}"))?,
+        invert,
+        deadzone: StickAxes { throttle: per("deadzone", "throttle")?, yaw: per("deadzone", "yaw")?, pitch: per("deadzone", "pitch")?, roll: per("deadzone", "roll")? },
+        throttle_centered: field(value, "throttle_centered")?.as_bool().unwrap_or(false),
+        max_thrust: number(value, "max_thrust")?,
+        center_rate: RotationAxes { yaw: per("center_rate", "yaw")?, pitch: per("center_rate", "pitch")?, roll: per("center_rate", "roll")? },
+        max_rate: RotationAxes { yaw: per("max_rate", "yaw")?, pitch: per("max_rate", "pitch")?, roll: per("max_rate", "roll")? },
+        expo: RotationAxes { yaw: per("expo", "yaw")?, pitch: per("expo", "pitch")?, roll: per("expo", "roll")? },
+        auto_level_strength: number(value, "level_strength")?,
+        angle_limit: number(value, "angle_limit")?,
+    };
+    settings.validate().map_err(|e| e.0)?;
+    let axes = field(value, "axes")?;
+    let axis = |name: &str| axes.get(name).and_then(|a| a.as_i64());
+    Ok(Flight {
+        settings,
+        axes: [axis("throttle"), axis("yaw"), axis("pitch"), axis("roll")],
+        invert: [invert.throttle, invert.yaw, invert.pitch, invert.roll],
+        mass: number(value, "mass")?,
+        drag_coefficient: number(value, "drag_coefficient")?,
+        air_density: number(value, "air_density")?,
+        reference_area: number(value, "reference_area")?,
+        gravity: number(value, "gravity")?,
+        camera_rotation: quat("camera_rotation")?,
+        camera: quat("camera")?.unwrap_or([1.0, 0.0, 0.0, 0.0]),
+    })
+}
+
 pub struct Map {
     pub name: String,
     pub corners: Vec<Vec<usize>>,
@@ -82,6 +140,8 @@ pub struct Map {
     pub recenter_heights: f64,
     pub constants: BuildConstants,
     pub camera: Option<V3>,
+    /// The scene's flight, or why there's none to fly (the map is drawn either way)
+    pub flight: Result<Flight, String>,
 }
 
 fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
@@ -247,6 +307,10 @@ impl Map {
             recenter_heights: number(k_, "recenter_heights")?,
             constants,
             camera: if camera.is_null() { None } else { triples(&floats(&data, "camera")?).first().copied() },
+            flight: match data.get("flight") {
+                None | Some(Value::Null) => Err("none exported".to_string()),
+                Some(f) => flight(f),
+            },
         })
     }
 

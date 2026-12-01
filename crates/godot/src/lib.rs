@@ -11,6 +11,9 @@ mod map;
 mod workers;
 
 use dashu::integer::IBig;
+use eternal_return_core::physics::{quat_multiply, rotation_matrix};
+use eternal_return_core::rates::{Sticks, flight_mode_params, sticks_to_commands};
+use eternal_return_core::{DroneParams, DroneState};
 use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
 use eternal_return_engine::cells::Floor;
@@ -42,6 +45,9 @@ const WORKERS: usize = 4;
 /// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
 /// numbers stay near 1 however deep it flies
 const LOW: f64 = 4.0;
+/// The drone's height over the surface in its own meters, which auto scale keeps (the drone shrinks as it nears the
+/// surface: map units a drone meter are its height over this)
+const DRONE_HEIGHT: f64 = 10.0;
 
 /// A level's material: its colors (the vertices') shown by `shown` over the floor's, lit from both sides
 const SHADER: &str = "shader_type spatial;
@@ -69,6 +75,9 @@ pub struct ErSurfaceMap {
     recenters: i64,
     floor: CellFloor,
     motion: Motion,
+    /// The drone as the physics flies it: its velocity (its meters a second) and orientation, in the map's axes (its
+    /// position is the camera's)
+    drone: DroneState,
     workers: Option<Workers>,
     /// The camera's place, map units (f64: the scene is drawn about it)
     camera: V3,
@@ -101,6 +110,7 @@ impl INode3D for ErSurfaceMap {
             recenters: 0,
             floor: CellFloor::default(),
             motion: Motion::default(),
+            drone: DroneState::default(),
             workers: None,
             camera: [0.0; 3],
             below: None,
@@ -128,12 +138,22 @@ impl INode3D for ErSurfaceMap {
             }
         };
         godot_print!("ErSurfaceMap: {} ({} faces, world {}, k {})", map.name, map.corners.len(), map.text, map.k);
+        if let Err(problem) = &map.flight {
+            godot_warn!("ErSurfaceMap: no drone to fly ({problem}): free flight only");
+        }
         // The map's axes are Blender's (z up): turned to Godot's (y up)
         self.base_mut().set_rotation_degrees(Vector3::new(-90.0, 0.0, 0.0));
         let mut shader = Shader::new_gd();
         shader.set_code(SHADER);
         self.shader = Some(shader);
         self.camera = map.camera.unwrap_or([0.0, -3.0, 2.0]);
+        // The drone turned as the camera looks: the camera's rotation less its own on the drone
+        if let Some(flight) = map.flight.as_ref().ok()
+            && let Some(view) = flight.camera_rotation
+        {
+            let c = flight.camera;
+            self.drone.orientation = quat_multiply(view, [c[0], -c[1], -c[2], -c[3]]);
+        }
         self.surface = Some(self.surface_mesh(&map));
         self.workers = Some(Workers::new(map.clone(), WORKERS));
         let Some((levels, world)) = World::from_text(&map.text, map.rho, map.k, &map.mesh) else { return };
@@ -157,6 +177,66 @@ impl ErSurfaceMap {
         let (x, y, z) = (delta.x as f64, delta.y as f64, delta.z as f64);
         // Godot's (x, y, z) is the map's (x, -z, y)
         self.camera = [self.camera[0] + x, self.camera[1] - z, self.camera[2] + y];
+    }
+
+    /// The drone flown by its sticks for dt (raw positions -1 to 1, as the controller reports them: the scene's
+    /// inverts, deadzones and rates are the core's): the physics steps it in its own meters, with gravity (the scene's
+    /// strength) toward the surface, and the camera moves by its step in map units, auto scale's: its height over
+    /// DRONE_HEIGHT a meter
+    #[func]
+    fn fly_sticks(&mut self, throttle: f64, yaw: f64, pitch: f64, roll: f64, dt: f64) {
+        let (Some(map), Some(found)) = (self.map.clone(), self.below.as_ref()) else { return };
+        let Some(flight) = map.flight.as_ref().ok() else { return };
+        let commands = sticks_to_commands(&Sticks { throttle, yaw, pitch, roll }, &flight.settings);
+        let (level, limit) = flight_mode_params(&flight.settings);
+        let rho = map.rho;
+        let d = [self.camera[0] - rho * found.foot[0], self.camera[1] - rho * found.foot[1], self.camera[2] - rho * found.foot[2]];
+        let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let pull = if length > 0.0 { flight.gravity.abs() / length } else { 0.0 };
+        let params = DroneParams {
+            mass: flight.mass,
+            gravity: [-d[0] * pull, -d[1] * pull, -d[2] * pull],
+            drag_coefficient: flight.drag_coefficient,
+            air_density: flight.air_density,
+            reference_area: flight.reference_area,
+            ground_z: None,
+            auto_level_strength: level,
+            angle_limit: limit,
+        };
+        let next = eternal_return_core::step(&self.drone, &commands, &params, dt);
+        let scale = self.height / DRONE_HEIGHT;
+        for k in 0..3 {
+            self.camera[k] += next.position[k] * scale;
+        }
+        self.drone = DroneState { position: [0.0; 3], velocity: next.velocity, orientation: next.orientation };
+    }
+
+    /// The controller axis a stick is mapped to (throttle, yaw, pitch or roll), -1 for none
+    #[func]
+    fn stick_axis(&self, stick: GString) -> i64 {
+        stick_index(&stick.to_string()).and_then(|i| self.map.as_ref()?.flight.as_ref().ok()?.axes[i]).unwrap_or(-1)
+    }
+
+    /// Whether a stick is inverted in the scene (a keyboard's keys are made to read as the radio's stick would)
+    #[func]
+    fn stick_inverted(&self, stick: GString) -> bool {
+        stick_index(&stick.to_string()).and_then(|i| Some(self.map.as_ref()?.flight.as_ref().ok()?.invert[i])).unwrap_or(false)
+    }
+
+    /// Whether the map came with a flight to fly (the scene's sticks and physics)
+    #[func]
+    fn has_flight(&self) -> bool {
+        self.map.as_ref().is_some_and(|m| m.flight.is_ok())
+    }
+
+    /// The camera's rotation (Godot's axes): the drone's, then the camera's own on it
+    #[func]
+    fn camera_basis(&self) -> Basis {
+        let c = self.map.as_ref().and_then(|m| m.flight.as_ref().ok()).map(|f| f.camera).unwrap_or([1.0, 0.0, 0.0, 0.0]);
+        let r = rotation_matrix(quat_multiply(self.drone.orientation, c));
+        // A map axis (x, y, z) is Godot's (x, z, -y)
+        let column = |j: usize| Vector3::new(r[0][j] as f32, r[2][j] as f32, -r[1][j] as f32);
+        Basis::from_cols(column(0), column(1), column(2))
     }
 
     /// The camera's height over the surface (map units)
@@ -516,6 +596,11 @@ impl ErSurfaceMap {
         }
         (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
     }
+}
+
+/// A stick's place in a flight's per-stick arrays (throttle, yaw, pitch, roll)
+fn stick_index(stick: &str) -> Option<usize> {
+    ["throttle", "yaw", "pitch", "roll"].iter().position(|s| *s == stick)
 }
 
 /// A world's text (the add-on's World.text(): its levels, then its anchor's key (kind, a, b, c) in hex)

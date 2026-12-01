@@ -1,14 +1,21 @@
 extends Camera3D
-## Flies the camera about the map. It stays at the origin: the map is drawn about it (ErSurfaceMap.fly()), so the
-## scene's floats stay small however deep it flies. WASD or the left stick move along the view, Q/E or the triggers
-## down and up, the mouse or the right stick turn it; its speed is its height over the surface a second (times
-## speed), so it flies the same at every scale. --autopilot=<s>: dives toward the surface on its own and glides, the
-## floor's stats printed every second, then quits (a test flight).
+## Flies the camera about the map. It stays at the origin: the map is drawn about it, so the scene's floats stay small
+## however deep it flies.
+## - The drone (a controller connected, or --drone): the scene's sticks fly the engine's drone (ErSurfaceMap
+##   .fly_sticks(): the core's rates and physics, auto scale's size), its axes mapped as the scene maps them; without
+##   a controller the keys read as the radio's sticks would: W/S throttle, A/D yaw, the arrows pitch and roll.
+## - Free flight otherwise: WASD move along the view, Q/E down and up, the mouse turns it; its speed is its height
+##   over the surface a second (times speed), so it flies the same at every scale.
+## --autopilot=<s>: a test flight of that long, the floor's stats printed every second, then quit: a dive toward the
+## surface, or with --sticks=<throttle>,<yaw>,<pitch>,<roll> the drone flown by those raw sticks. --trace prints
+## every frame.
 
 var map
 @export var speed := 1.0
 @export var turn := 0.003
 var autopilot := 0.0
+var sticks := []
+var drone := false
 var flown := 0.0
 var printed := 0.0
 var aimed := false
@@ -18,6 +25,9 @@ func _ready() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--autopilot"):
 			autopilot = float(argument.trim_prefix("--autopilot=")) if "=" in argument else 20.0
+		elif argument.begins_with("--sticks="):
+			sticks = Array(argument.trim_prefix("--sticks=").split(",")).map(func(x): return float(x))
+	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty() or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())
 	if autopilot == 0.0:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -30,10 +40,34 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 
 
+## A stick's raw position: its controller axis as the scene maps it, else the keys made to read as the radio would
+func stick(name: String, plus: Key, minus: Key) -> float:
+	var axis: int = map.stick_axis(name)
+	if not Input.get_connected_joypads().is_empty() and axis >= 0:
+		return Input.get_joy_axis(Input.get_connected_joypads()[0], axis)
+	var value := float(Input.is_key_pressed(plus)) - float(Input.is_key_pressed(minus))
+	return -value if map.stick_inverted(name) else value
+
+
 func _process(delta: float) -> void:
 	var h: float = map.height()
 	near = map.clip_start()
 	far = map.clip_end()
+	if drone and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
+		var raw: Array = sticks if not sticks.is_empty() else [stick("throttle", KEY_W, KEY_S), stick("yaw", KEY_D, KEY_A),
+			stick("pitch", KEY_UP, KEY_DOWN), stick("roll", KEY_RIGHT, KEY_LEFT)]
+		map.fly_sticks(raw[0], raw[1], raw[2], raw[3], delta)
+		global_transform.basis = map.camera_basis()
+		if autopilot > 0.0:
+			flown += delta
+			if "--trace" in OS.get_cmdline_user_args():
+				print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
+			if flown - printed >= 1.0:
+				printed = flown
+				print("t %.1f s: %s" % [flown, map.stats()])
+			if flown >= autopilot:
+				get_tree().quit()
+		return
 	var up: Vector3 = map.up()
 	if up != Vector3.ZERO and (not aimed or autopilot > 0.0):
 		# Looking down at the surface, some 50 degrees under the horizon, ahead the way it looked before
