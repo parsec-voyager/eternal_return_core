@@ -19,8 +19,9 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, inside, keep, layout, level, mesh, motion, near, patch, pieces, records, rule, settle, smooth, tick, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, giants, inside, keep, layout, level, mesh, motion, near, patch, pieces, records, rule, settle, smooth, tick, tiling, view};
 use std::collections::BTreeMap;
+use pyo3::IntoPyObjectExt;
 use std::sync::Mutex;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -3130,6 +3131,92 @@ fn cell_inside(
     Ok(inside::cell(&big(n)?, levels, k, rho, level, sides, (&i, &j), floats::<2>(d, "d")?, sigma, &motif.get().motif))
 }
 
+/// A cells map's giant levels kept by the core (giants::Giants): their answers and the last tint walk. Each call takes
+/// the tick's here: (today's world's text, its SurfaceWorld, levels, k, the MeshTopology, its chart (a SmoothChart or
+/// None for the mesh's flat one), the face below, its sides and sigma, the base's I and J, d (two floats), the foot
+/// (map units), the sight, the map's CellMotif); the chart's needs come back as needed() has them.
+#[pyclass(name = "CellGiants", module = "eternal_return_core._native")]
+struct CellGiants {
+    giants: Mutex<giants::Giants>,
+}
+
+impl CellGiants {
+    fn with<'py, T: IntoPyObject<'py>>(
+        &self,
+        py: Python<'py>,
+        here: &Bound<'py, PyAny>,
+        f: impl FnOnce(&mut giants::Giants, &giants::Here) -> Result<T, smooth::Stop>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let item = |k: usize| here.get_item(k);
+        let text: String = item(0)?.extract()?;
+        let world = item(1)?.cast_into::<SurfaceWorld>()?;
+        let topology = item(4)?.cast_into::<MeshTopology>()?;
+        let chart_item = item(5)?;
+        let smooth_chart = if chart_item.is_none() { None } else { Some(chart_item.cast_into::<SmoothChart>()?) };
+        let motif = item(14)?.cast_into::<CellMotif>()?;
+        let topology = topology.get();
+        let handle = match &smooth_chart {
+            Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+            None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
+        };
+        let (i, j) = (big(&item(9)?)?, big(&item(10)?)?);
+        let world = world.borrow();
+        let face: usize = item(6)?.extract()?;
+        if face >= topology.mesh.len() {
+            return Err(PyValueError::new_err("a face the mesh hasn't"));
+        }
+        let at = giants::Here {
+            text: &text,
+            world: &world.world,
+            levels: item(2)?.extract()?,
+            k: item(3)?.extract()?,
+            mesh: &topology.mesh,
+            chart: &handle,
+            face,
+            sides: item(7)?.extract()?,
+            sigma: item(8)?.extract()?,
+            base: (&i, &j),
+            d: floats::<2>(&item(11)?, "d")?,
+            foot: floats::<3>(&item(12)?, "foot")?,
+            sight: item(13)?.extract()?,
+            motif: &motif.get().motif,
+        };
+        if at.k < 2 {
+            return Err(PyValueError::new_err("k under 2"));
+        }
+        let mut giants = self.giants.lock().map_err(|_| PyValueError::new_err("the giants' lock was poisoned"))?;
+        match f(&mut giants, &at) {
+            Ok(answer) => answer.into_bound_py_any(py),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
+}
+
+#[pymethods]
+impl CellGiants {
+    #[new]
+    fn new() -> Self {
+        CellGiants { giants: Mutex::new(giants::Giants::default()) }
+    }
+
+    /// Giant level d's answer (giants::Giants::answer()): (None or (strip, paint), how far past the sight its nearest
+    /// edge is)
+    fn answer<'py>(&self, py: Python<'py>, here: &Bound<'py, PyAny>, d: i64) -> PyResult<Bound<'py, PyAny>> {
+        self.with(py, here, |giants, at| giants.answer(at, d))
+    }
+
+    /// The coarsest level drawn from drawable (giants::Giants::edge()), drawn: the levels drawn now
+    fn edge<'py>(&self, py: Python<'py>, here: &Bound<'py, PyAny>, drawable: i64, drawn: Vec<i64>) -> PyResult<Bound<'py, PyAny>> {
+        self.with(py, here, |giants, at| giants.edge(at, drawable, |d| drawn.contains(&d)))
+    }
+
+    /// The tint (giants::Giants::tint()): None, or (the level it's from, (strip, paint))
+    fn tint<'py>(&self, py: Python<'py>, here: &Bound<'py, PyAny>, top: i64) -> PyResult<Bound<'py, PyAny>> {
+        self.with(py, here, |giants, at| giants.tint(at, top))
+    }
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -3405,7 +3492,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, cells_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion, FloorRecords, floor_measure, CellMotif, cell_inside,
+        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion, FloorRecords, floor_measure, CellMotif, cell_inside, CellGiants,
     };
 
     use pyo3::prelude::*;

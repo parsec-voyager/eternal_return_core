@@ -38,6 +38,7 @@ pub mod cells;
 pub mod chart;
 pub mod floor;
 pub mod frames;
+pub mod giants;
 pub mod giant;
 pub mod inside;
 pub mod hash;

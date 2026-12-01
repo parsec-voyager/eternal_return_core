@@ -217,6 +217,35 @@ impl World {
     }
 }
 
+/// Where each world's map is in today's (World::place_of()), by the world's text: worked out once a world while today's
+/// stays (a loop or a recenter makes it anew)
+#[derive(Debug, Default)]
+pub struct Places {
+    here: Option<String>,
+    of: std::collections::BTreeMap<String, (V3, f64)>,
+}
+
+impl Places {
+    /// The world of that text placed in today's (here, its text), on a mesh whose faces split k x k a level, and its
+    /// chart: (offset, scale). A text the mesh can't make a world of is an error (Stop::Bad); the chart's needs come
+    /// back first (Stop::Need).
+    pub fn place(&mut self, mesh: &Mesh, chart: &Chart, k: i64, here_text: &str, here: &World, world: &str) -> Result<(V3, f64), Stop> {
+        if self.here.as_deref() != Some(here_text) {
+            self.here = Some(here_text.to_owned());
+            self.of.clear();
+        }
+        if let Some(&found) = self.of.get(world) {
+            return Ok(found);
+        }
+        let bad = |text: &str| Stop::Bad(format!("a world's text: {text}"));
+        let levels: i64 = here_text.split_whitespace().next().and_then(|w| w.parse().ok()).ok_or_else(|| bad(here_text))?;
+        let (then, other) = World::from_text(world, here.rho, k, mesh).ok_or_else(|| bad(world))?;
+        let found = here.place_of(chart, &other, k, levels, then)?;
+        self.of.insert(world.to_owned(), found);
+        Ok(found)
+    }
+}
+
 /// An exact point as three rationals, whichever chart's it is
 fn rational_of(point: &Exact) -> [RBig; 3] {
     match point {
