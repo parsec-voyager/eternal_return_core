@@ -18,21 +18,28 @@ use crate::layout::{Solids, foot_stretch};
 use crate::mesh::{Key, Mesh};
 use crate::near::NORMALS_CANCEL;
 use crate::numbers::{Element, Q5, numpy_sum, quotient};
-use crate::pieces::{self, Cameras, Faces, Given, Shape};
+use crate::pieces::{self, Camera, Cameras, Faces, Given, Shape};
 use crate::rule::Rule;
 use crate::smooth::{Stop, of_float};
 
 /// What's asked of a giant level: its cells across a face (m), its pieces (each one's kind, 0 a vertex piece on its
 /// vertex then that one's neighbors, 1 an edge piece on its two ends, the smaller key first), the camera (in units
 /// from the anchor's point: the add-on's camera over rho), what a vertex piece's foot needs for its stretch (foot:
-/// vertex_top, vertex_low and vertex_plan; the rest unused), and the window (map units)
+/// vertex_top, vertex_low and vertex_plan; the rest unused), the window (map units), and how far off (map units) a
+/// piece worked out in floats may be (float_within: the add-on's EXACT_SHARE of the drone's height; 0, every piece
+/// exactly)
 pub struct Asked<'a> {
     pub m: &'a IBig,
     pub pieces: &'a [(i64, Vec<Key>)],
     pub camera: V3,
     pub foot: &'a Solids,
     pub window: f64,
+    pub float_within: f64,
 }
+
+/// How far a float64 puts a point, as a share of its distance from where it's measured from (the add-on's
+/// parts.FLOAT_ERROR)
+pub const FLOAT_ERROR: f64 = 1e-14;
 
 fn norm(x: V3) -> f64 {
     (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt()
@@ -104,11 +111,7 @@ impl Known<'_> {
 
     /// (p - from) in the level's own units (the mesh's times m), each coordinate rounded once
     fn offset(&self, p: &[RBig; 3], from: &[RBig; 3]) -> V3 {
-        let m = RBig::from(self.m.clone());
-        [0, 1, 2].map(|k| {
-            let x = (&p[k] - &from[k]) * &m;
-            quotient(x.numerator(), &IBig::from(x.denominator().clone()))
-        })
+        [0, 1, 2].map(|k| scaled_gap(&p[k], &from[k], self.m))
     }
 
     /// A vertex's size: the mean distance to its neighbors in the level's own units (surface.vertex_size())
@@ -126,6 +129,14 @@ impl Known<'_> {
         self.sizes.insert(key.clone(), found);
         Ok(found)
     }
+}
+
+/// (a - b) m, rounded once: in whole numbers over the product of their denominators, not reduced (reducing it, a gcd of
+/// numbers of hundreds of digits, was most of a giant window's build, and the nearest float to the same number is the
+/// same either way)
+fn scaled_gap(a: &RBig, b: &RBig, m: &IBig) -> f64 {
+    let (a_under, b_under) = (IBig::from(a.denominator().clone()), IBig::from(b.denominator().clone()));
+    quotient(&((a.numerator() * &b_under - b.numerator() * &a_under) * m), &(a_under * b_under))
 }
 
 /// The giant level's pieces in the window (the add-on's piece_stand() for each, then giant_faces() of them all)
@@ -148,6 +159,12 @@ pub fn giant_level(mesh: &Mesh, chart: &Chart, world: &World, shape: &Shape, ask
     for k in 0..3 {
         camera.push(&anchor[k] + of_float(asked.camera[k])? / &n);
     }
+
+    // A level unit in map units, for the pieces worked out in floats: rho N / m (none past a float's range: every
+    // piece exactly then)
+    let per_unit = world.rho * quotient(&world.n, m);
+    let floats = asked.float_within > 0.0 && per_unit.is_finite() && per_unit > 0.0;
+    let unit = RBig::from(IBig::ONE) / RBig::from(m.clone());
 
     let count = asked.pieces.len();
     let (mut kind, mut counts) = (Vec::with_capacity(count), Vec::with_capacity(count));
@@ -179,12 +196,29 @@ pub fn giant_level(mesh: &Mesh, chart: &Chart, world: &World, shape: &Shape, ask
         } else {
             scales.extend_from_slice(&[0.0, 0.0]);
         }
-        relative.push([0, 1, 2].map(|k| &camera[k] - &first[k]));
+        // The camera's offset from the piece's first point, exactly; the piece worked out in floats from it (rounded
+        // once, in the level's units) where they put it no further off than float_within (as the add-on's
+        // window_rows() reckons it: FLOAT_ERROR of how far its points and the camera are from its first point, and a
+        // unit for its size), else exactly. Exactly, a tiled monkey's giant window was some 30 ms of a build process's
+        // time, its levels' pieces nearly all well within it.
+        let mut chosen = None;
+        if floats {
+            let local = [0, 1, 2].map(|k| scaled_gap(&camera[k], &first[k], m));
+            let farthest = offsets.iter().fold(0.0f64, |most, offset| most.max(norm(*offset)));
+            let off = FLOAT_ERROR * (farthest + norm(local) + 1.0) * per_unit;
+            if off < asked.float_within {
+                chosen = Some(Camera::Float { relative: local, scale: per_unit });
+            }
+        }
+        relative.push(chosen.unwrap_or_else(|| Camera::Exact {
+            relative: [0, 1, 2].map(|k| &camera[k] - &first[k]),
+            unit: unit.clone(),
+            rho: world.rho,
+            n: world.n.clone(),
+        }));
     }
     let given = Given { kind: &kind, counts: &counts, points: &points, normals: &piece_normals, stretch: &stretch, scales: &scales };
-    let unit = RBig::from(IBig::ONE) / RBig::from(m.clone());
-    pieces::giant_pieces(shape, &given, &Cameras::Exact { relative: &relative, unit: &unit, rho: world.rho, n: &world.n }, asked.window)
-        .map_err(|error| Stop::Bad(error.0))
+    pieces::giant_pieces(shape, &given, &Cameras::Each(&relative), asked.window).map_err(|error| Stop::Bad(error.0))
 }
 
 // ----- a substitution map's (Penrose's, Darb-i Imam's) -----

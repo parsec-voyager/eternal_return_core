@@ -2141,9 +2141,11 @@ fn surface_cells<'py>(
 /// tuples, every piece's in a row) and how many (counts, int64), the camera (three floats, units from the anchor's
 /// point), a vertex piece's foot (vertex top, low and plan reach: its stretch) and the window (map units), on a mesh
 /// (MeshTopology), its world (SurfaceWorld), its chart (a SmoothChart, or None for the mesh's flat one) and the pieces'
-/// shape (PiecesShape). Returns what giant_pieces does: (corners, sizes, index, row), or a need (the chart's).
+/// shape (PiecesShape); float_within (map units): a piece is worked out in floats where they'd put it no further off
+/// than that (0, the default: every piece exactly). Returns what giant_pieces does: (corners, sizes, index, row), or a
+/// need (the chart's).
 #[pyfunction]
-#[pyo3(signature = (topology, world, chart, shape, m, kinds, keys, counts, camera, foot, window))]
+#[pyo3(signature = (topology, world, chart, shape, m, kinds, keys, counts, camera, foot, window, float_within=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn giant_level<'py>(
     py: Python<'py>,
@@ -2158,6 +2160,7 @@ fn giant_level<'py>(
     camera: &Bound<'py, PyAny>,
     foot: &Bound<'py, PyAny>,
     window: f64,
+    float_within: f64,
 ) -> PyResult<Bound<'py, PyAny>> {
     let m = big(m)?;
     let (kinds, counts) = (numbers::<i64>(kinds, "kinds", "int64")?, numbers::<i64>(counts, "counts", "int64")?);
@@ -2185,7 +2188,7 @@ fn giant_level<'py>(
         None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
     };
     let shape = &shape.get().shape;
-    let asked = giant::Asked { m: &m, pieces: &pieces, camera, foot: &solids, window };
+    let asked = giant::Asked { m: &m, pieces: &pieces, camera, foot: &solids, window, float_within };
     match py.detach(|| giant::giant_level(&topology.mesh, &handle, &world.world, shape, &asked)) {
         Ok(found) => Ok((
             bytearray_of(py, &found.corners, f64::to_ne_bytes)?,
@@ -2890,6 +2893,8 @@ mod _native {
     fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {
         // What the level calls take beyond their first version: a smooth chart for level_keep_near
         m.add("LEVEL_SMOOTH", true)?;
+        // giant_level takes float_within
+        m.add("GIANT_FLOATS", true)?;
         m.add("__version__", env!("CARGO_PKG_VERSION"))
     }
 }

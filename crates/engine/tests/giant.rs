@@ -68,7 +68,7 @@ fn a_cubes_giant_pieces_stand_as_worked_out_by_hand() {
     let asked_pieces = vec![(0i64, vertex_keys.clone()), (1i64, vec![Key::Vertex(0), Key::Vertex(1)])];
     let camera = [100.0, -300.0, -200.0];
     let window = 2000.0;
-    let found = giant_level(&mesh, &flat, &world, &shape, &Asked { m: &m, pieces: &asked_pieces, camera, foot: &foot, window }).unwrap();
+    let found = giant_level(&mesh, &flat, &world, &shape, &Asked { m: &m, pieces: &asked_pieces, camera, foot: &foot, window, float_within: 0.0 }).unwrap();
     assert!(!found.sizes.is_empty());
 
     // By hand: a corner's place is its position (one cell a face: the level's units are the mesh's)
@@ -113,4 +113,35 @@ fn a_cubes_giant_pieces_stand_as_worked_out_by_hand() {
     let given = Given { kind: &kind, counts: &counts, points: &points, normals: &normals, stretch: &stretch, scales: &scales };
     let wanted = pieces::giant_pieces(&shape, &given, &Cameras::Exact { relative: &relative, unit: &RBig::ONE, rho: 1.0, n: &n }, window).unwrap();
     assert_eq!(found, wanted);
+}
+
+#[test]
+fn pieces_in_floats_where_they_hold_come_out_as_worked_out_exactly() {
+    // The cube's level as above, asked with the pieces allowed in floats when they'd be no further off than
+    // float_within: here (N = 1024 map units a level unit, the camera a few hundred units out) float64 puts them some
+    // 1e-11 off, so with 1e-6 they're in floats: the same faces of the same pieces, their corners within a hair of the
+    // exact ones; with 1e-12 they aren't, and come out exactly as with none
+    let (positions, faces) = cube();
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let mesh = Mesh::new(faces.clone(), vec![1.0; 6], vec![1.0; 6], vec![0.0; 6]).unwrap();
+    let flat = Chart::Flat(&chart);
+    let world = World::new(IBig::from(1024), 1.0, 0, IBig::from(512), IBig::from(512));
+    let m = IBig::ONE;
+    let shape = shape();
+    let foot = Solids { vertex_top: 1.0, vertex_low: -0.5, vertex_plan: 0.5, edge_top: 0.0, meet: 0.0 };
+    let neighbors: Vec<Key> = mesh.neighbors(&Key::Vertex(0), &m).into_iter().map(|(key, ..)| key).collect();
+    let mut vertex_keys = vec![Key::Vertex(0)];
+    vertex_keys.extend(neighbors);
+    let asked_pieces = vec![(0i64, vertex_keys), (1i64, vec![Key::Vertex(0), Key::Vertex(1)]), (1i64, vec![Key::Vertex(1), Key::Vertex(3)])];
+    let window = 2000.0;
+    for camera in [[100.0, -300.0, -200.0], [512.0, 512.0, 40.0], [-700.0, 260.0, 900.0]] {
+        let asked = |float_within: f64| Asked { m: &m, pieces: &asked_pieces, camera, foot: &foot, window, float_within };
+        let exactly = giant_level(&mesh, &flat, &world, &shape, &asked(0.0)).unwrap();
+        assert!(!exactly.sizes.is_empty(), "the camera at {camera:?} sees some faces");
+        let floats = giant_level(&mesh, &flat, &world, &shape, &asked(1e-6)).unwrap();
+        assert_eq!((&floats.sizes, &floats.index, &floats.row), (&exactly.sizes, &exactly.index, &exactly.row), "the same faces at {camera:?}");
+        let most = exactly.corners.iter().zip(&floats.corners).fold(0.0f64, |most, (a, b)| most.max((a - b).abs()));
+        assert!(most <= 1e-9 * window, "corners {most:e} apart at {camera:?}");
+        assert_eq!(giant_level(&mesh, &flat, &world, &shape, &asked(1e-12)).unwrap(), exactly, "too fine for floats at {camera:?}");
+    }
 }

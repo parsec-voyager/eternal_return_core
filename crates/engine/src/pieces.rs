@@ -511,10 +511,12 @@ pub struct Given<'a> {
     pub scales: &'a [f64],
 }
 
-/// Where the camera is from each piece's first point ([`Camera`], a piece each).
+/// Where the camera is from each piece's first point ([`Camera`], a piece each): all in floats, all exactly, or each
+/// piece's as it's given (some in floats, some exactly).
 pub enum Cameras<'a> {
     Float { relative: &'a [f64], scale: f64 },
     Exact { relative: &'a [[RBig; 3]], unit: &'a RBig, rho: f64, n: &'a IBig },
+    Each(&'a [Camera]),
 }
 
 /// Pieces' faces in a row: their corners (three numbers each, from the camera, map units), how many each face has,
@@ -534,6 +536,7 @@ pub fn giant_pieces(shape: &Shape, given: &Given, cameras: &Cameras, window: f64
     let cameras_fit = match cameras {
         Cameras::Float { relative, .. } => relative.len() == 3 * count,
         Cameras::Exact { relative, .. } => relative.len() == count,
+        Cameras::Each(each) => each.len() == count,
     };
     if !fits || !cameras_fit {
         return bad("pieces whose arrays don't fit each other");
@@ -556,11 +559,19 @@ pub fn giant_pieces(shape: &Shape, given: &Given, cameras: &Cameras, window: f64
             scales: if kind == 1 { Some([given.scales[2 * row], given.scales[2 * row + 1]]) } else { None },
         };
         start += on;
+        let made;
         let camera = match cameras {
-            Cameras::Float { relative, scale } => Camera::Float { relative: [relative[3 * row], relative[3 * row + 1], relative[3 * row + 2]], scale: *scale },
-            Cameras::Exact { relative, unit, rho, n } => Camera::Exact { relative: relative[row].clone(), unit: (*unit).clone(), rho: *rho, n: (*n).clone() },
+            Cameras::Float { relative, scale } => {
+                made = Camera::Float { relative: [relative[3 * row], relative[3 * row + 1], relative[3 * row + 2]], scale: *scale };
+                &made
+            }
+            Cameras::Exact { relative, unit, rho, n } => {
+                made = Camera::Exact { relative: relative[row].clone(), unit: (*unit).clone(), rho: *rho, n: (*n).clone() };
+                &made
+            }
+            Cameras::Each(each) => &each[row],
         };
-        if let Some(built) = giant_piece(shape, &stands, &camera, window)? {
+        if let Some(built) = giant_piece(shape, &stands, camera, window)? {
             for (corners, index) in built.faces {
                 out.sizes.push(corners.len() as i64);
                 out.index.push(index);
