@@ -1357,12 +1357,6 @@ fn level_bars<'py>(
             return Err(PyValueError::new_err("a face the chart hasn't"));
         }
     }
-    fn borrowed(motif: &[OwnedBars]) -> Vec<bars::Bars<'_>> {
-        motif
-            .iter()
-            .map(|b| bars::Bars { kind: b.kind, mirror: b.mirror, polygons: &b.polygons, counts: &b.counts, codes: &b.codes, width: b.width, span: b.span, probe: &b.probe })
-            .collect()
-    }
     let (outlined, cores) = (borrowed(&outlined), cores.as_deref().map(borrowed));
     let tiles = bars::Tiles {
         face: &face, kind: &kind, rot: &rot, mirror: &mirror, rel: &rel, place: &place, ur: &ur, vr: &vr, ev_x: &ev_x, ev_y: &ev_y,
@@ -2136,6 +2130,137 @@ fn surface_cells<'py>(
     }
 }
 
+/// A motif's bars as the engine takes them, borrowed from their owned copies
+fn borrowed(motif: &[OwnedBars]) -> Vec<bars::Bars<'_>> {
+    motif
+        .iter()
+        .map(|b| bars::Bars { kind: b.kind, mirror: b.mirror, polygons: &b.polygons, counts: &b.counts, codes: &b.codes, width: b.width, span: b.span, probe: &b.probe })
+        .collect()
+}
+
+/// `cells::floor`: a cells floor level built all in one (the add-on's built_from_cells()): its cells walked as
+/// surface_cells() walks them (m, scale, center, window: the build's reach, times the box's corner for a coarse one;
+/// cap and start), a coarse one's faces with cells coarse_coef steps or more from their root re-rooted, its bars as
+/// level_bars() builds them (each face's sigma, sigma_hi and twist, a face each of the mesh; the rule's kinds, orient,
+/// middles and radii; small and unit; the motif's outlined and cores bars; the view: reach, cover_reach, camera,
+/// outline_within and height; measures), and those too big for their distance cut near split_middle (split_tile,
+/// split_ratio), on a mesh (MeshTopology), its world (SurfaceWorld) and its chart (a SmoothChart, or None for the
+/// mesh's flat one). Returns (corners: float32 from center, sizes: int64, codes: int8, lift, split, cover, bends:
+/// whether a cell's face bends, left: the cells level_bars left, int64), or a need (the chart's).
+#[pyfunction]
+#[pyo3(signature = (topology, world, chart, m, scale, center, window, cap, start, coarse, coarse_coef, sigma, sigma_hi, twist, kinds, orient, middles, radii, small, unit, outlined, cores, reach, cover_reach, camera, outline_within, height, measures, split_middle, split_tile, split_ratio))]
+#[allow(clippy::too_many_arguments)]
+fn cells_floor<'py>(
+    py: Python<'py>,
+    topology: &Bound<'py, MeshTopology>,
+    world: &Bound<'py, SurfaceWorld>,
+    chart: Option<&Bound<'py, SmoothChart>>,
+    m: &Bound<'py, PyAny>,
+    scale: f64,
+    center: &Bound<'py, PyAny>,
+    window: f64,
+    cap: i64,
+    start: &Bound<'py, PyAny>,
+    coarse: bool,
+    coarse_coef: i64,
+    sigma: &Bound<'py, PyAny>,
+    sigma_hi: &Bound<'py, PyAny>,
+    twist: &Bound<'py, PyAny>,
+    kinds: Vec<i64>,
+    orient: &Bound<'py, PyAny>,
+    middles: &Bound<'py, PyAny>,
+    radii: &Bound<'py, PyAny>,
+    small: f64,
+    unit: Option<f64>,
+    outlined: &Bound<'py, PyAny>,
+    cores: Option<Bound<'py, PyAny>>,
+    reach: f64,
+    cover_reach: Option<f64>,
+    camera: Option<Bound<'py, PyAny>>,
+    outline_within: f64,
+    height: f64,
+    measures: (f64, f64, f64, f64, f64, f64),
+    split_middle: &Bound<'py, PyAny>,
+    split_tile: f64,
+    split_ratio: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let m = big(m)?;
+    let center = floats::<3>(center, "center")?;
+    let start = (start.get_item(0)?.extract::<usize>()?, big(&start.get_item(1)?)?, big(&start.get_item(2)?)?);
+    let floats_of = |value: &Bound<'py, PyAny>, name: &str| numbers::<f64>(value, name, "float64");
+    let (sigma, sigma_hi, twist) = (floats_of(sigma, "sigma")?, floats_of(sigma_hi, "sigma_hi")?, floats_of(twist, "twist")?);
+    let (orient, middles, radii) = (floats_of(orient, "orient")?, floats_of(middles, "middles")?, floats_of(radii, "radii")?);
+    let outlined = bars_of(outlined)?;
+    let cores = match &cores {
+        Some(cores) => Some(bars_of(cores)?),
+        None => None,
+    };
+    let (outlined, cores) = (borrowed(&outlined), cores.as_deref().map(borrowed));
+    let view = bars::View {
+        center,
+        window: reach,
+        boxed: coarse,
+        cover_reach,
+        camera: match &camera {
+            Some(camera) => Some(floats::<3>(camera, "camera")?),
+            None => None,
+        },
+        outline_within,
+        height,
+    };
+    let measures = bars::Measures {
+        bar_flatness: measures.0,
+        push_share: measures.1,
+        push_step: measures.2,
+        push_least_height: measures.3,
+        push_least_sin: measures.4,
+        split_ahead: measures.5,
+    };
+    let (topology, world) = (topology.get(), world.get());
+    let handle = match chart {
+        Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+        None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
+    };
+    let tables = bars::Tables { kinds: &kinds, rots: orient.len() / 8, orient: &orient, middles: &middles, radii: &radii };
+    let level = bars::Level { scale, small, unit };
+    let ask = cells::Ask { m: &m, scale, center, window, cap, start };
+    let floor = cells::FloorAsk {
+        coarse,
+        coarse_coef,
+        sigma: &sigma,
+        sigma_hi: &sigma_hi,
+        twist: &twist,
+        tables: &tables,
+        level: &level,
+        outlined: &outlined,
+        cores: cores.as_deref(),
+        view: &view,
+        measures: &measures,
+        split_middle: floats::<3>(split_middle, "split_middle")?,
+        split_tile,
+        split_ratio,
+    };
+    match py.detach(|| cells::floor(&topology.mesh, &handle, &world.world, &ask, &floor)) {
+        Ok(found) => {
+            let left: Vec<i64> = found.left.iter().map(|&t| t as i64).collect();
+            Ok((
+                bytearray_of(py, &found.corners, f32::to_ne_bytes)?,
+                bytearray_of(py, &found.sizes, i64::to_ne_bytes)?,
+                bytearray_of(py, &found.codes, i8::to_ne_bytes)?,
+                found.lift,
+                found.split,
+                found.cover,
+                found.bends,
+                bytearray_of(py, &left, i64::to_ne_bytes)?,
+            )
+                .into_pyobject(py)?
+                .into_any())
+        }
+        Err(smooth::Stop::Need(need)) => needed(py, need),
+        Err(error) => Err(stop(error)),
+    }
+}
+
 /// `giant::giant_level`: a giant level's pieces on a mesh's lattice (m cells across a face), worked out for the camera
 /// exactly and cut to the window: each piece's kind (int64: 0 a vertex piece, 1 an edge piece), its keys (the add-on's
 /// tuples, every piece's in a row) and how many (counts, int64), the camera (three floats, units from the anchor's
@@ -2883,7 +3008,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, cells_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles,
     };
 

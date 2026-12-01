@@ -4,14 +4,17 @@
 //! faces across the sides its kept cells reach. A cells floor build's own walk, its last big piece in Python (some
 //! three tenths of it).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use dashu::integer::IBig;
 
 use crate::below::World;
 use crate::chart::{Chart, V3};
 use crate::mesh::Mesh;
+use crate::bars;
+use crate::numbers::quotient;
 use crate::smooth::Stop;
+use crate::tiling::split_near_flat;
 
 /// A cell's kind: a quad face's square cell, or a triangle face's cell pointing out (its corner 0 the square cell's)
 /// or back (its corner 0 the square cell's (I + 1, J)); the add-on's SQUARE, UP and DOWN.
@@ -185,4 +188,129 @@ pub fn cells(mesh: &Mesh, chart: &Chart, world: &World, ask: &Ask) -> Result<Cel
         }
     }
     Ok(out)
+}
+
+/// What a cells floor build is asked beyond its walk ([`Ask`], whose window is the build's reach, a coarse one's times
+/// its box's corner): whether it's coarse, and how far from their root a coarse build's cells may be before their face
+/// is re-rooted (the add-on's COARSE_COEF); each face's least and most stretch and its bend (the mesh's, a face each:
+/// the cells' faces' sigma, sigma_hi and the chart's bend norms); the rule's tables, the level, the motif's bars, the
+/// view and measures as [`bars::level_bars`] takes them; and where bars too big for their distance are cut near (the
+/// camera, else the point below), the cut's tile (map units) and ratio ([`split_near_flat`]).
+pub struct FloorAsk<'a> {
+    pub coarse: bool,
+    pub coarse_coef: i64,
+    pub sigma: &'a [f64],
+    pub sigma_hi: &'a [f64],
+    pub twist: &'a [f64],
+    pub tables: &'a bars::Tables<'a>,
+    pub level: &'a bars::Level,
+    pub outlined: &'a [bars::Bars<'a>],
+    pub cores: Option<&'a [bars::Bars<'a>]>,
+    pub view: &'a bars::View,
+    pub measures: &'a bars::Measures,
+    pub split_middle: V3,
+    pub split_tile: f64,
+    pub split_ratio: f64,
+}
+
+/// A cells floor build: its bars' corners from the view's center (map units, float32), how many each has and their
+/// codes; the lift, whether any bar was cut into pieces and the code of a bar holding the view ([`bars::Plain`]'s);
+/// whether any of its cells is on a face that bends; and the cells [`bars::level_bars`] left (for the host to build
+/// the level its own way: none, as it is).
+pub struct Floor {
+    pub corners: Vec<f32>,
+    pub sizes: Vec<i64>,
+    pub codes: Vec<i8>,
+    pub lift: f64,
+    pub split: bool,
+    pub cover: Option<i8>,
+    pub bends: bool,
+    pub left: Vec<usize>,
+}
+
+/// A cells floor level built, all in one (the add-on's built_from_cells(): surface_cells.tiles(), then built_level()):
+/// its cells walked ([`cells`]), a coarse build's faces whose cells are coarse_coef steps or more from their root
+/// re-rooted at their cell nearest their cells' mean (Level.reroot(): placed exactly again), each cell's face's root's
+/// place and (u, v) gathered, its bars ([`bars::level_bars`]), and those too big for their distance cut near the
+/// camera ([`split_near_flat`]).
+pub fn floor(mesh: &Mesh, chart: &Chart, world: &World, ask: &Ask, floor: &FloorAsk) -> Result<Floor, Stop> {
+    let faces = mesh.len();
+    if floor.sigma.len() != faces || floor.sigma_hi.len() != faces || floor.twist.len() != faces {
+        return Err(Stop::Bad(format!("a face's stretch and bend for each of the mesh's {faces} faces")));
+    }
+    let found = cells(mesh, chart, world, ask)?;
+    let n = found.face.len();
+    let mut coef = found.coef;
+    // Each face's root as the walk placed it, those of faces with cells, in the walk's order
+    let with_cells: BTreeSet<i64> = found.face.iter().copied().collect();
+    let mut roots: Vec<Root> = found.roots.into_iter().filter(|root| with_cells.contains(&(root.face as i64))).collect();
+    let far = |c: &[i64; 2]| c[0].abs().max(c[1].abs());
+    if floor.coarse && coef.iter().map(far).max().is_some_and(|most| most > floor.coarse_coef) {
+        for root in roots.iter_mut() {
+            let rows: Vec<usize> = (0..n).filter(|&t| found.face[t] == root.face as i64).collect();
+            if rows.iter().map(|&t| far(&coef[t])).max().is_none_or(|most| most < floor.coarse_coef) {
+                continue;
+            }
+            // The cell nearest its cells' mean, the first of the nearest (their places are whole numbers: summed in
+            // any order, the same)
+            let (mut x, mut y) = (0.0f64, 0.0f64);
+            for &t in &rows {
+                (x, y) = (x + coef[t][0] as f64, y + coef[t][1] as f64);
+            }
+            let (mx, my) = (x / rows.len() as f64, y / rows.len() as f64);
+            let (mut middle, mut nearest) = (rows[0], f64::INFINITY);
+            for &t in &rows {
+                let (dx, dy) = (coef[t][0] as f64 - mx, coef[t][1] as f64 - my);
+                let distance = (dx * dx + dy * dy).sqrt();
+                if distance < nearest {
+                    (middle, nearest) = (t, distance);
+                }
+            }
+            let shift = coef[middle];
+            root.i += IBig::from(shift[0]);
+            root.j += IBig::from(shift[1]);
+            for &t in &rows {
+                coef[t] = [coef[t][0] - shift[0], coef[t][1] - shift[1]];
+            }
+            let units = world.offset_at(chart, root.face, &root.i, &root.j, ask.m)?;
+            root.place = [world.rho * units[0], world.rho * units[1], world.rho * units[2]];
+        }
+    }
+    // Each cell's face's root: its place and (u, v), exactly I / m and J / m rounded once
+    let mut placed = vec![None; faces];
+    for root in &roots {
+        placed[root.face] = Some((root.place, quotient(&root.i, ask.m), quotient(&root.j, ask.m)));
+    }
+    let (mut place, mut ur, mut vr) = (Vec::with_capacity(3 * n), Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut sigma, mut sigma_hi, mut twist) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    for &f in &found.face {
+        let f = f as usize;
+        let (p, u, v) = placed[f].ok_or_else(|| Stop::Bad(format!("cells on face {f}, which the walk gave no root")))?;
+        place.extend_from_slice(&p);
+        ur.push(u);
+        vr.push(v);
+        sigma.push(floor.sigma[f]);
+        sigma_hi.push(floor.sigma_hi[f]);
+        twist.push(floor.twist[f]);
+    }
+    let kind: Vec<i64> = found.kind.iter().map(|&k| k as i64).collect();
+    let rel: Vec<f64> = coef.iter().flat_map(|c| [c[0] as f64, c[1] as f64]).collect();
+    let (rot, mirror, ev_x, ev_y) = (vec![0i64; n], vec![0u8; n], vec![0.0; n], vec![1.0; n]);
+    let tiles = bars::Tiles {
+        face: &found.face, kind: &kind, rot: &rot, mirror: &mirror, rel: &rel, place: &place, ur: &ur, vr: &vr, ev_x: &ev_x,
+        ev_y: &ev_y, sigma: &sigma, sigma_hi: &sigma_hi, twist: &twist, sides: None,
+    };
+    let plain = bars::level_bars(chart, &tiles, floor.tables, floor.level, floor.outlined, floor.cores, floor.view, floor.measures)?;
+    let bends = twist.iter().any(|&b| b != 0.0);
+    let (corners, sizes, codes) = if plain.sizes.is_empty() {
+        (plain.corners, plain.sizes, plain.codes)
+    } else {
+        let (corners, sizes, rows) = split_near_flat(&plain.corners, &plain.sizes, 3, floor.split_middle, floor.split_tile, floor.split_ratio)
+            .map_err(|error| Stop::Bad(error.0))?;
+        let codes = rows.iter().map(|&r| plain.codes[r as usize]).collect();
+        (corners, sizes, codes)
+    };
+    let c = floor.view.center;
+    let corners = corners.chunks_exact(3).flat_map(|p| [(p[0] - c[0]) as f32, (p[1] - c[1]) as f32, (p[2] - c[2]) as f32]).collect();
+    Ok(Floor { corners, sizes, codes, lift: plain.lift, split: plain.split, cover: plain.cover, bends, left: plain.left })
 }
