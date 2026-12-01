@@ -27,7 +27,7 @@ func _ready() -> void:
 			autopilot = float(argument.trim_prefix("--autopilot=")) if "=" in argument else 20.0
 		elif argument.begins_with("--sticks="):
 			sticks = Array(argument.trim_prefix("--sticks=").split(",")).map(func(x): return float(x))
-	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty() or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())
+	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty()
 	if autopilot == 0.0:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -53,7 +53,9 @@ func _process(delta: float) -> void:
 	var h: float = map.height()
 	near = map.clip_start()
 	far = map.clip_end()
-	if drone and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
+	# A controller found since (Godot finds them a few frames in) flies the drone too
+	var flying := drone or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())
+	if flying and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
 		var raw: Array = sticks if not sticks.is_empty() else [stick("throttle", KEY_W, KEY_S), stick("yaw", KEY_D, KEY_A),
 			stick("pitch", KEY_UP, KEY_DOWN), stick("roll", KEY_RIGHT, KEY_LEFT)]
 		map.fly_sticks(raw[0], raw[1], raw[2], raw[3], delta)

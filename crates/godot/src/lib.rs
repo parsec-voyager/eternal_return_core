@@ -24,6 +24,7 @@ use eternal_return_engine::settle::Action;
 use eternal_return_engine::tick;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, INode3D, MeshInstance3D, Node3D, Shader, ShaderMaterial};
+use godot::init::InitStage;
 use godot::prelude::*;
 use map::Map;
 use std::collections::BTreeMap;
@@ -34,7 +35,21 @@ use workers::{Asked, Job, Workers};
 struct EternalReturn;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for EternalReturn {}
+unsafe impl ExtensionLibrary for EternalReturn {
+    /// At Godot's first stage, before its controller driver starts: SDL told not to read controllers through Apple's
+    /// Game Controller framework (MFi), which since macOS 27 hides a radio in USB joystick mode (an EdgeTX
+    /// RadioMaster): the add-on's controls.py sets the same hint. Unless the environment says otherwise.
+    fn min_level() -> InitLevel {
+        InitLevel::Core
+    }
+
+    fn on_stage_init(stage: InitStage) {
+        if stage == InitStage::Core && std::env::var_os("SDL_JOYSTICK_MFI").is_none() {
+            // SAFETY: Godot's main thread at its first stage: no thread reads the environment yet
+            unsafe { std::env::set_var("SDL_JOYSTICK_MFI", "0") };
+        }
+    }
+}
 
 /// The camera's near clip as a share of its height over the surface, and its far clip's ratio to its near one (the
 /// add-on's maps fly at 0.5 to 50,000)
