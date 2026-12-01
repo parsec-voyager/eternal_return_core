@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, inside, keep, layout, level, mesh, near, patch, pieces, rule, settle, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, inside, keep, layout, level, mesh, motion, near, patch, pieces, rule, settle, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2964,6 +2964,78 @@ fn lay_out_pieces<'py>(
     ])
 }
 
+// ----- the drone's motion over its surface (schedule.Motion) -----
+
+/// `motion::Motion`: a map's drone over its surface for building ahead (the add-on's schedule.Motion and its Costs):
+/// velocity(), wait(), travel(), took(), the descent, and the costs' guess() and took() (costs_guess, costs_took).
+#[pyclass(name = "Motion", module = "eternal_return_core._native")]
+struct PyMotion {
+    motion: motion::Motion,
+}
+
+#[pymethods]
+impl PyMotion {
+    #[new]
+    fn new() -> Self {
+        PyMotion { motion: motion::Motion::default() }
+    }
+
+    /// The point below's velocity (map units of this world a second): world (this world's text), point (its map
+    /// units), h, now (s), enabled (builds on worker threads), and placed: where the last point's world's map is in
+    /// this one ((offset, scale)), needed only when the last point was another world's (last_world())
+    #[pyo3(signature = (world, point, h, now, enabled, placed=None))]
+    fn velocity(&mut self, world: &str, point: &Bound<'_, PyAny>, h: f64, now: f64, enabled: bool, placed: Option<(Bound<'_, PyAny>, f64)>) -> PyResult<(f64, f64, f64)> {
+        let point = floats::<3>(point, "point")?;
+        let placed = match &placed {
+            Some((offset, scale)) => Some((floats::<3>(offset, "offset")?, *scale)),
+            None => None,
+        };
+        let mut missing = false;
+        let v = self.motion.velocity(world, point, h, now, enabled, |_last| {
+            placed.unwrap_or_else(|| {
+                missing = true;
+                ([0.0; 3], 1.0)
+            })
+        });
+        if missing {
+            return Err(PyValueError::new_err("the last point was another world's: placed (offset, scale) is needed"));
+        }
+        Ok((v[0], v[1], v[2]))
+    }
+
+    /// The last point asked about: (its world's text, the point), or None
+    fn last(&self) -> Option<(String, (f64, f64, f64))> {
+        self.motion.last.as_ref().map(|last| (last.world.clone(), (last.point[0], last.point[1], last.point[2])))
+    }
+
+    fn wait(&self, engine: &str) -> f64 {
+        self.motion.wait(engine)
+    }
+
+    fn travel(&self, seconds: f64) -> f64 {
+        self.motion.travel(seconds)
+    }
+
+    fn took(&mut self, engine: &str, seconds: f64) {
+        self.motion.took(engine, seconds)
+    }
+
+    #[getter]
+    fn descent(&self) -> f64 {
+        self.motion.descent
+    }
+
+    #[pyo3(signature = (kind, units=1.0, first=motion::COST_FIRST))]
+    fn costs_guess(&self, kind: &str, units: f64, first: f64) -> f64 {
+        self.motion.costs.guess(kind, units, first)
+    }
+
+    #[pyo3(signature = (kind, seconds, units=1.0))]
+    fn costs_took(&mut self, kind: &str, seconds: Option<f64>, units: f64) {
+        self.motion.costs.took(kind, seconds, units)
+    }
+}
+
 // ----- the view's reach -----
 
 /// `view::shown`: which of a level's pieces are shown (points: float64, three a piece, its point its distance is
@@ -3009,7 +3081,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, cells_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles,
+        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion,
     };
 
     use pyo3::prelude::*;

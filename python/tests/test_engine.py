@@ -793,6 +793,36 @@ def test_bar_at():
         assert answers == [(found, clearance)], f"case {number_}: from another thread"
 
 
+def test_motion():
+    """The drone's motion (Motion) on calls recorded in flight (vectors/engine/motion.json, recorded by the add-on's
+    tools/probes/motion_check.py): made in turn of one Motion, each answer the add-on's, to within 1e-12 (the
+    platform's ln and expm1)"""
+    cases = json.loads((ROOT / "vectors/engine/motion.json").read_text())["cases"]
+    assert len(cases) >= 1000
+    motion = _native.Motion()
+    near = lambda a, b: a == b or abs(a - b) <= 1e-12 * max(abs(a), abs(b))
+    for number_, case in enumerate(cases):
+        args, want = case["args"], floats(case["answer"])
+        call = case["call"]
+        if call == "velocity":
+            placed = None if args[5] is None else (tuple(floats(args[5])[:3]), floats(args[5])[3])
+            got = list(motion.velocity(args[0], tuple(floats(args[1])), floats([args[2]])[0], floats([args[3]])[0],
+                                       args[4], placed)) + [motion.descent]
+        elif call == "wait":
+            got = [motion.wait(args[0])]
+        elif call == "travel":
+            got = [motion.travel(floats([args[0]])[0])]
+        elif call == "took":
+            motion.took(args[0], floats([args[1]])[0])
+            got = [motion.wait(args[0])]
+        elif call == "costs_guess":
+            got = [motion.costs_guess(args[0], floats([args[1]])[0], floats([args[2]])[0])]
+        else:
+            motion.costs_took(args[0], None if args[1] is None else floats([args[1]])[0], floats([args[2]])[0])
+            got = [motion.costs_guess(args[0], 1.0)]
+        assert all(near(a, b) for a, b in zip(got, want)) and len(got) == len(want), f"call {number_} ({call})"
+
+
 def test_frames_due():
     """The 3D frames' builds due in a tick (frames_due) on asks recorded in flight on every kind of map with frames,
     with the add-on's own answers (vectors/engine/frames.json, recorded by the add-on's
@@ -877,6 +907,7 @@ if __name__ == "__main__":
     test_bar_at()
     print("engine: which of a level's bars a point is in, as the add-on answered on recorded asks")
     test_frames_due()
+    test_motion()
     print("engine: the 3D frames' builds due come out as the add-on rated them on recorded asks")
     test_face_topology()
     print("engine: a mesh's faces as Blender takes them, fanned and not")

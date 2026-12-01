@@ -45,6 +45,7 @@ pub mod keep;
 pub mod layout;
 pub mod level;
 pub mod mesh;
+pub mod motion;
 pub mod near;
 pub mod numbers;
 pub mod patch;
