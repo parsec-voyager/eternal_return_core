@@ -1,0 +1,4 @@
+# Built (cargo build --release -p eternal_return_godot, copied) and exported (the add-on's tools/export_map.py)
+bin/
+maps/
+.godot/

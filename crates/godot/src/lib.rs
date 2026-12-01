@@ -1,0 +1,443 @@
+//! A surface map's floor flown in Godot (gdext): the engine's floor (cell_floor::CellFloor: the point below, the tick,
+//! the giant levels, the builds) with Godot drawing it. The node, ErSurfaceMap, loads a map the add-on exported
+//! (tools/export_map.py), keeps the camera's place in map units as f64 and draws everything about it (the camera stays
+//! at the origin: a float32 scene however deep the drone flies), builds levels on worker threads of its own, and each
+//! frame carries out the floor's decisions: a level written as a mesh, its fade a shader parameter (its colors are the
+//! floor's mixed with its own by how much it shows: one uniform, not its colors rewritten), let go, placed, pushed
+//! apart (each scaled about the camera by 1 + its push: the picture unchanged, the depths apart), the floor tinted by
+//! the giant level the drone is in. A script flies the camera (fly(), height()).
+
+mod map;
+mod workers;
+
+use eternal_return_engine::below::{Below, below};
+use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
+use eternal_return_engine::cells::Floor;
+use eternal_return_engine::chart::{Chart, V3};
+use eternal_return_engine::motion::Motion;
+use eternal_return_engine::settle::Action;
+use eternal_return_engine::tick;
+use godot::classes::mesh::{ArrayType, PrimitiveType};
+use godot::classes::{ArrayMesh, INode3D, MeshInstance3D, Node3D, Shader, ShaderMaterial};
+use godot::prelude::*;
+use map::Map;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
+use workers::{Asked, Job, Workers};
+
+struct EternalReturn;
+
+#[gdextension]
+unsafe impl ExtensionLibrary for EternalReturn {}
+
+/// The camera's near clip as a share of its height over the surface, and its far clip's ratio to its near one (the
+/// add-on's maps fly at 0.5 to 50,000)
+const NEAR_SHARE: f64 = 0.1;
+const CLIP_RATIO: f64 = 100_000.0;
+/// Worker threads for the builds
+const WORKERS: usize = 4;
+
+/// A level's material: its colors (the vertices') shown by `shown` over the floor's, lit from both sides
+const SHADER: &str = "shader_type spatial;
+render_mode cull_disabled;
+uniform float shown = 1.0;
+uniform vec4 floor_color : source_color;
+void fragment() {
+    ALBEDO = mix(floor_color.rgb, COLOR.rgb, shown);
+    if (!FRONT_FACING) { NORMAL = -NORMAL; }
+}
+";
+
+#[derive(GodotClass)]
+#[class(base=Node3D)]
+pub struct ErSurfaceMap {
+    /// The exported map (res:// or a file path)
+    #[export]
+    map_path: GString,
+    map: Option<Arc<Map>>,
+    floor: CellFloor,
+    motion: Motion,
+    workers: Option<Workers>,
+    /// The camera's place, map units (f64: the scene is drawn about it)
+    camera: V3,
+    below: Option<Below>,
+    height: f64,
+    /// Finished builds' bars until they're written
+    ready: BTreeMap<i64, Floor>,
+    levels: BTreeMap<i64, Gd<MeshInstance3D>>,
+    surface: Option<Gd<MeshInstance3D>>,
+    shader: Option<Gd<Shader>>,
+    clock: Instant,
+    spent: f64,
+    ticks: u64,
+    base: Base<Node3D>,
+}
+
+#[godot_api]
+impl INode3D for ErSurfaceMap {
+    fn init(base: Base<Node3D>) -> Self {
+        ErSurfaceMap {
+            map_path: GString::new(),
+            map: None,
+            floor: CellFloor::default(),
+            motion: Motion::default(),
+            workers: None,
+            camera: [0.0; 3],
+            below: None,
+            height: 1.0,
+            ready: BTreeMap::new(),
+            levels: BTreeMap::new(),
+            surface: None,
+            shader: None,
+            clock: Instant::now(),
+            spent: 0.0,
+            ticks: 0,
+            base,
+        }
+    }
+
+    fn ready(&mut self) {
+        let path = godot::classes::ProjectSettings::singleton().globalize_path(&self.map_path).to_string();
+        let map = match Map::load(&path) {
+            Ok(map) => Arc::new(map),
+            Err(error) => {
+                godot_error!("ErSurfaceMap: {error}");
+                return;
+            }
+        };
+        godot_print!("ErSurfaceMap: {} ({} faces, world {}, k {})", map.name, map.corners.len(), map.text, map.k);
+        // The map's axes are Blender's (z up): turned to Godot's (y up)
+        self.base_mut().set_rotation_degrees(Vector3::new(-90.0, 0.0, 0.0));
+        let mut shader = Shader::new_gd();
+        shader.set_code(SHADER);
+        self.shader = Some(shader);
+        self.camera = map.camera.unwrap_or([0.0, -3.0, 2.0]);
+        self.surface = Some(self.surface_mesh(&map));
+        self.workers = Some(Workers::new(map.clone(), WORKERS));
+        self.map = Some(map);
+    }
+
+    fn process(&mut self, _delta: f64) {
+        let began = Instant::now();
+        self.tick();
+        self.spent += began.elapsed().as_secs_f64();
+        self.ticks += 1;
+    }
+}
+
+#[godot_api]
+impl ErSurfaceMap {
+    /// The camera moved by delta (Godot's axes, map units)
+    #[func]
+    fn fly(&mut self, delta: Vector3) {
+        let (x, y, z) = (delta.x as f64, delta.y as f64, delta.z as f64);
+        // Godot's (x, y, z) is the map's (x, -z, y)
+        self.camera = [self.camera[0] + x, self.camera[1] - z, self.camera[2] + y];
+    }
+
+    /// The camera's height over the surface (map units)
+    #[func]
+    fn height(&self) -> f64 {
+        self.height
+    }
+
+    #[func]
+    fn clip_start(&self) -> f64 {
+        self.height * NEAR_SHARE
+    }
+
+    #[func]
+    fn clip_end(&self) -> f64 {
+        self.height * NEAR_SHARE * CLIP_RATIO
+    }
+
+    /// Up from the camera's point below: toward the camera (Godot's axes); zero before the first tick
+    #[func]
+    fn up(&self) -> Vector3 {
+        let (Some(found), Some(map)) = (self.below.as_ref(), self.map.as_ref()) else { return Vector3::ZERO };
+        let rho = map.world.rho;
+        let d = [self.camera[0] - rho * found.foot[0], self.camera[1] - rho * found.foot[1], self.camera[2] - rho * found.foot[2]];
+        let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if length <= 0.0 || length.is_nan() {
+            return Vector3::ZERO;
+        }
+        Vector3::new((d[0] / length) as f32, (d[2] / length) as f32, (-d[1] / length) as f32)
+    }
+
+    /// A line of what the floor is doing: levels drawn and waiting, builds waiting and under way, the tick's mean ms
+    #[func]
+    fn stats(&self) -> GString {
+        let (drawn, ready) = self.floor.records.summary();
+        let (waiting, running) = self.workers.as_ref().map(|w| w.load()).unwrap_or((0, 0));
+        let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
+        GString::from(format!(
+            "height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms",
+            self.height,
+            drawn.len(),
+            drawn.last().map(|d| d.0),
+            ready.len(),
+            waiting,
+            running,
+            ms
+        ).as_str())
+    }
+}
+
+impl ErSurfaceMap {
+    fn material(&self, shown: f64, floor: [f32; 4]) -> Gd<ShaderMaterial> {
+        let mut material = ShaderMaterial::new_gd();
+        material.set_shader(self.shader.as_ref().expect("made at ready"));
+        material.set_shader_parameter("shown", &shown.to_variant());
+        material.set_shader_parameter("floor_color", &Color::from_rgba(floor[0], floor[1], floor[2], floor[3]).to_variant());
+        material
+    }
+
+    /// The map's own surface, under every level: the floor's color (or the tint)
+    fn surface_mesh(&mut self, map: &Map) -> Gd<MeshInstance3D> {
+        let (mut vertices, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+        for face in &map.corners {
+            let p: Vec<V3> = face.iter().map(|&v| map.positions[v]).collect();
+            let normal = polygon_normal(&p);
+            let first = vertices.len() as i32;
+            for q in &p {
+                vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
+                normals.push(normal);
+            }
+            for i in 1..p.len() as i32 - 1 {
+                indices.extend([first, first + i, first + i + 1]);
+            }
+        }
+        let colors = vec![Color::from_rgba(1.0, 1.0, 1.0, 1.0); vertices.len()];
+        let mesh = array_mesh(vertices, normals, colors, indices);
+        let mut node = MeshInstance3D::new_alloc();
+        node.set_mesh(&mesh);
+        node.set_material_override(&self.material(0.0, map.colors.floor));
+        self.base_mut().add_child(&node);
+        node
+    }
+
+    /// Level d's finished build written as a mesh (none if it came out empty), showing shown of its colors
+    fn write_level(&mut self, map: &Map, d: i64, bars: &Floor, shown: f64) {
+        if bars.sizes.is_empty() {
+            if let Some(mut node) = self.levels.remove(&d) {
+                node.queue_free();
+            }
+            return;
+        }
+        let table = map.level_colors(d);
+        let (mut vertices, mut normals, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut at = 0usize;
+        for (bar, &size) in bars.sizes.iter().enumerate() {
+            let size = size as usize;
+            let p: Vec<V3> = (at..at + size).map(|c| [bars.corners[3 * c] as f64, bars.corners[3 * c + 1] as f64, bars.corners[3 * c + 2] as f64]).collect();
+            at += size;
+            let normal = polygon_normal(&p);
+            let c = table.get(bars.codes[bar].max(0) as usize).copied().unwrap_or(map.colors.outline);
+            let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
+            let first = vertices.len() as i32;
+            for q in &p {
+                vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
+                normals.push(normal);
+                colors.push(color);
+            }
+            for i in 1..size as i32 - 1 {
+                indices.extend([first, first + i, first + i + 1]);
+            }
+        }
+        let mesh = array_mesh(vertices, normals, colors, indices);
+        let material = self.material(shown, map.colors.floor);
+        let mut node = match self.levels.get(&d) {
+            Some(node) => node.clone(),
+            None => {
+                let node = MeshInstance3D::new_alloc();
+                self.base_mut().add_child(&node);
+                self.levels.insert(d, node.clone());
+                node
+            }
+        };
+        node.set_mesh(&mesh);
+        node.set_material_override(&material);
+        node.set_visible(false);
+    }
+
+    fn set_shown(&mut self, d: i64, shown: f64) {
+        if let Some(node) = self.levels.get(&d)
+            && let Some(material) = node.get_material_override()
+        {
+            material.cast::<ShaderMaterial>().set_shader_parameter("shown", &shown.to_variant());
+        }
+    }
+
+    fn tick(&mut self) {
+        let Some(map) = self.map.clone() else { return };
+        let now = self.clock.elapsed().as_secs_f64();
+        let chart = Chart::Flat(&map.chart);
+        let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
+        let found = match below(&map.mesh, &chart, &map.search, &map.world, self.camera, start) {
+            Ok(found) => found,
+            Err(error) => {
+                godot_warn!("ErSurfaceMap: the point below: {error:?}");
+                return;
+            }
+        };
+        self.height = (found.height.abs() * map.world.rho).max(1e-300);
+        // The builds finished since: kept to write if the floor still waits for them (it takes in only those)
+        let jobs: Vec<i64> = self.floor.jobs.iter().map(|(d, _)| *d).collect();
+        let mut finished = Vec::new();
+        for done in self.workers.as_ref().map(|w| w.finished()).unwrap_or_default() {
+            match done.result {
+                Ok((bars, built)) => {
+                    if jobs.contains(&done.d) {
+                        self.ready.insert(done.d, bars);
+                    }
+                    finished.push(Finished::Built { d: done.d, world: map.text.clone(), built, ran: Some(done.ran) });
+                }
+                Err(error) => {
+                    godot_warn!("ErSurfaceMap: level {} failed: {error}", done.d);
+                    finished.push(Finished::Failed { d: done.d });
+                }
+            }
+        }
+        let s = &map.settings;
+        let settings = tick::Settings {
+            focal: s.focal,
+            bar: 2.0 * s.half_width,
+            outline: s.outline,
+            radius: s.radius,
+            min_bar_px: s.min_bar_px,
+            sight: s.window * self.height * NEAR_SHARE * CLIP_RATIO,
+            fade: s.fade.clone(),
+            fade_grain: map.fade_grain,
+            fade_steps: map.fade_steps,
+        };
+        let at = cell_floor::Map {
+            text: &map.text,
+            world: &map.world,
+            levels: map.levels,
+            k: map.k,
+            mesh: &map.mesh,
+            chart: &chart,
+            corner_edges: &map.corner_edges,
+            motif: &map.motif,
+            face: found.face,
+            sides: map.mesh.sides(found.face),
+            sigma: map.sigma[found.face],
+            base: (&found.base.0, &found.base.1),
+            d: found.d,
+            height: found.height,
+            foot: found.foot,
+        };
+        let decided = match self.floor.tick(&mut self.motion, &at, self.camera, settings, &map.tunables, now, now, false, true, finished) {
+            Ok(Ticked::Flight(decided)) => decided,
+            Ok(Ticked::Start) => return,
+            Err(error) => {
+                godot_warn!("ErSurfaceMap: the tick: {error:?}");
+                return;
+            }
+        };
+        for action in &decided.actions {
+            match action {
+                Action::Write { d, shown } => {
+                    if let Some(bars) = self.ready.remove(d) {
+                        self.write_level(&map, *d, &bars, *shown);
+                    }
+                }
+                Action::Drop { d } => {
+                    self.ready.remove(d);
+                }
+                Action::Recolor { d, shown } => self.set_shown(*d, *shown),
+                Action::Ask { d, priority, urgent, coarse, center, .. } => {
+                    let (Some(ask), Some(workers)) = (self.floor.build_ask(action), self.workers.as_ref()) else { continue };
+                    match workers.ask(Job { d: *d, priority: *priority, ask }) {
+                        Asked::Submitted => self.floor.submitted(*d, cell_floor::Job { asked: now, priority: *priority, center: *center, world: map.text.clone(), coarse: *coarse, urgent: *urgent }),
+                        Asked::Running => self.floor.rerated(*d, *priority, *urgent),
+                    }
+                }
+                Action::Free { d } => {
+                    if let Some(mut node) = self.levels.remove(d) {
+                        node.queue_free();
+                    }
+                }
+                Action::Cancel { d } => {
+                    if let Some(workers) = self.workers.as_ref() {
+                        workers.cancel(*d);
+                    }
+                }
+            }
+        }
+        let done = match self.floor.finish(&at, &decided.wanted, decided.covered) {
+            Ok(done) => done,
+            Err(error) => {
+                godot_warn!("ErSurfaceMap: the finish: {error:?}");
+                return;
+            }
+        };
+        // Each level placed about the camera and pushed: scaled about it by 1 + its push, finer on top
+        let mut push = BTreeMap::new();
+        for (rank, d) in done.pushed.iter().enumerate() {
+            push.insert(*d, rank as f64 * map.push_step);
+        }
+        let deepest = done.pushed.len() as f64 * map.push_step;
+        let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
+        for (d, node) in self.levels.iter_mut() {
+            if !shown.contains(d) {
+                node.set_visible(false);
+            }
+        }
+        for (d, center, scale) in &done.places {
+            if let Some(node) = self.levels.get_mut(d) {
+                let p = 1.0 + push.get(d).copied().unwrap_or(0.0);
+                let at = [(center[0] - self.camera[0]) * p, (center[1] - self.camera[1]) * p, (center[2] - self.camera[2]) * p];
+                node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
+                node.set_scale(Vector3::splat((scale * p) as f32));
+                node.set_visible(true);
+            }
+        }
+        // The map's own surface, under them all: the giant level's color the drone is in, else the floor's
+        let tint = match done.tint {
+            Some((source, (strip, paint))) => {
+                if strip {
+                    map.colors.outline
+                } else {
+                    let table = map.level_colors(source);
+                    table.get(3 * paint.max(0) as usize).copied().unwrap_or(map.colors.floor)
+                }
+            }
+            None => map.colors.floor,
+        };
+        if let Some(surface) = self.surface.as_mut() {
+            let p = 1.0 + deepest;
+            let place = [-self.camera[0] * p, -self.camera[1] * p, -self.camera[2] * p];
+            surface.set_position(Vector3::new(place[0] as f32, place[1] as f32, place[2] as f32));
+            surface.set_scale(Vector3::splat(p as f32));
+            if let Some(material) = surface.get_material_override() {
+                let mut material = material.cast::<ShaderMaterial>();
+                material.set_shader_parameter("floor_color", &Color::from_rgba(tint[0], tint[1], tint[2], tint[3]).to_variant());
+            }
+        }
+        self.below = Some(found);
+    }
+}
+
+fn polygon_normal(p: &[V3]) -> Vector3 {
+    if p.len() < 3 {
+        return Vector3::UP;
+    }
+    let (a, b) = ([p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]], [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]]);
+    let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if length > 0.0 { Vector3::new((n[0] / length) as f32, (n[1] / length) as f32, (n[2] / length) as f32) } else { Vector3::UP }
+}
+
+fn array_mesh(vertices: Vec<Vector3>, normals: Vec<Vector3>, colors: Vec<Color>, indices: Vec<i32>) -> Gd<ArrayMesh> {
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    arrays.set(ArrayType::VERTEX.ord() as usize, &PackedVector3Array::from(vertices.as_slice()).to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &PackedVector3Array::from(normals.as_slice()).to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &PackedColorArray::from(colors.as_slice()).to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &PackedInt32Array::from(indices.as_slice()).to_variant());
+    let mut mesh = ArrayMesh::new_gd();
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    mesh
+}

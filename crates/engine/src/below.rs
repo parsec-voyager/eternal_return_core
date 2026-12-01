@@ -259,6 +259,46 @@ fn rational_of(point: &Exact) -> [RBig; 3] {
 
 /// The point of a face of k sides' lattice of M cells across nearest (u, v) (in cells, floats): rounded (halves to
 /// even, as Python's round()), kept in the face (the add-on's surface.nearest_point())
+/// Where a point (the world's base (I, J) plus d level steps) is in a level's cells of its face, exactly ((u, v) in
+/// cells: the add-on's Below.cell_place()), in a world of so many levels, k x k a level. None for a d that isn't
+/// finite.
+pub fn cell_place(levels: i64, k: i64, base: (&IBig, &IBig), d: [f64; 2], level: i64) -> Option<(RBig, RBig)> {
+    let (d0, d1) = (crate::numbers::float_rational(d[0])?, crate::numbers::float_rational(d[1])?);
+    let shift = levels - level;
+    let k = IBig::from(k);
+    let place = |b: &IBig, d: RBig| -> RBig {
+        let u = RBig::from(b.clone()) + d;
+        if shift >= 0 { u / RBig::from(k.pow(shift as usize)) } else { u * RBig::from(k.pow(shift.unsigned_abs() as usize)) }
+    };
+    Some((place(base.0, d0), place(base.1, d1)))
+}
+
+/// Python's round() of a rational: to the nearest whole number, a half to the even one
+fn round_half_even(x: &RBig) -> IBig {
+    let floor = x.floor();
+    let rest = x - RBig::from(floor.clone());
+    let half = RBig::from_parts(IBig::ONE, dashu::integer::UBig::from(2u8));
+    let odd = &floor % IBig::from(2) != IBig::ZERO;
+    if rest > half || (rest == half && odd) { floor + IBig::ONE } else { floor }
+}
+
+/// The point of a face of k sides' lattice of m cells across nearest (u, v) in its parameters (in cells), exactly
+/// (the add-on's surface.nearest_point()): rounded, kept in the face, and past a triangle's long side backed off along
+/// whichever was rounded up the more
+pub fn nearest_point_exact(k: usize, u: &RBig, v: &RBig, m: &IBig) -> (IBig, IBig) {
+    let clamp = |x: IBig| x.max(IBig::ZERO).min(m.clone());
+    let (mut i, mut j) = (clamp(round_half_even(u)), clamp(round_half_even(v)));
+    while k == 3 && &i + &j > *m {
+        let (up_i, up_j) = (RBig::from(i.clone()) - u, RBig::from(j.clone()) - v);
+        if (up_i >= up_j && i > IBig::ZERO) || j == IBig::ZERO {
+            i -= IBig::ONE;
+        } else {
+            j -= IBig::ONE;
+        }
+    }
+    (i, j)
+}
+
 fn nearest_point(k: usize, u: f64, v: f64, m: f64) -> (f64, f64) {
     let (mut i, mut j) = (round_even(u).max(0.0).min(m), round_even(v).max(0.0).min(m));
     while k == 3 && i + j > m {

@@ -16,7 +16,7 @@ use crate::motion::Motion;
 use crate::records::{Built, Records};
 use crate::settle::{self, Action, Tunables};
 use crate::smooth::Stop;
-use crate::tick::{Settings, Shrink, Under, drone, measure};
+use crate::tick::{Measured, Settings, Shrink, Under, drone, measure};
 use dashu::integer::IBig;
 use std::collections::BTreeMap;
 
@@ -118,6 +118,8 @@ pub struct CellFloor {
     places: Places,
     /// The last tick's foot, sight and coarsest level drawn (finish() works from them)
     last: Option<(V3, f64, i64)>,
+    /// The last tick's measures (a host's builds are asked from them: build_ask())
+    measured: Option<Measured<'static>>,
 }
 
 impl CellFloor {
@@ -156,6 +158,7 @@ impl CellFloor {
         let drawable = self.giants.edge(&mut self.places, &here, m.drawable, |d| records.is_drawn(d))?;
         let floor_wait = motion.wait("floor");
         self.last = Some((m.foot, m.sight, drawable));
+        self.measured = Some(m.clone());
         if first || !workers {
             return Ok(Ticked::Start);
         }
@@ -224,6 +227,14 @@ impl CellFloor {
         }
     }
 
+    /// The build an Ask stands for, as the last tick measured the drone (the add-on's FloorTick.build()): its level,
+    /// coarse or not, its middle and reach, the drone's height and foot, the camera when it's drawn, and the level's
+    /// outline reach. None for another action, or before a tick.
+    pub fn build_ask(&self, action: &Action) -> Option<BuildAsk> {
+        let (Action::Ask { d, coarse, center, reach, .. }, Some(m)) = (action, self.measured.as_ref()) else { return None };
+        Some(BuildAsk { d: *d, coarse: *coarse, center: *center, reach: *reach, height: m.height, foot: m.foot, camera: m.camera_soon, outline_within: m.outline_within(*d) })
+    }
+
     /// A build asked of the host's workers (what an Ask became when the host handed it in): in its place if one of
     /// its level's is still under way, else last
     pub fn submitted(&mut self, d: i64, job: Job) {
@@ -268,4 +279,121 @@ impl CellFloor {
         let tint = if covered { None } else { self.giants.tint(&mut self.places, &map.here(foot, sight), top)? };
         Ok(Finish { places, tint, pushed: self.records.with_objects() })
     }
+}
+
+/// The add-on's constants a floor build takes (surface_cells.CELL_REACH, its surface_substitution's COARSE_COEF,
+/// BOX_CORNER, COVER_SHARE, the bars' measures, SPLIT_AHEAD, SPLIT_TILE, STALE_HEIGHT and tiling's SPLIT_RATIO)
+#[derive(Debug, Clone)]
+pub struct BuildConstants {
+    pub cell_reach: i64,
+    pub coarse_coef: i64,
+    pub box_corner: f64,
+    pub cover_share: f64,
+    pub measures: [f64; 6],
+    pub split_ahead: f64,
+    pub split_tile: f64,
+    pub split_ratio: f64,
+    pub stale_height: f64,
+}
+
+/// What a floor's builds take of the map, never changed in flight: its mesh, chart and the point below's search,
+/// each face's stretch (sigma, sigma_hi) and bend (twist), the rule's cell kinds and tables, the motif's bars
+/// (outlined, and the cores' if they differ), the constants
+pub struct BuildMap<'a> {
+    pub mesh: &'a Mesh,
+    pub chart: &'a Chart<'a>,
+    pub search: &'a crate::below::Search,
+    pub sigma: &'a [f64],
+    pub sigma_hi: &'a [f64],
+    pub twist: &'a [f64],
+    pub tables: &'a crate::bars::Tables<'a>,
+    pub outlined: &'a [crate::bars::Bars<'a>],
+    pub cores: Option<&'a [crate::bars::Bars<'a>]>,
+    pub constants: &'a BuildConstants,
+}
+
+/// A build asked for (CellFloor::build_ask()): level d, coarse or not, round center out to reach (map units), for a
+/// drone height high over foot, the camera where it will be, and the level's outline reach
+#[derive(Debug, Clone)]
+pub struct BuildAsk {
+    pub d: i64,
+    pub coarse: bool,
+    pub center: V3,
+    pub reach: f64,
+    pub height: f64,
+    pub foot: V3,
+    pub camera: V3,
+    pub outline_within: f64,
+}
+
+/// A floor level built (the add-on's core_cells_floor(), built_from_cells()): its bars (crate::cells::floor()) and
+/// its record, in a world (its levels, k x k a level). Its cells walked from the lattice point of the level
+/// nearest the build's middle; a coarse build's box its reach times BOX_CORNER, a bar holding COVER_SHARE of it looked
+/// for; outlines cut for the camera if the drone is within their reach; bars cut for a drone SPLIT_AHEAD of its height
+/// high. Cells the bars left (none on a cells map, as it is) are an error.
+pub fn build(map: &BuildMap, world: &World, levels: i64, k: i64, ask: &BuildAsk) -> Result<(crate::cells::Floor, Built), Stop> {
+    let c = map.constants;
+    let shrink = Shrink::Cells(k);
+    let m = IBig::from(k).pow(ask.d.max(0) as usize);
+    let scale = world.rho * shrink.shrink_float(ask.d, levels);
+    let below = crate::below::below(map.mesh, map.chart, map.search, world, ask.center, None)?;
+    let (u, v) = crate::below::cell_place(levels, k, (&below.base.0, &below.base.1), below.d, ask.d).ok_or_else(|| Stop::Bad("a point below with no place".into()))?;
+    let (i, j) = crate::below::nearest_point_exact(map.mesh.sides(below.face), &u, &v, &m);
+    let near = ask.height < ask.outline_within;
+    let cut_for = ask.height * c.split_ahead;
+    let level = crate::bars::Level { scale, small: shrink.shrink_float(ask.d, 0), unit: Some(crate::numbers::quotient(&IBig::ONE, &world.n)) };
+    let view = crate::bars::View {
+        center: ask.center,
+        window: ask.reach,
+        boxed: ask.coarse,
+        cover_reach: ask.coarse.then_some(ask.reach * c.cover_share),
+        camera: Some(ask.camera),
+        outline_within: if near { ask.outline_within } else { 0.0 },
+        height: ask.height,
+    };
+    let [bar_flatness, push_share, push_step, push_least_height, push_least_sin, split_ahead] = c.measures;
+    let measures = crate::bars::Measures { bar_flatness, push_share, push_step, push_least_height, push_least_sin, split_ahead };
+    let cells_ask = crate::cells::Ask {
+        m: &m,
+        scale,
+        center: ask.center,
+        window: ask.reach * if ask.coarse { c.box_corner } else { 1.0 },
+        cap: c.cell_reach,
+        start: (below.face, i, j),
+    };
+    let floor_ask = crate::cells::FloorAsk {
+        coarse: ask.coarse,
+        coarse_coef: c.coarse_coef,
+        sigma: map.sigma,
+        sigma_hi: map.sigma_hi,
+        twist: map.twist,
+        tables: map.tables,
+        level: &level,
+        outlined: map.outlined,
+        cores: map.cores,
+        view: &view,
+        measures: &measures,
+        split_middle: ask.camera,
+        split_tile: c.split_tile * ask.height,
+        split_ratio: c.split_ratio,
+    };
+    let floor = crate::cells::floor(map.mesh, map.chart, world, &cells_ask, &floor_ask)?;
+    if !floor.left.is_empty() {
+        return Err(Stop::Bad(format!("{} cells the bars left", floor.left.len())));
+    }
+    let holds = (floor.lift.is_finite() && ask.height + floor.lift > 0.0).then_some(ask.height + floor.lift);
+    let built = Built {
+        center: ask.center,
+        camera: near.then_some(ask.camera),
+        window: ask.reach,
+        shown: 1.0,
+        coarse: ask.coarse,
+        cover: floor.cover.is_some(),
+        empty: ask.coarse && floor.sizes.is_empty(),
+        split_height: floor.split.then_some(cut_for),
+        holds,
+        urgent: floor.bends.then_some(ask.height / c.stale_height),
+        faces: floor.sizes.len() as i64,
+    };
+    Ok((floor, built))
 }

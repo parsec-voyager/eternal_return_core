@@ -8,7 +8,7 @@
 //! Its arithmetic is numpy's, term for term: a turn of a point summed left to right, a norm of two the plain sum of
 //! squares, hypot the platform's, and min keeping a NaN as numpy's does.
 
-use crate::numbers::{float_rational, quotient};
+use crate::numbers::quotient;
 use crate::settle::py_max;
 use crate::tick::Shrink;
 use dashu::integer::IBig;
@@ -338,15 +338,8 @@ pub struct CellMotif {
 /// piece is cut to its cell, the cell it's in holds all that can hold it. NaN for a d that isn't finite.
 #[allow(clippy::too_many_arguments)]
 pub fn cell(n: &IBig, levels: i64, k: i64, rho: f64, level: i64, sides: usize, base: (&IBig, &IBig), d: [f64; 2], sigma: f64, motif: &CellMotif) -> (Option<(bool, i64)>, f64) {
-    let (Some(d0), Some(d1)) = (float_rational(d[0]), float_rational(d[1])) else { return (None, f64::NAN) };
-    let shift = levels - level;
-    let k_big = IBig::from(k);
-    let place = |b: &IBig, d: RBig| -> RBig {
-        let u = RBig::from(b.clone()) + d;
-        if shift >= 0 { u / RBig::from(k_big.pow(shift as usize)) } else { u * RBig::from(k_big.pow(shift.unsigned_abs() as usize)) }
-    };
-    let (u, v) = (place(base.0, d0), place(base.1, d1));
-    let across = k_big.pow(level.max(0) as usize);
+    let Some((u, v)) = crate::below::cell_place(levels, k, base, d, level) else { return (None, f64::NAN) };
+    let across = IBig::from(k).pow(level.max(0) as usize);
     let cell_of = |u: &RBig| u.floor().max(IBig::ZERO).min(&across - IBig::ONE);
     let here_of = |u: RBig, i: IBig| {
         let x = u - RBig::from(i);

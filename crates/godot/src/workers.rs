@@ -1,0 +1,142 @@
+//! The floor's builds on worker threads of this host's own: a queue the lowest priority first (the floor's decisions
+//! rate them so), an ask for a level whose build is still waiting taking its place, one under way left to finish.
+//! Each build is the engine's (cell_floor::build()) on the map shared read-only.
+
+use crate::map::Map;
+use eternal_return_engine::cell_floor::{BuildAsk, BuildMap, build};
+use eternal_return_engine::cells::Floor;
+use eternal_return_engine::chart::Chart;
+use eternal_return_engine::records::Built;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+/// A build asked for: its level, priority (lower first) and what to build
+pub struct Job {
+    pub d: i64,
+    pub priority: f64,
+    pub ask: BuildAsk,
+}
+
+/// A build finished: its level, its bars and record (or why it failed), and how long it ran (s)
+pub struct Done {
+    pub d: i64,
+    pub result: Result<(Floor, Built), String>,
+    pub ran: f64,
+}
+
+/// What an ask became: handed in (new, or in place of one still waiting), or left to one under way
+pub enum Asked {
+    Submitted,
+    Running,
+}
+
+#[derive(Default)]
+struct Queue {
+    pending: Vec<Job>,
+    running: BTreeSet<i64>,
+    done: Vec<Done>,
+    stop: bool,
+}
+
+pub struct Workers {
+    shared: Arc<(Mutex<Queue>, Condvar)>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+fn run(map: &Map, ask: &BuildAsk) -> Result<(Floor, Built), String> {
+    let (outlined, cores): (Vec<_>, Option<Vec<_>>) = (map.outlined.iter().map(|b| b.borrowed()).collect(), map.cores.as_ref().map(|c| c.iter().map(|b| b.borrowed()).collect()));
+    let tables = eternal_return_engine::bars::Tables { kinds: &map.kinds, rots: map.orient.len() / 8, orient: &map.orient, middles: &map.middles, radii: &map.radii };
+    let chart = Chart::Flat(&map.chart);
+    let at = BuildMap {
+        mesh: &map.mesh,
+        chart: &chart,
+        search: &map.search,
+        sigma: &map.sigma,
+        sigma_hi: &map.sigma_hi,
+        twist: &map.twist,
+        tables: &tables,
+        outlined: &outlined,
+        cores: cores.as_deref(),
+        constants: &map.constants,
+    };
+    build(&at, &map.world, map.levels, map.k, ask).map_err(|e| format!("{e:?}"))
+}
+
+impl Workers {
+    pub fn new(map: Arc<Map>, count: usize) -> Workers {
+        let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let threads = (0..count)
+            .map(|_| {
+                let (shared, map) = (shared.clone(), map.clone());
+                std::thread::spawn(move || {
+                    let (lock, ready) = &*shared;
+                    loop {
+                        let job = {
+                            let mut queue = lock.lock().expect("the queue's lock");
+                            while queue.pending.is_empty() && !queue.stop {
+                                queue = ready.wait(queue).expect("the queue's lock");
+                            }
+                            if queue.stop {
+                                return;
+                            }
+                            let first = (0..queue.pending.len()).fold(0, |best, i| if queue.pending[i].priority < queue.pending[best].priority { i } else { best });
+                            let job = queue.pending.remove(first);
+                            queue.running.insert(job.d);
+                            job
+                        };
+                        let began = Instant::now();
+                        let result = run(&map, &job.ask);
+                        let ran = began.elapsed().as_secs_f64();
+                        let mut queue = lock.lock().expect("the queue's lock");
+                        queue.running.remove(&job.d);
+                        queue.done.push(Done { d: job.d, result, ran });
+                    }
+                })
+            })
+            .collect();
+        Workers { shared, threads }
+    }
+
+    /// A build asked for: in place of its level's still waiting, or left to one under way
+    pub fn ask(&self, job: Job) -> Asked {
+        let (lock, ready) = &*self.shared;
+        let mut queue = lock.lock().expect("the queue's lock");
+        if queue.running.contains(&job.d) {
+            return Asked::Running;
+        }
+        match queue.pending.iter_mut().find(|waiting| waiting.d == job.d) {
+            Some(waiting) => *waiting = job,
+            None => queue.pending.push(job),
+        }
+        ready.notify_one();
+        Asked::Submitted
+    }
+
+    /// Level d's build let go, if it's still waiting
+    pub fn cancel(&self, d: i64) {
+        self.shared.0.lock().expect("the queue's lock").pending.retain(|waiting| waiting.d != d);
+    }
+
+    /// The builds finished since the last look
+    pub fn finished(&self) -> Vec<Done> {
+        std::mem::take(&mut self.shared.0.lock().expect("the queue's lock").done)
+    }
+
+    /// (waiting, under way)
+    pub fn load(&self) -> (usize, usize) {
+        let queue = self.shared.0.lock().expect("the queue's lock");
+        (queue.pending.len(), queue.running.len())
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        self.shared.0.lock().expect("the queue's lock").stop = true;
+        self.shared.1.notify_all();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}

@@ -1,0 +1,265 @@
+//! A surface map as the add-on's tools/export_map.py writes it (R7a's first cut), loaded: what the engine's floor
+//! needs and never changes in flight. A flat-faced cells map for now (its chart the mesh's own).
+
+use eternal_return_engine::below::{Search, World};
+use eternal_return_engine::bars::Bars;
+use eternal_return_engine::cell_floor::BuildConstants;
+use eternal_return_engine::chart::{Bilinear, V3};
+use eternal_return_engine::inside::{Bars as Pieces, CellMotif};
+use eternal_return_engine::mesh::Mesh;
+use eternal_return_engine::settle::Tunables;
+use serde_json::Value;
+
+/// A kind's bars as the floor's builds take them (bars::Bars), owned
+pub struct OwnedBars {
+    pub kind: i64,
+    pub polygons: Vec<f64>,
+    pub counts: Vec<i64>,
+    pub codes: Vec<i8>,
+    pub width: usize,
+    pub span: f64,
+    pub probe: Vec<usize>,
+}
+
+impl OwnedBars {
+    pub fn borrowed(&self) -> Bars<'_> {
+        Bars { kind: self.kind, mirror: false, polygons: &self.polygons, counts: &self.counts, codes: &self.codes, width: self.width, span: self.span, probe: &self.probe }
+    }
+}
+
+/// The map's colors (linear RGBA): the floor's, the outlines', the share of a bar its outline strips cover, the
+/// palette (a level's color, cycling), and each motif paint's own colors if it has them
+pub struct Colors {
+    pub floor: [f32; 4],
+    pub outline: [f32; 4],
+    pub share: f32,
+    pub palette: Vec<[f32; 4]>,
+    pub paints: Option<Vec<Option<Vec<[f32; 4]>>>>,
+}
+
+/// The floor's settings: px per unit on screen (focal), a bar's half width, its outline strip (in bars), tiles to a
+/// level's window (radius), the finest bars drawn (px), the sight (clip ends) and the fade band (px)
+pub struct Settings {
+    pub focal: f64,
+    pub half_width: f64,
+    pub outline: f64,
+    pub radius: f64,
+    pub min_bar_px: f64,
+    pub window: f64,
+    pub fade: Vec<f64>,
+}
+
+pub struct Map {
+    pub name: String,
+    pub corners: Vec<Vec<usize>>,
+    pub positions: Vec<V3>,
+    pub mesh: Mesh,
+    pub chart: Bilinear,
+    pub search: Search,
+    pub text: String,
+    pub levels: i64,
+    pub k: i64,
+    pub world: World,
+    pub corner_edges: Vec<f64>,
+    pub sigma: Vec<f64>,
+    pub sigma_hi: Vec<f64>,
+    pub twist: Vec<f64>,
+    pub kinds: Vec<i64>,
+    pub orient: Vec<f64>,
+    pub middles: Vec<f64>,
+    pub radii: Vec<f64>,
+    pub outlined: Vec<OwnedBars>,
+    pub cores: Option<Vec<OwnedBars>>,
+    pub motif: CellMotif,
+    pub colors: Colors,
+    pub settings: Settings,
+    pub tunables: Tunables,
+    pub fade_grain: f64,
+    pub fade_steps: f64,
+    pub push_step: f64,
+    pub constants: BuildConstants,
+    pub camera: Option<V3>,
+}
+
+fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
+    value.get(name).ok_or_else(|| format!("the map has no {name}"))
+}
+
+fn floats(value: &Value, name: &str) -> Result<Vec<f64>, String> {
+    field(value, name)?.as_array().ok_or_else(|| format!("{name}: not a list"))?.iter().map(|x| x.as_f64().ok_or_else(|| format!("{name}: not a number"))).collect()
+}
+
+fn ints(value: &Value, name: &str) -> Result<Vec<i64>, String> {
+    field(value, name)?.as_array().ok_or_else(|| format!("{name}: not a list"))?.iter().map(|x| x.as_i64().ok_or_else(|| format!("{name}: not a whole number"))).collect()
+}
+
+fn number(value: &Value, name: &str) -> Result<f64, String> {
+    field(value, name)?.as_f64().ok_or_else(|| format!("{name}: not a number"))
+}
+
+fn triples(flat: &[f64]) -> Vec<V3> {
+    flat.as_chunks::<3>().0.to_vec()
+}
+
+fn color(value: &Value) -> Result<[f32; 4], String> {
+    let c: Vec<f64> = value.as_array().ok_or("a color: not a list")?.iter().filter_map(|x| x.as_f64()).collect();
+    if c.len() != 4 {
+        return Err("a color: not four numbers".into());
+    }
+    Ok([c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32])
+}
+
+fn colors(value: &Value) -> Result<Vec<[f32; 4]>, String> {
+    value.as_array().ok_or("colors: not a list")?.iter().map(color).collect()
+}
+
+fn bars(value: &Value) -> Result<Vec<OwnedBars>, String> {
+    let mut out = Vec::new();
+    for item in value.as_array().ok_or("bars: not a list")? {
+        out.push(OwnedBars {
+            kind: number(item, "kind")? as i64,
+            polygons: floats(item, "polygons")?,
+            counts: ints(item, "counts")?,
+            codes: ints(item, "codes")?.into_iter().map(|c| c as i8).collect(),
+            width: number(item, "width")? as usize,
+            span: number(item, "span")?,
+            probe: ints(item, "outermost")?.into_iter().map(|c| c as usize).collect(),
+        });
+    }
+    Ok(out)
+}
+
+impl Map {
+    pub fn load(path: &str) -> Result<Map, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let data: Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+        let m = field(&data, "mesh")?;
+        let corners: Vec<Vec<usize>> = field(m, "corners")?
+            .as_array()
+            .ok_or("corners: not a list")?
+            .iter()
+            .map(|f| f.as_array().map(|c| c.iter().filter_map(|v| v.as_u64().map(|v| v as usize)).collect()).ok_or("a face: not a list"))
+            .collect::<Result<_, _>>()?;
+        let positions = triples(&floats(m, "positions")?);
+        let mesh = Mesh::new(corners.clone(), floats(m, "sigma_lo")?, floats(m, "sigma_hi")?, floats(m, "bend")?).map_err(|e| e.0)?;
+        let chart = Bilinear::new(&positions, &corners).map_err(|e| format!("{e:?}"))?;
+        let search = Search { middle: triples(&floats(m, "middle")?), radius: floats(m, "radius")?, order: 0, patches: None };
+        let w = field(&data, "world")?;
+        let world_text = field(w, "text")?.as_str().ok_or("the world's text")?.to_string();
+        let (rho, k) = (number(w, "rho")?, number(w, "k")? as i64);
+        let (levels, world) = World::from_text(&world_text, rho, k, &mesh).ok_or("a world the mesh can't make")?;
+        let faces = field(&data, "faces")?;
+        let rule = field(&data, "rule")?;
+        let b = field(&data, "bars")?;
+        let cores = field(b, "cores")?;
+        let mut motif = CellMotif::default();
+        for item in field(&data, "pieces")?.as_array().ok_or("pieces: not a list")? {
+            let kind = number(item, "kind")? as i64;
+            motif.bars.insert(kind, Pieces { polygons: floats(item, "polygons")?, reversed: Vec::new(), width: number(item, "width")? as usize, counts: ints(item, "counts")?, edges: ints(item, "edges")?.into_iter().map(|e| e != 0).collect() });
+            motif.paints.insert(kind, ints(item, "paints")?);
+        }
+        let c = field(&data, "colors")?;
+        let paints = field(c, "paints")?;
+        let colors = Colors {
+            floor: color(field(c, "floor")?)?,
+            outline: color(field(c, "outline")?)?,
+            share: number(c, "share")? as f32,
+            palette: colors(field(c, "palette")?)?,
+            paints: if paints.is_null() {
+                None
+            } else {
+                Some(paints.as_array().ok_or("paints: not a list")?.iter().map(|p| if p.is_null() { Ok(None) } else { colors(p).map(Some) }).collect::<Result<_, String>>()?)
+            },
+        };
+        let s = field(&data, "settings")?;
+        let settings = Settings {
+            focal: number(s, "focal")?,
+            half_width: number(s, "half_width")?,
+            outline: number(s, "outline")?,
+            radius: number(s, "radius")?,
+            min_bar_px: number(s, "min_bar_px")?,
+            window: number(s, "window")?,
+            fade: floats(s, "fade")?,
+        };
+        let k_ = field(&data, "constants")?;
+        let t = floats(k_, "tunables")?;
+        if t.len() != 12 {
+            return Err("tunables: not twelve".into());
+        }
+        let tunables = Tunables {
+            fade_steps: t[0],
+            fade_grain: t[1],
+            fade_hold: t[2],
+            ink: t[3],
+            urgent_share: t[4],
+            refresh: t[5],
+            view_reach: t[6],
+            urgency_time: t[7],
+            build_slack: t[8],
+            overbuilt: t[9],
+            split_follow: t[10],
+            write_faces: t[11] as i64,
+        };
+        let measures = floats(k_, "measures")?;
+        let constants = BuildConstants {
+            cell_reach: number(k_, "cell_reach")? as i64,
+            coarse_coef: number(k_, "coarse_coef")? as i64,
+            box_corner: number(k_, "box_corner")?,
+            cover_share: number(k_, "cover_share")?,
+            measures: measures.try_into().map_err(|_| "measures: not six")?,
+            split_ahead: number(k_, "split_ahead")?,
+            split_tile: number(k_, "split_tile")?,
+            split_ratio: number(k_, "split_ratio")?,
+            stale_height: number(k_, "stale_height")?,
+        };
+        let camera = field(&data, "camera")?;
+        Ok(Map {
+            name: field(&data, "name")?.as_str().unwrap_or("map").to_string(),
+            corners,
+            positions,
+            mesh,
+            chart,
+            search,
+            text: world_text,
+            levels,
+            k,
+            world,
+            corner_edges: floats(&data, "corner_edges")?,
+            sigma: floats(faces, "sigma")?,
+            sigma_hi: floats(faces, "sigma_hi")?,
+            twist: floats(m, "bend")?,
+            kinds: ints(rule, "kinds")?,
+            orient: floats(rule, "orient")?,
+            middles: floats(rule, "middles")?,
+            radii: floats(rule, "radii")?,
+            outlined: bars(field(b, "outlined")?)?,
+            cores: if cores.is_null() { None } else { Some(bars(cores)?) },
+            motif,
+            colors,
+            settings,
+            tunables,
+            fade_grain: number(k_, "fade_grain")?,
+            fade_steps: number(k_, "fade_steps")?,
+            push_step: number(k_, "push_step")?,
+            constants,
+            camera: if camera.is_null() { None } else { triples(&floats(&data, "camera")?).first().copied() },
+        })
+    }
+
+    /// Level d's colors by bar code (the add-on's face_colors() fully shown): each paint's color (the palette's for the
+    /// level, or the paint's own), the outline, and their mix as a bar with outline strips shows it
+    pub fn level_colors(&self, d: i64) -> Vec<[f32; 4]> {
+        let c = &self.colors;
+        let cycle = |colors: &[[f32; 4]]| colors[d.rem_euclid(colors.len() as i64) as usize];
+        let paints: Vec<[f32; 4]> = match &c.paints {
+            None => vec![cycle(&c.palette)],
+            Some(paints) => paints.iter().map(|p| cycle(p.as_deref().unwrap_or(&c.palette))).collect(),
+        };
+        let mut table = Vec::with_capacity(paints.len() * 3);
+        for color in paints {
+            let mix: [f32; 4] = std::array::from_fn(|i| color[i] + (c.outline[i] - color[i]) * c.share);
+            table.extend([color, c.outline, mix]);
+        }
+        table
+    }
+}
