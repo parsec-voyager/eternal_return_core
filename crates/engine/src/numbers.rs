@@ -95,6 +95,18 @@ pub fn quotient(a: &IBig, b: &IBig) -> f64 {
     rounded(negative, u64::try_from(whole).unwrap_or(u64::MAX), !rest.is_zero(), -shift)
 }
 
+/// A finite float as the exact rational it is (Python's Fraction(x)); None for an infinity or NaN.
+pub fn float_rational(x: f64) -> Option<RBig> {
+    if !x.is_finite() {
+        return None;
+    }
+    let bits = x.to_bits();
+    let (exponent, fraction) = (((bits >> 52) & 0x7ff) as i64, bits & ((1u64 << 52) - 1));
+    let (mantissa, power) = if exponent == 0 { (fraction, -1074) } else { (fraction | (1u64 << 52), exponent - 1075) };
+    let whole = if bits >> 63 == 1 { -IBig::from(mantissa) } else { IBig::from(mantissa) };
+    Some(if power >= 0 { RBig::from(whole << power as usize) } else { RBig::from_parts(whole, UBig::ONE << power.unsigned_abs() as usize) })
+}
+
 /// A whole number of any size as the nearest float, infinity past a float's range.
 pub fn int_float(value: &IBig) -> f64 {
     quotient(value, &IBig::ONE)

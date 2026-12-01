@@ -8,6 +8,11 @@
 //! Its arithmetic is numpy's, term for term: a turn of a point summed left to right, a norm of two the plain sum of
 //! squares, hypot the platform's, and min keeping a NaN as numpy's does.
 
+use crate::numbers::{float_rational, quotient};
+use crate::settle::py_max;
+use crate::tick::Shrink;
+use dashu::integer::IBig;
+use dashu::rational::RBig;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -58,6 +63,20 @@ fn np_min(values: impl Iterator<Item = f64>) -> f64 {
 /// Python's min of two: the first unless the second is less
 fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
+}
+
+/// The least signed distance inside a convex counterclockwise polygon's sides of the point its corners are given
+/// from (size corners, corner(k)): inside, the distance to its edge; outside, negative, the most a side is passed by
+/// (which bounds the distance to it from below). numpy's: hypot the platform's, at least 1e-300 (NaN kept), the
+/// least NaN if any is.
+fn least_inside(size: usize, corner: impl Fn(usize) -> [f64; 2]) -> f64 {
+    np_min((0..size).map(|k| {
+        let c = corner(k);
+        let n = corner((k + 1) % size);
+        let (ex, ey) = (n[0] - c[0], n[1] - c[1]);
+        let length = ex.hypot(ey);
+        (ex * -c[1] - ey * -c[0]) / if length.is_nan() { f64::NAN } else { length.max(1e-300) }
+    }))
 }
 
 /// A tile's turn (rot, mirror), the rule's 2 x 2 matrix as its rows
@@ -285,15 +304,8 @@ fn bar_of_rows(tiles: &Tiles, rows: &[usize], here: [f64; 2], per: f64, clearanc
                         [(m[0] * x + m[1] * y) + tiles.rel[2 * t] - here[0], (m[2] * x + m[3] * y) + tiles.rel[2 * t + 1] - here[1]]
                     };
                     for &p in &which {
-                        // Signed distance inside each side (counterclockwise polygons; mirrored ones are listed reversed)
-                        let least = np_min((0..size).map(|k| {
-                            let c = corner(p, k);
-                            let n = corner(p, (k + 1) % size);
-                            let (ex, ey) = (n[0] - c[0], n[1] - c[1]);
-                            let length = ex.hypot(ey);
-                            (ex * -c[1] - ey * -c[0]) / if length.is_nan() { f64::NAN } else { length.max(1e-300) }
-                        }));
-                        leasts.push((least, p));
+                        // (Counterclockwise polygons; mirrored ones are listed reversed)
+                        leasts.push((least_inside(size, |k| corner(p, k)), p));
                     }
                 }
                 // Inside, the least is the distance to its edge; outside, the most a side is passed by bounds the
@@ -303,6 +315,77 @@ fn bar_of_rows(tiles: &Tiles, rows: &[usize], here: [f64; 2], per: f64, clearanc
                     if let Some(&(_, p)) = leasts.iter().find(|&&(least, _)| least >= 0.0) {
                         found = Some(kind_bars.edges[p]);
                     }
+                }
+            }
+        }
+    }
+    (found, clearance)
+}
+
+/// A cells map's motif: each kind's pieces (0 a square cell's, 1 and 2 a triangle face's cells pointing up and
+/// down: Bars, their reversed lists unused) and each piece's paint
+#[derive(Default)]
+pub struct CellMotif {
+    pub bars: BTreeMap<i64, Bars>,
+    pub paints: BTreeMap<i64, Vec<i64>>,
+}
+
+/// Whether the point below is in one of a cells map's level's pieces (a giant level's answer: the add-on's
+/// surface_cells.inside()): (None, or (whether it's an outline strip, its paint), how far it is from any piece's edge in
+/// its cell or from its face's sides, map units at least). The point is the world's base (I, J) on a face of so many
+/// sides plus d level steps, in a world of n cells across a face (levels of them, k x k a level; its map's rho, the
+/// face's sigma); its place in the level's cells exact however deep (the add-on's Below.cell_place()), and since every
+/// piece is cut to its cell, the cell it's in holds all that can hold it. NaN for a d that isn't finite.
+#[allow(clippy::too_many_arguments)]
+pub fn cell(n: &IBig, levels: i64, k: i64, rho: f64, level: i64, sides: usize, base: (&IBig, &IBig), d: [f64; 2], sigma: f64, motif: &CellMotif) -> (Option<(bool, i64)>, f64) {
+    let (Some(d0), Some(d1)) = (float_rational(d[0]), float_rational(d[1])) else { return (None, f64::NAN) };
+    let shift = levels - level;
+    let k_big = IBig::from(k);
+    let place = |b: &IBig, d: RBig| -> RBig {
+        let u = RBig::from(b.clone()) + d;
+        if shift >= 0 { u / RBig::from(k_big.pow(shift as usize)) } else { u * RBig::from(k_big.pow(shift.unsigned_abs() as usize)) }
+    };
+    let (u, v) = (place(base.0, d0), place(base.1, d1));
+    let across = k_big.pow(level.max(0) as usize);
+    let cell_of = |u: &RBig| u.floor().max(IBig::ZERO).min(&across - IBig::ONE);
+    let here_of = |u: RBig, i: IBig| {
+        let x = u - RBig::from(i);
+        quotient(x.numerator(), &IBig::from(x.denominator().clone()))
+    };
+    let (i, j) = (cell_of(&u), cell_of(&v));
+    let here = [here_of(u, i), here_of(v, j)];
+    let kind = if sides == 4 { 0 } else if here[0] + here[1] <= 1.0 { 1 } else { 2 };
+    let shrink = Shrink::Cells(k);
+    let per = py_min(rho * shrink.shrink_float(level, levels) * py_max(sigma, 1e-300), 1e300);
+    let unit = py_min(rho * shrink.shrink_float(0, levels) * sigma, 1e300);
+    let inv_n = quotient(&IBig::ONE, n);
+    let fu = quotient(base.0, n) + d[0] * inv_n;
+    let fv = quotient(base.1, n) + d[1] * inv_n;
+    let sides_left: Vec<f64> = if kind == 0 { vec![fu, 1.0 - fu, fv, 1.0 - fv] } else { vec![fu, fv, 1.0 - fu - fv] };
+    let nearest_side = sides_left[1..].iter().fold(sides_left[0], |a, &b| py_min(a, b));
+    let mut clearance = py_max(nearest_side, 0.0) * unit;
+    let mut found = None;
+    if let (Some(bars), Some(paints)) = (motif.bars.get(&kind), motif.paints.get(&kind)) {
+        let mut sizes = bars.counts.clone();
+        sizes.sort();
+        sizes.dedup();
+        for size in sizes {
+            let which: Vec<usize> = (0..bars.counts.len()).filter(|&p| bars.counts[p] == size).collect();
+            let size = size as usize;
+            let leasts: Vec<(f64, usize)> = which
+                .iter()
+                .map(|&p| {
+                    let corner = |c: usize| {
+                        let at = (p * bars.width + c) * 2;
+                        [bars.polygons[at] - here[0], bars.polygons[at + 1] - here[1]]
+                    };
+                    (least_inside(size, corner), p)
+                })
+                .collect();
+            clearance = py_min(clearance, np_min(leasts.iter().map(|&(least, _)| least.abs())) * per);
+            if found.is_none() {
+                if let Some(&(_, p)) = leasts.iter().find(|&&(least, _)| least >= 0.0) {
+                    found = Some((bars.edges[p], paints[p]));
                 }
             }
         }

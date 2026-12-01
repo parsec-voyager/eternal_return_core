@@ -3065,6 +3065,71 @@ fn floor_measure<'py>(
         .into_any())
 }
 
+/// A cells map's motif kept in the core (inside::CellMotif), made once: from [(kind, polygons, width, counts, edges,
+/// paints)], each kind's pieces as numpy arrays (polygons float64, width corners a piece, flattened; counts, edges
+/// and paints int64, one a piece)
+#[pyclass(name = "CellMotif", module = "eternal_return_core._native", frozen)]
+struct CellMotif {
+    motif: inside::CellMotif,
+}
+
+#[pymethods]
+impl CellMotif {
+    #[new]
+    fn new(kinds: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut motif = inside::CellMotif::default();
+        for item in kinds.try_iter()? {
+            let item = item?;
+            let kind: i64 = item.get_item(0)?.extract()?;
+            let width: usize = item.get_item(2)?.extract()?;
+            let bars = inside::Bars {
+                polygons: numbers::<f64>(&item.get_item(1)?, "polygons", "float64")?,
+                reversed: Vec::new(),
+                width,
+                counts: numbers::<i64>(&item.get_item(3)?, "counts", "int64")?,
+                edges: numbers::<i64>(&item.get_item(4)?, "edges", "int64")?.into_iter().map(|e| e != 0).collect(),
+            };
+            let paints = numbers::<i64>(&item.get_item(5)?, "paints", "int64")?;
+            let pieces = bars.counts.len();
+            if bars.polygons.len() != pieces * width * 2 || bars.edges.len() != pieces || paints.len() != pieces
+                || bars.counts.iter().any(|&c| c < 3 || c as usize > width)
+            {
+                return Err(PyValueError::new_err("a kind's pieces don't fit their width, counts, edges and paints"));
+            }
+            motif.bars.insert(kind, bars);
+            motif.paints.insert(kind, paints);
+        }
+        Ok(CellMotif { motif })
+    }
+}
+
+/// `inside::cell`: whether the point below is in one of a cells map's level's pieces (the add-on's
+/// surface_cells.inside()), its motif a CellMotif: on a world of n cells across a face (levels of them, k x k a level;
+/// rho), level `level`, the point's face's sides, its base (I, J) and d, the face's sigma. Returns (None or (strip,
+/// paint), clearance).
+#[pyfunction]
+#[pyo3(signature = (motif, n, levels, k, rho, level, sides, i, j, d, sigma))]
+#[allow(clippy::too_many_arguments)]
+fn cell_inside(
+    motif: &Bound<'_, CellMotif>,
+    n: &Bound<'_, PyAny>,
+    levels: i64,
+    k: i64,
+    rho: f64,
+    level: i64,
+    sides: usize,
+    i: &Bound<'_, PyAny>,
+    j: &Bound<'_, PyAny>,
+    d: &Bound<'_, PyAny>,
+    sigma: f64,
+) -> PyResult<(Option<(bool, i64)>, f64)> {
+    if k < 2 || level < 0 {
+        return Err(PyValueError::new_err("k under 2 or a level under 0"));
+    }
+    let (i, j) = (big(i)?, big(j)?);
+    Ok(inside::cell(&big(n)?, levels, k, rho, level, sides, (&i, &j), floats::<2>(d, "d")?, sigma, &motif.get().motif))
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -3340,7 +3405,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, cells_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion, FloorRecords, floor_measure,
+        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion, FloorRecords, floor_measure, CellMotif, cell_inside,
     };
 
     use pyo3::prelude::*;

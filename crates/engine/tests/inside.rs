@@ -153,3 +153,25 @@ fn squares_of_two_kinds() -> BTreeMap<i64, Bars> {
     bars.insert(1, one);
     bars
 }
+
+#[test]
+fn a_cells_maps_piece_and_its_clearance() {
+    use dashu::integer::IBig;
+    use eternal_return_engine::inside::{CellMotif, cell};
+    // One piece in a square cell, the square [0.25, 0.75]^2, its paint 3; a world of 4 cells across a face (2 levels
+    // of 2), rho and sigma 1: level 0's cell the face, 4 units across
+    let mut motif = CellMotif::default();
+    let square = vec![0.25, 0.25, 0.75, 0.25, 0.75, 0.75, 0.25, 0.75];
+    motif.bars.insert(0, Bars { polygons: square, reversed: Vec::new(), width: 4, counts: vec![4], edges: vec![false] });
+    motif.paints.insert(0, vec![3]);
+    let (n, one) = (IBig::from(4), IBig::from(1));
+    // The middle of cell (1, 1): in the piece, a quarter of a cell (1 unit at level 2) from its edges; the face's
+    // nearest side 0.375 of it (1.5 units) away
+    assert_eq!(cell(&n, 2, 2, 1.0, 2, 4, (&one, &one), [0.5, 0.5], 1.0, &motif), (Some((false, 3)), 0.25));
+    // Its corner: outside the piece, a quarter of a cell short of two of its sides; the face's sides a quarter away
+    assert_eq!(cell(&n, 2, 2, 1.0, 2, 4, (&one, &one), [0.0, 0.0], 1.0, &motif), (None, 0.25));
+    // Level 1 (2 cells across): the same point is (0.75, 0.75) of cell (0, 0), the piece's corner: in it, on its edge
+    assert_eq!(cell(&n, 2, 2, 1.0, 1, 4, (&one, &one), [0.5, 0.5], 1.0, &motif).0, Some((false, 3)));
+    // A d that isn't finite: no answer
+    assert!(cell(&n, 2, 2, 1.0, 2, 4, (&one, &one), [f64::NAN, 0.0], 1.0, &motif).1.is_nan());
+}
