@@ -1,11 +1,14 @@
 extends Node3D
 ## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor), a camera flown about it (fly.gd), a sun,
-## a plain sky, and a readout (F1 hides it): the controller and its axes as Godot reads them, and the floor's stats.
-## The map exported by the add-on's tools/export_map.py; another with --map=<path>.
+## a plain sky, and a readout (F1 hides it): the map, the controller and its axes as Godot reads them, and the floor's
+## stats. The maps are those the add-on's tools/export_map.py wrote into maps/ (N: the next one); --map=<path> starts
+## with another.
 
 @export var map_path := "res://maps/torus_strapwork.json"
 var map
+var camera: Camera3D
 var readout: Label
+var maps: Array[String] = []
 
 
 func _ready() -> void:
@@ -23,16 +26,16 @@ func _ready() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55.0, 35.0, 0.0)
 	add_child(sun)
-	map = ClassDB.instantiate("ErSurfaceMap")
-	map.map_path = map_path
-	add_child(map)
+	for file in DirAccess.get_files_at("res://maps"):
+		if file.ends_with(".json"):
+			maps.append("res://maps/" + file)
 	for device in Input.get_connected_joypads():
 		print("controller %d: %s" % [device, Input.get_joy_name(device)])
-	var camera := Camera3D.new()
+	camera = Camera3D.new()
 	camera.set_script(load("res://fly.gd"))
-	camera.map = map
 	add_child(camera)
 	camera.make_current()
+	load_map(map_path)
 	var layer := CanvasLayer.new()
 	readout = Label.new()
 	readout.position = Vector2(12, 8)
@@ -43,9 +46,24 @@ func _ready() -> void:
 	add_child(layer)
 
 
+## The map at path flown from its start, in place of the one before
+func load_map(path: String) -> void:
+	if map != null:
+		map.queue_free()
+	map_path = path
+	map = ClassDB.instantiate("ErSurfaceMap")
+	map.map_path = path
+	add_child(map)
+	camera.map = map
+	camera.aimed = false
+	camera.basis = Basis()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F1:
 		readout.visible = not readout.visible
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_N and not maps.is_empty():
+		load_map(maps[(maps.find(map_path) + 1) % maps.size()])
 
 
 func _process(_delta: float) -> void:
@@ -60,4 +78,4 @@ func _process(_delta: float) -> void:
 		line = "%s   %s" % [Input.get_joy_name(pads[0]), "  ".join(axes)]
 		for stick in ["throttle", "yaw", "pitch", "roll"]:
 			line += "\n%s on axis %d" % [stick, map.stick_axis(stick)] if stick == "throttle" else ", %s on %d" % [stick, map.stick_axis(stick)]
-	readout.text = "%s\n%s" % [line, map.stats()]
+	readout.text = "%s   (N: next map)\n%s\n%s" % [map_path.get_file().get_basename(), line, map.stats()]
