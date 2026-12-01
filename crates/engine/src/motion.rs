@@ -21,7 +21,8 @@ pub const COST_FIRST: f64 = 0.03;
 /// What builds of each kind take of the workers' time, a unit, smoothed
 #[derive(Debug, Clone, Default)]
 pub struct Costs {
-    per: BTreeMap<String, f64>,
+    /// Each kind's seconds a unit
+    pub per: BTreeMap<String, f64>,
 }
 
 impl Costs {

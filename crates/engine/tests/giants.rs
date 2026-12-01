@@ -3,7 +3,7 @@
 //! tools/probes/giants_check.py.)
 
 use dashu::integer::IBig;
-use eternal_return_engine::below::World;
+use eternal_return_engine::below::{Places, World};
 use eternal_return_engine::chart::{Bilinear, Chart};
 use eternal_return_engine::giants::{Giants, Here};
 use eternal_return_engine::inside::{Bars, CellMotif};
@@ -50,14 +50,15 @@ fn the_tint_of_a_deep_cube() {
         motif,
     };
     // A piece filling every cell: the walk down from level 5 stops at once, at level 4
-    assert_eq!(Giants::default().tint(&here(&whole), 5).unwrap(), Some((4, (false, 7))));
+    let mut places = Places::default();
+    assert_eq!(Giants::default().tint(&mut places, &here(&whole), 5).unwrap(), Some((4, (false, 7))));
     // No pieces: down to level 0 and none found; asked again from the same foot, the walk holds
     let mut giants = Giants::default();
-    assert_eq!(giants.tint(&here(&none), 5).unwrap(), None);
-    assert_eq!(giants.tint(&here(&none), 5).unwrap(), None);
+    assert_eq!(giants.tint(&mut places, &here(&none), 5).unwrap(), None);
+    assert_eq!(giants.tint(&mut places, &here(&none), 5).unwrap(), None);
     // Each giant level's nearest edge is the face's side: the point is a quarter unit past the face's middle, 2^29 -
     // 0.25 units from it, less the sight. None is within a sight, so the edge draws no giant level
-    let (found, left) = giants.answer(&here(&none), 3).unwrap();
+    let (found, left) = giants.answer(&mut places, &here(&none), 3).unwrap();
     assert_eq!((found, left), (None, 2f64.powi(29) - 1.25));
-    assert_eq!(giants.edge(&here(&none), 6, |_| false).unwrap(), 6);
+    assert_eq!(giants.edge(&mut places, &here(&none), 6, |_| false).unwrap(), 6);
 }

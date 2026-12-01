@@ -153,6 +153,11 @@ pub fn surface_tile(mesh: &Mesh, corner_edges: &[f64], n: &IBig, levels: i64, rh
     rho * edge * shrink.shrink_float(level, levels)
 }
 
+/// The drone's height over the surface and its foot (map units: rho times the mesh's), the height at least 1e-300
+pub fn drone(under: &Under, rho: f64) -> (f64, V3) {
+    (py_max(under.height.abs() * rho, 1e-300), [rho * under.foot[0], rho * under.foot[1], rho * under.foot[2]])
+}
+
 /// The tick measured: the drone under (its point below), its camera, velocity (map units a second), how far it flies
 /// in a build's wait (flown, in seconds of velocity) and the map's descent rate (a second, in log scale), on a world
 /// of n cells across a face (levels of them), its map's rho
@@ -161,8 +166,7 @@ pub fn measure<'a>(
     mesh: &Mesh, corner_edges: &[f64], n: &IBig, levels: i64, rho: f64, shrink: Shrink<'a>, under: &Under, camera: V3, velocity: V3, flown: f64,
     descent: f64, settings: Settings,
 ) -> Measured<'a> {
-    let height = py_max(under.height.abs() * rho, 1e-300);
-    let foot = [rho * under.foot[0], rho * under.foot[1], rho * under.foot[2]];
+    let (height, foot) = drone(under, rho);
     let mut r = 0;
     let mut tile0 = surface_tile(mesh, corner_edges, n, levels, rho, under, &shrink, 0);
     if tile0 >= BIG_TILE || tile0.is_nan() {

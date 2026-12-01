@@ -30,13 +30,14 @@ pub struct Built {
     pub faces: i64,
 }
 
+/// A level drawn as summary() lists it: (d, with an object or not, its world's text, how much of its colors it shows)
+pub type Drawn = (i64, bool, String, f64);
+
 /// The levels drawn and the finished builds still to write, each with its world's text
 #[derive(Debug, Default)]
 pub struct Records {
     drawn: BTreeMap<i64, (bool, String, Built)>,
     ready: BTreeMap<i64, (String, Built)>,
-    /// Where every record's world is in today's
-    places: Places,
 }
 
 impl Records {
@@ -60,22 +61,61 @@ impl Records {
         self.ready.remove(&d);
     }
 
+    /// Whether level d is drawn (with an object or not)
+    pub fn is_drawn(&self, d: i64) -> bool {
+        self.drawn.contains_key(&d)
+    }
+
+    /// The coarsest level drawn
+    pub fn coarsest_drawn(&self) -> Option<i64> {
+        self.drawn.keys().next().copied()
+    }
+
+    /// The levels drawn with an object, the finest first
+    pub fn with_objects(&self) -> Vec<i64> {
+        self.drawn.iter().rev().filter(|(_, (has_object, _, _))| *has_object).map(|(&d, _)| d).collect()
+    }
+
+    /// Level d's finished build written, showing shown of its colors (the add-on's write_level()): drawn from now on,
+    /// with an object unless it came out empty. False if there's none.
+    pub fn write(&mut self, d: i64, shown: f64) -> bool {
+        let Some((world, mut built)) = self.ready.remove(&d) else { return false };
+        built.shown = shown;
+        self.drawn.insert(d, (!built.empty, world, built));
+        true
+    }
+
+    /// Level d's colors rewritten to show shown of them (recolor())
+    pub fn recolor(&mut self, d: i64, shown: f64) {
+        if let Some((_, _, built)) = self.drawn.get_mut(&d) {
+            built.shown = shown;
+        }
+    }
+
+    /// Each level drawn (d, with an object or not, its world's text, how much of its colors it shows) and the levels
+    /// whose builds wait to be written
+    pub fn summary(&self) -> (Vec<Drawn>, Vec<i64>) {
+        let drawn = self.drawn.iter().map(|(&d, (has_object, world, built))| (d, *has_object, world.clone(), built.shown)).collect();
+        (drawn, self.ready.keys().copied().collect())
+    }
+
     /// How many levels are drawn and how many builds wait to be written
     pub fn counts(&self) -> (usize, usize) {
         (self.drawn.len(), self.ready.len())
     }
 
-    /// Every record placed in today's map (here, its text; on a mesh whose faces split k x k a level, and its chart):
+    /// Every record placed in today's map (here, its text; on a mesh whose faces split k x k a level, and its chart;
+    /// places: where each world is in today's, the owner's):
     /// the levels drawn as (d, has_object, record) and the builds to write as (d, record), each level's least first, as
     /// settle::decide() takes them. Each world's place is kept while today's stays; a world's text the mesh can't
     /// place is an error (Stop::Bad), and the chart's needs come back first (Stop::Need).
     #[allow(clippy::type_complexity)]
-    pub fn placed(&mut self, mesh: &Mesh, chart: &Chart, k: i64, here_text: &str, here: &World) -> Result<(Vec<(i64, bool, Record)>, Vec<(i64, Record)>), Stop> {
+    pub fn placed(&self, places: &mut Places, mesh: &Mesh, chart: &Chart, k: i64, here_text: &str, here: &World) -> Result<(Vec<(i64, bool, Record)>, Vec<(i64, Record)>), Stop> {
         let worlds: Vec<&String> = self.drawn.values().map(|(_, world, _)| world).chain(self.ready.values().map(|(world, _)| world)).collect();
         let mut of = BTreeMap::new();
         for world in worlds {
             if !of.contains_key(world) {
-                of.insert(world.clone(), self.places.place(mesh, chart, k, here_text, here, world)?);
+                of.insert(world.clone(), places.place(mesh, chart, k, here_text, here, world)?);
             }
         }
         let places = of;
@@ -104,8 +144,15 @@ impl Records {
 
     /// The floor's tick decided from the records kept (placed()), as settle::decide() decides it
     #[allow(clippy::too_many_arguments)]
-    pub fn decide(&mut self, mesh: &Mesh, chart: &Chart, k: i64, here_text: &str, here: &World, tick: &settle::Tick, tunables: &settle::Tunables, jobs: &[i64]) -> Result<settle::Decided, Stop> {
-        let (drawn, ready) = self.placed(mesh, chart, k, here_text, here)?;
+    pub fn decide(&self, places: &mut Places, mesh: &Mesh, chart: &Chart, k: i64, here_text: &str, here: &World, tick: &settle::Tick, tunables: &settle::Tunables, jobs: &[i64]) -> Result<settle::Decided, Stop> {
+        let (drawn, ready) = self.placed(places, mesh, chart, k, here_text, here)?;
         Ok(settle::decide(tick, tunables, drawn, ready, jobs))
+    }
+}
+
+impl Records {
+    /// Every world a record was built in (their texts)
+    pub fn worlds(&self) -> impl Iterator<Item = &String> {
+        self.drawn.values().map(|(_, world, _)| world).chain(self.ready.values().map(|(world, _)| world))
     }
 }

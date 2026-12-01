@@ -126,10 +126,11 @@ fn records_placed_in_todays_map() {
         faces: 12,
     };
     let mut records = Records::default();
+    let mut places = eternal_return_engine::below::Places::default();
     records.set_drawn(3, true, b, built([2.0, 4.0, 0.0], Some([0.0, 0.0, 2.0])));
     records.set_ready(4, a, built([1.0, 1.0, 1.0], None));
     let (_, here) = World::from_text(a, 1.5, 2, &mesh).unwrap();
-    let (drawn, ready) = records.placed(&mesh, &flat, 2, a, &here).unwrap();
+    let (drawn, ready) = records.placed(&mut places, &mesh, &flat, 2, a, &here).unwrap();
     // B's map in A's: from (-3, 4.5, 0), half the size; A's own where it was
     let (d, has_object, record) = &drawn[0];
     assert_eq!((*d, *has_object, record.center, record.camera, record.scale), (3, true, [-2.0, 6.5, 0.0], Some([-3.0, 4.5, 1.0]), 0.5));
@@ -137,12 +138,12 @@ fn records_placed_in_todays_map() {
     assert_eq!((ready[0].0, ready[0].1.center, ready[0].1.camera, ready[0].1.scale), (4, [1.0, 1.0, 1.0], None, 1.0));
     // After a loop to B: A's map from (6, -9, 0), twice the size
     let (_, there) = World::from_text(b, 1.5, 2, &mesh).unwrap();
-    let (drawn, ready) = records.placed(&mesh, &flat, 2, b, &there).unwrap();
+    let (drawn, ready) = records.placed(&mut places, &mesh, &flat, 2, b, &there).unwrap();
     assert_eq!((drawn[0].2.center, drawn[0].2.scale), ([2.0, 4.0, 0.0], 1.0));
     assert_eq!((ready[0].1.center, ready[0].1.scale), ([8.0, -7.0, 2.0], 2.0));
     records.forget_drawn(3);
     assert_eq!(records.counts(), (0, 1));
     // A world's text the mesh can't place: an error, not a record dropped
     records.set_drawn(5, false, "nonsense", built([0.0; 3], None));
-    assert!(records.placed(&mesh, &flat, 2, b, &there).is_err());
+    assert!(records.placed(&mut places, &mesh, &flat, 2, b, &there).is_err());
 }

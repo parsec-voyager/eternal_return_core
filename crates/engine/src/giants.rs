@@ -129,34 +129,34 @@ struct Walk {
     walked: Walked,
 }
 
-/// A cells map's giant levels' answers and last tint walk, kept from tick to tick
+/// A cells map's giant levels' answers and last tint walk, kept from tick to tick (where each world they were worked
+/// out in is in today's: the owner's Places, passed to each call)
 #[derive(Debug, Default)]
 pub struct Giants {
     answers: BTreeMap<i64, (Found, Held)>,
     walk: Option<Walk>,
-    places: Places,
 }
 
 impl Giants {
     /// Where an answer's foot is in today's map, and how far round it the answer holds
-    fn placed(&mut self, here: &Here, held: &Held) -> Result<(V3, f64), Stop> {
-        let (offset, scale) = self.places.place(here.mesh, here.chart, here.k, here.text, here.world, &held.world)?;
+    fn placed(places: &mut Places, here: &Here, held: &Held) -> Result<(V3, f64), Stop> {
+        let (offset, scale) = places.place(here.mesh, here.chart, here.k, here.text, here.world, &held.world)?;
         let c = held.center;
         Ok(([offset[0] + scale * c[0], offset[1] + scale * c[1], offset[2] + scale * c[2]], scale * held.window))
     }
 
     /// Whether an answer still holds round center out to window (covers())
-    fn covers(&mut self, here: &Here, held: &Held, center: V3, window: f64) -> Result<bool, Stop> {
-        let (place, reach) = self.placed(here, held)?;
+    fn covers(places: &mut Places, here: &Here, held: &Held, center: V3, window: f64) -> Result<bool, Stop> {
+        let (place, reach) = Self::placed(places, here, held)?;
         Ok(py_dist(place, center) + window <= reach)
     }
 
     /// Giant level d's answer for the point below (giant_answer()): the piece it's in, and how much further than the
     /// sight the nearest of the level's pieces' edges is (map units), the answer kept while it holds
-    pub fn answer(&mut self, here: &Here, d: i64) -> Result<(Found, f64), Stop> {
+    pub fn answer(&mut self, places: &mut Places, here: &Here, d: i64) -> Result<(Found, f64), Stop> {
         let kept = self.answers.get(&d).map(|(_, held)| held.clone());
         let holds = match kept {
-            Some(held) => self.covers(here, &held, here.foot, here.sight)?,
+            Some(held) => Self::covers(places, here, &held, here.foot, here.sight)?,
             None => false,
         };
         if !holds {
@@ -164,7 +164,7 @@ impl Giants {
             self.answers.insert(d, (found, Held { world: here.text.to_owned(), center: here.foot, window: clearance }));
         }
         let (found, held) = self.answers[&d].clone();
-        let (place, reach) = self.placed(here, &held)?;
+        let (place, reach) = Self::placed(places, here, &held)?;
         let g = [place[0] - here.foot[0], place[1] - here.foot[1], place[2] - here.foot[2]];
         let left = reach - (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt() - here.sight;
         Ok((found, if left.is_finite() { left } else { 0.0 }))
@@ -172,7 +172,7 @@ impl Giants {
 
     /// The coarsest level drawn, from drawable (tick::Measured's): a giant level one of whose pieces' edges is within
     /// EDGE_DRAW sights (EDGE_KEEP if it's drawn: drawn(d)) is drawn as a coarse level, up to EDGE_LEVELS of them
-    pub fn edge(&mut self, here: &Here, drawable: i64, drawn: impl Fn(i64) -> bool) -> Result<i64, Stop> {
+    pub fn edge(&mut self, places: &mut Places, here: &Here, drawable: i64, drawn: impl Fn(i64) -> bool) -> Result<i64, Stop> {
         let mut drawable = drawable;
         if here.levels < FLOAT_N {
             return Ok(drawable);
@@ -182,7 +182,7 @@ impl Giants {
             if d < 0 {
                 break;
             }
-            let (_, left) = self.answer(here, d)?;
+            let (_, left) = self.answer(places, here, d)?;
             if left > (if drawn(d) { EDGE_KEEP } else { EDGE_DRAW }) * here.sight {
                 break;
             }
@@ -195,13 +195,13 @@ impl Giants {
     /// none, or the map isn't deep enough for giant levels. Walked down from top, each level's answer kept; the walk
     /// kept whole, so while it holds a tick asks nothing, and when it lapses the levels whose answers still hold are
     /// taken from it in runs.
-    pub fn tint(&mut self, here: &Here, top: i64) -> Result<Tint, Stop> {
+    pub fn tint(&mut self, places: &mut Places, here: &Here, top: i64) -> Result<Tint, Stop> {
         if here.levels < FLOAT_N || top <= 0 {
             return Ok(None);
         }
         let mut stop = 0;
         if let Some(held) = self.walk.as_ref().map(|walk| walk.held.clone()) {
-            if self.covers(here, &held, here.foot, here.sight)? {
+            if Self::covers(places, here, &held, here.foot, here.sight)? {
                 let walk = self.walk.as_ref().expect("just looked");
                 if walk.top == top {
                     return Ok(walk.source.zip(walk.found));
@@ -215,7 +215,7 @@ impl Giants {
         let mut hold = None;
         if let Some(last) = walk.as_mut() {
             if stop == 0 {
-                last.walked.place(&mut self.places, here)?;
+                last.walked.place(places, here)?;
                 let (holds, lefts) = last.walked.holding(here);
                 let loose: Vec<usize> = (0..holds.len()).filter(|&i| !holds[i]).collect();
                 hold = Some((holds, lefts, loose));
@@ -239,10 +239,10 @@ impl Giants {
                     continue;
                 }
             }
-            let (answer, left) = self.answer(here, d)?;
+            let (answer, left) = self.answer(places, here, d)?;
             room = py_min(room, left);
             let held = self.answers[&d].1.clone();
-            let (place, reach) = self.placed(here, &held)?;
+            let (place, reach) = Self::placed(places, here, &held)?;
             walked.worlds.push(held.world);
             walked.centers.push(held.center);
             walked.windows.push(held.window);
@@ -256,13 +256,13 @@ impl Giants {
         }
         if ended && stop != 0 {
             let last = walk.as_mut().expect("a walk to stop at");
-            let (place, reach) = self.placed(here, &last.held)?;
+            let (place, reach) = Self::placed(places, here, &last.held)?;
             let g = [place[0] - here.foot[0], place[1] - here.foot[1], place[2] - here.foot[2]];
             let left = reach - (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt() - here.sight;
             room = py_min(room, if left.is_finite() { left } else { 0.0 });
             (found, source) = (last.found, last.source);
             if last.walked.first == stop - 1 {
-                last.walked.place(&mut self.places, here)?;
+                last.walked.place(places, here)?;
                 walked.take(&last.walked, 0, last.walked.worlds.len());
                 found_last = last.walked.found_last;
             }
@@ -273,5 +273,13 @@ impl Giants {
         (walked.first, walked.found_last) = (top - 1, found_last);
         self.walk = Some(Walk { top, found, source, held: Held { world: here.text.to_owned(), center: here.foot, window: here.sight + py_max(room, 0.0) }, walked });
         Ok(source.zip(found))
+    }
+}
+
+impl Giants {
+    /// Every world an answer or the last walk was worked out in (their texts)
+    pub fn worlds(&self) -> impl Iterator<Item = &String> {
+        let walk = self.walk.iter().flat_map(|walk| std::iter::once(&walk.held.world).chain(walk.walked.worlds.iter()));
+        self.answers.values().map(|(_, held)| &held.world).chain(walk)
     }
 }
