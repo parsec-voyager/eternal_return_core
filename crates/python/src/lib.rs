@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, inside, keep, layout, level, mesh, motion, near, patch, pieces, records, rule, settle, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, inside, keep, layout, level, mesh, motion, near, patch, pieces, records, rule, settle, smooth, tick, tiling, view};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -2996,6 +2996,75 @@ impl FloorRecords {
     }
 }
 
+/// `tick::measure`: a floor's tick measured (the add-on's FloorTick._take() up to the giant levels' edge), on a mesh
+/// (MeshTopology) with each vertex's tile edge (corner_edges: the add-on's surface_substitution.corner_edges()), a world
+/// of n cells across a face (levels of them; its map's rho), the levels shrinking as shrink says (a cells map's k, or a
+/// substitution rule's name), the point below as under (face, I, J, (d0, d1), height, foot: the world's Below), the
+/// camera, velocity, flown and descent, and settings (focal, bar, outline, radius, min_bar_px, sight, fade band,
+/// fade grain, fade steps). Returns (r, tile0, px0, height, foot, speed, foot_soon, camera_soon, sight, sight_ahead,
+/// finest, plain, drawable, then each level's shrink, outline reach and fade steps from level lo to the finest).
+#[pyfunction]
+#[pyo3(signature = (topology, corner_edges, n, levels, rho, shrink, under, camera, velocity, flown, descent, settings, lo))]
+#[allow(clippy::too_many_arguments)]
+fn floor_measure<'py>(
+    py: Python<'py>,
+    topology: &Bound<'py, MeshTopology>,
+    corner_edges: Vec<f64>,
+    n: &Bound<'py, PyAny>,
+    levels: i64,
+    rho: f64,
+    shrink: &Bound<'py, PyAny>,
+    under: &Bound<'py, PyAny>,
+    camera: &Bound<'py, PyAny>,
+    velocity: &Bound<'py, PyAny>,
+    flown: f64,
+    descent: f64,
+    settings: &Bound<'py, PyAny>,
+    lo: i64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let shrink = if let Ok(k) = shrink.extract::<i64>() {
+        tick::Shrink::Cells(k)
+    } else {
+        let name: String = shrink.extract()?;
+        tick::Shrink::Rule(rule::Rule::shared(&name).ok_or_else(|| PyValueError::new_err(format!("no rule named {name}")))?)
+    };
+    let mesh = &topology.get().mesh;
+    let (i, j) = (big(&under.get_item(1)?)?, big(&under.get_item(2)?)?);
+    let under = tick::Under {
+        face: under.get_item(0)?.extract()?,
+        base: (&i, &j),
+        d: floats::<2>(&under.get_item(3)?, "d")?,
+        height: under.get_item(4)?.extract()?,
+        foot: floats::<3>(&under.get_item(5)?, "foot")?,
+    };
+    if under.face >= mesh.len() || mesh.face_corners(under.face).iter().any(|&v| v >= corner_edges.len()) {
+        return Err(PyValueError::new_err("a face or a corner the mesh or corner_edges hasn't"));
+    }
+    let g = |k: usize| -> PyResult<f64> { settings.get_item(k)?.extract::<f64>() };
+    let settings = tick::Settings {
+        focal: g(0)?,
+        bar: g(1)?,
+        outline: g(2)?,
+        radius: g(3)?,
+        min_bar_px: g(4)?,
+        sight: g(5)?,
+        fade: settings.get_item(6)?.extract()?,
+        fade_grain: g(7)?,
+        fade_steps: g(8)?,
+    };
+    let m = tick::measure(mesh, &corner_edges, &big(n)?, levels, rho, shrink, &under, floats::<3>(camera, "camera")?, floats::<3>(velocity, "velocity")?, flown, descent, settings);
+    let triple = |x: [f64; 3]| (x[0], x[1], x[2]);
+    let range = lo..=m.finest;
+    let per = (range.clone().map(|d| m.shrink(d)).collect::<Vec<_>>(), range.clone().map(|d| m.outline_within(d)).collect::<Vec<_>>(), range.map(|d| m.fade_steps(d)).collect::<Vec<_>>());
+    Ok((
+        (m.r, m.tile0, m.px0, m.height, triple(m.foot), m.speed, triple(m.foot_soon), triple(m.camera_soon)),
+        (m.sight, m.sight_ahead, m.finest, m.plain, m.drawable),
+        per,
+    )
+        .into_pyobject(py)?
+        .into_any())
+}
+
 /// A key as the add-on's tuples have it: (kind, a, b, c), the kind 0 a vertex, 1 an edge, 2 a point inside a face.
 fn key_of(key: &Bound<'_, PyAny>) -> PyResult<mesh::Key> {
     let kind: i64 = key.get_item(0)?.extract()?;
@@ -3271,7 +3340,7 @@ mod _native {
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, cells_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion, FloorRecords,
+        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion, FloorRecords, floor_measure,
     };
 
     use pyo3::prelude::*;

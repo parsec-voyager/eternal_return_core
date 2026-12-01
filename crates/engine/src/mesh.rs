@@ -340,6 +340,11 @@ impl Mesh {
         }
     }
 
+    /// Face f's corners (its vertices) in its loop's order
+    pub fn face_corners(&self, f: usize) -> &[usize] {
+        &self.corners[f]
+    }
+
     /// Every (face, I, J) a key is
     pub fn params(&self, key: &Key, m: &IBig) -> Vec<(usize, IBig, IBig)> {
         match key {

@@ -53,6 +53,7 @@ pub mod pieces;
 pub mod records;
 pub mod rule;
 pub mod settle;
+pub mod tick;
 pub mod smooth;
 pub mod tiling;
 pub mod view;

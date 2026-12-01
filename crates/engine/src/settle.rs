@@ -202,7 +202,7 @@ fn vector_norm(vec: &mut [f64], max: f64, found_nan: bool) -> f64 {
 
 /// How much of its colors a level shows, its bars px wide under the drone (the add-on's substitution.fade()), rounded
 /// to the fade's own steps (grain)
-fn fade(band: &[f64], px: f64, grain: f64) -> f64 {
+pub(crate) fn fade(band: &[f64], px: f64, grain: f64) -> f64 {
     if band.is_empty() {
         return 1.0;
     }
