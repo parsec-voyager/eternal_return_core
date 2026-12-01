@@ -5,6 +5,8 @@
 //! the camera exactly from the piece's first point), must come out as the pieces themselves given that. (On real maps
 //! it's held against the add-on's own on recorded builds: tools/checks/replay_builds.py, surface.levels_pieces.)
 
+mod common;
+
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 use eternal_return_engine::below::World;
@@ -23,7 +25,7 @@ fn cube() -> (Vec<V3>, Vec<Vec<usize>>) {
 
 /// The first shape of the giant pieces' vectors (vectors/engine/pieces.json)
 fn shape() -> Shape {
-    let path = format!("{}/../../vectors/engine/pieces.json", env!("CARGO_MANIFEST_DIR"));
+    let path = common::vectors("pieces.json");
     let whole: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let value = &whole["cases"][0]["shape"];
     let float = |v: &Value| f64::from_bits(v.as_u64().unwrap());

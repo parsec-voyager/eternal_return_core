@@ -2,6 +2,8 @@
 //! ticks recorded in flight (vectors/engine/settle.json: the add-on's own decisions, recorded by its
 //! tools/probes/floor_decide_check.py with DECIDE_VECTORS), and math.dist to the bit.
 
+mod common;
+
 use eternal_return_engine::settle::{Action, Record, Tick, Tunables, decide, py_dist};
 use serde_json::Value;
 
@@ -223,7 +225,7 @@ fn recorded_tunables(v: &Value) -> Tunables {
 
 #[test]
 fn ticks_recorded_in_flight_decide_as_the_add_on_did() {
-    let path = format!("{}/../../vectors/engine/settle.json", env!("CARGO_MANIFEST_DIR"));
+    let path = common::vectors("settle.json");
     let whole: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let cases = whole["cases"].as_array().unwrap();
     assert!(cases.len() >= 40);

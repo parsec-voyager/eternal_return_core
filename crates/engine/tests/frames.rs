@@ -2,6 +2,8 @@
 //! never built, one built early, one the drone has moved on from, one it hasn't; and asks recorded in flight on every
 //! kind of map with frames, with the add-on's own answers (vectors/engine/frames.json).
 
+mod common;
+
 use eternal_return_engine::frames::{Built, Level, Tick, Tunables, due};
 
 fn tunables() -> Tunables {
@@ -104,7 +106,7 @@ fn point(value: &serde_json::Value) -> [f64; 3] {
 fn asks_recorded_in_flight_come_out_as_the_add_on_rated_them() {
     // vectors/engine/frames.json: asks of the add-on's parts.rated_builds() recorded in flight on every kind of map
     // with frames (its tools/probes/frames_due_check.py, DUE_VECTORS), with its answers
-    let path = format!("{}/../../vectors/engine/frames.json", env!("CARGO_MANIFEST_DIR"));
+    let path = common::vectors("frames.json");
     let whole: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let cases = whole["cases"].as_array().unwrap();
     assert!(cases.len() >= 40);

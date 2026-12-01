@@ -1,12 +1,14 @@
 //! The golden vectors of `vectors/engine/`: what the engine's builds gave for inputs taken from real flights, to
 //! the bit. The same vectors check the Python binding (`python/tests/test_engine.py`).
 
+mod common;
+
 use eternal_return_engine::tiling::{Polygons, clip_half_planes, split_near};
 use serde_json::Value;
 
 fn vectors(name: &str) -> Vec<Value> {
-    let path = format!("{}/../../vectors/engine/{name}", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+    let path = common::vectors(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let whole: Value = serde_json::from_str(&text).unwrap();
     whole["cases"].as_array().unwrap().clone()
 }
@@ -85,7 +87,7 @@ mod numbers {
     use serde_json::Value;
 
     fn cases(name: &str) -> Vec<Value> {
-        let path = format!("{}/../../vectors/engine/numbers.json", env!("CARGO_MANIFEST_DIR"));
+        let path = crate::common::vectors("numbers.json");
         let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let found = all["cases"][name].as_array().unwrap_or_else(|| panic!("no cases of {name}")).clone();
         assert!(!found.is_empty(), "no cases of {name}");
@@ -390,7 +392,7 @@ mod patch_kernels {
     use serde_json::Value;
 
     fn cases(name: &str) -> Vec<Value> {
-        let path = format!("{}/../../vectors/engine/patch.json", env!("CARGO_MANIFEST_DIR"));
+        let path = crate::common::vectors("patch.json");
         let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let found = all["cases"][name].as_array().unwrap().clone();
         assert!(found.len() >= 12, "too few cases of {name}");
@@ -477,7 +479,7 @@ mod rules {
     use serde_json::Value;
 
     fn each(test: impl Fn(&str, &Rule, &Value)) {
-        let path = format!("{}/../../vectors/engine/rules.json", env!("CARGO_MANIFEST_DIR"));
+        let path = crate::common::vectors("rules.json");
         let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let rules = all["rules"].as_object().unwrap();
         assert!(rules.len() >= 2);

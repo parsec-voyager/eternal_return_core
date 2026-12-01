@@ -31,7 +31,7 @@ macro_rules! row {
 }
 
 fn vectors_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors")
+    std::env::var_os("ERC_VECTORS").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors"))
 }
 
 fn load(path: &Path) -> Value {

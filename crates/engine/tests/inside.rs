@@ -2,6 +2,8 @@
 //! recorded in flight on the Penrose and Darb maps with the add-on's own answers (vectors/engine/inside.json, recorded
 //! by its tools/probes/bar_at_check.py).
 
+mod common;
+
 use eternal_return_engine::inside::{Bars, Index, Rule, Tiles, bar, bar_indexed};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -49,7 +51,7 @@ fn ints(value: &Value) -> Vec<i64> {
 
 #[test]
 fn asks_recorded_in_flight_come_out_as_the_add_on_answered_them() {
-    let path = format!("{}/../../vectors/engine/inside.json", env!("CARGO_MANIFEST_DIR"));
+    let path = common::vectors("inside.json");
     let whole: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let cases = whole["cases"].as_array().unwrap();
     assert!(cases.len() >= 20);
