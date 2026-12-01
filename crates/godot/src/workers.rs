@@ -3,6 +3,7 @@
 //! Each build is the engine's (cell_floor::build()) on the map shared read-only.
 
 use crate::map::Map;
+use eternal_return_engine::below::World;
 use eternal_return_engine::cell_floor::{BuildAsk, BuildMap, build};
 use eternal_return_engine::cells::Floor;
 use eternal_return_engine::chart::Chart;
@@ -12,16 +13,22 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-/// A build asked for: its level, priority (lower first) and what to build
+/// A build asked for: its level, priority (lower first), what to build and the world it was asked in (its text, its
+/// levels: a loop or a recenter makes another while it waits)
 pub struct Job {
     pub d: i64,
     pub priority: f64,
     pub ask: BuildAsk,
+    pub world: Arc<World>,
+    pub text: String,
+    pub levels: i64,
 }
 
-/// A build finished: its level, its bars and record (or why it failed), and how long it ran (s)
+/// A build finished: its level, the world it was built in (its text), its bars and record (or why it failed), and
+/// how long it ran (s)
 pub struct Done {
     pub d: i64,
+    pub text: String,
     pub result: Result<(Floor, Built), String>,
     pub ran: f64,
 }
@@ -45,7 +52,7 @@ pub struct Workers {
     threads: Vec<JoinHandle<()>>,
 }
 
-fn run(map: &Map, ask: &BuildAsk) -> Result<(Floor, Built), String> {
+fn run(map: &Map, job: &Job) -> Result<(Floor, Built), String> {
     let (outlined, cores): (Vec<_>, Option<Vec<_>>) = (map.outlined.iter().map(|b| b.borrowed()).collect(), map.cores.as_ref().map(|c| c.iter().map(|b| b.borrowed()).collect()));
     let tables = eternal_return_engine::bars::Tables { kinds: &map.kinds, rots: map.orient.len() / 8, orient: &map.orient, middles: &map.middles, radii: &map.radii };
     let chart = Chart::Flat(&map.chart);
@@ -61,7 +68,7 @@ fn run(map: &Map, ask: &BuildAsk) -> Result<(Floor, Built), String> {
         cores: cores.as_deref(),
         constants: &map.constants,
     };
-    build(&at, &map.world, map.levels, map.k, ask).map_err(|e| format!("{e:?}"))
+    build(&at, &job.world, job.levels, map.k, &job.ask).map_err(|e| format!("{e:?}"))
 }
 
 impl Workers {
@@ -87,11 +94,11 @@ impl Workers {
                             job
                         };
                         let began = Instant::now();
-                        let result = run(&map, &job.ask);
+                        let result = run(&map, &job);
                         let ran = began.elapsed().as_secs_f64();
                         let mut queue = lock.lock().expect("the queue's lock");
                         queue.running.remove(&job.d);
-                        queue.done.push(Done { d: job.d, result, ran });
+                        queue.done.push(Done { d: job.d, text: job.text, result, ran });
                     }
                 })
             })

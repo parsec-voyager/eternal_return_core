@@ -10,10 +10,12 @@
 mod map;
 mod workers;
 
-use eternal_return_engine::below::{Below, below};
+use dashu::integer::IBig;
+use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
 use eternal_return_engine::cells::Floor;
 use eternal_return_engine::chart::{Chart, V3};
+use eternal_return_engine::mesh::Key;
 use eternal_return_engine::motion::Motion;
 use eternal_return_engine::settle::Action;
 use eternal_return_engine::tick;
@@ -37,6 +39,9 @@ const NEAR_SHARE: f64 = 0.1;
 const CLIP_RATIO: f64 = 100_000.0;
 /// Worker threads for the builds
 const WORKERS: usize = 4;
+/// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
+/// numbers stay near 1 however deep it flies
+const LOW: f64 = 4.0;
 
 /// A level's material: its colors (the vertices') shown by `shown` over the floor's, lit from both sides
 const SHADER: &str = "shader_type spatial;
@@ -56,6 +61,12 @@ pub struct ErSurfaceMap {
     #[export]
     map_path: GString,
     map: Option<Arc<Map>>,
+    /// The world the drone is in now (its text and levels): loops and recenters make another
+    world: Option<Arc<World>>,
+    text: String,
+    levels: i64,
+    loops: i64,
+    recenters: i64,
     floor: CellFloor,
     motion: Motion,
     workers: Option<Workers>,
@@ -65,10 +76,13 @@ pub struct ErSurfaceMap {
     height: f64,
     /// Finished builds' bars until they're written
     ready: BTreeMap<i64, Floor>,
-    levels: BTreeMap<i64, Gd<MeshInstance3D>>,
+    nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
     surface: Option<Gd<MeshInstance3D>>,
     shader: Option<Gd<Shader>>,
     clock: Instant,
+    /// The last tick's levels placed, and where it stopped short ("" if it didn't): trace()
+    placed: usize,
+    stopped: &'static str,
     spent: f64,
     ticks: u64,
     base: Base<Node3D>,
@@ -80,6 +94,11 @@ impl INode3D for ErSurfaceMap {
         ErSurfaceMap {
             map_path: GString::new(),
             map: None,
+            world: None,
+            text: String::new(),
+            levels: 0,
+            loops: 0,
+            recenters: 0,
             floor: CellFloor::default(),
             motion: Motion::default(),
             workers: None,
@@ -87,10 +106,12 @@ impl INode3D for ErSurfaceMap {
             below: None,
             height: 1.0,
             ready: BTreeMap::new(),
-            levels: BTreeMap::new(),
+            nodes: BTreeMap::new(),
             surface: None,
             shader: None,
             clock: Instant::now(),
+            placed: 0,
+            stopped: "",
             spent: 0.0,
             ticks: 0,
             base,
@@ -115,6 +136,8 @@ impl INode3D for ErSurfaceMap {
         self.camera = map.camera.unwrap_or([0.0, -3.0, 2.0]);
         self.surface = Some(self.surface_mesh(&map));
         self.workers = Some(Workers::new(map.clone(), WORKERS));
+        let Some((levels, world)) = World::from_text(&map.text, map.rho, map.k, &map.mesh) else { return };
+        (self.world, self.text, self.levels) = (Some(Arc::new(world)), map.text.clone(), levels);
         self.map = Some(map);
     }
 
@@ -156,13 +179,20 @@ impl ErSurfaceMap {
     #[func]
     fn up(&self) -> Vector3 {
         let (Some(found), Some(map)) = (self.below.as_ref(), self.map.as_ref()) else { return Vector3::ZERO };
-        let rho = map.world.rho;
+        let rho = map.rho;
         let d = [self.camera[0] - rho * found.foot[0], self.camera[1] - rho * found.foot[1], self.camera[2] - rho * found.foot[2]];
         let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if length <= 0.0 || length.is_nan() {
             return Vector3::ZERO;
         }
         Vector3::new((d[0] / length) as f32, (d[2] / length) as f32, (-d[1] / length) as f32)
+    }
+
+    /// The last tick in a line: world level, camera (map units), height, levels placed, where it stopped short
+    #[func]
+    fn trace(&self) -> GString {
+        let c = self.camera;
+        GString::from(format!("n {} camera ({:.4}, {:.4}, {:.4}) h {:.4} placed {} {}", self.levels, c[0], c[1], c[2], self.height, self.placed, self.stopped).as_str())
     }
 
     /// A line of what the floor is doing: levels drawn and waiting, builds waiting and under way, the tick's mean ms
@@ -172,7 +202,10 @@ impl ErSurfaceMap {
         let (waiting, running) = self.workers.as_ref().map(|w| w.load()).unwrap_or((0, 0));
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
         GString::from(format!(
-            "height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms",
+            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms",
+            self.levels,
+            self.loops,
+            self.recenters,
             self.height,
             drawn.len(),
             drawn.last().map(|d| d.0),
@@ -220,7 +253,7 @@ impl ErSurfaceMap {
     /// Level d's finished build written as a mesh (none if it came out empty), showing shown of its colors
     fn write_level(&mut self, map: &Map, d: i64, bars: &Floor, shown: f64) {
         if bars.sizes.is_empty() {
-            if let Some(mut node) = self.levels.remove(&d) {
+            if let Some(mut node) = self.nodes.remove(&d) {
                 node.queue_free();
             }
             return;
@@ -247,12 +280,12 @@ impl ErSurfaceMap {
         }
         let mesh = array_mesh(vertices, normals, colors, indices);
         let material = self.material(shown, map.colors.floor);
-        let mut node = match self.levels.get(&d) {
+        let mut node = match self.nodes.get(&d) {
             Some(node) => node.clone(),
             None => {
                 let node = MeshInstance3D::new_alloc();
                 self.base_mut().add_child(&node);
-                self.levels.insert(d, node.clone());
+                self.nodes.insert(d, node.clone());
                 node
             }
         };
@@ -262,7 +295,7 @@ impl ErSurfaceMap {
     }
 
     fn set_shown(&mut self, d: i64, shown: f64) {
-        if let Some(node) = self.levels.get(&d)
+        if let Some(node) = self.nodes.get(&d)
             && let Some(material) = node.get_material_override()
         {
             material.cast::<ShaderMaterial>().set_shader_parameter("shown", &shown.to_variant());
@@ -271,17 +304,21 @@ impl ErSurfaceMap {
 
     fn tick(&mut self) {
         let Some(map) = self.map.clone() else { return };
+        self.stopped = "start";
         let now = self.clock.elapsed().as_secs_f64();
         let chart = Chart::Flat(&map.chart);
+        self.keep_world(&map, &chart);
+        let Some(world) = self.world.clone() else { return };
+        let text = self.text.clone();
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
-        let found = match below(&map.mesh, &chart, &map.search, &map.world, self.camera, start) {
+        let found = match below(&map.mesh, &chart, &map.search, &world, self.camera, start) {
             Ok(found) => found,
             Err(error) => {
                 godot_warn!("ErSurfaceMap: the point below: {error:?}");
                 return;
             }
         };
-        self.height = (found.height.abs() * map.world.rho).max(1e-300);
+        self.height = (found.height.abs() * map.rho).max(1e-300);
         // The builds finished since: kept to write if the floor still waits for them (it takes in only those)
         let jobs: Vec<i64> = self.floor.jobs.iter().map(|(d, _)| *d).collect();
         let mut finished = Vec::new();
@@ -291,7 +328,7 @@ impl ErSurfaceMap {
                     if jobs.contains(&done.d) {
                         self.ready.insert(done.d, bars);
                     }
-                    finished.push(Finished::Built { d: done.d, world: map.text.clone(), built, ran: Some(done.ran) });
+                    finished.push(Finished::Built { d: done.d, world: done.text, built, ran: Some(done.ran) });
                 }
                 Err(error) => {
                     godot_warn!("ErSurfaceMap: level {} failed: {error}", done.d);
@@ -312,9 +349,9 @@ impl ErSurfaceMap {
             fade_steps: map.fade_steps,
         };
         let at = cell_floor::Map {
-            text: &map.text,
-            world: &map.world,
-            levels: map.levels,
+            text: &text,
+            world: &world,
+            levels: self.levels,
             k: map.k,
             mesh: &map.mesh,
             chart: &chart,
@@ -330,7 +367,10 @@ impl ErSurfaceMap {
         };
         let decided = match self.floor.tick(&mut self.motion, &at, self.camera, settings, &map.tunables, now, now, false, true, finished) {
             Ok(Ticked::Flight(decided)) => decided,
-            Ok(Ticked::Start) => return,
+            Ok(Ticked::Start) => {
+                self.stopped = "a start";
+                return;
+            }
             Err(error) => {
                 godot_warn!("ErSurfaceMap: the tick: {error:?}");
                 return;
@@ -349,13 +389,13 @@ impl ErSurfaceMap {
                 Action::Recolor { d, shown } => self.set_shown(*d, *shown),
                 Action::Ask { d, priority, urgent, coarse, center, .. } => {
                     let (Some(ask), Some(workers)) = (self.floor.build_ask(action), self.workers.as_ref()) else { continue };
-                    match workers.ask(Job { d: *d, priority: *priority, ask }) {
-                        Asked::Submitted => self.floor.submitted(*d, cell_floor::Job { asked: now, priority: *priority, center: *center, world: map.text.clone(), coarse: *coarse, urgent: *urgent }),
+                    match workers.ask(Job { d: *d, priority: *priority, ask, world: world.clone(), text: text.clone(), levels: self.levels }) {
+                        Asked::Submitted => self.floor.submitted(*d, cell_floor::Job { asked: now, priority: *priority, center: *center, world: text.clone(), coarse: *coarse, urgent: *urgent }),
                         Asked::Running => self.floor.rerated(*d, *priority, *urgent),
                     }
                 }
                 Action::Free { d } => {
-                    if let Some(mut node) = self.levels.remove(d) {
+                    if let Some(mut node) = self.nodes.remove(d) {
                         node.queue_free();
                     }
                 }
@@ -380,13 +420,14 @@ impl ErSurfaceMap {
         }
         let deepest = done.pushed.len() as f64 * map.push_step;
         let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
-        for (d, node) in self.levels.iter_mut() {
+        for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {
                 node.set_visible(false);
             }
         }
+        self.placed = done.places.len();
         for (d, center, scale) in &done.places {
-            if let Some(node) = self.levels.get_mut(d) {
+            if let Some(node) = self.nodes.get_mut(d) {
                 let p = 1.0 + push.get(d).copied().unwrap_or(0.0);
                 let at = [(center[0] - self.camera[0]) * p, (center[1] - self.camera[1]) * p, (center[2] - self.camera[2]) * p];
                 node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
@@ -417,6 +458,72 @@ impl ErSurfaceMap {
             }
         }
         self.below = Some(found);
+        self.stopped = "";
+    }
+}
+
+impl ErSurfaceMap {
+    /// A loop or a recenter if the drone has left the world's comfort (the add-on's surface.loop() and recenter()):
+    /// lower than LOW, a dive (the anchor's own point on the next finer lattice: everything in map units k times
+    /// bigger); higher than LOW k^2, a climb (onto the coarser lattice point under the drone first); further from the
+    /// anchor than the map's recenter reach (so many units, or heights), a recenter (onto the lattice point under it).
+    /// The camera is carried over as the new world places the old one (World::place_of(): exactly); the floor places
+    /// everything else built in another world itself.
+    fn keep_world(&mut self, map: &Map, chart: &Chart) {
+        let (Some(found), Some(world)) = (self.below.clone(), self.world.clone()) else { return };
+        let k = map.k;
+        let units = found.height.abs();
+        let height = units * map.rho;
+        let level = if height < LOW {
+            self.levels + 1
+        } else if height > LOW * (k * k) as f64 && self.levels > 0 {
+            self.levels - 1
+        } else {
+            self.levels
+        };
+        let key = if level > self.levels {
+            let kb = IBig::from(k);
+            map.mesh.key(world.face, &(&world.u * &kb), &(&world.v * &kb), &(&world.n * &kb))
+        } else {
+            let c = self.camera;
+            let far = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt() / map.rho;
+            if level == self.levels && far < map.recenter_units.max(units * map.recenter_heights) {
+                return;
+            }
+            // The lattice point of the level nearest the point below
+            let m = IBig::from(k).pow(level as usize);
+            let Some((u, v)) = cell_place(self.levels, k, (&found.base.0, &found.base.1), found.d, level) else { return };
+            let (i, j) = nearest_point_exact(map.mesh.sides(found.face), &u, &v, &m);
+            map.mesh.key(found.face, &i, &j, &m)
+        };
+        let text = world_text(level, &key);
+        if text == self.text {
+            return;
+        }
+        let Some((levels, new)) = World::from_text(&text, map.rho, k, &map.mesh) else { return };
+        let (offset, scale) = match new.place_of(chart, &world, k, levels, self.levels) {
+            Ok(place) => place,
+            Err(error) => {
+                godot_warn!("ErSurfaceMap: placing the world {text}: {error:?}");
+                return;
+            }
+        };
+        self.camera = [offset[0] + scale * self.camera[0], offset[1] + scale * self.camera[1], offset[2] + scale * self.camera[2]];
+        if levels == self.levels {
+            self.recenters += 1;
+        } else {
+            self.loops += 1;
+        }
+        (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
+    }
+}
+
+/// A world's text (the add-on's World.text(): its levels, then its anchor's key (kind, a, b, c) in hex)
+fn world_text(levels: i64, key: &Key) -> String {
+    match key {
+        Key::Vertex(v) => format!("{levels} 0 {v:x} 0 0"),
+        Key::Edge(e, t) => format!("{levels} 1 {e:x} {t:x} 0"),
+        Key::Face(f, i, j) => format!("{levels} 2 {f:x} {i:x} {j:x}"),
     }
 }
 

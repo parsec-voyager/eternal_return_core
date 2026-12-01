@@ -56,10 +56,10 @@ pub struct Map {
     pub mesh: Mesh,
     pub chart: Bilinear,
     pub search: Search,
+    /// The world the map was saved in (its text), its rho and k
     pub text: String,
-    pub levels: i64,
+    pub rho: f64,
     pub k: i64,
-    pub world: World,
     pub corner_edges: Vec<f64>,
     pub sigma: Vec<f64>,
     pub sigma_hi: Vec<f64>,
@@ -77,6 +77,9 @@ pub struct Map {
     pub fade_grain: f64,
     pub fade_steps: f64,
     pub push_step: f64,
+    /// A recenter when the drone is further from the anchor than so many units, or heights (the add-on's surface.py's)
+    pub recenter_units: f64,
+    pub recenter_heights: f64,
     pub constants: BuildConstants,
     pub camera: Option<V3>,
 }
@@ -147,7 +150,7 @@ impl Map {
         let w = field(&data, "world")?;
         let world_text = field(w, "text")?.as_str().ok_or("the world's text")?.to_string();
         let (rho, k) = (number(w, "rho")?, number(w, "k")? as i64);
-        let (levels, world) = World::from_text(&world_text, rho, k, &mesh).ok_or("a world the mesh can't make")?;
+        World::from_text(&world_text, rho, k, &mesh).ok_or("a world the mesh can't make")?;
         let faces = field(&data, "faces")?;
         let rule = field(&data, "rule")?;
         let b = field(&data, "bars")?;
@@ -221,9 +224,8 @@ impl Map {
             chart,
             search,
             text: world_text,
-            levels,
+            rho,
             k,
-            world,
             corner_edges: floats(&data, "corner_edges")?,
             sigma: floats(faces, "sigma")?,
             sigma_hi: floats(faces, "sigma_hi")?,
@@ -241,6 +243,8 @@ impl Map {
             fade_grain: number(k_, "fade_grain")?,
             fade_steps: number(k_, "fade_steps")?,
             push_step: number(k_, "push_step")?,
+            recenter_units: number(k_, "recenter_units")?,
+            recenter_heights: number(k_, "recenter_heights")?,
             constants,
             camera: if camera.is_null() { None } else { triples(&floats(&data, "camera")?).first().copied() },
         })

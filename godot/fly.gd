@@ -49,6 +49,8 @@ func _process(delta: float) -> void:
 		flown += delta
 		# Dive: toward the surface at most of the height a second, gliding along the view a share of it
 		move = global_transform.basis.inverse() * (-map.up() * 0.8) + Vector3(0.0, 0.0, -0.4)
+		if "--trace" in OS.get_cmdline_user_args():
+			print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
 		if flown - printed >= 1.0:
 			printed = flown
 			print("t %.1f s: %s" % [flown, map.stats()])
