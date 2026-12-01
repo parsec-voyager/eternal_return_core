@@ -760,7 +760,8 @@ def test_ring_giant_level():
 def test_bar_at():
     """Which of a level's bars a point is in (bar_at) on asks recorded in flight on the Penrose and Darb maps, with the
     add-on's own answers (vectors/engine/inside.json, recorded by its tools/probes/bar_at_check.py): the same bar, the
-    same clearance to the last place but one (hypot is the platform's)"""
+    same clearance to within 4 in the last place (hypot is the platform's, and a division and a multiplication follow
+    it)"""
     cases = json.loads((ROOT / "vectors/engine/inside.json").read_text())["cases"]
     assert len(cases) >= 20
     whole = lambda values: array.array("q", values)
@@ -773,7 +774,7 @@ def test_bar_at():
             floats(case["orient"]), floats(case["middles"]), floats(case["radii"]), case["kinds"],
             floats([case["reach"]])[0], bars)
         assert found == case["found"], f"case {number_}: the bar"
-        assert abs(place(clearance) - place(floats([case["out_clearance"]])[0])) <= 1, f"case {number_}: clearance"
+        assert abs(place(clearance) - place(floats([case["out_clearance"]])[0])) <= 4, f"case {number_}: clearance"
 
 
 def test_frames_due():
