@@ -19,7 +19,7 @@ use eternal_return_core::{InvalidInput, physics, rates};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::numbers::{ExactPoint, Q5};
-use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, keep, layout, level, mesh, near, patch, pieces, rule, settle, smooth, tiling, view};
+use eternal_return_engine::{bars, below, cells, chart, floor, frames, giant, inside, keep, layout, level, mesh, near, patch, pieces, rule, settle, smooth, tiling, view};
 use std::collections::BTreeMap;
 
 const AXIS_NAMES: [&str; 4] = ["throttle", "yaw", "pitch", "roll"];
@@ -2317,6 +2317,78 @@ fn ring_giant_level<'py>(
     }
 }
 
+/// `inside::bar`: the bar of a level's tiles on face f that a point is in. Tiles as arrays (face, kind, rot, mirror:
+/// int64; rel: float64, two a tile), the point (two floats), per and clearance; the rule's orient (float64, rot x
+/// mirror x 2 x 2), middles (float64, two a kind), radii (float64), kinds and reach; the motif's bars, [(kind,
+/// polygons, reversed (float64, width x 2 a polygon), width, counts (int64), edges (int64: 1 for an outline strip))].
+/// Returns (True for an outline strip, False for a bar's core, None for no bar; the clearance).
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn bar_at<'py>(
+    py: Python<'py>,
+    face: &Bound<'py, PyAny>,
+    rel: &Bound<'py, PyAny>,
+    rot: &Bound<'py, PyAny>,
+    mirror: &Bound<'py, PyAny>,
+    kind: &Bound<'py, PyAny>,
+    f: i64,
+    here: &Bound<'py, PyAny>,
+    per: f64,
+    clearance: f64,
+    orient: &Bound<'py, PyAny>,
+    middles: &Bound<'py, PyAny>,
+    radii: &Bound<'py, PyAny>,
+    kinds: Vec<i64>,
+    reach: f64,
+    bars: &Bound<'py, PyAny>,
+) -> PyResult<(Option<bool>, f64)> {
+    let (face, rel, rot, mirror, kind) = (
+        numbers::<i64>(face, "face", "int64")?,
+        numbers::<f64>(rel, "rel", "float64")?,
+        numbers::<i64>(rot, "rot", "int64")?,
+        numbers::<i64>(mirror, "mirror", "int64")?,
+        numbers::<i64>(kind, "kind", "int64")?,
+    );
+    let n = face.len();
+    if rel.len() != 2 * n || rot.len() != n || mirror.len() != n || kind.len() != n {
+        return Err(PyValueError::new_err("the tiles' arrays must be as long as face (rel twice)"));
+    }
+    let here = floats::<2>(here, "here")?;
+    let (orient, middles, radii) = (
+        numbers::<f64>(orient, "orient", "float64")?,
+        numbers::<f64>(middles, "middles", "float64")?,
+        numbers::<f64>(radii, "radii", "float64")?,
+    );
+    let rots = orient.len() / 8;
+    if orient.len() != 8 * rots || rot.iter().any(|&r| r < 0 || r as usize >= rots) || mirror.iter().any(|&m| m != 0 && m != 1)
+        || kind.iter().any(|&k| k < 0 || 2 * k as usize + 1 >= middles.len() || k as usize >= radii.len())
+    {
+        return Err(PyValueError::new_err("a tile's turn, mirror or kind isn't the rule's"));
+    }
+    let mut kind_bars = std::collections::BTreeMap::new();
+    for item in bars.try_iter()? {
+        let item = item?;
+        let width: usize = item.get_item(3)?.extract()?;
+        let found = inside::Bars {
+            polygons: numbers::<f64>(&item.get_item(1)?, "polygons", "float64")?,
+            reversed: numbers::<f64>(&item.get_item(2)?, "reversed", "float64")?,
+            width,
+            counts: numbers::<i64>(&item.get_item(4)?, "counts", "int64")?,
+            edges: numbers::<i64>(&item.get_item(5)?, "edges", "int64")?.into_iter().map(|e| e != 0).collect(),
+        };
+        let polygons = found.counts.len();
+        if found.polygons.len() != polygons * width * 2 || found.reversed.len() != found.polygons.len() || found.edges.len() != polygons
+            || found.counts.iter().any(|&c| c < 3 || c as usize > width)
+        {
+            return Err(PyValueError::new_err("a kind's bars don't fit their width and counts"));
+        }
+        kind_bars.insert(item.get_item(0)?.extract::<i64>()?, found);
+    }
+    let tiles = inside::Tiles { face: &face, rel: &rel, rot: &rot, mirror: &mirror, kind: &kind };
+    let rule = inside::Rule { orient: &orient, middles: &middles, radii: &radii, kinds: &kinds, reach };
+    Ok(py.detach(|| inside::bar(&tiles, f, here, per, clearance, &rule, &kind_bars)))
+}
+
 /// `frames::due`: the 3D frames' builds due in a tick. tick: (h, q, soon, velocity, speed, facing, descent, n, margin,
 /// build, ahead, first, in_view, wait, cost_cells, cost_whole); tunables: (ink, refresh, view_reach, urgency_time,
 /// lead_most, loops_stale); levels: [(level, size, early or None, first_radius, built or None)], built: (level, n,
@@ -2711,7 +2783,7 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
     };
 

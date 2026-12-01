@@ -21,6 +21,7 @@
 //! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
 //! - [`settle`]: a floor's tick in flight, its decisions: what to write, recolor, ask for, let go and cancel.
 //! - [`frames`]: the 3D frames' builds due in a tick: which levels, out to how far, round where, at what priority.
+//! - [`inside`]: which of a level's bars a point is in, and how far from their edges (the giant levels' tint).
 //! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
 //!   piece that holds a point, and points past a face's sides.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
@@ -38,6 +39,7 @@ pub mod chart;
 pub mod floor;
 pub mod frames;
 pub mod giant;
+pub mod inside;
 pub mod hash;
 pub mod keep;
 pub mod layout;

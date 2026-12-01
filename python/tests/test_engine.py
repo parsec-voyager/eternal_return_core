@@ -757,6 +757,25 @@ def test_ring_giant_level():
         raise AssertionError("a count that doesn't fit the corners was taken")
 
 
+def test_bar_at():
+    """Which of a level's bars a point is in (bar_at) on asks recorded in flight on the Penrose and Darb maps, with the
+    add-on's own answers (vectors/engine/inside.json, recorded by its tools/probes/bar_at_check.py): the same bar, the
+    same clearance to the last place but one (hypot is the platform's)"""
+    cases = json.loads((ROOT / "vectors/engine/inside.json").read_text())["cases"]
+    assert len(cases) >= 20
+    whole = lambda values: array.array("q", values)
+    place = lambda x: struct.unpack("<q", struct.pack("<d", x))[0]
+    for number_, case in enumerate(cases):
+        bars = [(k, floats(p), floats(r), w, whole(counts), whole(edges)) for k, p, r, w, counts, edges in case["bars"]]
+        found, clearance = _native.bar_at(
+            whole(case["face"]), floats(case["rel"]), whole(case["rot"]), whole(case["mirror"]), whole(case["kind"]),
+            case["f"], tuple(floats(case["here"])), floats([case["per"]])[0], floats([case["clearance"]])[0],
+            floats(case["orient"]), floats(case["middles"]), floats(case["radii"]), case["kinds"],
+            floats([case["reach"]])[0], bars)
+        assert found == case["found"], f"case {number_}: the bar"
+        assert abs(place(clearance) - place(floats([case["out_clearance"]])[0])) <= 1, f"case {number_}: clearance"
+
+
 def test_frames_due():
     """The 3D frames' builds due in a tick (frames_due) on asks recorded in flight on every kind of map with frames,
     with the add-on's own answers (vectors/engine/frames.json, recorded by the add-on's
@@ -838,6 +857,8 @@ def test_floor_decide():
 
 
 if __name__ == "__main__":
+    test_bar_at()
+    print("engine: which of a level's bars a point is in, as the add-on answered on recorded asks")
     test_frames_due()
     print("engine: the 3D frames' builds due come out as the add-on rated them on recorded asks")
     test_face_topology()
