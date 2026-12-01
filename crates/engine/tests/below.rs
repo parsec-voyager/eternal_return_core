@@ -68,3 +68,20 @@ fn the_point_below_on_a_cube() {
     assert_eq!(found.face, 5, "{found:?}");
     assert!((found.height - 0.5).abs() < 1e-9);
 }
+
+#[test]
+fn another_worlds_map_placed_in_this_one() {
+    // On the flat unit cube: world A 1024 units a face (10 levels of 2), its anchor face 0's middle; world B 2048 (11
+    // levels), its anchor face 0's (1030, 1020). Face 0 runs (v, u, 0) (its corners 0, 2, 3, 1), so B's anchor is at
+    // (1020 / 2048, 1030 / 2048, 0): from A's, (-2, 3, 0) units of A's; and B's map units are half A's
+    let (positions, faces) = cube();
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let flat = Chart::Flat(&chart);
+    let a = World::new(IBig::from(1024), 1.5, 0, IBig::from(512), IBig::from(512));
+    let b = World::new(IBig::from(2048), 1.5, 0, IBig::from(1030), IBig::from(1020));
+    let (offset, scale) = a.place_of(&flat, &b, 2, 10, 11).unwrap();
+    assert_eq!((offset, scale), ([-3.0, 4.5, 0.0], 0.5), "rho 1.5 times (-2, 3, 0)");
+    // And A's in B's: the other way round, twice as big, from B's anchor (2048 units a face)
+    let (offset, scale) = b.place_of(&flat, &a, 2, 11, 10).unwrap();
+    assert_eq!((offset, scale), ([6.0, -9.0, 0.0], 2.0));
+}

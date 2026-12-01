@@ -125,6 +125,17 @@ impl World {
         Ok(self.anchor.get_or_init(|| found))
     }
 
+    /// Where another world's map is in this one's (the add-on's surface.transform()): its origin, the other world's
+    /// anchor's point, in this one's map units (rho times its offset from this anchor's point in units, each coordinate
+    /// rounded once), and how much bigger map units are here, k^(levels here - levels there) (the platform's pow, as
+    /// the add-on's float power is: inf past a float's range, 0 under it). k and each world's levels (its n, not N)
+    /// are the host's: the world keeps N only.
+    pub fn place_of(&self, chart: &Chart, other: &World, k: i64, levels: i64, other_levels: i64) -> Result<(V3, f64), Stop> {
+        let units = self.offset_at(chart, other.face, &other.u, &other.v, &other.n)?;
+        let offset = [self.rho * units[0], self.rho * units[1], self.rho * units[2]];
+        Ok((offset, (k as f64).powf((levels - other_levels) as f64)))
+    }
+
     /// The anchor's point in the mesh's own units, exactly (three rationals)
     pub(crate) fn anchor_rational(&self, chart: &Chart) -> Result<[RBig; 3], Stop> {
         Ok(rational_of(self.anchor(chart)?))

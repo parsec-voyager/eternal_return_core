@@ -2031,6 +2031,34 @@ impl SurfaceWorld {
     fn new(n: &Bound<'_, PyAny>, rho: f64, face: usize, u: &Bound<'_, PyAny>, v: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(SurfaceWorld { world: below::World::new(big(n)?, rho, face, big(u)?, big(v)?) })
     }
+
+    /// `below::World::place_of`: where another world's map is in this one's (the add-on's surface.transform()):
+    /// ((x, y, z), scale), on a mesh (MeshTopology) and its chart (a SmoothChart, or None for the mesh's flat one),
+    /// k and each world's levels (n); or what the chart needs first
+    #[pyo3(signature = (other, topology, chart, k, levels, other_levels))]
+    #[allow(clippy::too_many_arguments)]
+    fn place_of<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Bound<'py, SurfaceWorld>,
+        topology: &Bound<'py, MeshTopology>,
+        chart: Option<&Bound<'py, SmoothChart>>,
+        k: i64,
+        levels: i64,
+        other_levels: i64,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let topology = topology.get();
+        let handle = match chart {
+            Some(chart) => chart::Chart::Smooth(&chart.get().chart),
+            None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
+        };
+        let other = other.borrow();
+        match self.world.place_of(&handle, &other.world, k, levels, other_levels) {
+            Ok((offset, scale)) => Ok(((offset[0], offset[1], offset[2]), scale).into_pyobject(py)?.into_any()),
+            Err(smooth::Stop::Need(need)) => needed(py, need),
+            Err(error) => Err(stop(error)),
+        }
+    }
 }
 
 /// `below::below`: the point of the surface nearest map point p (three floats, map units from the anchor's point), on
