@@ -178,6 +178,17 @@ fn asks_recorded_in_flight_come_out_as_the_add_on_rated_them() {
             .iter()
             .map(|d| (d.priority.to_bits(), d.level, d.radius.to_bits(), d.led.to_bits(), d.at.map(|a| a.map(f64::to_bits))))
             .collect();
-        assert_eq!(got, wanted, "case {number}");
+        // The same builds in the same order, each number the same to the last place but one: recorded on macOS, whose
+        // expm1 and pow are a last bit off other platforms' now and then (as numbers::power()'s vectors)
+        let near = |a: u64, b: u64| (a as i64 - b as i64).abs() <= 1;
+        let points = |a: Option<[u64; 3]>, b: Option<[u64; 3]>| match (a, b) {
+            (Some(a), Some(b)) => (0..3).all(|k| near(a[k], b[k])),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let same = got.len() == wanted.len()
+            && got.iter().zip(&wanted).all(|(g, w)| {
+                g.1 == w.1 && near(g.0, w.0) && near(g.2, w.2) && near(g.3, w.3) && points(g.4, w.4)
+            });
+        assert!(same, "case {number}:\n got {got:?}\nwant {wanted:?}");
     }
 }

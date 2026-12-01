@@ -772,9 +772,14 @@ def test_frames_due():
                   for level, size, early, reach, built in case["levels"]]
         found = _native.frames_due(decoded("FVVVFFFIFFFIBFFF", case["tick"]), decoded("FFFFFI", case["tunables"]),
                                    levels)
-        wanted = [(number(p), level, number(radius), number(led), None if at is None else tuple(floats(at)))
-                  for p, level, radius, led, at in case["due"]]
-        assert found == wanted, f"case {number_}"
+        # Each number the same to the last place but one: recorded on macOS, whose expm1 and pow are a last bit off
+        # other platforms' now and then
+        place = lambda x: struct.unpack("<q", struct.pack("<d", x))[0]
+        assert len(found) == len(case["due"]), f"case {number_}: how many"
+        for (p, level, radius, led, at), (wp, wlevel, wradius, wled, wat) in zip(found, case["due"]):
+            assert level == wlevel and (at is None) == (wat is None), f"case {number_}: level {level}"
+            got, want = (p, radius, led, *(at or ())), (wp, wradius, wled, *(wat or ()))
+            assert all(abs(place(a) - place(number(b))) <= 1 for a, b in zip(got, want)), f"case {number_}: {level}"
 
 
 def test_face_topology():
