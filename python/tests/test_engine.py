@@ -10,6 +10,7 @@ import json
 import pathlib
 import struct
 import sys
+import threading
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -775,6 +776,21 @@ def test_bar_at():
             floats([case["reach"]])[0], bars)
         assert found == case["found"], f"case {number_}: the bar"
         assert abs(place(clearance) - place(floats([case["out_clearance"]])[0])) <= 4, f"case {number_}: clearance"
+        # The same from the level's tiles kept in the core (LevelTiles: its middles in a grid), to the bit
+        tiles = _native.LevelTiles(whole(case["face"]), floats(case["rel"]), whole(case["rot"]), whole(case["mirror"]),
+                                   whole(case["kind"]), floats(case["orient"]), floats(case["middles"]),
+                                   floats(case["radii"]), floats([case["reach"]])[0])
+        assert _native.bar_at_tiles(tiles, case["f"], tuple(floats(case["here"])), floats([case["per"]])[0],
+                                    floats([case["clearance"]])[0], case["kinds"], bars) == (found, clearance), \
+            f"case {number_}: from kept tiles"
+        # And from another thread than the one that made the tiles: the same answers
+        answers = []
+        worker = threading.Thread(target=lambda: answers.append(_native.bar_at_tiles(
+            tiles, case["f"], tuple(floats(case["here"])), floats([case["per"]])[0], floats([case["clearance"]])[0],
+            case["kinds"], bars)))
+        worker.start()
+        worker.join()
+        assert answers == [(found, clearance)], f"case {number_}: from another thread"
 
 
 def test_frames_due():

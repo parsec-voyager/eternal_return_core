@@ -2066,7 +2066,9 @@ fn surface_below<'py>(
         Some(chart) => chart::Chart::Smooth(&chart.get().chart),
         None => chart::Chart::Flat(topology.flat.as_ref().ok_or_else(|| PyValueError::new_err("a mesh made without its positions"))?),
     };
-    match py.detach(|| below::below(&topology.mesh, &handle, search, &world.world, p, start)) {
+    // (Python's lock kept: a dozen of these a tick, short, and the tick's thread let go of it waits for a worker thread to give it back,
+    // often longer than the call took)
+    match below::below(&topology.mesh, &handle, search, &world.world, p, start) {
         Ok(found) => {
             let triple = |x: [f64; 3]| (x[0], x[1], x[2]);
             Ok((found.face, int_out(py, &found.base.0)?, int_out(py, &found.base.1)?, (found.d[0], found.d[1]),
@@ -2325,7 +2327,6 @@ fn ring_giant_level<'py>(
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 fn bar_at<'py>(
-    py: Python<'py>,
     face: &Bound<'py, PyAny>,
     rel: &Bound<'py, PyAny>,
     rot: &Bound<'py, PyAny>,
@@ -2365,6 +2366,16 @@ fn bar_at<'py>(
     {
         return Err(PyValueError::new_err("a tile's turn, mirror or kind isn't the rule's"));
     }
+    let kind_bars = motif_bars(bars)?;
+    let tiles = inside::Tiles { face: &face, rel: &rel, rot: &rot, mirror: &mirror, kind: &kind };
+    let rule = inside::Rule { orient: &orient, middles: &middles, radii: &radii, kinds: &kinds, reach };
+    // (Python's lock kept: asked in the tick, short, and the tick's thread let go of it waits for a worker thread to give it back,
+    // often longer than the call took)
+    Ok(inside::bar(&tiles, f, here, per, clearance, &rule, &kind_bars))
+}
+
+/// A motif's bars per kind as bar_at() takes them: [(kind, polygons, reversed, width, counts, edges)]
+fn motif_bars(bars: &Bound<'_, PyAny>) -> PyResult<std::collections::BTreeMap<i64, inside::Bars>> {
     let mut kind_bars = std::collections::BTreeMap::new();
     for item in bars.try_iter()? {
         let item = item?;
@@ -2384,9 +2395,89 @@ fn bar_at<'py>(
         }
         kind_bars.insert(item.get_item(0)?.extract::<i64>()?, found);
     }
-    let tiles = inside::Tiles { face: &face, rel: &rel, rot: &rot, mirror: &mirror, kind: &kind };
-    let rule = inside::Rule { orient: &orient, middles: &middles, radii: &radii, kinds: &kinds, reach };
-    Ok(py.detach(|| inside::bar(&tiles, f, here, per, clearance, &rule, &kind_bars)))
+    Ok(kind_bars)
+}
+
+/// A level's tiles kept in the core with the rule's turns, middles and reaches, and their middles put in a grid by
+/// face (inside::Index): made once a level, for bar_at_tiles(). The tiles as bar_at() takes them. (Frozen: never
+/// changed once made, read without a borrow while Python's lock is let go.)
+#[pyclass(frozen, module = "eternal_return_core._native")]
+struct LevelTiles {
+    face: Vec<i64>,
+    rel: Vec<f64>,
+    rot: Vec<i64>,
+    mirror: Vec<i64>,
+    kind: Vec<i64>,
+    orient: Vec<f64>,
+    middles: Vec<f64>,
+    radii: Vec<f64>,
+    reach: f64,
+    index: inside::Index,
+}
+
+#[pymethods]
+impl LevelTiles {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        face: &Bound<'_, PyAny>,
+        rel: &Bound<'_, PyAny>,
+        rot: &Bound<'_, PyAny>,
+        mirror: &Bound<'_, PyAny>,
+        kind: &Bound<'_, PyAny>,
+        orient: &Bound<'_, PyAny>,
+        middles: &Bound<'_, PyAny>,
+        radii: &Bound<'_, PyAny>,
+        reach: f64,
+    ) -> PyResult<Self> {
+        let (face, rel, rot, mirror, kind) = (
+            numbers::<i64>(face, "face", "int64")?,
+            numbers::<f64>(rel, "rel", "float64")?,
+            numbers::<i64>(rot, "rot", "int64")?,
+            numbers::<i64>(mirror, "mirror", "int64")?,
+            numbers::<i64>(kind, "kind", "int64")?,
+        );
+        let (orient, middles, radii) = (
+            numbers::<f64>(orient, "orient", "float64")?,
+            numbers::<f64>(middles, "middles", "float64")?,
+            numbers::<f64>(radii, "radii", "float64")?,
+        );
+        let n = face.len();
+        let rots = orient.len() / 8;
+        if rel.len() != 2 * n || rot.len() != n || mirror.len() != n || kind.len() != n {
+            return Err(PyValueError::new_err("the tiles' arrays must be as long as face (rel twice)"));
+        }
+        if orient.len() != 8 * rots || rot.iter().any(|&r| r < 0 || r as usize >= rots) || mirror.iter().any(|&m| m != 0 && m != 1)
+            || kind.iter().any(|&k| k < 0 || 2 * k as usize + 1 >= middles.len() || k as usize >= radii.len())
+        {
+            return Err(PyValueError::new_err("a tile's turn, mirror or kind isn't the rule's"));
+        }
+        let index = inside::Index::new(&inside::Rule { orient: &orient, middles: &middles, radii: &radii, kinds: &[], reach });
+        Ok(LevelTiles { face, rel, rot, mirror, kind, orient, middles, radii, reach, index })
+    }
+}
+
+/// `inside::bar_indexed`: bar_at() on a level's tiles kept in the core (LevelTiles): the face f, the point, per and
+/// clearance, the rule's kinds and the motif's bars as bar_at() takes them. The same answer as bar_at()'s.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn bar_at_tiles<'py>(
+    tiles: &Bound<'py, LevelTiles>,
+    f: i64,
+    here: &Bound<'py, PyAny>,
+    per: f64,
+    clearance: f64,
+    kinds: Vec<i64>,
+    bars: &Bound<'py, PyAny>,
+) -> PyResult<(Option<bool>, f64)> {
+    let here = floats::<2>(here, "here")?;
+    let kind_bars = motif_bars(bars)?;
+    let kept = tiles.get();
+    let level = inside::Tiles { face: &kept.face, rel: &kept.rel, rot: &kept.rot, mirror: &kept.mirror, kind: &kept.kind };
+    let rule = inside::Rule { orient: &kept.orient, middles: &kept.middles, radii: &kept.radii, kinds: &kinds, reach: kept.reach };
+    // (Python's lock kept: asked in the tick, short, and the tick's thread let go of it waits for a worker thread to give it back,
+    // often longer than the call took)
+    Ok(inside::bar_indexed(&kept.index, &level, f, here, per, clearance, &rule, &kind_bars))
 }
 
 /// `frames::due`: the 3D frames' builds due in a tick. tick: (h, q, soon, velocity, speed, facing, descent, n, margin,
@@ -2457,7 +2548,9 @@ fn frames_due<'py>(
             built,
         });
     }
-    let due = py.detach(|| frames::due(&tick, &tunables, &found));
+    // (Python's lock kept: once a tick, short, and the tick's thread let go of it waits for a worker thread to give it back,
+    // often longer than the call took)
+    let due = frames::due(&tick, &tunables, &found);
     let answer = pyo3::types::PyList::empty(py);
     for d in due {
         let at = d.at.map(|a| (a[0], a[1], a[2]));
@@ -2564,7 +2657,9 @@ fn floor_decide<'py>(
         let item = item?;
         ready_levels.push((item.get_item(0)?.extract::<i64>()?, settle_record(&item.get_item(1)?)?));
     }
-    let decided = py.detach(|| settle::decide(&tick, &tunables, drawn_levels, ready_levels, &jobs));
+    // (Python's lock kept: once a tick, short, and the tick's thread let go of it waits for a worker thread to give it back,
+    // often longer than the call took)
+    let decided = settle::decide(&tick, &tunables, drawn_levels, ready_levels, &jobs);
     let triple = |x: [f64; 3]| (x[0], x[1], x[2]);
     let actions = pyo3::types::PyList::empty(py);
     for action in decided.actions {
@@ -2773,7 +2868,9 @@ fn view_shown<'py>(
         center_up: floats::<3>(center_up, "center_up")?,
         near,
     };
-    let found = py.detach(|| view::shown(&points, &reach, steps));
+    // (Python's lock kept: in the tick, short, and the tick's thread let go of it waits for a worker thread to give it back,
+    // often longer than the call took)
+    let found = view::shown(&points, &reach, steps);
     bytearray_of(py, &found, i16::to_ne_bytes)
 }
 
@@ -2783,8 +2880,8 @@ mod _native {
     use super::{
         PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
-        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
-        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown,
+        quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
+        MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles,
     };
 
     use pyo3::prelude::*;

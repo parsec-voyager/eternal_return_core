@@ -9,6 +9,7 @@
 //! squares, hypot the platform's, and min keeping a NaN as numpy's does.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// A level's tiles: each one's face, place (two numbers: level units from its face's root), turn, mirror (0 or 1) and
 /// kind
@@ -59,30 +60,206 @@ fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
+/// A tile's turn (rot, mirror), the rule's 2 x 2 matrix as its rows
+fn turn(rule: &Rule, rot: i64, mirror: i64) -> [f64; 4] {
+    let at = ((rot as usize) * 2 + mirror as usize) * 4;
+    [rule.orient[at], rule.orient[at + 1], rule.orient[at + 2], rule.orient[at + 3]]
+}
+
+/// A tile's prototile middle, placed (level units from its face's root)
+fn middle(tiles: &Tiles, rule: &Rule, t: usize) -> [f64; 2] {
+    let m = turn(rule, tiles.rot[t], tiles.mirror[t]);
+    let k = tiles.kind[t] as usize;
+    let (mx, my) = (rule.middles[2 * k], rule.middles[2 * k + 1]);
+    [tiles.rel[2 * t] + (m[0] * mx + m[1] * my), tiles.rel[2 * t + 1] + (m[2] * mx + m[3] * my)]
+}
+
+/// Whether tile t (its middle placed) is near enough the point here for its bars to matter
+fn near(tiles: &Tiles, rule: &Rule, t: usize, placed: [f64; 2], here: [f64; 2]) -> bool {
+    let (cx, cy) = (placed[0] - here[0], placed[1] - here[1]);
+    (cx * cx + cy * cy).sqrt() <= rule.reach + rule.radii[tiles.kind[t] as usize]
+}
+
+/// The tiles on face f round the point here (level units), in their order: further ones' bars are at least the
+/// reach away, which caps the clearance
+fn near_rows(tiles: &Tiles, f: i64, here: [f64; 2], rule: &Rule) -> Vec<usize> {
+    (0..tiles.face.len()).filter(|&t| tiles.face[t] == f && near(tiles, rule, t, middle(tiles, rule, t), here)).collect()
+}
+
 /// The bar of the tiles on face f that the point here is in: (whether it's an outline strip, or None if it's in none;
 /// the least of clearance and how far the point is from any of their bars' edges, times per)
 pub fn bar(tiles: &Tiles, f: i64, here: [f64; 2], per: f64, clearance: f64, rule: &Rule, bars: &BTreeMap<i64, Bars>) -> (Option<bool>, f64) {
-    let turn = |rot: i64, mirror: i64| -> [f64; 4] {
-        let at = ((rot as usize) * 2 + mirror as usize) * 4;
-        [rule.orient[at], rule.orient[at + 1], rule.orient[at + 2], rule.orient[at + 3]]
-    };
-    let rows: Vec<usize> = (0..tiles.face.len()).filter(|&t| tiles.face[t] == f).collect();
-    if rows.is_empty() {
+    if !tiles.face.contains(&f) {
         return (None, clearance);
     }
-    // Only the tiles round the point (level units): further bars are at least that far, which caps the clearance
+    bar_of_rows(tiles, &near_rows(tiles, f, here, rule), here, per, clearance, rule, bars)
+}
+
+/// A level's tiles' middles placed (as [`bar`] places them) in a grid of squares a face at a time, each face's the
+/// first time it's asked about: an ask looks at the tiles in the nine squares round the point only, not every tile on
+/// its face (a giant level's tens of thousands, a third of a millisecond an ask, and a walk down the giant levels after
+/// a loop asks some twenty: the add-on's giant_tint()). A walk asks about the face under the drone only, so the rest
+/// are never put in a grid. Its rule's middles turned every way are worked out once (turned).
+pub struct Index {
+    size: f64,
+    turned: Vec<[f64; 2]>,
+    kinds: usize,
+    faces: Mutex<BTreeMap<i64, Arc<FaceGrid>>>,
+}
+
+/// One face's tiles counted into a grid of squares at least as wide as the index's size (wider where they're spread
+/// thin; per_cell: one over its width), from origin: square (i, j)'s tiles are cells[starts[c]..starts[c + 1]],
+/// c = i * nj + j. Those whose middles aren't numbers are looked at every time (always). Only the grid is kept, a
+/// tile's middle worked out again when it's looked at: a giant level's face put in a grid with its tiles' places and
+/// middles took some 2 MB of fresh memory, most of the time it took.
+struct FaceGrid {
+    count: usize,
+    origin: [f64; 2],
+    per_cell: f64,
+    ni: usize,
+    nj: usize,
+    starts: Vec<u32>,
+    cells: Vec<u32>,
+    always: Vec<u32>,
+}
+
+impl FaceGrid {
+    fn new(index: &Index, tiles: &Tiles, f: i64) -> FaceGrid {
+        let on = |t: &usize| tiles.face[*t] == f;
+        let finite = |m: &[f64; 2]| m[0].is_finite() && m[1].is_finite();
+        // The box round the face's tiles' middles that are numbers
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        let mut count = 0;
+        for t in (0..tiles.face.len()).filter(on) {
+            count += 1;
+            let m = index.middle(tiles, t);
+            if finite(&m) {
+                for k in 0..2 {
+                    if m[k] < low[k] {
+                        low[k] = m[k];
+                    }
+                    if m[k] > high[k] {
+                        high[k] = m[k];
+                    }
+                }
+            }
+        }
+        // Squares as wide as the size, or twice, four times... as wide, till there are no more than some four a tile:
+        // an ask looks at three squares either way however wide they are
+        let most = 4.0 * count as f64 + 4096.0;
+        let mut cell = index.size;
+        let across = |cell: f64, k: usize| ((high[k] - low[k]) / cell).floor() + 1.0;
+        while cell.is_finite() && low[0] <= high[0] && across(cell, 0) * across(cell, 1) > most {
+            cell *= 2.0;
+        }
+        let (ni, nj) = if low[0] <= high[0] && cell.is_finite() && cell > 0.0 {
+            (across(cell, 0) as usize, across(cell, 1) as usize)
+        } else {
+            (0, 0)
+        };
+        let per_cell = 1.0 / cell;
+        let square = |t: usize| -> Option<usize> {
+            let m = index.middle(tiles, t);
+            (finite(&m) && ni > 0).then(|| {
+                let i = (((m[0] - low[0]) * per_cell).floor() as usize).min(ni - 1);
+                let j = (((m[1] - low[1]) * per_cell).floor() as usize).min(nj - 1);
+                i * nj + j
+            })
+        };
+        // Each square's tiles counted, then put in its run
+        let mut starts = vec![0u32; ni * nj + 1];
+        let mut always = Vec::new();
+        for t in (0..tiles.face.len()).filter(on) {
+            match square(t) {
+                Some(c) => starts[c + 1] += 1,
+                None => always.push(t as u32),
+            }
+        }
+        for c in 0..ni * nj {
+            starts[c + 1] += starts[c];
+        }
+        let mut filled = starts.clone();
+        let mut cells = vec![0u32; starts[ni * nj] as usize];
+        for t in (0..tiles.face.len()).filter(on) {
+            if let Some(c) = square(t) {
+                cells[filled[c] as usize] = t as u32;
+                filled[c] += 1;
+            }
+        }
+        FaceGrid { count, origin: low, per_cell, ni, nj, starts, cells, always }
+    }
+
+    /// [`near_rows`] from the grid: the same tiles in the same order
+    fn near_rows(&self, index: &Index, tiles: &Tiles, f: i64, here: [f64; 2], rule: &Rule) -> Vec<usize> {
+        let (x, y) = ((here[0] - self.origin[0]) * self.per_cell, (here[1] - self.origin[1]) * self.per_cell);
+        if !(x.is_finite() && y.is_finite()) {
+            // (A point that isn't a number, or past the squares' reach: every tile on the face looked at)
+            return near_rows(tiles, f, here, rule);
+        }
+        let mut found: Vec<u32> = self.always.clone();
+        if x > -2.0 && y > -2.0 && x < self.ni as f64 + 1.0 && y < self.nj as f64 + 1.0 {
+            let (i, j) = (x.floor() as i64, y.floor() as i64);
+            for si in (i - 1).max(0)..=(i + 1).min(self.ni as i64 - 1) {
+                for sj in (j - 1).max(0)..=(j + 1).min(self.nj as i64 - 1) {
+                    let c = si as usize * self.nj + sj as usize;
+                    found.extend_from_slice(&self.cells[self.starts[c] as usize..self.starts[c + 1] as usize]);
+                }
+            }
+        }
+        let mut near_ones: Vec<usize> =
+            found.into_iter().map(|t| t as usize).filter(|&t| near(tiles, rule, t, index.middle(tiles, t), here)).collect();
+        near_ones.sort_unstable();
+        near_ones
+    }
+}
+
+impl Index {
+    pub fn new(rule: &Rule) -> Index {
+        let biggest = rule.radii.iter().fold(0.0f64, |a, &b| if b > a { b } else { a });
+        // Each turn, mirror and kind's middle turned, with middle()'s terms (the same numbers)
+        let kinds = rule.middles.len() / 2;
+        let mut turned = Vec::with_capacity(rule.orient.len() / 8 * 2 * kinds);
+        for rot in 0..(rule.orient.len() / 8) as i64 {
+            for mirror in 0..2 {
+                let m = turn(rule, rot, mirror);
+                for k in 0..kinds {
+                    let (mx, my) = (rule.middles[2 * k], rule.middles[2 * k + 1]);
+                    turned.push([m[0] * mx + m[1] * my, m[2] * mx + m[3] * my]);
+                }
+            }
+        }
+        // (A hair wider than the farthest a tile looked at can be, so the squares' own rounding never puts one two
+        // squares from the point)
+        Index { size: (rule.reach + biggest) * (1.0 + 1e-9), turned, kinds, faces: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// Tile t's middle placed: [`middle`]'s numbers, from turned
+    fn middle(&self, tiles: &Tiles, t: usize) -> [f64; 2] {
+        let at = (tiles.rot[t] as usize * 2 + tiles.mirror[t] as usize) * self.kinds + tiles.kind[t] as usize;
+        [tiles.rel[2 * t] + self.turned[at][0], tiles.rel[2 * t + 1] + self.turned[at][1]]
+    }
+
+    /// Face f's grid, put together the first time it's asked for
+    fn face(&self, tiles: &Tiles, f: i64) -> Arc<FaceGrid> {
+        let mut faces = self.faces.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        faces.entry(f).or_insert_with(|| Arc::new(FaceGrid::new(self, tiles, f))).clone()
+    }
+}
+
+/// [`bar`] with the tiles' middles put in an [`Index`] made for these tiles and this rule
+#[allow(clippy::too_many_arguments)]
+pub fn bar_indexed(index: &Index, tiles: &Tiles, f: i64, here: [f64; 2], per: f64, clearance: f64, rule: &Rule, bars: &BTreeMap<i64, Bars>) -> (Option<bool>, f64) {
+    let grid = index.face(tiles, f);
+    if grid.count == 0 {
+        return (None, clearance);
+    }
+    bar_of_rows(tiles, &grid.near_rows(index, tiles, f, here, rule), here, per, clearance, rule, bars)
+}
+
+/// The rest of [`bar`]: the bars of the tiles round the point (rows), the point in or out of each
+#[allow(clippy::too_many_arguments)]
+fn bar_of_rows(tiles: &Tiles, rows: &[usize], here: [f64; 2], per: f64, clearance: f64, rule: &Rule, bars: &BTreeMap<i64, Bars>) -> (Option<bool>, f64) {
     let biggest = rule.radii.iter().fold(f64::NEG_INFINITY, |a, &b| if b > a { b } else { a });
-    let rows: Vec<usize> = rows
-        .into_iter()
-        .filter(|&t| {
-            let m = turn(tiles.rot[t], tiles.mirror[t]);
-            let k = tiles.kind[t] as usize;
-            let (mx, my) = (rule.middles[2 * k], rule.middles[2 * k + 1]);
-            let cx = tiles.rel[2 * t] + (m[0] * mx + m[1] * my) - here[0];
-            let cy = tiles.rel[2 * t + 1] + (m[2] * mx + m[3] * my) - here[1];
-            (cx * cx + cy * cy).sqrt() <= rule.reach + rule.radii[k]
-        })
-        .collect();
     let mut clearance = py_min(clearance, (rule.reach - biggest) * per);
     let mut found = None;
     for &kind in rule.kinds {
@@ -101,7 +278,7 @@ pub fn bar(tiles: &Tiles, f: i64, here: [f64; 2], per: f64, clearance: f64, rule
                 let size = size as usize;
                 let mut leasts = Vec::with_capacity(sel.len() * which.len());
                 for &t in &sel {
-                    let m = turn(tiles.rot[t], mirror as i64);
+                    let m = turn(rule, tiles.rot[t], mirror as i64);
                     let corner = |p: usize, k: usize| -> [f64; 2] {
                         let at = (p * kind_bars.width + k) * 2;
                         let (x, y) = (polygons[at], polygons[at + 1]);

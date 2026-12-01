@@ -2,7 +2,7 @@
 //! recorded in flight on the Penrose and Darb maps with the add-on's own answers (vectors/engine/inside.json, recorded
 //! by its tools/probes/bar_at_check.py).
 
-use eternal_return_engine::inside::{Bars, Rule, Tiles, bar};
+use eternal_return_engine::inside::{Bars, Index, Rule, Tiles, bar, bar_indexed};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -83,6 +83,71 @@ fn asks_recorded_in_flight_come_out_as_the_add_on_answered_them() {
         // division and a multiplication after it can make 2
         let want = float(&case["out_clearance"]);
         assert!(clearance == want || (clearance.to_bits() as i64 - want.to_bits() as i64).abs() <= 4, "case {number}: clearance {clearance:e} against {want:e}");
+        // And from an index of the tiles: the same, to the bit
+        let index = Index::new(&rule);
+        assert_eq!(bar_indexed(&index, &tiles, case["f"].as_i64().unwrap(), [here[0], here[1]], float(&case["per"]), float(&case["clearance"]), &rule, &bars), (found, clearance), "case {number}: indexed");
     }
     assert!(in_bar > 0, "some recorded asks are in a bar");
+}
+
+#[test]
+fn an_index_finds_what_a_look_at_every_tile_finds() {
+    // Tiles of two kinds on three faces, scattered over 200 x 200 level units, turned and mirrored every way; points
+    // all over, and past what the index's squares can say (looked at the way every tile is)
+    let mut state = 99u64;
+    let mut next = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let n = 3000;
+    let face: Vec<i64> = (0..n).map(|_| (next() * 3.0) as i64).collect();
+    let rel: Vec<f64> = (0..2 * n).map(|_| next() * 200.0 - 100.0).collect();
+    let rot: Vec<i64> = (0..n).map(|_| (next() * 4.0) as i64).collect();
+    let mirror: Vec<i64> = (0..n).map(|_| (next() * 2.0) as i64).collect();
+    let kind: Vec<i64> = (0..n).map(|_| (next() * 2.0) as i64).collect();
+    let tiles = Tiles { face: &face, rel: &rel, rot: &rot, mirror: &mirror, kind: &kind };
+    // Quarter turns, mirrored across x
+    let orient: Vec<f64> = (0..4)
+        .flat_map(|r| {
+            let (c, s) = ([1.0, 0.0, -1.0, 0.0][r], [0.0, 1.0, 0.0, -1.0][r]);
+            [c, -s, s, c, c, s, s, -c]
+        })
+        .collect();
+    let rule = Rule { orient: &orient, middles: &[0.3, 0.1, -0.2, 0.4], radii: &[1.5, 1.0], kinds: &[0, 1], reach: 3.5 };
+    let bars = squares_of_two_kinds();
+    let index = Index::new(&rule);
+    let mut found = 0;
+    for _ in 0..2000 {
+        let f = (next() * 4.0) as i64;
+        let here = [next() * 220.0 - 110.0, next() * 220.0 - 110.0];
+        let plain = bar(&tiles, f, here, 2.0, 50.0, &rule, &bars);
+        assert_eq!(bar_indexed(&index, &tiles, f, here, 2.0, 50.0, &rule, &bars), plain, "face {f} at {here:?}");
+        found += plain.0.is_some() as usize;
+    }
+    assert!(found > 0, "some points are in a bar");
+    // A face whose tiles are in two clumps far apart (squares widened till there are few enough), asked near both
+    let far_face: Vec<i64> = vec![7; n];
+    let far_rel: Vec<f64> = (0..n).flat_map(|t| {
+        let away = if t % 2 == 0 { 0.0 } else { 3e6 };
+        [rel[2 * t] + away, rel[2 * t + 1] - away]
+    }).collect();
+    let spread = Tiles { face: &far_face, rel: &far_rel, rot: &rot, mirror: &mirror, kind: &kind };
+    let spread_index = Index::new(&rule);
+    for _ in 0..500 {
+        let away = if next() < 0.5 { 0.0 } else { 3e6 };
+        let here = [next() * 220.0 - 110.0 + away, next() * 220.0 - 110.0 - away];
+        assert_eq!(bar_indexed(&spread_index, &spread, 7, here, 2.0, 50.0, &rule, &bars), bar(&spread, 7, here, 2.0, 50.0, &rule, &bars), "spread at {here:?}");
+    }
+    // Points past a whole number's range: every tile on the face looked at, the same answer
+    for here in [[1e300, 0.0], [f64::INFINITY, 1.0], [f64::NAN, 0.0]] {
+        assert_eq!(bar_indexed(&index, &tiles, 1, here, 2.0, 50.0, &rule, &bars).0, bar(&tiles, 1, here, 2.0, 50.0, &rule, &bars).0);
+    }
+}
+
+/// squares() for kinds 0 and 1
+fn squares_of_two_kinds() -> BTreeMap<i64, Bars> {
+    let mut bars = squares();
+    let one = squares().remove(&0).unwrap();
+    bars.insert(1, one);
+    bars
 }
