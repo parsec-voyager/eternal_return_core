@@ -85,3 +85,64 @@ fn another_worlds_map_placed_in_this_one() {
     let (offset, scale) = b.place_of(&flat, &a, 2, 11, 10).unwrap();
     assert_eq!((offset, scale), ([6.0, -9.0, 0.0], 2.0));
 }
+
+#[test]
+fn a_world_from_its_text() {
+    let (_, faces) = cube();
+    let mesh = Mesh::new(faces.clone(), vec![1.0; 6], vec![1.0; 6], vec![0.0; 6]).unwrap();
+    // 10 levels of 2, the anchor inside face 0 at (512, 512): the add-on's World.text() of it
+    let (levels, world) = World::from_text("10 2 0 200 200", 1.5, 2, &mesh).unwrap();
+    assert_eq!((levels, world.n.clone(), world.face, world.u.clone(), world.v.clone()), (10, IBig::from(1024), 0, IBig::from(512), IBig::from(512)));
+    assert_eq!(world.rho, 1.5);
+    // A corner's key: the first of its faces, as the mesh lists them (Mesh::params())
+    let (_, corner) = World::from_text("1 0 7 0 0", 1.0, 2, &mesh).unwrap();
+    let first = mesh.params(&eternal_return_engine::mesh::Key::Vertex(7), &IBig::from(2))[0].clone();
+    assert_eq!((corner.face, corner.u.clone(), corner.v.clone()), first);
+    for bad in ["", "x 2 0 1 1", "3 2 0 1", "3 5 0 1 1", "-1 2 0 0 0", "3 2 0 1 zz"] {
+        assert!(World::from_text(bad, 1.0, 2, &mesh).is_none(), "{bad:?}");
+    }
+}
+
+#[test]
+fn records_placed_in_todays_map() {
+    use eternal_return_engine::records::{Built, Records};
+    let (positions, faces) = cube();
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let flat = Chart::Flat(&chart);
+    let mesh = Mesh::new(faces.clone(), vec![1.0; 6], vec![1.0; 6], vec![0.0; 6]).unwrap();
+    // World A as in another_worlds_map_placed_in_this_one(), and B: 11 levels, its anchor at (1030, 1020) of face 0
+    let (a, b) = ("10 2 0 200 200", "11 2 0 406 3fc");
+    let built = |center: V3, camera: Option<V3>| Built {
+        center,
+        camera,
+        window: 7.0,
+        shown: 0.5,
+        coarse: false,
+        cover: false,
+        empty: false,
+        split_height: Some(3.0),
+        holds: None,
+        urgent: None,
+        faces: 12,
+    };
+    let mut records = Records::default();
+    records.set_drawn(3, true, b, built([2.0, 4.0, 0.0], Some([0.0, 0.0, 2.0])));
+    records.set_ready(4, a, built([1.0, 1.0, 1.0], None));
+    let (_, here) = World::from_text(a, 1.5, 2, &mesh).unwrap();
+    let (drawn, ready) = records.placed(&mesh, &flat, 2, a, &here).unwrap();
+    // B's map in A's: from (-3, 4.5, 0), half the size; A's own where it was
+    let (d, has_object, record) = &drawn[0];
+    assert_eq!((*d, *has_object, record.center, record.camera, record.scale), (3, true, [-2.0, 6.5, 0.0], Some([-3.0, 4.5, 1.0]), 0.5));
+    assert_eq!((record.window, record.shown, record.split_height, record.faces), (7.0, 0.5, Some(3.0), 12), "the rest as built");
+    assert_eq!((ready[0].0, ready[0].1.center, ready[0].1.camera, ready[0].1.scale), (4, [1.0, 1.0, 1.0], None, 1.0));
+    // After a loop to B: A's map from (6, -9, 0), twice the size
+    let (_, there) = World::from_text(b, 1.5, 2, &mesh).unwrap();
+    let (drawn, ready) = records.placed(&mesh, &flat, 2, b, &there).unwrap();
+    assert_eq!((drawn[0].2.center, drawn[0].2.scale), ([2.0, 4.0, 0.0], 1.0));
+    assert_eq!((ready[0].1.center, ready[0].1.scale), ([8.0, -7.0, 2.0], 2.0));
+    records.forget_drawn(3);
+    assert_eq!(records.counts(), (0, 1));
+    // A world's text the mesh can't place: an error, not a record dropped
+    records.set_drawn(5, false, "nonsense", built([0.0; 3], None));
+    assert!(records.placed(&mesh, &flat, 2, b, &there).is_err());
+}

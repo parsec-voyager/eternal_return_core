@@ -50,6 +50,7 @@ pub mod near;
 pub mod numbers;
 pub mod patch;
 pub mod pieces;
+pub mod records;
 pub mod rule;
 pub mod settle;
 pub mod smooth;

@@ -231,7 +231,7 @@ fn py_pow(x: f64, y: f64) -> f64 {
 /// The share of the view a disc of radius round the point below fills, the drone h high (schedule.view_share())
 pub(crate) fn view_share(radius: f64, h: f64, view_reach: f64) -> f64 {
     let share = if h > 0.0 { py_pow(radius / (view_reach * h), 2.0) } else { 1.0 };
-    if share == share { py_min(1.0, share) } else { 1.0 }
+    if !share.is_nan() { py_min(1.0, share) } else { 1.0 }
 }
 
 /// A build's priority (schedule.priority(): its value's negative, lower first), wanted in needed_in s, a build's wait

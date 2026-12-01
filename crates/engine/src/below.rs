@@ -106,6 +106,29 @@ impl World {
         World { n, rho, face, u, v, anchor: OnceLock::new(), offsets: Mutex::new(Map::default()) }
     }
 
+    /// A world from its text (the add-on's World.text(), what a map and every record keep: its levels n, then its
+    /// anchor's key (kind, a, b, c: Mesh::key()'s, the kind 0 a vertex, 1 an edge, 2 a point inside a face) in hex), on
+    /// a mesh whose faces split k x k a level, its map's rho: its levels and the world, its anchor's place the first
+    /// of the key's (Mesh::params()). None for a text that isn't a world's.
+    pub fn from_text(text: &str, rho: f64, k: i64, mesh: &Mesh) -> Option<(i64, World)> {
+        let mut words = text.split_whitespace();
+        let levels: i64 = words.next()?.parse().ok()?;
+        let parts: Vec<IBig> = words.map(|word| IBig::from_str_radix(word, 16).ok()).collect::<Option<_>>()?;
+        if levels < 0 || k < 2 || parts.len() != 4 {
+            return None;
+        }
+        let a = usize::try_from(parts[1].clone()).ok()?;
+        let key = match i64::try_from(parts[0].clone()).ok()? {
+            0 => Key::Vertex(a),
+            1 => Key::Edge(a, parts[2].clone()),
+            2 => Key::Face(a, parts[2].clone(), parts[3].clone()),
+            _ => return None,
+        };
+        let n = IBig::from(k).pow(usize::try_from(levels).ok()?);
+        let (face, u, v) = mesh.params(&key, &n).into_iter().next()?;
+        Some((levels, World::new(n, rho, face, u, v)))
+    }
+
     /// Face f's point (I, J) of the world's level, exactly
     fn exact(chart: &Chart, f: usize, i: &IBig, j: &IBig, n: &IBig) -> Result<Exact, Stop> {
         Ok(match chart {

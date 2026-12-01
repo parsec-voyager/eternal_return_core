@@ -823,6 +823,30 @@ def test_motion():
         assert all(near(a, b) for a, b in zip(got, want)) and len(got) == len(want), f"call {number_} ({call})"
 
 
+def test_floor_records():
+    """A floor's records kept by the core (FloorRecords): sent once in their own world's units, placed in today's map
+    as given_record() places them, after a loop too (held to the bit against the add-on's in flight by its
+    tools/probes/records_check.py: placed and decided, every tick)"""
+    faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    positions = array.array("d", [c for v in range(8) for c in (float(v & 1), float((v >> 1) & 1), float((v >> 2) & 1))])
+    ones = array.array("d", [1.0] * 6)
+    mesh = _native.MeshTopology(faces, ones, ones, array.array("d", [0.0] * 6), positions=positions)
+    a, b = "10 2 0 200 200", "11 2 0 406 3fc"
+    records = _native.FloorRecords()
+    records.set_drawn(3, True, b, ((2.0, 4.0, 0.0), (0.0, 0.0, 2.0), 7.0, 0.5, False, False, False, 3.0, None, None, 12))
+    records.set_ready(4, a, ((1.0, 1.0, 1.0), None, 7.0, 0.5, True, False, False, None, None, None, 0))
+    assert records.counts() == (1, 1)
+    drawn, ready = records.placed(a, _native.SurfaceWorld(1024, 1.5, 0, 512, 512), mesh, None, 2)
+    assert drawn == [(3, True, (((-2.0, 6.5, 0.0), (-3.0, 4.5, 1.0), 0.5, 7.0, 0.5, False),
+                                (False, False, 3.0, None, None, 12)))], drawn
+    assert ready == [(4, (((1.0, 1.0, 1.0), None, 1.0, 7.0, 0.5, True), (False, False, None, None, None, 0)))], ready
+    drawn, ready = records.placed(b, _native.SurfaceWorld(2048, 1.5, 0, 1030, 1020), mesh, None, 2)
+    assert drawn[0][2][0][:3] == ((2.0, 4.0, 0.0), (0.0, 0.0, 2.0), 1.0) and ready[0][1][0][0] == (8.0, -7.0, 2.0)
+    records.forget_drawn(3)
+    records.forget_ready(4)
+    assert records.counts() == (0, 0)
+
+
 def test_frames_due():
     """The 3D frames' builds due in a tick (frames_due) on asks recorded in flight on every kind of map with frames,
     with the add-on's own answers (vectors/engine/frames.json, recorded by the add-on's
@@ -908,6 +932,7 @@ if __name__ == "__main__":
     print("engine: which of a level's bars a point is in, as the add-on answered on recorded asks")
     test_frames_due()
     test_motion()
+    test_floor_records()
     print("engine: the 3D frames' builds due come out as the add-on rated them on recorded asks")
     test_face_topology()
     print("engine: a mesh's faces as Blender takes them, fanned and not")
