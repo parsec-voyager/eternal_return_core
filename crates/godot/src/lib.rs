@@ -89,6 +89,8 @@ pub struct ErSurfaceMap {
     workers: Option<Workers>,
     /// Whether the drone has been sized yet (at the first point below: DRONE_HEIGHT of its meters over the surface)
     started: bool,
+    /// The mesh's origin (a torus's center: what zoom and orbit turn about) in map units, for the world of that text
+    center: Option<(String, V3)>,
     below: Option<Below>,
     height: f64,
     /// Finished builds' bars until they're written
@@ -121,6 +123,7 @@ impl INode3D for ErSurfaceMap {
             drone: Drone::default(),
             workers: None,
             started: false,
+            center: None,
             below: None,
             height: 1.0,
             ready: BTreeMap::new(),
@@ -594,18 +597,27 @@ impl ErSurfaceMap {
             return;
         }
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
-        let mut around = MapAround { map: &map, chart: Chart::Flat(&map.chart), world: &world, start };
+        let chart = Chart::Flat(&map.chart);
+        if self.center.as_ref().is_none_or(|(text, _)| *text != self.text) {
+            self.center = Some((self.text.clone(), world.origin(&chart).unwrap_or([f64::INFINITY; 3])));
+        }
+        // Past float32's range (a map over 2^128 units deep: the endless planes start 1,000 levels down), the point
+        // below: the add-on's get_pivot_vector() falls back to it past a float's range, and Blender's float32 drone
+        // can't be turned about a point further out (pivoting about one 10^301 away flung the drone out of range)
+        let center = self.center.as_ref().map(|(_, c)| *c).filter(|c| c.iter().all(|x| x.abs() <= f32::MAX as f64));
+        let mut around = MapAround { map: &map, chart, world: &world, start, center };
         self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 }
 
 /// What the drone flies over on a surface map, for the core's features: the point below, from near where the last was
-/// found (start)
+/// found (start), and the mesh's origin (None past a float's range)
 struct MapAround<'a> {
     map: &'a Map,
     chart: Chart<'a>,
     world: &'a World,
     start: Option<(usize, IBig, IBig)>,
+    center: Option<V3>,
 }
 
 impl MapAround<'_> {
@@ -615,14 +627,15 @@ impl MapAround<'_> {
 }
 
 impl Surroundings for MapAround<'_> {
-    /// The point below p: the map's surface, which everything measures to (its origin is no place to: surface_only),
-    /// zoom and orbit about it too
+    /// The point below p: the map's surface, which auto scale and gravity always measure to (surface_only); its
+    /// origin the mesh's (a torus's center), which zoom and orbit turn about and tidal lock without its Mesh setting
+    /// measures to, as in the add-on (the point below past a float's range)
     fn measure(&mut self, p: V3) -> Option<Target> {
         let found = self.below(p)?;
         let rho = self.map.rho;
         let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
         Some(Target {
-            origin: point,
+            origin: self.center.unwrap_or(point),
             nearest: Some(point),
             floor: 0.0,
             surface_only: true,
@@ -631,10 +644,17 @@ impl Surroundings for MapAround<'_> {
         })
     }
 
-    /// A step through the surface: the point below's height on the two sides of it (map units)
+    /// A step down through the surface (the add-on's surface.crossing()): the point below's height at both ends (map
+    /// units), the first over it and the last not. A step that starts under it, or shorter than its height, can't
+    /// cross: the end's point below isn't looked for.
     fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
-        let (s, e) = (self.below(a)?.height * self.map.rho, self.below(b)?.height * self.map.rho);
-        ((s > 0.0 && e <= 0.0) || (s < 0.0 && e >= 0.0)).then_some((s, e))
+        let s = self.below(a)?.height * self.map.rho;
+        let step = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+        if s <= 0.0 || s > step {
+            return None;
+        }
+        let e = self.below(b)?.height * self.map.rho;
+        (e <= 0.0).then_some((s, e))
     }
 }
 

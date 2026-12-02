@@ -11,7 +11,14 @@ use eternal_return_engine::mesh::Mesh;
 fn cube() -> (Vec<V3>, Vec<Vec<usize>>) {
     let positions = (0..8).map(|v| [(v & 1) as f64, ((v >> 1) & 1) as f64, ((v >> 2) & 1) as f64]).collect();
     // Each face's loop turned so its normal (its patch's u x v) points out
-    let faces = vec![vec![0, 2, 3, 1], vec![4, 5, 7, 6], vec![0, 1, 5, 4], vec![2, 6, 7, 3], vec![0, 4, 6, 2], vec![1, 3, 7, 5]];
+    let faces = vec![
+        vec![0, 2, 3, 1],
+        vec![4, 5, 7, 6],
+        vec![0, 1, 5, 4],
+        vec![2, 6, 7, 3],
+        vec![0, 4, 6, 2],
+        vec![1, 3, 7, 5],
+    ];
     (positions, faces)
 }
 
@@ -49,7 +56,8 @@ fn the_point_below_on_a_cube() {
     assert!((found.height - 5.0).abs() < 1e-9);
     assert!(close(found.normal.unwrap(), [0.0, 0.0, -1.0], 1e-12));
     // The same walked from a start nearby
-    let again = below(&mesh, &flat, &search, &world, [10.0, 20.0, -5.0], Some((0, IBig::from(500), IBig::from(530)))).unwrap();
+    let again =
+        below(&mesh, &flat, &search, &world, [10.0, 20.0, -5.0], Some((0, IBig::from(500), IBig::from(530)))).unwrap();
     assert_eq!(again.face, 0);
     assert!(close(again.foot, found.foot, 1e-9) && (again.height - found.height).abs() < 1e-9);
 
@@ -87,12 +95,28 @@ fn another_worlds_map_placed_in_this_one() {
 }
 
 #[test]
+fn the_meshs_origin_from_the_anchor() {
+    // World A's anchor is the mesh's (0.5, 0.5, 0), 1024 units a face, rho 1.5: the mesh's origin is 768 map units back
+    // along x and y; world B's anchor (1020, 1030) of 2048: -1.5 times those
+    let (positions, faces) = cube();
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let flat = Chart::Flat(&chart);
+    let a = World::new(IBig::from(1024), 1.5, 0, IBig::from(512), IBig::from(512));
+    assert_eq!(a.origin(&flat).unwrap(), [-768.0, -768.0, 0.0]);
+    let b = World::new(IBig::from(2048), 1.5, 0, IBig::from(1030), IBig::from(1020));
+    assert_eq!(b.origin(&flat).unwrap(), [-1530.0, -1545.0, 0.0]);
+}
+
+#[test]
 fn a_world_from_its_text() {
     let (_, faces) = cube();
     let mesh = Mesh::new(faces.clone(), vec![1.0; 6], vec![1.0; 6], vec![0.0; 6]).unwrap();
     // 10 levels of 2, the anchor inside face 0 at (512, 512): the add-on's World.text() of it
     let (levels, world) = World::from_text("10 2 0 200 200", 1.5, 2, &mesh).unwrap();
-    assert_eq!((levels, world.n.clone(), world.face, world.u.clone(), world.v.clone()), (10, IBig::from(1024), 0, IBig::from(512), IBig::from(512)));
+    assert_eq!(
+        (levels, world.n.clone(), world.face, world.u.clone(), world.v.clone()),
+        (10, IBig::from(1024), 0, IBig::from(512), IBig::from(512))
+    );
     assert_eq!(world.rho, 1.5);
     // A corner's key: the first of its faces, as the mesh lists them (Mesh::params())
     let (_, corner) = World::from_text("1 0 7 0 0", 1.0, 2, &mesh).unwrap();
@@ -133,8 +157,15 @@ fn records_placed_in_todays_map() {
     let (drawn, ready) = records.placed(&mut places, &mesh, &flat, 2, a, &here).unwrap();
     // B's map in A's: from (-3, 4.5, 0), half the size; A's own where it was
     let (d, has_object, record) = &drawn[0];
-    assert_eq!((*d, *has_object, record.center, record.camera, record.scale), (3, true, [-2.0, 6.5, 0.0], Some([-3.0, 4.5, 1.0]), 0.5));
-    assert_eq!((record.window, record.shown, record.split_height, record.faces), (7.0, 0.5, Some(3.0), 12), "the rest as built");
+    assert_eq!(
+        (*d, *has_object, record.center, record.camera, record.scale),
+        (3, true, [-2.0, 6.5, 0.0], Some([-3.0, 4.5, 1.0]), 0.5)
+    );
+    assert_eq!(
+        (record.window, record.shown, record.split_height, record.faces),
+        (7.0, 0.5, Some(3.0), 12),
+        "the rest as built"
+    );
     assert_eq!((ready[0].0, ready[0].1.center, ready[0].1.camera, ready[0].1.scale), (4, [1.0, 1.0, 1.0], None, 1.0));
     // After a loop to B: A's map from (6, -9, 0), twice the size
     let (_, there) = World::from_text(b, 1.5, 2, &mesh).unwrap();

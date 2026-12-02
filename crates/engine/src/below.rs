@@ -134,7 +134,8 @@ impl World {
         Ok(match chart {
             Chart::Flat(flat) => Exact::Ints(flat.exact_point(f, i, j, n)),
             Chart::Smooth(smooth) => {
-                let (u, v) = (RBig::from(i.clone()) / RBig::from(n.clone()), RBig::from(j.clone()) / RBig::from(n.clone()));
+                let (u, v) =
+                    (RBig::from(i.clone()) / RBig::from(n.clone()), RBig::from(j.clone()) / RBig::from(n.clone()));
                 Exact::Fractions(smooth.exact_point(f, &u, &v)?)
             }
         })
@@ -153,10 +154,29 @@ impl World {
     /// rounded once), and how much bigger map units are here, k^(levels here - levels there) (the platform's pow, as
     /// the add-on's float power is: inf past a float's range, 0 under it). k and each world's levels (its n, not N)
     /// are the host's: the world keeps N only.
-    pub fn place_of(&self, chart: &Chart, other: &World, k: i64, levels: i64, other_levels: i64) -> Result<(V3, f64), Stop> {
+    pub fn place_of(
+        &self,
+        chart: &Chart,
+        other: &World,
+        k: i64,
+        levels: i64,
+        other_levels: i64,
+    ) -> Result<(V3, f64), Stop> {
         let units = self.offset_at(chart, other.face, &other.u, &other.v, &other.n)?;
         let offset = [self.rho * units[0], self.rho * units[1], self.rho * units[2]];
         Ok((offset, (k as f64).powf((levels - other_levels) as f64)))
+    }
+
+    /// The mesh's origin (a torus's center) in map units from the anchor's point, as the add-on's center_vector()
+    /// works it out (rho World.units() of it): what zoom and orbit scale and turn the drone about, the map's object's
+    /// origin being the anchor's point. Each coordinate rounded once, infinite past a float's range.
+    pub fn origin(&self, chart: &Chart) -> Result<V3, Stop> {
+        let a = self.anchor_rational(chart)?;
+        let n = RBig::from(self.n.clone());
+        Ok([0, 1, 2].map(|k| {
+            let x = &a[k] * &n;
+            -self.rho * quotient(x.numerator(), &IBig::from(x.denominator().clone()))
+        }))
     }
 
     /// The anchor's point in the mesh's own units, exactly (three rationals)
@@ -176,7 +196,9 @@ impl World {
                 let x = point.float(&IBig::ONE);
                 [x[0], x[1], x[2]]
             }
-            Exact::Fractions(point) => point.clone().map(|x| quotient(x.numerator(), &IBig::from(x.denominator().clone()))),
+            Exact::Fractions(point) => {
+                point.clone().map(|x| quotient(x.numerator(), &IBig::from(x.denominator().clone())))
+            }
         })
     }
 
@@ -229,7 +251,15 @@ impl Places {
     /// The world of that text placed in today's (here, its text), on a mesh whose faces split k x k a level, and its
     /// chart: (offset, scale). A text the mesh can't make a world of is an error (Stop::Bad); the chart's needs come
     /// back first (Stop::Need).
-    pub fn place(&mut self, mesh: &Mesh, chart: &Chart, k: i64, here_text: &str, here: &World, world: &str) -> Result<(V3, f64), Stop> {
+    pub fn place(
+        &mut self,
+        mesh: &Mesh,
+        chart: &Chart,
+        k: i64,
+        here_text: &str,
+        here: &World,
+        world: &str,
+    ) -> Result<(V3, f64), Stop> {
         if self.here.as_deref() != Some(here_text) {
             self.here = Some(here_text.to_owned());
             self.of.clear();
@@ -238,7 +268,8 @@ impl Places {
             return Ok(found);
         }
         let bad = |text: &str| Stop::Bad(format!("a world's text: {text}"));
-        let levels: i64 = here_text.split_whitespace().next().and_then(|w| w.parse().ok()).ok_or_else(|| bad(here_text))?;
+        let levels: i64 =
+            here_text.split_whitespace().next().and_then(|w| w.parse().ok()).ok_or_else(|| bad(here_text))?;
         let (then, other) = World::from_text(world, here.rho, k, mesh).ok_or_else(|| bad(world))?;
         let found = here.place_of(chart, &other, k, levels, then)?;
         self.of.insert(world.to_owned(), found);
@@ -268,7 +299,11 @@ pub fn cell_place(levels: i64, k: i64, base: (&IBig, &IBig), d: [f64; 2], level:
     let k = IBig::from(k);
     let place = |b: &IBig, d: RBig| -> RBig {
         let u = RBig::from(b.clone()) + d;
-        if shift >= 0 { u / RBig::from(k.pow(shift as usize)) } else { u * RBig::from(k.pow(shift.unsigned_abs() as usize)) }
+        if shift >= 0 {
+            u / RBig::from(k.pow(shift as usize))
+        } else {
+            u * RBig::from(k.pow(shift.unsigned_abs() as usize))
+        }
     };
     Some((place(base.0, d0), place(base.1, d1)))
 }
@@ -378,7 +413,14 @@ fn nearest(chart: &Chart, f: usize, i: &IBig, j: &IBig, n: &IBig, r: V3) -> Resu
 /// The point of the surface nearest map point p (from the anchor's point; map units), walked to from the anchor's
 /// point, or from start (face, I, J: a point of the world's level there), as the add-on's Below finds it.
 /// Stop::NotHere where a smooth chart leaves a search to the host (by a border where no piece is regular).
-pub fn below(mesh: &Mesh, chart: &Chart, search: &Search, world: &World, p: V3, start: Option<(usize, IBig, IBig)>) -> Result<Below, Stop> {
+pub fn below(
+    mesh: &Mesh,
+    chart: &Chart,
+    search: &Search,
+    world: &World,
+    p: V3,
+    start: Option<(usize, IBig, IBig)>,
+) -> Result<Below, Stop> {
     if chart.len() != mesh.len() || search.middle.len() != mesh.len() || search.radius.len() != mesh.len() {
         return bad("a chart, search or mesh of other faces");
     }
