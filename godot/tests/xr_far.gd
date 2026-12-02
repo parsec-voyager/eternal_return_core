@@ -54,8 +54,9 @@ func sky_light(eye: Vector3) -> Vector3:
 
 func run() -> void:
 	await wait(4.0)
-	var size: float = main.map.drone_scale()
-	var distance: float = main.map.fog_distance() * main.fog_scale
+	# In drawn units (the headset draws the map at main.render_scale: a drone meter a unit)
+	var size: float = main.map.drone_scale() * main.render_scale
+	var distance: float = main.map.fog_distance() * main.fog_scale * main.render_scale
 	var extinction: Vector3 = main.map.sky()["fog_extinction"]
 	var airlight: Vector3 = main.map.sky()["fog_airlight"]
 	# The materials' fog on, as in the headset, for the run

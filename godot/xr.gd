@@ -16,7 +16,7 @@ extends Node
 ## SKY_DISTANCE drone meters about the eyes: the horizon (its line, the circles 45 degrees either side, the dots on down
 ## and up) all round, the velocity marker where the drone flies, the ring, crosshairs and gimbals where the screen's HUD
 ## has them, as bands and fills their sizes the screen HUD's angles; its text (the gimbals' values, the readouts, the
-## screen's text) as labels on the sphere facing the eyes, sharp at any size. The settings panel, in a viewport of its
+## screen's text) on an equirect composition layer at infinity, its lines curving round the user as the horizon does. The settings panel, in a viewport of its
 ## own, shown as a composition layer (the headset's compositor draws it, sharp, unblurred by the app's dropped frames)
 ## in front of the head where the left controller's menu button opened it: the right controller points at it (a beam,
 ## a dot where it meets it), its trigger clicks, its stick scrolls; while it's open, the right trigger and stick, A and B
@@ -35,9 +35,16 @@ const VELOCITY_ANGLE := 0.0035 / 0.1032
 const VELOCITY_HALF := 0.00045 / 0.1032
 const TICK_ANGLE := 0.0035 / 0.1032
 const CIRCLE_POINTS := 128
-## The labels' font size (pixels: sharp up close), outline, and the room about letters and lines (shares of the font
-## size): between letters, and between the top left text's lines; the readouts' lines this much further apart than the
-## screen's, the gimbals' values this far from their squares (HUD units)
+## The HUD's text: drawn into an equirect composition layer at infinity (the headset's compositor draws it: sharp,
+## unblurred by dropped frames; on the sphere about the eyes, so its lines curve round the user as the horizon does),
+## TEXT_PPD pixels a degree, TEXT_SIDE degrees either side of ahead, TEXT_UP above and TEXT_DOWN below the drone's
+## horizontal (the screen HUD's text all lies in there). Its outline and the room about letters and lines (shares of the
+## font size): between letters, and between the top left text's lines; the readouts' lines this much further apart than
+## the screen's, the gimbals' values this far from their squares (HUD units). FONT_PX: the font size TEXT_WIDTH_PX is in.
+const TEXT_PPD := 20.0
+const TEXT_SIDE := 66.0
+const TEXT_UP := 30.0
+const TEXT_DOWN := 42.0
 const FONT_PX := 64
 const OUTLINE_PX := 6
 const LETTER_SPACING := 0.05
@@ -79,12 +86,16 @@ var menu_pressed := false
 var mark_pressed := false
 var check_pressed := false
 var marks := 0
-## The sky HUD's mesh (at the eyes), its labels (the gimbals' values, the readouts' lines, the screen's text) and their
-## font (the default's, its letters spaced)
+## The sky HUD's mesh (at the eyes); its text's layer, the viewport it's drawn in and its font (the default's, its
+## letters spaced), and the text this frame (each [words, HUD point, letters' height, alignment, vertical alignment,
+## wrap width])
 var sky: MeshInstance3D
 var sky_mesh: ImmediateMesh
-var labels: Array[Label3D] = []
+var text_layer: OpenXRCompositionLayerEquirect
+var text_view: SubViewport
+var text_canvas: Control
 var font: FontVariation
+var texts := []
 ## The sky HUD's triangles this frame: their corners, colors (linear) and where across its band each corner is (-1 one
 ## side, 1 the other; 0 for a fill)
 var tris := PackedVector3Array()
@@ -144,6 +155,27 @@ func start(owner_main) -> void:
 	font = FontVariation.new()
 	font.base_font = ThemeDB.fallback_font
 	font.spacing_glyph = int(round(LETTER_SPACING * FONT_PX))
+	text_view = SubViewport.new()
+	text_view.size = Vector2i(roundi(2.0 * TEXT_SIDE * TEXT_PPD), roundi((TEXT_UP + TEXT_DOWN) * TEXT_PPD))
+	text_view.transparent_bg = true
+	text_view.disable_3d = true
+	text_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(text_view)
+	text_canvas = Control.new()
+	text_canvas.size = Vector2(text_view.size)
+	text_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	text_canvas.draw.connect(draw_texts)
+	text_view.add_child(text_canvas)
+	# Under the origin, turned as it is (the drone's camera: the HUD's own frame), its sphere infinite (no parallax)
+	text_layer = OpenXRCompositionLayerEquirect.new()
+	text_layer.layer_viewport = text_view
+	text_layer.radius = INF
+	text_layer.central_horizontal_angle = deg_to_rad(2.0 * TEXT_SIDE)
+	text_layer.upper_vertical_angle = deg_to_rad(TEXT_UP)
+	text_layer.lower_vertical_angle = deg_to_rad(TEXT_DOWN)
+	text_layer.alpha_blend = true
+	text_layer.sort_order = 1
+	origin.add_child(text_layer)
 	main.add_child(sky)
 	# The settings panel: moved into a viewport of its own, its panel hidden till the menu button opens it
 	panel_view = SubViewport.new()
@@ -169,7 +201,7 @@ func start(owner_main) -> void:
 	panel_layer.layer_viewport = panel_view
 	panel_layer.quad_size = Vector2(PANEL_HEIGHT * PANEL_SIZE.x / PANEL_SIZE.y, PANEL_HEIGHT)
 	panel_layer.alpha_blend = true
-	panel_layer.sort_order = 1
+	panel_layer.sort_order = 2
 	panel_layer.visible = false
 	origin.add_child(panel_layer)
 	beam_mesh = ImmediateMesh.new()
@@ -184,6 +216,8 @@ func start(owner_main) -> void:
 	lit.render_priority = 12
 	beam.material_override = lit
 	main.add_child(beam)
+	XRServer.world_scale = 1.0
+	RenderingServer.frame_pre_draw.connect(place)
 	print("xr: started (%s, %d Hz)" % [XRServer.primary_interface.get_name(), int(XRServer.primary_interface.display_refresh_rate)])
 
 
@@ -340,20 +374,22 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 	panel_view.push_input(event)
 
 
-## The head placed where the drone's camera is, after the frame's flight and the map's tick (main.gd, once it's set the
-## camera's clip planes): the origin turned as the drone is, the world scaled to the drone's size, the clip planes its;
-## the sky HUD about the eyes at the drone's size (the panel's layer stays where it opened, in the room's meters)
+## The head placed where the drone's camera is, just before the frame is drawn (RenderingServer's frame_pre_draw: after
+## the frame's flight and the map's tick, so all of it is this frame's): the origin turned as the drone is; the map drawn
+## at 1 / the drone's scale about the camera (main.gd's render_scale), so a drone meter is a drawn unit, the room's
+## meter: OpenXR's world scale stays 1 (Godot clamps it to 0.01..1000, and past those the eyes and the head's moves were
+## the clamped size's, the HUD and the world the drone's: the HUD swelled and shrank on the zoom map); the clip planes
+## and the fog's distance at the same scale; the sky HUD about the eyes (the panel's layer stays where it opened)
 func place() -> void:
 	origin.global_transform = main.camera.global_transform
-	head.near = main.camera.near
-	head.far = main.camera.far
-	var size := XRServer.world_scale
-	if main.map.has_method("drone_scale"):
-		var drone: float = main.map.drone_scale()
-		if drone > 0.0:
-			size = drone
-			XRServer.world_scale = drone
-	draw_sky(head.global_transform.origin, size)
+	var drone: float = main.map.drone_scale() if main.map.has_method("drone_scale") else 1.0
+	main.render_scale = 1.0 / drone if drone > 0.0 else 1.0
+	main.map.scale = Vector3.ONE * main.render_scale
+	head.near = main.map.clip_start() * main.render_scale
+	head.far = main.map.clip_end() * main.render_scale
+	if main.map_fog:
+		RenderingServer.global_shader_parameter_set("er_fog_distance", main.map.fog_distance() * main.fog_scale * main.render_scale)
+	draw_sky(head.global_transform.origin, 1.0)
 
 
 # ----- the sky HUD -----
@@ -372,9 +408,9 @@ func draw_sky(eyes: Vector3, size: float) -> void:
 	sky_mesh.clear_surfaces()
 	var settings: Dictionary = main.map.hud() if main.map.has_method("hud") else {}
 	var r := SKY_DISTANCE * size
-	var shown := 0
+	texts.clear()
+	text_canvas.queue_redraw()
 	if settings.is_empty():
-		show_labels(0)
 		return
 	tris.clear()
 	colors.clear()
@@ -462,25 +498,24 @@ func draw_sky(eyes: Vector3, size: float) -> void:
 		if not settings.get("gimbal_values", false):
 			break
 		var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
-		shown = label(shown, str(int(round(100.0 * sticks[g[2]]))),
+		texts.append([str(int(round(100.0 * sticks[g[2]]))),
 			Vector3(middle.x, middle.y + HUD.GIMBAL_HALF + VALUE_GAP, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
-			HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
-		shown = label(shown, str(int(round(100.0 * sticks[g[1]]))),
+			HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_BOTTOM, 0])
+		texts.append([str(int(round(100.0 * sticks[g[1]]))),
 			Vector3(middle.x + g[0] * (HUD.GIMBAL_HALF + VALUE_GAP), middle.y, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
-			HORIZONTAL_ALIGNMENT_LEFT if g[0] > 0.0 else HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_CENTER, eyes, r)
+			HORIZONTAL_ALIGNMENT_LEFT if g[0] > 0.0 else HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_CENTER, 0])
 	if main.hud.readouts_shown:
 		var lines := ["FPS: %d" % Engine.get_frames_per_second()] if main.hud.show_fps else []
 		var readouts: String = main.map.readouts() if main.map.has_method("readouts") else ""
 		if readouts != "":
 			lines.append_array(readouts.split("\n"))
 		for row in range(lines.size()):
-			shown = label(shown, lines[row],
+			texts.append([lines[row],
 				Vector3(HUD.READOUTS_RIGHT, HUD.READOUTS_TOP + row * HUD.READOUTS_LINE * READOUTS_SPREAD, HUD.TEXT_DEPTH),
-				HUD.READOUTS_SIZE, HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
+				HUD.READOUTS_SIZE, HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, 0])
 	if main.text_shown:
-		shown = label(shown, main.readout.text, TEXT_AT, TEXT_HEIGHT, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP,
-			eyes, r, TEXT_WIDTH_PX)
-	show_labels(shown)
+		texts.append([main.readout.text, TEXT_AT, TEXT_HEIGHT, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP,
+			TEXT_WIDTH_PX])
 
 
 ## The HUD's rectangle half_x by half_y about middle at depth z, as directions (counterclockwise from bottom left)
@@ -540,49 +575,63 @@ func disk(direction: Vector3, radius: float, r: float, color: Color) -> void:
 			across.append(0.0)
 
 
-## The next label (made the first time it's wanted) showing words at a point of the HUD's space, height its letters'
-## height (HUD units), aligned there: on the sphere about the eyes, facing them, upright as the drone's camera is
-func label(index: int, words: String, at: Vector3, height: float, align: HorizontalAlignment,
-		valign: VerticalAlignment, eyes: Vector3, r: float, width_px := 0) -> int:
-	if index >= labels.size():
-		var made := Label3D.new()
-		made.font = font
-		made.font_size = FONT_PX
-		made.outline_size = OUTLINE_PX
-		made.outline_modulate = Color(0.0, 0.0, 0.0, 0.6)
-		made.modulate = HUD.COLOR
-		made.pixel_size = 1.0 / FONT_PX
-		made.no_depth_test = true
-		made.render_priority = 13
-		made.outline_render_priority = 12
-		made.double_sided = true
-		made.shaded = false
-		made.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		made.top_level = true
-		made.extra_cull_margin = 16384.0
-		main.add_child(made)
-		labels.append(made)
-	var it := labels[index]
-	if it.text != words:
-		it.text = words
-	it.horizontal_alignment = align
-	it.vertical_alignment = valign
-	it.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if width_px > 0 else TextServer.AUTOWRAP_OFF
-	it.line_spacing = TEXT_LINE_SPACING * FONT_PX
-	it.width = width_px if width_px > 0 else 500.0
-	var direction := toward(at)
-	var up: Vector3 = main.camera.global_transform.basis.y
-	up = (up - direction * direction.dot(up)).normalized()
-	var face := -direction
-	var basis := Basis(up.cross(face).normalized(), up, face)
-	# A letter's height on the sphere: the height's angle at its depth, times the sphere's radius
-	var scale := height / at.z * r
-	it.global_transform = Transform3D(basis * Basis.from_scale(Vector3(scale, scale, scale)), eyes + direction * r)
-	it.visible = true
-	return index + 1
+## The frame's text drawn into the text layer's viewport (text_canvas's draw): each line at its place on the equirect
+## image (x by azimuth, y by elevation, both TEXT_PPD a degree), its letters TEXT_PPD a degree tall and widened by
+## 1 / cos(its elevation) (the image's degrees of azimuth narrow toward the poles), so on the sphere they keep their
+## shape and run along the line's latitude, round the user as the horizon's circles do
+func draw_texts() -> void:
+	var outline := Color(0.0, 0.0, 0.0, 0.6)
+	for item in texts:
+		var words: String = item[0]
+		var at: Vector3 = item[1]
+		var align: HorizontalAlignment = item[3]
+		var valign: VerticalAlignment = item[4]
+		var px := roundi(rad_to_deg(float(item[2]) / at.z) * TEXT_PPD)
+		if px < 2 or words == "":
+			continue
+		var outline_px := maxi(1, roundi(float(OUTLINE_PX) / FONT_PX * px))
+		var lines := wrapped(words, float(item[5]) / FONT_PX * px, px)
+		var line_px := font.get_height(px) + (TEXT_LINE_SPACING * px if lines.size() > 1 else 0.0)
+		# The anchor: the point's azimuth and elevation (the HUD's space: x right, y up, z ahead) on the image
+		var direction := Vector3(at.x, at.y, at.z).normalized()
+		var anchor := Vector2(rad_to_deg(atan2(direction.x, direction.z)) + TEXT_SIDE, TEXT_UP - rad_to_deg(asin(direction.y))) * TEXT_PPD
+		var ascent := font.get_ascent(px)
+		var descent := font.get_descent(px)
+		var first := anchor.y + ascent
+		if valign == VERTICAL_ALIGNMENT_BOTTOM:
+			first = anchor.y - descent - line_px * (lines.size() - 1)
+		elif valign == VERTICAL_ALIGNMENT_CENTER:
+			first = anchor.y + (ascent - descent) / 2.0 - line_px * (lines.size() - 1) / 2.0
+		for k in range(lines.size()):
+			var baseline := first + k * line_px
+			var elevation := deg_to_rad(TEXT_UP - (baseline - (ascent - descent) / 2.0) / TEXT_PPD)
+			var widen := 1.0 / maxf(cos(elevation), 0.2)
+			var width := font.get_string_size(lines[k], HORIZONTAL_ALIGNMENT_LEFT, -1, px).x * widen
+			var x := anchor.x
+			if align == HORIZONTAL_ALIGNMENT_RIGHT:
+				x -= width
+			elif align == HORIZONTAL_ALIGNMENT_CENTER:
+				x -= width / 2.0
+			text_canvas.draw_set_transform(Vector2(x, baseline), 0.0, Vector2(widen, 1.0))
+			text_canvas.draw_string_outline(font, Vector2.ZERO, lines[k], HORIZONTAL_ALIGNMENT_LEFT, -1, px, outline_px, outline)
+			text_canvas.draw_string(font, Vector2.ZERO, lines[k], HORIZONTAL_ALIGNMENT_LEFT, -1, px, HUD.COLOR)
+	text_canvas.draw_set_transform(Vector2.ZERO)
 
 
-## The labels from shown on hidden (fewer wanted this frame)
-func show_labels(shown: int) -> void:
-	for i in range(shown, labels.size()):
-		labels[i].visible = false
+## words' lines, each broken at spaces to fit width pixels at font size px (no width: as they are)
+func wrapped(words: String, width: float, px: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	for line in words.split("\n"):
+		if width <= 0.0 or font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x <= width:
+			out.append(line)
+			continue
+		var current := ""
+		for word in line.split(" "):
+			var tried := word if current == "" else current + " " + word
+			if current != "" and font.get_string_size(tried, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > width:
+				out.append(current)
+				current = word
+			else:
+				current = tried
+		out.append(current)
+	return out

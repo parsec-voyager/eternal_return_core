@@ -38,6 +38,9 @@ var xr: Node
 ## distance times fog_scale (that test's: things deep in the fog from where the map starts)
 var headset_fog_shown := false
 var fog_scale := 1.0
+## The map drawn this many times its size about the camera (the headset's: 1 / the drone's scale, so a drone meter is a
+## drawn unit and OpenXR's world scale stays 1, xr.gd's place(); 1 on the screen), its clip planes and fog with it
+var render_scale := 1.0
 
 
 func _ready() -> void:
@@ -264,9 +267,8 @@ func _process(delta: float) -> void:
 	# (this runs after both: process_priority): a surface map's loop or recenter rescales the world in its tick, and set
 	# before it, both were a loop's factor off for that frame
 	camera.view()
-	if xr != null:
-		xr.place()
-	if map_fog:
+	# (In the headset xr.gd places the head and the fog just before the frame is drawn)
+	if map_fog and xr == null:
 		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale)
 	if not text_shown:
 		return

@@ -44,7 +44,8 @@ func report() -> void:
 	if main.xr != null:
 		var head: XRCamera3D = main.xr.head
 		var eyes: Vector3 = head.global_transform.origin - cam.global_transform.origin
-		line += " | head %s..%s | world %s | eyes off %.3f drone m" % [e.call(head.near), e.call(head.far), e.call(XRServer.world_scale), eyes.length() / size]
+		# (The map drawn at render_scale: the head's clip planes and the eyes' offset in drone meters)
+		line += " | head %s..%s drone m | world %s | render %s | eyes off %.3f drone m" % [e.call(head.near), e.call(head.far), e.call(XRServer.world_scale), e.call(main.render_scale), eyes.length()]
 	line += " | in drone m %.4f..%.1f | fog %.1f drone m" % [cam.near / size, cam.far / size, main.map.fog_distance() / size]
 	print(line)
 
