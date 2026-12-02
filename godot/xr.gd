@@ -17,9 +17,11 @@ extends Node
 ## and up) all round, the velocity marker where the drone flies, the ring, crosshairs and gimbals where the screen's HUD
 ## has them, as bands and fills their sizes the screen HUD's angles; its text (the gimbals' values, the readouts, the
 ## screen's text) as labels on the sphere facing the eyes, sharp at any size. The settings panel, in a viewport of its
-## own, on a panel in front of the head where the left controller's menu button opened it: the right controller points
-## at it (a beam), its trigger clicks, its stick scrolls; while it's open, the right trigger and stick, A and B are the
-## panel's. The fog is Godot's own in the headset (main.gd's show_fog()).
+## own, shown as a composition layer (the headset's compositor draws it, sharp, unblurred by the app's dropped frames)
+## in front of the head where the left controller's menu button opened it: the right controller points at it (a beam,
+## a dot where it meets it), its trigger clicks, its stick scrolls; while it's open, the right trigger and stick, A and B
+## are the panel's. The fog is each material's own in the headset (fog.gdshaderinc, main.gd's show_fog()), and the lit
+## materials leave specular out there (the Rust crate's material_code(): its half floats went NaN on far pieces).
 
 const HUD := preload("res://hud.gd")
 ## The HUD's sphere about the eyes (drone meters: far, so the eyes' parallax on it is nothing)
@@ -51,6 +53,8 @@ const TEXT_WIDTH_PX := 2400
 const PANEL_DISTANCE := 0.7
 const PANEL_HEIGHT := 0.6
 const PANEL_SIZE := Vector2i(672, 1500)
+## The pointer's dot on the panel: its radius (the panel's pixels)
+const CURSOR_PX := 7
 ## The right trigger clicks past this; the right stick scrolls a notch every SCROLL_EVERY s held past half
 const CLICK_AT := 0.6
 const SCROLL_EVERY := 0.08
@@ -87,7 +91,11 @@ var tris := PackedVector3Array()
 var colors := PackedColorArray()
 var across := PackedFloat32Array()
 var panel_view: SubViewport
-var panel_screen: MeshInstance3D
+## The panel as a composition layer (the headset's compositor draws it, at the display's own resolution and pace: the
+## app's dropped frames don't blur it), and the dot where the beam meets it (drawn into the panel: the layer is over the
+## scene, the beam's end under it)
+var panel_layer: OpenXRCompositionLayerQuad
+var cursor: Panel
 ## The panel's place in the origin's space in meters (scaled by the drone's size each frame)
 var panel_place := Transform3D()
 var beam: MeshInstance3D
@@ -142,14 +150,28 @@ func start(owner_main) -> void:
 	panel_view.size = PANEL_SIZE
 	panel_view.transparent_bg = true
 	panel_view.disable_3d = true
-	panel_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	panel_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(panel_view)
 	main.ui.get_parent().remove_child(main.ui)
 	panel_view.add_child(main.ui)
 	main.ui.place()
-	panel_screen = screen(panel_view, 11)
-	panel_screen.visible = false
-	origin.add_child(panel_screen)
+	cursor = Panel.new()
+	var dot := StyleBoxFlat.new()
+	dot.bg_color = Color(0.95, 0.85, 0.5)
+	dot.set_corner_radius_all(CURSOR_PX)
+	cursor.add_theme_stylebox_override("panel", dot)
+	cursor.size = Vector2.ONE * CURSOR_PX * 2
+	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cursor.visible = false
+	panel_view.add_child(cursor)
+	# The layer under the origin: its transform passes to OpenXR as it is, in the room's own meters (no world scale)
+	panel_layer = OpenXRCompositionLayerQuad.new()
+	panel_layer.layer_viewport = panel_view
+	panel_layer.quad_size = Vector2(PANEL_HEIGHT * PANEL_SIZE.x / PANEL_SIZE.y, PANEL_HEIGHT)
+	panel_layer.alpha_blend = true
+	panel_layer.sort_order = 1
+	panel_layer.visible = false
+	origin.add_child(panel_layer)
 	beam_mesh = ImmediateMesh.new()
 	beam = MeshInstance3D.new()
 	beam.mesh = beam_mesh
@@ -163,27 +185,6 @@ func start(owner_main) -> void:
 	beam.material_override = lit
 	main.add_child(beam)
 	print("xr: started (%s, %d Hz)" % [XRServer.primary_interface.get_name(), int(XRServer.primary_interface.display_refresh_rate)])
-
-
-## A screen showing a viewport: a quad 1 unit square (sized by its transform), drawn over everything (priority among
-## the screens)
-func screen(v: SubViewport, priority: int) -> MeshInstance3D:
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_texture = v.get_texture()
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	material.no_depth_test = true
-	material.render_priority = priority
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var node := MeshInstance3D.new()
-	node.mesh = quad
-	node.material_override = material
-	# (Never culled where the head looks: its box is tiny at a tiny drone's size)
-	node.extra_cull_margin = 16384.0
-	return node
 
 
 ## A stick's axis with its deadzone taken off (0 inside it, full at the end of its throw), then softened round the
@@ -258,7 +259,9 @@ func _process(delta: float) -> void:
 ## The panel opened in front of the head (level, facing it), or closed
 func set_panel(open: bool) -> void:
 	main.ui.set_open(open)
-	panel_screen.visible = open
+	panel_layer.visible = open
+	panel_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if open else SubViewport.UPDATE_DISABLED
+	cursor.visible = false
 	if not open:
 		return
 	var size: float = maxf(XRServer.world_scale, 1e-300)
@@ -268,32 +271,37 @@ func set_panel(open: bool) -> void:
 	ahead = ahead.normalized() if ahead.length() > 1e-6 else Vector3.FORWARD
 	# (Its face, a quad's +z, toward the eye)
 	panel_place = Transform3D(Basis.looking_at(ahead, Vector3.UP), eye + ahead * PANEL_DISTANCE)
+	panel_layer.transform = panel_place
 
 
 ## The right controller's beam on the panel: where it meets it, as the mouse there (moved, the trigger its button), the
 ## stick scrolling it
 func point(stick_y: float, delta: float) -> void:
-	var from := right.global_transform.origin
-	var direction := -right.global_transform.basis.z.normalized()
-	var t := panel_screen.global_transform
-	var normal := t.basis.z.normalized()
+	# In the origin's space in the room's meters, as the panel's place is (the controller's there scaled by the world's)
+	var size: float = maxf(XRServer.world_scale, 1e-300)
+	var from := right.transform.origin / size
+	var direction := -right.transform.basis.z.normalized()
+	var normal := panel_place.basis.z.normalized()
 	var facing := direction.dot(normal)
 	var hit := Vector2(-1.0, -1.0)
-	var to := from + direction * 2.0 * maxf(XRServer.world_scale, 1e-300)
+	var to := from + direction * 2.0
 	if absf(facing) > 1e-12:
-		var along := (t.origin - from).dot(normal) / facing
+		var along := (panel_place.origin - from).dot(normal) / facing
 		if along > 0.0:
 			var p := from + direction * along
-			var local := t.affine_inverse() * p
-			if absf(local.x) <= 0.5 and absf(local.y) <= 0.5:
-				hit = Vector2(local.x + 0.5, 0.5 - local.y) * Vector2(PANEL_SIZE)
+			var local := panel_place.affine_inverse() * p
+			var half := panel_layer.quad_size / 2.0
+			if absf(local.x) <= half.x and absf(local.y) <= half.y:
+				hit = Vector2(local.x / panel_layer.quad_size.x + 0.5, 0.5 - local.y / panel_layer.quad_size.y) * Vector2(PANEL_SIZE)
 				to = p
 	beam.visible = true
 	beam_mesh.clear_surfaces()
 	beam_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
-	beam_mesh.surface_add_vertex(from)
-	beam_mesh.surface_add_vertex(to)
+	beam_mesh.surface_add_vertex(origin.global_transform * (from * size))
+	beam_mesh.surface_add_vertex(origin.global_transform * (to * size))
 	beam_mesh.surface_end()
+	cursor.visible = hit.x >= 0.0
+	cursor.position = hit - cursor.size / 2.0
 	if hit.x < 0.0:
 		if pressing:
 			button(MOUSE_BUTTON_LEFT, false, pointed)
@@ -334,7 +342,7 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 
 ## The head placed where the drone's camera is, after the frame's flight and the map's tick (main.gd, once it's set the
 ## camera's clip planes): the origin turned as the drone is, the world scaled to the drone's size, the clip planes its;
-## the sky HUD about the eyes, the panel where it opened, both at the drone's size
+## the sky HUD about the eyes at the drone's size (the panel's layer stays where it opened, in the room's meters)
 func place() -> void:
 	origin.global_transform = main.camera.global_transform
 	head.near = main.camera.near
@@ -346,10 +354,6 @@ func place() -> void:
 			size = drone
 			XRServer.world_scale = drone
 	draw_sky(head.global_transform.origin, size)
-	if panel_screen.visible:
-		var tall := PANEL_HEIGHT * size
-		var wide := tall * PANEL_SIZE.x / PANEL_SIZE.y
-		panel_screen.transform = Transform3D(panel_place.basis * Basis.from_scale(Vector3(wide, tall, 1.0)), panel_place.origin * size)
 
 
 # ----- the sky HUD -----
