@@ -4,7 +4,8 @@ extends Node
 ## when the map is flown again; a change to one of your own (scope user) is kept for every map; a tab's Map Defaults
 ## puts its settings back to the map's own and forgets them; the Scaling tab's options are greyed while their switches
 ## are off, all the way up (an axis under Split Axes under Auto Scale); a setting a map was exported without is there at
-## its default. Prints each step and PASS or FAIL, then quits. Headless is fine.
+## its default; a map's card in Maps flies it, and Back to Start flies it again. Prints each step and PASS or FAIL, then
+## quits. Headless is fine.
 
 var main
 var failures := 0
@@ -98,6 +99,18 @@ func run() -> void:
 	ui.change("control_settings", "min_scale", 0.001)
 	check("Min Scale set to 0.001", is_equal_approx(setting(ui, "control_settings", "min_scale"), 0.001))
 	ui.map_defaults(page_named(ui, "Scaling"))
+
+	# The Maps tab: a card flies its map; Back to Start flies the one flown again from its start
+	var other := "res://maps/plane_2x2_strapwork.json"
+	ui.map_cards[other].emit_signal("pressed")
+	await get_tree().create_timer(0.3).timeout
+	check("a map's card flies it", main.map_path == other and ui.map_name == "plane_2x2_strapwork")
+	check("its card lit, the last one's not", ui.map_cards[other].button_pressed
+		and not ui.map_cards["res://maps/%s.json" % name].button_pressed)
+	var flown = main.map
+	ui.map_chosen.emit(ui.map_path)
+	await get_tree().create_timer(0.3).timeout
+	check("Back to Start loads the map again", main.map != flown and main.map_path == other)
 
 	# Nothing of this test left in its profile
 	ui.profile = {"settings": {}, "maps": {}, "devices": {}, "app": {}}

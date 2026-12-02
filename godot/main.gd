@@ -24,6 +24,11 @@ var ui: CanvasLayer
 ## Whether the map has a fog to draw (the panel's Fog setting shows or hides it)
 var map_fog := false
 var maps: Array[String] = []
+## How long the map has been flown, and how long before a map with no picture in the panel's Maps gets one of its view
+## (near its start, its levels built)
+var since_load := 0.0
+const THUMBNAIL_AFTER := 2.0
+var taking := false
 
 
 func _ready() -> void:
@@ -58,8 +63,11 @@ func _ready() -> void:
 	camera.make_current()
 	ui = CanvasLayer.new()
 	ui.set_script(load("res://ui.gd"))
+	ui.map_paths = maps
 	add_child(ui)
 	ui.app_changed.connect(app_changed)
+	ui.map_chosen.connect(load_map)
+	ui.thumbnail_wanted.connect(take_thumbnail)
 	load_map(map_path)
 	var layer := CanvasLayer.new()
 	readout = Label.new()
@@ -178,7 +186,27 @@ func load_map(path: String) -> void:
 		hud.map = map
 	camera.aimed = false
 	camera.basis = Basis()
-	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene"))
+	since_load = 0.0
+	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene"), map_path)
+
+
+## The view as the map's picture in the panel's Maps: drawn once without the panel, the HUD and the text
+func take_thumbnail() -> void:
+	if taking or DisplayServer.get_name() == "headless":
+		return
+	taking = true
+	var shown := [ui.panel.visible, hud.visible, readout.visible]
+	ui.panel.visible = false
+	hud.visible = false
+	readout.visible = false
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	ui.panel.visible = shown[0]
+	hud.visible = shown[1]
+	readout.visible = shown[2]
+	taking = false
+	if image != null and not image.is_empty():
+		ui.keep_thumbnail(image)
 
 
 ## The settings panel's keys, before the panel's own widgets see them (Tab moves their focus otherwise) and before
@@ -203,10 +231,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		load_map(maps[(maps.find(map_path) + 1) % maps.size()])
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
 	if map == null or hud == null:
 		return
+	# A map with no picture yet gets one of its view a few seconds in (not a headless run's: it draws nothing)
+	since_load += delta
+	if since_load >= THUMBNAIL_AFTER and since_load - delta < THUMBNAIL_AFTER and not ui.is_open \
+			and DisplayServer.get_name() != "headless" and not ui.has_thumbnail():
+		take_thumbnail()
 	# The view's clip planes and lens, and the fog's distance, as the frame's flight and the map's tick left the drone
 	# (this runs after both: process_priority): a surface map's loop or recenter rescales the world in its tick, and set
 	# before it, both were a loop's factor off for that frame

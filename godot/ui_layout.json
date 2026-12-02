@@ -1,5 +1,5 @@
 {
- "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user), for the map flown (scope map: over the map's own, which Map Defaults goes back to) or for the controller connected (scope device: its axes and how they're read, over the map's own); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off (with 'when', unless it's one of those values); 'widget' axis gives an axis its Assign (learn) button and live bar; 'custom' items are the panel's own instruments (device, axes, a rate curve); 'suffix' shows a number's unit in place of the schema's (a rate's °/s); 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
+ "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user), for the map flown (scope map: over the map's own, which Map Defaults goes back to) or for the controller connected (scope device: its axes and how they're read, over the map's own); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off (with 'when', unless it's one of those values); 'widget' axis gives an axis its Assign (learn) button and live bar; 'custom' items are the panel's own instruments (device, axes, a rate curve, the maps and this flight's buttons); 'suffix' shows a number's unit in place of the schema's (a rate's \u00b0/s); 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
  "tabs": [
   {
    "name": "Controller",
@@ -40,8 +40,8 @@
       {"group": "control_axes", "id": "yaw", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "yaw_invert", "scope": "device", "text": "Invert"},
       {"group": "control_settings", "id": "yaw_deadzone", "scope": "device", "text": "Deadzone"},
-      {"group": "stick_rates", "id": "yaw_center_sensitivity", "scope": "user", "suffix": "°/s"},
-      {"group": "stick_rates", "id": "yaw_max_rate", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "yaw_center_sensitivity", "scope": "user", "suffix": "\u00b0/s"},
+      {"group": "stick_rates", "id": "yaw_max_rate", "scope": "user", "suffix": "\u00b0/s"},
       {"group": "stick_rates", "id": "yaw_expo", "scope": "user"},
       {"custom": "curve", "axis": "yaw"}
      ]
@@ -52,8 +52,8 @@
       {"group": "control_axes", "id": "pitch", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "pitch_invert", "scope": "device", "text": "Invert"},
       {"group": "control_settings", "id": "pitch_deadzone", "scope": "device", "text": "Deadzone"},
-      {"group": "stick_rates", "id": "pitch_center_sensitivity", "scope": "user", "suffix": "°/s"},
-      {"group": "stick_rates", "id": "pitch_max_rate", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "pitch_center_sensitivity", "scope": "user", "suffix": "\u00b0/s"},
+      {"group": "stick_rates", "id": "pitch_max_rate", "scope": "user", "suffix": "\u00b0/s"},
       {"group": "stick_rates", "id": "pitch_expo", "scope": "user"},
       {"custom": "curve", "axis": "pitch"}
      ]
@@ -64,8 +64,8 @@
       {"group": "control_axes", "id": "roll", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "roll_invert", "scope": "device", "text": "Invert"},
       {"group": "control_settings", "id": "roll_deadzone", "scope": "device", "text": "Deadzone"},
-      {"group": "stick_rates", "id": "roll_center_sensitivity", "scope": "user", "suffix": "°/s"},
-      {"group": "stick_rates", "id": "roll_max_rate", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "roll_center_sensitivity", "scope": "user", "suffix": "\u00b0/s"},
+      {"group": "stick_rates", "id": "roll_max_rate", "scope": "user", "suffix": "\u00b0/s"},
       {"group": "stick_rates", "id": "roll_expo", "scope": "user"},
       {"custom": "curve", "axis": "roll"}
      ]
@@ -329,6 +329,24 @@
      "name": "Air",
      "items": [
       {"group": "app", "id": "fog", "scope": "user"}
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Maps",
+   "accent": [127, 175, 127],
+   "sections": [
+    {
+     "name": "This flight",
+     "items": [
+      {"custom": "flight"}
+     ]
+    },
+    {
+     "name": "Maps",
+     "items": [
+      {"custom": "maps"}
      ]
     }
    ]

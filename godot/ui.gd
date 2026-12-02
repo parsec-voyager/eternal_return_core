@@ -10,9 +10,13 @@ extends CanvasLayer
 ## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own); a controller's
 ## axes and how they're read, for that controller (scope device: under "devices", by its name, applied whenever it's
 ## the one connected); and Godot's own (the app group: app_changed tells main.gd). The Controller tab's instruments:
-## the axes live, Assign (move the stick to give a control its axis), each rate's curve with the stick on it.
+## the axes live, Assign (move the stick to give a control its axis), each rate's curve with the stick on it. The Maps
+## tab: every map with its picture (taken of its view: user://<profile>_thumbnails/), to fly; back to the start.
 
 signal app_changed(id: String, value: Variant)
+## The Maps tab: a map to fly (the one flown: back to its start), and a new picture of it wanted (main.gd takes it)
+signal map_chosen(path: String)
+signal thumbnail_wanted
 
 const SCHEMA := "res://settings_schema.json"
 const LAYOUT := "res://ui_layout.json"
@@ -31,8 +35,14 @@ const TEXT := Color(0.92, 0.93, 0.97)
 const DIM := Color(0.62, 0.64, 0.72)
 
 var map
-## The map's name (its file's), which its own saved settings go under
+## The map's name (its file's), which its own saved settings go under, and its file
 var map_name := ""
+var map_path := ""
+## Every map there is to fly (main.gd's), and the Maps tab's cards for them (path -> button)
+var map_paths: Array[String] = []
+var map_cards := {}
+var maps_grid: GridContainer
+var maps_accent := Color.WHITE
 ## The schema (group -> id -> entry), the layout, your saved settings (settings: group -> id -> value, for every map;
 ## maps: map -> group -> id -> value; devices: controller -> group -> id -> value; app: id -> value)
 var schema := {}
@@ -127,9 +137,11 @@ func load_schema() -> Dictionary:
 
 ## The map flown now (name: its file's): your saved settings applied to it, those for every map and then those for it,
 ## then every widget shown as its settings are
-func attach(new_map, name := "") -> void:
+func attach(new_map, name := "", path := "") -> void:
 	map = new_map
 	map_name = name
+	if path != "":
+		map_path = path
 	waiting = map != null and map.has_method("settings_json") and map.settings_json() == ""
 	if map == null or not map.has_method("settings_json") or waiting:
 		return
@@ -262,6 +274,10 @@ func _process(delta: float) -> void:
 	if learning != "":
 		learn(delta)
 	if is_open:
+		# Held at its size: a control grows to fit what it holds and never shrinks back (a wrapped label measured
+		# before it has its width is a letter a line, and grew it past the window)
+		if panel.size != panel_size():
+			panel.size = panel_size()
 		for instrument in instruments:
 			if instrument.is_visible_in_tree():
 				instrument.queue_redraw()
@@ -281,6 +297,8 @@ func write_profile() -> void:
 func refresh() -> void:
 	var settings := current()
 	shown = settings
+	for path in map_cards:
+		(map_cards[path] as Button).set_pressed_no_signal(path == map_path)
 	if device_label != null:
 		device_label.text = (device_name if device_name != "" else "No controller connected") + ("" if device_name == ""
 			else ("   (its own settings)" if profile["devices"].has(device_name) else "   (the map's settings)"))
@@ -331,8 +349,13 @@ func place() -> void:
 	units = clampf(get_viewport().get_visible_rect().size.y / UNIT_HEIGHT, 0.6, 3.0)
 	scale = Vector2(units, units)
 	var view := get_viewport().get_visible_rect().size / units
-	panel.size = Vector2(WIDTH, view.y - 2.0 * MARGIN)
+	panel.size = panel_size()
 	panel.position = Vector2(view.x - WIDTH - MARGIN if is_open else view.x + MARGIN, MARGIN)
+
+
+## The panel's size: WIDTH wide, the window's height less its margins
+func panel_size() -> Vector2:
+	return Vector2(WIDTH, get_viewport().get_visible_rect().size.y / units - 2.0 * MARGIN)
 
 
 func current_tab() -> int:
@@ -424,6 +447,8 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 			scopes[item.get("scope", "")] = true
 	var note := HBoxContainer.new()
 	page.add_child(note)
+	# (A tab of the panel's own buttons, no settings, saves nothing)
+	note.visible = not scopes.is_empty() and scopes.keys() != [""]
 	var where := Label.new()
 	if scopes.has("map"):
 		where.text = "Saved for this map"
@@ -785,6 +810,25 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 			bars.draw.connect(func() -> void: draw_axes(bars, accent))
 			instruments.append(bars)
 			return bars
+		"maps":
+			maps_accent = accent
+			maps_grid = GridContainer.new()
+			maps_grid.columns = 2
+			maps_grid.add_theme_constant_override("h_separation", 8)
+			maps_grid.add_theme_constant_override("v_separation", 8)
+			build_maps()
+			return maps_grid
+		"flight":
+			var line := HBoxContainer.new()
+			var start := pill("Back to Start", accent)
+			start.tooltip_text = "Fly this map again from its start, as it was loaded (your settings for it stay)"
+			start.pressed.connect(func() -> void: map_chosen.emit(map_path))
+			line.add_child(start)
+			var picture := pill("New Thumbnail", accent)
+			picture.tooltip_text = "Take the view now as this map's picture in Maps (the panel, HUD and text left out)"
+			picture.pressed.connect(func() -> void: thumbnail_wanted.emit())
+			line.add_child(picture)
+			return line
 		"curve":
 			var curve := Control.new()
 			curve.custom_minimum_size = Vector2(0, 110)
@@ -843,6 +887,64 @@ func draw_curve(on: Control, axis: String, accent: Color) -> void:
 		if z > 0.0:
 			x = signf(x) * clampf((absf(x) - z) / (1.0 - z), 0.0, 1.0)
 		on.draw_circle(at.call(x, rate.call(x)), 5.0, Color.WHITE)
+
+
+# ----- the maps -----
+
+## Where the maps' pictures are kept: beside your profile (a test's profile keeps its own)
+func thumbnails_dir() -> String:
+	return profile_path.get_basename() + "_thumbnails"
+
+
+func thumbnail_path(name: String) -> String:
+	return "%s/%s.png" % [thumbnails_dir(), name]
+
+
+func name_of(path: String) -> String:
+	return path.get_file().trim_suffix(".json").trim_suffix(".scene")
+
+
+## A card for every map: its picture (once one's taken) and its name; the one flown lit
+func build_maps() -> void:
+	if maps_grid == null:
+		return
+	for child in maps_grid.get_children():
+		child.queue_free()
+	map_cards.clear()
+	for path in map_paths:
+		var card := pill(name_of(path).replace("_", " "), maps_accent)
+		card.toggle_mode = true
+		card.custom_minimum_size = Vector2(160, 118)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		card.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.expand_icon = true
+		card.tooltip_text = "Fly %s" % name_of(path)
+		var picture := thumbnail_path(name_of(path))
+		if FileAccess.file_exists(picture):
+			var image := Image.load_from_file(picture)
+			if image != null:
+				card.icon = ImageTexture.create_from_image(image)
+		card.set_pressed_no_signal(path == map_path)
+		card.pressed.connect(func() -> void:
+			card.set_pressed_no_signal(true)
+			map_chosen.emit(path))
+		maps_grid.add_child(card)
+		map_cards[path] = card
+
+
+## Whether the map flown has a picture yet
+func has_thumbnail() -> bool:
+	return FileAccess.file_exists(thumbnail_path(map_name))
+
+
+## A picture of the view (main.gd's, without the panel, HUD or text) kept as the map flown's
+func keep_thumbnail(image: Image) -> void:
+	DirAccess.make_dir_recursive_absolute(thumbnails_dir())
+	image.resize(320, maxi(1, roundi(320.0 * image.get_height() / image.get_width())), Image.INTERPOLATE_LANCZOS)
+	image.save_png(thumbnail_path(map_name))
+	build_maps()
 
 
 # ----- the look -----
