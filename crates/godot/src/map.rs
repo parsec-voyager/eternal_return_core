@@ -65,6 +65,7 @@ pub struct Settings {
 /// The scene's flight as the core flies it: the stick settings, which controller axis is each stick (throttle, yaw,
 /// pitch, roll; None: unmapped), the drone's physics (gravity: its pull's strength, toward
 /// the surface), and its camera: its rotation in the map's axes at the start, and on the drone
+#[derive(Debug)]
 pub struct Flight {
     pub settings: StickSettings,
     pub axes: [Option<i64>; 4],
@@ -217,7 +218,7 @@ pub fn configs(value: Option<&Value>) -> Configs {
     Configs {
         default: value.and_then(|v| v.get("default")).filter(|d| d.is_object()).cloned(),
         inverse,
-        rotation: quaternion(value.and_then(|v| v.get("frame_rotation"))),
+        rotation: value.and_then(|v| v.get("frame_rotation")).and_then(quaternion_of).unwrap_or([1.0, 0.0, 0.0, 0.0]),
         world_offset: value.and_then(|v| v.get("world_offset")).and_then(three).unwrap_or([0.0; 3]),
     }
 }
@@ -228,126 +229,6 @@ fn three(v: &Value) -> Option<V3> {
 
 fn at<'a>(config: &'a Value, path: &[&str]) -> Option<&'a Value> {
     path.iter().try_fold(config, |v, k| v.get(*k))
-}
-
-fn set_bool(config: &Value, path: &[&str], into: &mut bool) {
-    if let Some(b) = at(config, path).and_then(|v| v.as_bool()) {
-        *into = b;
-    }
-}
-
-fn set_number(config: &Value, path: &[&str], into: &mut f64) {
-    if let Some(x) = at(config, path).and_then(|v| v.as_f64()) {
-        *into = x;
-    }
-}
-
-fn set_range(config: &Value, path: &[&str], into: &mut (f64, f64)) {
-    if let Some(r) = at(config, path).and_then(|v| Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?))) {
-        *into = r;
-    }
-}
-
-/// A config's rotation (degrees, XYZ Euler in the world's axes, as the add-on's UI shows it) into the frame's axes
-fn set_rotation(config: &Value, path: &[&str], frame: &Configs, into: &mut Quat) {
-    if let Some(d) = at(config, path).and_then(three) {
-        let world = quat_from_euler_xyz(d.map(f64::to_radians));
-        let r = frame.rotation;
-        *into = quat_multiply([r[0], -r[1], -r[2], -r[3]], world);
-    }
-}
-
-fn set_axes(config: &Value, group: &str, prefix: &str, frame: &Configs, into: &mut Axes) {
-    set_bool(config, &[group, &format!("{prefix}_split_axes")], &mut into.split);
-    for (k, axis) in ["x", "y", "z"].iter().enumerate() {
-        set_bool(config, &[group, &format!("{prefix}_{axis}")], &mut into.on[k]);
-    }
-    set_rotation(config, &[group, &format!("{prefix}_rotation")], frame, &mut into.rotation);
-}
-
-impl Features {
-    /// A scaling config applied as the add-on applies one on a click (FlightFeatures.set_scaling_config(), the keys of
-    /// its SCALING_CONFIG_PATHS): only the keys it has, each on its own; a null pivot turns the Pivot off
-    pub fn apply_config(&mut self, config: &Value, frame: &Configs) {
-        set_bool(config, &["loop"], &mut self.loop_on);
-        set_number(config, &["loop_factor"], &mut self.loop_factor);
-        set_bool(config, &["wrap"], &mut self.wrap.on);
-        set_bool(config, &["wrap_config", "wrap_split_axes"], &mut self.wrap.split);
-        set_range(config, &["wrap_config", "wrap_range"], &mut self.wrap.range);
-        for (k, axis) in ["x", "y", "z"].iter().enumerate() {
-            set_bool(config, &["wrap_config", &format!("wrap_split_axes_{axis}")], &mut self.wrap.split_on[k]);
-            set_range(config, &["wrap_config", &format!("wrap_range_{axis}")], &mut self.wrap.ranges[k]);
-        }
-        set_rotation(config, &["wrap_config", "wrap_rotation"], frame, &mut self.wrap.rotation);
-        match at(config, &["wrap_config", "wrap_pivot"]) {
-            Some(Value::Null) => self.wrap.custom_pivot = false,
-            Some(p) => {
-                if let Some(p) = three(p) {
-                    let (m, o) = (frame.inverse, frame.world_offset);
-                    let q = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
-                    self.wrap.pivot =
-                        std::array::from_fn(|i| m[i][0] * q[0] + m[i][1] * q[1] + m[i][2] * q[2] + m[i][3]);
-                    self.wrap.custom_pivot = true;
-                }
-            }
-            None => {}
-        }
-        set_bool(config, &["auto_scale"], &mut self.auto_scale);
-        set_bool(config, &["auto_scale_config", "auto_scale_mesh"], &mut self.auto_scale_mesh);
-        set_axes(config, "auto_scale_config", "auto_scale", frame, &mut self.auto_scale_axes);
-        set_bool(config, &["tidal_lock"], &mut self.tidal_lock);
-        set_bool(config, &["tidal_lock_config", "tidal_lock_mesh"], &mut self.tidal_lock_mesh);
-        set_axes(config, "tidal_lock_config", "tidal_lock", frame, &mut self.tidal_lock_axes);
-        set_bool(config, &["gravity_config", "gravity_mesh"], &mut self.gravity_mesh);
-        set_bool(config, &["horizon"], &mut self.horizon);
-        set_bool(config, &["horizon_config", "horizon_mesh"], &mut self.horizon_mesh);
-        set_number(config, &["min_scale"], &mut self.min_scale);
-        set_number(config, &["max_scale"], &mut self.max_scale);
-    }
-}
-
-/// A quaternion (w, x, y, z) from JSON, the identity if it isn't one
-fn quaternion(value: Option<&Value>) -> Quat {
-    let q: Vec<f64> =
-        value.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
-    q.try_into().unwrap_or([1.0, 0.0, 0.0, 0.0])
-}
-
-/// Split Axes from the export (off if missing)
-fn split_axes(value: Option<&Value>) -> Axes {
-    let flag = |k: &str| value.and_then(|v| v.get(k)).and_then(|b| b.as_bool()).unwrap_or(false);
-    let on: Vec<bool> = value
-        .and_then(|v| v.get("axes")?.as_array().cloned())
-        .map(|a| a.iter().map(|b| b.as_bool().unwrap_or(true)).collect())
-        .unwrap_or_else(|| vec![true; 3]);
-    Axes {
-        split: flag("split"),
-        on: on.try_into().unwrap_or([true; 3]),
-        rotation: quaternion(value.and_then(|v| v.get("rotation"))),
-    }
-}
-
-/// Wrap from the export (off if missing)
-fn wrap(value: Option<&Value>) -> WrapSettings {
-    let get = |k: &str| value.and_then(|v| v.get(k));
-    let flag = |k: &str| get(k).and_then(|b| b.as_bool()).unwrap_or(false);
-    let range = |r: &Value| Some((r.get(0)?.as_f64()?, r.get(1)?.as_f64()?));
-    let ranges: Vec<(f64, f64)> =
-        get("ranges").and_then(|r| r.as_array()).map(|r| r.iter().filter_map(range).collect()).unwrap_or_default();
-    let split_on: Vec<bool> = get("split_axes")
-        .and_then(|r| r.as_array())
-        .map(|r| r.iter().map(|b| b.as_bool().unwrap_or(false)).collect())
-        .unwrap_or_default();
-    WrapSettings {
-        on: flag("on"),
-        split: flag("split"),
-        range: get("range").and_then(range).unwrap_or((-10.0, 10.0)),
-        split_on: split_on.try_into().unwrap_or([false; 3]),
-        ranges: ranges.try_into().unwrap_or([(-10.0, 10.0); 3]),
-        rotation: quaternion(get("rotation")),
-        custom_pivot: flag("custom_pivot"),
-        pivot: get("pivot").and_then(three).unwrap_or([0.0; 3]),
-    }
 }
 
 /// A camera's horizontal field of view (degrees) from its lens (mm), sensor (mm), its fit and the picture's aspect,
@@ -362,154 +243,289 @@ fn field_of_view(lens: &Value) -> Option<f64> {
     (focal > 0.0).then_some(2.0 * horizontal.to_degrees())
 }
 
-/// A scene's flight as tools/export_common.py writes it
-pub fn flight(value: &Value) -> Result<Flight, String> {
-    let per = |name: &str, axis: &str| -> Result<f64, String> { number(field(value, name)?, axis) };
-    let flag = |name: &str, axis: &str| -> Result<bool, String> {
-        field(field(value, name)?, axis)?.as_bool().ok_or_else(|| format!("{name}.{axis}: not true or false"))
-    };
-    let quat = |name: &str| -> Result<Option<Quat>, String> {
-        match value.get(name) {
-            None | Some(Value::Null) => Ok(None),
-            Some(_) => floats(value, name)?.try_into().map(Some).map_err(|_| format!("{name}: not four numbers")),
+/// Which control_settings property each key of a scaling config sets (the add-on's flight.SCALING_CONFIG_PATHS): the key's
+/// path in the config's JSON
+const CONFIG_PATHS: [(&str, &[&str]); 32] = [
+    ("loop", &["loop"]),
+    ("loop_factor", &["loop_factor"]),
+    ("wrap", &["wrap"]),
+    ("wrap_split_axes", &["wrap_config", "wrap_split_axes"]),
+    ("wrap_range", &["wrap_config", "wrap_range"]),
+    ("wrap_split_axes_x", &["wrap_config", "wrap_split_axes_x"]),
+    ("wrap_range_x", &["wrap_config", "wrap_range_x"]),
+    ("wrap_split_axes_y", &["wrap_config", "wrap_split_axes_y"]),
+    ("wrap_range_y", &["wrap_config", "wrap_range_y"]),
+    ("wrap_split_axes_z", &["wrap_config", "wrap_split_axes_z"]),
+    ("wrap_range_z", &["wrap_config", "wrap_range_z"]),
+    ("wrap_rotation", &["wrap_config", "wrap_rotation"]),
+    ("wrap_pivot", &["wrap_config", "wrap_pivot"]),
+    ("auto_scale", &["auto_scale"]),
+    ("auto_scale_mesh", &["auto_scale_config", "auto_scale_mesh"]),
+    ("auto_scale_split_axes", &["auto_scale_config", "auto_scale_split_axes"]),
+    ("auto_scale_x", &["auto_scale_config", "auto_scale_x"]),
+    ("auto_scale_y", &["auto_scale_config", "auto_scale_y"]),
+    ("auto_scale_z", &["auto_scale_config", "auto_scale_z"]),
+    ("auto_scale_rotation", &["auto_scale_config", "auto_scale_rotation"]),
+    ("tidal_lock", &["tidal_lock"]),
+    ("tidal_lock_mesh", &["tidal_lock_config", "tidal_lock_mesh"]),
+    ("tidal_lock_split_axes", &["tidal_lock_config", "tidal_lock_split_axes"]),
+    ("tidal_lock_x", &["tidal_lock_config", "tidal_lock_x"]),
+    ("tidal_lock_y", &["tidal_lock_config", "tidal_lock_y"]),
+    ("tidal_lock_z", &["tidal_lock_config", "tidal_lock_z"]),
+    ("tidal_lock_rotation", &["tidal_lock_config", "tidal_lock_rotation"]),
+    ("horizon", &["horizon"]),
+    ("horizon_mesh", &["horizon_config", "horizon_mesh"]),
+    ("gravity_mesh", &["gravity_config", "gravity_mesh"]),
+    ("min_scale", &["min_scale"]),
+    ("max_scale", &["max_scale"]),
+];
+
+/// Config keys written in degrees (the add-on's UI shows them so) but kept in radians
+const CONFIG_DEGREES: [&str; 3] = ["wrap_rotation", "auto_scale_rotation", "tidal_lock_rotation"];
+
+/// A scaling config applied to the scene's settings as the add-on applies one on a click (set_scaling_config()): each
+/// key it has sets its control_settings property (degrees into radians); a null pivot turns the Pivot off, a pivot
+/// turns it on; a missing key leaves its setting alone
+pub fn apply_config(scene: &mut Value, config: &Value) {
+    let Some(settings) = scene.get_mut("control_settings").and_then(|s| s.as_object_mut()) else { return };
+    for (prop, path) in CONFIG_PATHS {
+        let Some(value) = at(config, path) else { continue };
+        if value.is_null() {
+            if prop == "wrap_pivot" {
+                settings.insert("wrap_custom_pivot".into(), Value::Bool(false));
+            }
+            continue;
         }
-    };
-    let mode = field(value, "mode")?.as_str().ok_or("the flight mode")?;
-    let invert = StickAxes {
-        throttle: flag("invert", "throttle")?,
-        yaw: flag("invert", "yaw")?,
-        pitch: flag("invert", "pitch")?,
-        roll: flag("invert", "roll")?,
-    };
+        let value = if CONFIG_DEGREES.contains(&prop) {
+            match value.as_array() {
+                Some(angles) => {
+                    Value::Array(angles.iter().filter_map(|a| a.as_f64()).map(|a| a.to_radians().into()).collect())
+                }
+                None => continue,
+            }
+        } else {
+            value.clone()
+        };
+        settings.insert(prop.into(), value);
+        if prop == "wrap_pivot" {
+            settings.insert("wrap_custom_pivot".into(), Value::Bool(true));
+        }
+    }
+}
+
+/// The flight's settings as they are now and the flight derived from them: the scene's settings groups (the export's,
+/// as clicked objects' scaling configs and the panel change them, by the add-on's own names), its rig and frame, and
+/// whether it's a surface map (whose loops are its world's: the scene's loop stays off)
+pub struct Live {
+    pub settings: Value,
+    pub flight: Result<Flight, String>,
+    rig: Value,
+    frame: Configs,
+    surface: bool,
+}
+
+impl Live {
+    pub fn new(settings: Option<Value>, rig: Value, frame: Configs, surface: bool) -> Live {
+        let mut live =
+            Live { settings: settings.unwrap_or(Value::Null), flight: Err(String::new()), rig, frame, surface };
+        live.derive();
+        live
+    }
+
+    /// No flight (before a map's loaded)
+    pub fn none() -> Live {
+        Live::new(None, Value::Null, configs(None), false)
+    }
+
+    /// A scaling config applied (the add-on's click: apply_config())
+    pub fn apply_config(&mut self, config: &Value) {
+        apply_config(&mut self.settings, config);
+        self.derive();
+    }
+
+    fn derive(&mut self) {
+        self.flight = if self.settings.is_null() {
+            Err("none exported".to_string())
+        } else {
+            flight_of(&self.settings, &self.rig, &self.frame).map(|mut f| {
+                // A surface map's loops are its world's (the host's keep_world()): the scene's loop, set for a float32
+                // host's scale limits, would jump the drone again on top of them
+                if self.surface {
+                    f.features.loop_on = false;
+                }
+                f
+            })
+        };
+    }
+}
+
+/// A scene's flight derived from its settings groups (the exporter's scene_settings(): the add-on's PropertyGroups by
+/// their own names) and its rig (rig(): the drone's scale, the camera's clip planes, lens and rotations), with the
+/// frame configs' places and turns go into (configs): the add-on's stick settings (physics.stick_settings()), its
+/// controls' conversions and FlightFeatures' settings, worked out from the same properties
+pub fn flight_of(scene: &Value, rig: &Value, frame: &Configs) -> Result<Flight, String> {
+    let group = |name: &str| scene.get(name).ok_or_else(|| format!("the scene has no {name}"));
+    let (cs, axes, rates, physics, hud) = (
+        group("control_settings")?,
+        group("control_axes")?,
+        group("stick_rates")?,
+        group("drone_physics")?,
+        group("drone_hud")?,
+    );
+    let number = |g: &Value, k: &str| g.get(k).and_then(|x| x.as_f64()).ok_or_else(|| format!("{k}: not a number"));
+    let flag = |g: &Value, k: &str| g.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let axis = |k: &str| axes.get(k).and_then(|a| a.as_str()).and_then(|a| a.parse::<i64>().ok());
+    let percent = |k: &str| number(cs, k).map(|x| x / 100.0);
+    let stick_deadzone = |a: &str| percent(&format!("{a}_deadzone")).map(|d| d.min(0.999));
+    let rate = |a: &str, k: &str| number(rates, &format!("{a}_{k}"));
+    let mode = cs.get("flight_mode").and_then(|m| m.as_str()).ok_or("the flight mode")?;
     let settings = StickSettings {
         mode: FlightMode::from_name(mode).ok_or_else(|| format!("a flight mode {mode}"))?,
-        invert,
-        deadzone: StickAxes {
-            throttle: per("deadzone", "throttle")?,
-            yaw: per("deadzone", "yaw")?,
-            pitch: per("deadzone", "pitch")?,
-            roll: per("deadzone", "roll")?,
+        invert: StickAxes {
+            throttle: flag(cs, "throttle_invert"),
+            yaw: flag(cs, "yaw_invert"),
+            pitch: flag(cs, "pitch_invert"),
+            roll: flag(cs, "roll_invert"),
         },
-        throttle_centered: field(value, "throttle_centered")?.as_bool().unwrap_or(false),
-        max_thrust: number(value, "max_thrust")?,
+        deadzone: StickAxes {
+            throttle: stick_deadzone("throttle")?,
+            yaw: stick_deadzone("yaw")?,
+            pitch: stick_deadzone("pitch")?,
+            roll: stick_deadzone("roll")?,
+        },
+        throttle_centered: flag(cs, "throttle_centered"),
+        max_thrust: number(cs, "max_thrust")?,
         center_rate: RotationAxes {
-            yaw: per("center_rate", "yaw")?,
-            pitch: per("center_rate", "pitch")?,
-            roll: per("center_rate", "roll")?,
+            yaw: rate("yaw", "center_sensitivity")?,
+            pitch: rate("pitch", "center_sensitivity")?,
+            roll: rate("roll", "center_sensitivity")?,
         },
         max_rate: RotationAxes {
-            yaw: per("max_rate", "yaw")?,
-            pitch: per("max_rate", "pitch")?,
-            roll: per("max_rate", "roll")?,
+            yaw: rate("yaw", "max_rate")?,
+            pitch: rate("pitch", "max_rate")?,
+            roll: rate("roll", "max_rate")?,
         },
-        expo: RotationAxes { yaw: per("expo", "yaw")?, pitch: per("expo", "pitch")?, roll: per("expo", "roll")? },
-        auto_level_strength: number(value, "level_strength")?,
-        angle_limit: number(value, "angle_limit")?,
+        expo: RotationAxes { yaw: rate("yaw", "expo")?, pitch: rate("pitch", "expo")?, roll: rate("roll", "expo")? },
+        auto_level_strength: percent("level_strength")?,
+        angle_limit: number(cs, "angle_limit")?,
     };
     settings.validate().map_err(|e| e.0)?;
-    let axes = field(value, "axes")?;
-    let axis = |name: &str| axes.get(name).and_then(|a| a.as_i64());
+    // A control's own settings: its axis, invert, deadzone, whether it rests centered, its factor (brake and orbit
+    // are one-way)
+    let controls = ["brake", "camera", "lens_clip", "orbit", "scale", "zoom"]
+        .iter()
+        .map(|&c| {
+            let control = Control {
+                axis: axis(c),
+                invert: flag(cs, &format!("{c}_invert")),
+                one_way: c == "brake" || c == "orbit",
+                centered: flag(cs, &format!("{c}_centered")),
+                deadzone: percent(&format!("{c}_deadzone")).unwrap_or(0.1),
+                factor: cs.get(format!("{c}_factor")).and_then(|x| x.as_f64()).unwrap_or(1.0),
+            };
+            (c.to_string(), control)
+        })
+        .collect();
+    // Split Axes and wrap's turns into the frame's axes (their Euler angles are the world's)
+    let turn = |k: &str| -> Quat {
+        let euler = cs.get(k).and_then(three).unwrap_or([0.0; 3]);
+        let r = frame.rotation;
+        quat_multiply([r[0], -r[1], -r[2], -r[3]], quat_from_euler_xyz(euler))
+    };
+    let split = |prefix: &str| Axes {
+        split: flag(cs, &format!("{prefix}_split_axes")),
+        on: ["x", "y", "z"].map(|a| flag(cs, &format!("{prefix}_{a}"))),
+        rotation: turn(&format!("{prefix}_rotation")),
+    };
+    let range =
+        |k: &str| cs.get(k).and_then(|r| Some((r.get(0)?.as_f64()?, r.get(1)?.as_f64()?))).unwrap_or((-10.0, 10.0));
+    let pivot = {
+        let p = cs.get("wrap_pivot").and_then(three).unwrap_or([0.0; 3]);
+        let (m, o) = (frame.inverse, frame.world_offset);
+        let q = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+        std::array::from_fn(|i| m[i][0] * q[0] + m[i][1] * q[1] + m[i][2] * q[2] + m[i][3])
+    };
+    let unit = scene.get("unit_scale").and_then(|u| u.as_f64()).unwrap_or(1.0);
+    let features = Features {
+        auto_scale: flag(cs, "auto_scale"),
+        auto_scale_mesh: flag(cs, "auto_scale_mesh"),
+        auto_scale_axes: split("auto_scale"),
+        bounded: flag(cs, "bounded"),
+        default_clip_start: number(cs, "default_clip_start")?,
+        scale_lens_clip: flag(cs, "scale_lens_clip"),
+        scale_lens_clip_zoom: flag(cs, "scale_lens_clip_zoom"),
+        auto_brake: flag(cs, "auto_brake"),
+        brake_factor: number(cs, "brake_factor")?,
+        min_scale: number(cs, "min_scale")?,
+        max_scale: number(cs, "max_scale")?,
+        loop_on: flag(cs, "loop"),
+        loop_factor: number(cs, "loop_factor")?,
+        tidal_lock: flag(cs, "tidal_lock"),
+        tidal_lock_mesh: flag(cs, "tidal_lock_mesh"),
+        tidal_lock_axes: split("tidal_lock"),
+        gravity_mesh: flag(cs, "gravity_mesh"),
+        horizon: flag(cs, "horizon"),
+        horizon_mesh: flag(cs, "horizon_mesh"),
+        velocity: flag(cs, "velocity"),
+        orbit_axes: match cs.get("orbit_axes").and_then(|a| a.as_str()) {
+            Some("selected_obj_axes") => OrbitAxes::Selected,
+            Some("world_axes") => OrbitAxes::World,
+            _ => OrbitAxes::Drone,
+        },
+        camera_tilt: number(physics, "camera_tilt")?,
+        wrap: WrapSettings {
+            on: flag(cs, "wrap"),
+            split: flag(cs, "wrap_split_axes"),
+            range: range("wrap_range"),
+            split_on: ["x", "y", "z"].map(|a| flag(cs, &format!("wrap_split_axes_{a}"))),
+            ranges: ["x", "y", "z"].map(|a| range(&format!("wrap_range_{a}"))),
+            rotation: turn("wrap_rotation"),
+            custom_pivot: flag(cs, "wrap_custom_pivot"),
+            pivot,
+        },
+        unit_log2: if unit > 0.0 { unit.log2() } else { 0.0 },
+        readouts: [("Altitude", "altitude"), ("Speed", "speed"), ("Scale", "scale"), ("Scale Speed", "scale_speed")]
+            .iter()
+            .filter(|(_, k)| flag(hud, k))
+            .map(|(name, _)| name.to_string())
+            .collect(),
+    };
+    let quat = |k: &str| -> Option<Quat> { rig.get(k).and_then(|q| quaternion_of(q)) };
     Ok(Flight {
         settings,
         axes: [axis("throttle"), axis("yaw"), axis("pitch"), axis("roll")],
-        mass: number(value, "mass")?,
-        drag_coefficient: number(value, "drag_coefficient")?,
-        air_density: number(value, "air_density")?,
-        reference_area: number(value, "reference_area")?,
-        gravity: number(value, "gravity")?,
-        camera_rotation: quat("camera_rotation")?,
-        camera: quat("camera")?.unwrap_or([1.0, 0.0, 0.0, 0.0]),
-        click: value.get("click").and_then(|a| a.as_i64()),
-        click_invert: value.get("click_invert").and_then(|b| b.as_bool()).unwrap_or(false),
-        click_centered: value.get("click_centered").and_then(|b| b.as_bool()).unwrap_or(false),
-        click_deadzone: value.get("click_deadzone").and_then(|d| d.as_f64()).unwrap_or(0.1),
-        drone_scale: value.get("drone_scale").and_then(|d| d.as_f64()).filter(|d| *d > 0.0).unwrap_or(1.0),
-        fov: value.get("lens").and_then(field_of_view),
-        controls: value
-            .get("controls")
-            .and_then(|c| c.as_object())
-            .map(|table| {
-                table
-                    .iter()
-                    .map(|(name, c)| {
-                        let flag = |k: &str| c.get(k).and_then(|b| b.as_bool()).unwrap_or(false);
-                        let number = |k: &str, default: f64| c.get(k).and_then(|x| x.as_f64()).unwrap_or(default);
-                        (
-                            name.clone(),
-                            Control {
-                                axis: c.get("axis").and_then(|a| a.as_i64()),
-                                invert: flag("invert"),
-                                one_way: flag("one_way"),
-                                centered: flag("centered"),
-                                deadzone: number("deadzone", 0.1),
-                                factor: number("factor", 1.0),
-                            },
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        features: {
-            let f = value.get("features");
-            let get = |k: &str| f.and_then(|f| f.get(k));
-            let flag = |k: &str, default: bool| get(k).and_then(|b| b.as_bool()).unwrap_or(default);
-            let number = |k: &str, default: f64| get(k).and_then(|x| x.as_f64()).unwrap_or(default);
-            let unit = number("unit_scale", 1.0);
-            Features {
-                auto_scale: flag("auto_scale", true),
-                auto_scale_mesh: value.get("auto_scale_mesh").and_then(|b| b.as_bool()).unwrap_or(true),
-                auto_scale_axes: split_axes(get("auto_scale_axes")),
-                bounded: flag("bounded", false),
-                default_clip_start: number("default_clip_start", 0.5),
-                scale_lens_clip: flag("scale_lens_clip", true),
-                scale_lens_clip_zoom: flag("scale_lens_clip_zoom", true),
-                auto_brake: flag("auto_brake", false),
-                brake_factor: number("brake_factor", 10.0),
-                min_scale: number("min_scale", 0.0),
-                max_scale: number("max_scale", f64::INFINITY),
-                loop_on: flag("loop", false),
-                loop_factor: number("loop_factor", 1.0),
-                tidal_lock: flag("tidal_lock", false),
-                tidal_lock_mesh: flag("tidal_lock_mesh", false),
-                tidal_lock_axes: split_axes(get("tidal_lock_axes")),
-                gravity_mesh: flag("gravity_mesh", false),
-                horizon: flag("horizon", false),
-                horizon_mesh: flag("horizon_mesh", false),
-                velocity: flag("velocity", true),
-                orbit_axes: match get("orbit_axes").and_then(|a| a.as_str()) {
-                    Some("selected_obj_axes") => OrbitAxes::Selected,
-                    Some("world_axes") => OrbitAxes::World,
-                    _ => OrbitAxes::Drone,
-                },
-                camera_tilt: number("camera_tilt", std::f64::consts::FRAC_PI_2),
-                wrap: wrap(get("wrap")),
-                unit_log2: if unit > 0.0 { unit.log2() } else { 0.0 },
-                readouts: get("readouts")
-                    .and_then(|r| r.as_array())
-                    .map(|r| r.iter().filter_map(|n| n.as_str().map(String::from)).collect())
-                    .unwrap_or_else(|| ["Altitude", "Speed", "Scale", "Scale Speed"].map(String::from).to_vec()),
-            }
+        mass: number(physics, "mass")?,
+        drag_coefficient: number(physics, "drag_coefficient")?,
+        air_density: number(physics, "air_density")?,
+        reference_area: number(physics, "reference_area")?,
+        gravity: number(physics, "gravity")?,
+        camera_rotation: quat("camera_rotation"),
+        camera: quat("camera").unwrap_or([1.0, 0.0, 0.0, 0.0]),
+        click: axis("click"),
+        click_invert: flag(cs, "click_invert"),
+        click_centered: flag(cs, "click_centered"),
+        click_deadzone: percent("click_deadzone").unwrap_or(0.1),
+        auto_deselect: flag(cs, "auto_deselect"),
+        hud: Hud {
+            ring: flag(hud, "ring"),
+            crosshairs: flag(hud, "crosshairs"),
+            gimbals: flag(hud, "gimbals"),
+            gimbal_values: flag(hud, "gimbal_values"),
+            deadzones: flag(hud, "deadzones"),
         },
-        auto_deselect: value.get("auto_deselect").and_then(|b| b.as_bool()).unwrap_or(false),
-        hud: {
-            let flag = |k: &str, default: bool| {
-                value.get("hud").and_then(|h| h.get(k)).and_then(|b| b.as_bool()).unwrap_or(default)
-            };
-            Hud {
-                ring: flag("ring", true),
-                crosshairs: flag("crosshairs", false),
-                gimbals: flag("gimbals", true),
-                gimbal_values: flag("gimbal_values", true),
-                deadzones: flag("deadzones", false),
-            }
-        },
-        pinned: value.get("pinned").and_then(|n| n.as_str()).map(String::from),
-        clip: value
-            .get("clip")
-            .and_then(|c| c.as_array())
-            .and_then(|c| Some([c.first()?.as_f64()?, c.get(1)?.as_f64()?]))
-            .unwrap_or([0.1, 10000.0]),
+        pinned: cs.get("selected_obj").and_then(|n| n.as_str()).filter(|n| !n.is_empty()).map(String::from),
+        drone_scale: rig.get("drone_scale").and_then(|d| d.as_f64()).filter(|d| *d > 0.0).unwrap_or(1.0),
+        fov: rig.get("lens").and_then(field_of_view),
+        controls,
+        features,
+        clip: rig.get("clip").and_then(|c| Some([c.get(0)?.as_f64()?, c.get(1)?.as_f64()?])).unwrap_or([0.1, 10000.0]),
     })
+}
+
+/// Four numbers (w, x, y, z) as a quaternion
+fn quaternion_of(value: &Value) -> Option<Quat> {
+    let q: Vec<f64> = value.as_array()?.iter().filter_map(|x| x.as_f64()).collect();
+    q.try_into().ok()
 }
 
 /// A scene's sky as the add-on's Solid mode draws it (the exporter's sky()): the fog color everywhere (linear), and the
@@ -603,8 +619,9 @@ pub struct Map {
     pub recenter_heights: f64,
     pub constants: BuildConstants,
     pub camera: Option<V3>,
-    /// The scene's flight, or why there's none to fly (the map is drawn either way)
-    pub flight: Result<Flight, String>,
+    /// The scene's settings groups (None: no drone to fly; the map is drawn either way) and its drone rig
+    pub scene: Option<Value>,
+    pub rig: Value,
     /// The scene's sky (None: the host's own)
     pub sky: Option<Sky>,
     /// The map's scaling config (applied again when a click selects it) and the scene's configs
@@ -812,16 +829,14 @@ impl Map {
             config: data.get("config").filter(|c| c.is_object()).cloned(),
             configs: configs(data.get("configs")),
             frames: crate::frames::load(&data)?,
-            // A surface map's loops are its world's (the host's keep_world()): the scene's loop, set for a float32
-            // host's scale limits, would jump the drone again on top of them
-            flight: match data.get("flight") {
-                None | Some(Value::Null) => Err("none exported".to_string()),
-                Some(f) => flight(f).map(|mut f| {
-                    f.features.loop_on = false;
-                    f
-                }),
-            },
+            scene: data.get("scene").filter(|s| s.is_object()).cloned(),
+            rig: data.get("rig").cloned().unwrap_or(Value::Null),
         })
+    }
+
+    /// The map's flight as it starts: its scene's settings (a surface map's)
+    pub fn live(&self) -> Live {
+        Live::new(self.scene.clone(), self.rig.clone(), self.configs.clone(), true)
     }
 
     /// Level d's colors by bar code (the add-on's face_colors() fully shown): each paint's color (the palette's for the

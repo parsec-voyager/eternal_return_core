@@ -99,7 +99,7 @@ pub struct ErSurfaceMap {
     center: Option<(String, V3)>,
     /// The flight's settings as clicks' scaling configs leave them, and whether the map is selected (auto scale and
     /// the rest measure to it; a click on empty sky, or letting go with Auto Deselect, lets go of it)
-    features: Option<map::Features>,
+    live: map::Live,
     selected: bool,
     below: Option<Below>,
     height: f64,
@@ -138,7 +138,7 @@ impl INode3D for ErSurfaceMap {
             workers: None,
             started: false,
             center: None,
-            features: None,
+            live: map::Live::none(),
             selected: true,
             below: None,
             height: 1.0,
@@ -167,7 +167,8 @@ impl INode3D for ErSurfaceMap {
             }
         };
         godot_print!("ErSurfaceMap: {} ({} faces, world {}, k {})", map.name, map.corners.len(), map.text, map.k);
-        if let Err(problem) = &map.flight {
+        self.live = map.live();
+        if let Err(problem) = &self.live.flight {
             godot_warn!("ErSurfaceMap: no drone to fly ({problem}): free flight only");
         }
         // The map's axes are Blender's (z up): turned to Godot's (y up)
@@ -175,8 +176,7 @@ impl INode3D for ErSurfaceMap {
         let mut shader = Shader::new_gd();
         shader.set_code(SHADER);
         self.shader = Some(shader);
-        self.drone = Drone::new(map.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
-        self.features = map.flight.as_ref().ok().map(|f| f.features.clone());
+        self.drone = Drone::new(self.live.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
         self.surface = Some(self.surface_node(&map));
         if let Some(frames) = map.frames.as_ref() {
             let made = frames::Frames::new(frames, &mut self.base_mut());
@@ -217,7 +217,7 @@ impl ErSurfaceMap {
     /// The controller axis a control is mapped to (a flight stick or a feature control), -1 for none
     #[func]
     fn stick_axis(&self, stick: GString) -> i64 {
-        let Some(f) = self.map.as_ref().and_then(|m| m.flight.as_ref().ok()) else { return -1 };
+        let Ok(f) = self.live.flight.as_ref() else { return -1 };
         let name = stick.to_string();
         stick_index(&name)
             .and_then(|i| f.axes[i])
@@ -228,13 +228,13 @@ impl ErSurfaceMap {
     /// The camera's horizontal field of view (degrees: the scene's lens), 0 if the map has none
     #[func]
     fn fov(&self) -> f64 {
-        self.map.as_ref().and_then(|m| m.flight.as_ref().ok()?.fov).unwrap_or(0.0)
+        self.live.flight.as_ref().ok().and_then(|f| f.fov).unwrap_or(0.0)
     }
 
     /// The click read from its axis's raw position (-1 to 1) as the scene converts it: pressed past half
     #[func]
     fn click_pressed(&self, raw: f64) -> bool {
-        let Some(f) = self.map.as_ref().and_then(|m| m.flight.as_ref().ok()) else { return false };
+        let Ok(f) = self.live.flight.as_ref() else { return false };
         eternal_return_core::features::control_position(raw, f.click_invert, true, f.click_centered, f.click_deadzone)
             > 0.5
     }
@@ -245,7 +245,7 @@ impl ErSurfaceMap {
     #[func]
     fn select_center(&mut self) {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
-        let Ok(flight) = map.flight.as_ref() else { return };
+        let Ok(flight) = self.live.flight.as_ref() else { return };
         let chart = Chart::Flat(&map.chart);
         let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
         let reach = self.drone.features.clip_end;
@@ -266,10 +266,8 @@ impl ErSurfaceMap {
             start = Some((found.face, found.base.0.clone(), found.base.1.clone()));
         }
         self.selected = hit;
-        if hit && let (Some(config), Some(features)) = (map.config.as_ref(), self.features.as_mut()) {
-            features.apply_config(config, &map.configs);
-            // A surface map's loops are its world's, whatever its config says (set for a float32 host)
-            features.loop_on = false;
+        if hit && let Some(config) = map.config.as_ref() {
+            self.live.apply_config(config);
         }
     }
 
@@ -278,11 +276,10 @@ impl ErSurfaceMap {
     #[func]
     fn click_released(&mut self) {
         let Some(map) = self.map.clone() else { return };
-        if map.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
+        if self.live.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
             self.selected = false;
-            if let (Some(config), Some(features)) = (map.configs.default.as_ref(), self.features.as_mut()) {
-                features.apply_config(config, &map.configs);
-                features.loop_on = false;
+            if let Some(config) = map.configs.default.as_ref() {
+                self.live.apply_config(config);
             }
         }
     }
@@ -290,13 +287,13 @@ impl ErSurfaceMap {
     /// The click's controller axis, -1 for none
     #[func]
     fn click_axis(&self) -> i64 {
-        self.map.as_ref().and_then(|m| m.flight.as_ref().ok()?.click).unwrap_or(-1)
+        self.live.flight.as_ref().ok().and_then(|f| f.click).unwrap_or(-1)
     }
 
     /// Whether the map came with a flight to fly (the scene's sticks and physics)
     #[func]
     fn has_flight(&self) -> bool {
-        self.map.as_ref().is_some_and(|m| m.flight.is_ok())
+        self.live.flight.is_ok()
     }
 
     /// The scene's sky (empty: the host's own): color (linear), and with a sun its direction (Godot's axes), color,
@@ -309,27 +306,22 @@ impl ErSurfaceMap {
     /// The HUD's settings (drone::hud_dictionary())
     #[func]
     fn hud(&self) -> VarDictionary {
-        match (self.map.as_ref().and_then(|m| m.flight.as_ref().ok()), self.features.as_ref()) {
-            (Some(flight), Some(features)) => drone::hud_dictionary(flight, features),
-            _ => VarDictionary::new(),
-        }
+        self.live.flight.as_ref().map(|f| drone::hud_dictionary(f, &f.features)).unwrap_or_default()
     }
 
     /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the map's surface below (Horizon's Mesh)
     /// or its center, else the drone's gravity with the map let go
     #[func]
     fn horizon_down(&mut self) -> Vector3 {
-        let (Some(map), Some(features)) = (self.map.clone(), self.features.clone()) else { return Vector3::ZERO };
-        let (Ok(flight), Some(found), Some(world)) = (map.flight.as_ref(), self.below.as_ref(), self.world.clone())
-        else {
-            return Vector3::ZERO;
-        };
+        let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return Vector3::ZERO };
+        let Some(foot) = self.below.as_ref().map(|b| b.foot) else { return Vector3::ZERO };
         let rho = map.rho;
-        let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
+        let point = [rho * foot[0], rho * foot[1], rho * foot[2]];
         let center = self.mesh_origin(&Chart::Flat(&map.chart), &world);
         let origin = if center.iter().all(|x| x.abs() <= f32::MAX as f64) { center } else { point };
         let target = self.selected.then_some((origin, Some(point)));
-        self.drone.horizon_down(flight, &features, target).map_or(Vector3::ZERO, godot_axes)
+        let Ok(flight) = self.live.flight.as_ref() else { return Vector3::ZERO };
+        self.drone.horizon_down(flight, &flight.features, target).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
@@ -349,14 +341,14 @@ impl ErSurfaceMap {
     /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each
     #[func]
     fn readouts(&self) -> GString {
-        let text = self.map.as_ref().and_then(|m| m.flight.as_ref().ok()).map(|f| self.drone.readouts(f));
+        let text = self.live.flight.as_ref().ok().map(|f| self.drone.readouts(f));
         GString::from(text.unwrap_or_default().as_str())
     }
 
     /// The camera's rotation (Godot's axes): the drone's, then the camera's own on it
     #[func]
     fn camera_basis(&self) -> Basis {
-        self.drone.camera_basis(self.map.as_ref().and_then(|m| m.flight.as_ref().ok()))
+        self.drone.camera_basis(self.live.flight.as_ref().ok())
     }
 
     /// The camera's height over the surface (map units)
@@ -528,7 +520,8 @@ impl ErSurfaceMap {
         self.height = (found.height.abs() * map.rho).max(1e-300);
         if !self.started {
             // The drone sized at the first point below: DRONE_HEIGHT of its meters over the surface
-            self.drone = Drone::new(map.flight.as_ref().ok(), self.drone.pose.position, self.height / DRONE_HEIGHT);
+            self.drone =
+                Drone::new(self.live.flight.as_ref().ok(), self.drone.pose.position, self.height / DRONE_HEIGHT);
             self.started = true;
         }
         // The builds finished since: kept to write if the floor still waits for them (it takes in only those)
@@ -749,8 +742,7 @@ impl ErSurfaceMap {
     /// measuring to the surface below (the point below the camera at each step)
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
-        let Ok(flight) = map.flight.as_ref() else { return };
-        if !self.started {
+        if !self.started || self.live.flight.is_err() {
             return;
         }
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
@@ -760,9 +752,9 @@ impl ErSurfaceMap {
         // below: the add-on's get_pivot_vector() falls back to it past a float's range, and Blender's float32 drone
         // can't be turned about a point further out (pivoting about one 10^301 away flung the drone out of range)
         let center = Some(origin).filter(|c| c.iter().all(|x| x.abs() <= f32::MAX as f64));
-        let Some(features) = self.features.as_ref() else { return };
+        let Ok(flight) = self.live.flight.as_ref() else { return };
         let mut around = MapAround { map: &map, chart, world: &world, start, center, selected: self.selected };
-        self.drone.frame(flight, features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
+        self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 }
 

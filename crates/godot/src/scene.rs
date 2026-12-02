@@ -16,7 +16,7 @@
 //! black).
 
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
-use crate::map::{Configs, Flight, Sky, color, configs, field, flight, floats, sky};
+use crate::map::{Configs, Live, Sky, color, configs, field, floats, sky};
 use eternal_return_core::Quat;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
@@ -92,7 +92,8 @@ pub struct ErScene {
     own: Option<Triangles>,
     config_frame: Configs,
     pinned: Option<usize>,
-    flight: Result<Flight, String>,
+    /// The flight's settings as they are now and the flight from them
+    live: Live,
     drone: Drone,
     /// The nearest geometry to the camera shown: its point, how far, and its object's size
     nearest: Option<(V3, f64, f64)>,
@@ -127,7 +128,7 @@ impl INode3D for ErScene {
             own: None,
             config_frame: configs(None),
             pinned: None,
-            flight: Err("not loaded".into()),
+            live: Live::none(),
             drone: Drone::default(),
             nearest: None,
             background: Color::from_rgba(0.0, 0.0, 0.0, 1.0),
@@ -244,15 +245,17 @@ impl ErScene {
         let (outline, background) = (color(field(colors, "outline")?)?, color(field(colors, "background")?)?);
         self.background = Color::from_rgba(background[0], background[1], background[2], background[3]);
         let camera: V3 = floats(&data, "camera")?.try_into().map_err(|_| "the camera: not three numbers")?;
-        self.flight = match data.get("flight") {
-            None | Some(Value::Null) => Err("none exported".to_string()),
-            Some(f) => flight(f),
-        };
-        if let Err(problem) = &self.flight {
+        self.live = Live::new(
+            data.get("scene").filter(|s| s.is_object()).cloned(),
+            data.get("rig").cloned().unwrap_or(Value::Null),
+            configs(data.get("configs")),
+            false,
+        );
+        if let Err(problem) = &self.live.flight {
             godot_warn!("ErScene: no drone to fly ({problem}): free flight only");
         }
-        let scale = self.flight.as_ref().map_or(1.0, |f| f.drone_scale);
-        self.drone = Drone::new(self.flight.as_ref().ok(), camera, scale);
+        let scale = self.live.flight.as_ref().map_or(1.0, |f| f.drone_scale);
+        self.drone = Drone::new(self.live.flight.as_ref().ok(), camera, scale);
         // The objects: their places and colors by their Godot names
         let mut wanted: BTreeMap<String, (V3, [f32; 4])> = BTreeMap::new();
         let objects = field(&data, "objects")?.as_object().ok_or("objects: not a table")?;
@@ -283,7 +286,7 @@ impl ErScene {
         self.targets = target_names.iter().map(|t| t.as_deref().and_then(index)).collect();
         self.config_frame = configs(data.get("configs"));
         self.sky = data.get("sky").filter(|s| !s.is_null()).and_then(sky);
-        self.pinned = self.flight.as_ref().ok().and_then(|f| f.pinned.as_deref()).and_then(index);
+        self.pinned = self.live.flight.as_ref().ok().and_then(|f| f.pinned.as_deref()).and_then(index);
         // Selected at the start: the one the scene pins, else the export's choice (its config is in the flight already)
         self.selected = self.pinned.or(data.get("selected").and_then(|n| n.as_str()).and_then(index));
         // The triangles, every three corners nine f64s
@@ -376,7 +379,7 @@ impl ErScene {
 
     /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame())
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
-        let (Ok(flight), Some(triangles)) = (self.flight.as_ref(), self.triangles.as_ref()) else { return };
+        let (Ok(flight), Some(triangles)) = (self.live.flight.as_ref(), self.triangles.as_ref()) else { return };
         let mut around = Around {
             triangles,
             own: self.own.as_ref(),
@@ -407,8 +410,8 @@ impl ErScene {
 
     /// A scaling config applied to the flight's settings, as the add-on applies one on a click
     fn apply_config(&mut self, config: Option<Value>) {
-        if let (Some(config), Ok(flight)) = (config, self.flight.as_mut()) {
-            flight.features.apply_config(&config, &self.config_frame);
+        if let Some(config) = config {
+            self.live.apply_config(&config);
         }
     }
 }
@@ -435,7 +438,7 @@ impl ErScene {
     /// hit, nothing selected. A selection the scene pins stays, its config applied again.
     #[func]
     fn select_center(&mut self) {
-        let (Some(triangles), Ok(flight)) = (self.triangles.as_ref(), self.flight.as_ref()) else { return };
+        let (Some(triangles), Ok(flight)) = (self.triangles.as_ref(), self.live.flight.as_ref()) else { return };
         let hit = triangles.ray(self.drone.shown().position, self.drone.view(Some(flight)));
         let owner = hit.and_then(|(_, t)| self.owners.get(t).copied());
         let selected = self.pinned.or(owner.map(|o| self.targets[o].unwrap_or(o)));
@@ -449,7 +452,7 @@ impl ErScene {
     /// selection) and the scene's default config applied
     #[func]
     fn click_released(&mut self) {
-        if self.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
+        if self.live.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
             self.select(self.pinned);
             self.apply_config(self.config_frame.default.clone());
         }
@@ -464,20 +467,20 @@ impl ErScene {
     /// The camera's horizontal field of view (degrees: the scene's lens), 0 if none
     #[func]
     fn fov(&self) -> f64 {
-        self.flight.as_ref().ok().and_then(|f| f.fov).unwrap_or(0.0)
+        self.live.flight.as_ref().ok().and_then(|f| f.fov).unwrap_or(0.0)
     }
 
     /// The click's controller axis, -1 for none
     #[func]
     fn click_axis(&self) -> i64 {
-        self.flight.as_ref().ok().and_then(|f| f.click).unwrap_or(-1)
+        self.live.flight.as_ref().ok().and_then(|f| f.click).unwrap_or(-1)
     }
 
     /// The click read from its axis's raw position (-1 to 1) as the scene converts it (inverted, a one-way control's
     /// stick mapped to 0..1, the deadzone cut out): pressed past half
     #[func]
     fn click_pressed(&self, raw: f64) -> bool {
-        let Ok(f) = self.flight.as_ref() else { return false };
+        let Ok(f) = self.live.flight.as_ref() else { return false };
         eternal_return_core::features::control_position(raw, f.click_invert, true, f.click_centered, f.click_deadzone)
             > 0.5
     }
@@ -512,7 +515,7 @@ impl ErScene {
     /// The controller axis a control is mapped to (a flight stick or a feature control), -1 for none
     #[func]
     fn stick_axis(&self, stick: GString) -> i64 {
-        let Ok(f) = self.flight.as_ref() else { return -1 };
+        let Ok(f) = self.live.flight.as_ref() else { return -1 };
         let name = stick.to_string();
         crate::stick_index(&name)
             .and_then(|i| f.axes[i])
@@ -522,12 +525,12 @@ impl ErScene {
 
     #[func]
     fn has_flight(&self) -> bool {
-        self.flight.is_ok()
+        self.live.flight.is_ok()
     }
 
     #[func]
     fn camera_basis(&self) -> Basis {
-        self.drone.camera_basis(self.flight.as_ref().ok())
+        self.drone.camera_basis(self.live.flight.as_ref().ok())
     }
 
     /// The scene's background color
@@ -539,14 +542,14 @@ impl ErScene {
     /// The HUD's settings (drone::hud_dictionary())
     #[func]
     fn hud(&self) -> VarDictionary {
-        self.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features)).unwrap_or_default()
+        self.live.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features)).unwrap_or_default()
     }
 
     /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the selected object's origin, or its
     /// own surface with Horizon's Mesh, else the drone's gravity
     #[func]
     fn horizon_down(&self) -> Vector3 {
-        let Ok(flight) = self.flight.as_ref() else { return Vector3::ZERO };
+        let Ok(flight) = self.live.flight.as_ref() else { return Vector3::ZERO };
         let c = self.drone.shown().position;
         let target =
             self.selected.map(|o| (self.origins[o], self.own.as_ref().and_then(|t| t.nearest(c)).map(|(p, _)| p)));
@@ -574,14 +577,14 @@ impl ErScene {
     /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each
     #[func]
     fn readouts(&self) -> GString {
-        GString::from(self.flight.as_ref().map(|f| self.drone.readouts(f)).unwrap_or_default().as_str())
+        GString::from(self.live.flight.as_ref().map(|f| self.drone.readouts(f)).unwrap_or_default().as_str())
     }
 
     #[func]
     fn stats(&self) -> GString {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
-        let mesh = self.flight.as_ref().map_or(true, |f| f.features.auto_scale_mesh);
-        let on = self.flight.as_ref().is_ok_and(|f| f.features.auto_scale);
+        let mesh = self.live.flight.as_ref().map_or(true, |f| f.features.auto_scale_mesh);
+        let on = self.live.flight.as_ref().is_ok_and(|f| f.features.auto_scale);
         let about = match self.selected {
             Some(o) if !on => format!("auto scale off ({} selected)", self.names[o]),
             Some(o) if !mesh => format!("auto scale about {}'s origin", self.names[o]),
