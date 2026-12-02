@@ -25,7 +25,7 @@ use eternal_return_engine::motion::Motion;
 use eternal_return_engine::settle::Action;
 use eternal_return_engine::tick;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
-use godot::classes::{ArrayMesh, INode3D, MeshInstance3D, Node3D, Shader, ShaderMaterial};
+use godot::classes::{ArrayMesh, INode3D, MeshInstance3D, Node3D, Shader, ShaderMaterial, XrServer};
 use godot::init::InitStage;
 use godot::prelude::*;
 use map::Map;
@@ -177,7 +177,7 @@ impl INode3D for ErSurfaceMap {
         // The map's axes are Blender's (z up): turned to Godot's (y up)
         self.base_mut().set_rotation_degrees(Vector3::new(-90.0, 0.0, 0.0));
         let mut shader = Shader::new_gd();
-        shader.set_code(SHADER);
+        shader.set_code(&material_code(SHADER));
         self.shader = Some(shader);
         self.drone = Drone::new(self.live.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
         self.surface = Some(self.surface_node(&map));
@@ -925,6 +925,21 @@ impl ErSurfaceMap {
             self.loops += 1;
         }
         (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
+    }
+}
+
+/// A lit material's shader code as this host draws it: in a headset (OpenXR running: the Quest's Mobile renderer, half
+/// floats) without the sun's specular, whose half-float math overflowed on far pieces and, with the fog's share there
+/// rounded to all of it, came out NaN: black specks on the arches the fog had all but hidden against the sky
+/// (tests/xr_specks.gd: 625 specks, 0 without specular, 2026-12-02). The pieces are rough: their specular is a faint sheen.
+pub(crate) fn material_code(code: &str) -> String {
+    let headset = XrServer::singleton().find_interface("OpenXR").is_some_and(|openxr| openxr.is_initialized());
+    if !headset {
+        code.to_string()
+    } else if code.contains("specular_schlick_ggx") {
+        code.replacen("specular_schlick_ggx", "specular_disabled", 1)
+    } else {
+        code.replacen("render_mode ", "render_mode specular_disabled, ", 1)
     }
 }
 

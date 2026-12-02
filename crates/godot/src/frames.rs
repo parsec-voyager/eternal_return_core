@@ -288,7 +288,7 @@ impl Frames {
     /// The level objects, made under parent (the map's node: Blender's axes), and the pieces' meshes
     pub fn new(map: &FramesMap, parent: &mut Gd<Node3D>) -> Frames {
         let mut shader = Shader::new_gd();
-        shader.set_code(SHADER);
+        shader.set_code(&crate::material_code(SHADER));
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
         let meshes: Vec<Gd<ArrayMesh>> = map

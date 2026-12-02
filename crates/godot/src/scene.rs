@@ -358,7 +358,7 @@ impl ErScene {
             &Color::from_rgba(outline[0], outline[1], outline[2], outline[3]).to_variant(),
         );
         let mut object_shader = Shader::new_gd();
-        object_shader.set_code(OBJECT);
+        object_shader.set_code(&crate::material_code(OBJECT));
         let mut found = 0;
         let mut stack: Vec<Gd<Node>> = vec![root];
         while let Some(node) = stack.pop() {

@@ -6,7 +6,7 @@ extends Node
 ## axis with its own deadzone and an expo curve (the panel's Quest Stick Deadzone and Expo: a short stick is touchy, the
 ## radio's long one isn't), the triggers scale (right up, left down), the grips zoom (right in, left out), A clicks
 ## (selects what the view points at; let go, as the click lets go), B flies the next map, the left X marks the moment in
-## the log (for a test following it to take the headset's picture). The head is tracked in
+## the log (for a test following it to take the headset's picture), the left Y runs the black-speck check there. The head is tracked in
 ## OpenXR's local space (project.godot): its origin where the head was when the app started, so the eyes start on the
 ## drone's camera and only leaning moves them (in the room's space they sat a standing height above it, scaled by the
 ## drone's size: scaling the drone moved the view).
@@ -73,6 +73,7 @@ var clicked := false
 var next_pressed := false
 var menu_pressed := false
 var mark_pressed := false
+var check_pressed := false
 var marks := 0
 ## The sky HUD's mesh (at the eyes), its labels (the gimbals' values, the readouts' lines, the screen's text) and their
 ## font (the default's, its letters spaced)
@@ -223,6 +224,15 @@ func _process(delta: float) -> void:
 		marks += 1
 		print("XR SHOT mark%d %s | %s" % [marks, main.map.stats() if main.map.has_method("stats") else "", main.map.readouts().replace("\n", ", ") if main.map.has_method("readouts") else ""])
 	mark_pressed = mark
+	# The left Y runs the black-speck check where the user is (tests/xr_specks.gd: pictures as it is, NaNs marked,
+	# unlit), in a debug build
+	var check: bool = left.is_button_pressed("by_button")
+	if check and not check_pressed and OS.is_debug_build() and not main.has_node("Specks"):
+		var specks := Node.new()
+		specks.name = "Specks"
+		specks.set_script(load("res://tests/xr_specks.gd"))
+		main.add_child(specks)
+	check_pressed = check
 	# The left menu button opens and closes the panel, in front of the head
 	var menu: bool = left.is_button_pressed("menu_button")
 	if menu and not menu_pressed:

@@ -1,15 +1,19 @@
 #!/bin/zsh
 # quest_test.sh <out folder> <timeout s> <arg>...: the args written to the app's user://launch_args, the app restarted in the
-# headset, its log followed: each "XR SHOT <name>" line a picture (<out>/<name>.png, the left eye's half), every line
+# headset (with --follow instead of args: the app left running as it is, the user where they are), its log followed: each "XR SHOT <name>" line a picture (<out>/<name>.png, the left eye's half), every line
 # with XR or godot errors kept in <out>/log.txt, VrApi lines in <out>/vrapi.txt; ends at XR ... DONE/PASS/FAIL or timeout.
 A=~/Library/Android/sdk/platform-tools/adb
 P=org.eternalreturn.flight
 out=$1; limit=$2; shift 2
 mkdir -p $out
-printf '%s\n' "$@" | $A shell "run-as $P sh -c 'cat > files/launch_args'"
-$A shell am force-stop $P
-$A logcat -c
-$A shell am start -n $P/com.godot.game.GodotAppLauncher > /dev/null
+if [[ $1 == --follow ]]; then
+  $A logcat -c
+else
+  printf '%s\n' "$@" | $A shell "run-as $P sh -c 'cat > files/launch_args'"
+  $A shell am force-stop $P
+  $A logcat -c
+  $A shell am start -n $P/com.godot.game.GodotAppLauncher > /dev/null
+fi
 start=$(date +%s)
 seen=0
 : > $out/log.txt
