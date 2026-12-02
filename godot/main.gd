@@ -1,12 +1,15 @@
 extends Node3D
 ## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor), a camera flown about it (fly.gd), a sun,
 ## a plain sky, and a readout (F1 hides it): the map, the controller and its axes as Godot reads them, and the floor's
-## stats. The maps are those the add-on's tools/export_map.py wrote into maps/ (N: the next one); --map=<path> starts
+## stats. The maps are those the add-on's tools/export_map.py wrote into maps/, and the scenes its
+## tools/export_scene.py did (.scene.json: ErScene, a Blender scene of objects); N: the next one; --map=<path> starts
 ## with another.
 
 @export var map_path := "res://maps/torus_strapwork.json"
 var map
 var camera: Camera3D
+var environment: Environment
+const SKY := Color(0.55, 0.62, 0.72)
 var readout: Label
 var maps: Array[String] = []
 
@@ -15,9 +18,9 @@ func _ready() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--map="):
 			map_path = argument.trim_prefix("--map=")
-	var environment := Environment.new()
+	environment = Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.55, 0.62, 0.72)
+	environment.background_color = SKY
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.5, 0.5, 0.55)
 	var world := WorldEnvironment.new()
@@ -51,9 +54,10 @@ func load_map(path: String) -> void:
 	if map != null:
 		map.queue_free()
 	map_path = path
-	map = ClassDB.instantiate("ErSurfaceMap")
+	map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErSurfaceMap")
 	map.map_path = path
 	add_child(map)
+	environment.background_color = map.background() if map.has_method("background") else SKY
 	camera.map = map
 	camera.aimed = false
 	camera.basis = Basis()
@@ -78,4 +82,4 @@ func _process(_delta: float) -> void:
 		line = "%s   %s" % [Input.get_joy_name(pads[0]), "  ".join(axes)]
 		for stick in ["throttle", "yaw", "pitch", "roll"]:
 			line += "\n%s on axis %d" % [stick, map.stick_axis(stick)] if stick == "throttle" else ", %s on %d" % [stick, map.stick_axis(stick)]
-	readout.text = "%s   (N: next map)\n%s\n%s" % [map_path.get_file().get_basename(), line, map.stats()]
+	readout.text = "%s   (N: next map)\n%s\n%s" % [map_path.get_file().trim_suffix(".json").trim_suffix(".scene"), line, map.stats()]

@@ -67,7 +67,8 @@ pub struct Flight {
     pub camera: Quat,
 }
 
-fn flight(value: &Value) -> Result<Flight, String> {
+/// A scene's flight as tools/export_common.py writes it
+pub fn flight(value: &Value) -> Result<Flight, String> {
     let per = |name: &str, axis: &str| -> Result<f64, String> { number(field(value, name)?, axis) };
     let flag = |name: &str, axis: &str| -> Result<bool, String> { field(field(value, name)?, axis)?.as_bool().ok_or_else(|| format!("{name}.{axis}: not true or false")) };
     let quat = |name: &str| -> Result<Option<Quat>, String> {
@@ -144,27 +145,27 @@ pub struct Map {
     pub flight: Result<Flight, String>,
 }
 
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
+pub fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     value.get(name).ok_or_else(|| format!("the map has no {name}"))
 }
 
-fn floats(value: &Value, name: &str) -> Result<Vec<f64>, String> {
+pub fn floats(value: &Value, name: &str) -> Result<Vec<f64>, String> {
     field(value, name)?.as_array().ok_or_else(|| format!("{name}: not a list"))?.iter().map(|x| x.as_f64().ok_or_else(|| format!("{name}: not a number"))).collect()
 }
 
-fn ints(value: &Value, name: &str) -> Result<Vec<i64>, String> {
+pub fn ints(value: &Value, name: &str) -> Result<Vec<i64>, String> {
     field(value, name)?.as_array().ok_or_else(|| format!("{name}: not a list"))?.iter().map(|x| x.as_i64().ok_or_else(|| format!("{name}: not a whole number"))).collect()
 }
 
-fn number(value: &Value, name: &str) -> Result<f64, String> {
+pub fn number(value: &Value, name: &str) -> Result<f64, String> {
     field(value, name)?.as_f64().ok_or_else(|| format!("{name}: not a number"))
 }
 
-fn triples(flat: &[f64]) -> Vec<V3> {
+pub fn triples(flat: &[f64]) -> Vec<V3> {
     flat.as_chunks::<3>().0.to_vec()
 }
 
-fn color(value: &Value) -> Result<[f32; 4], String> {
+pub fn color(value: &Value) -> Result<[f32; 4], String> {
     let c: Vec<f64> = value.as_array().ok_or("a color: not a list")?.iter().filter_map(|x| x.as_f64()).collect();
     if c.len() != 4 {
         return Err("a color: not four numbers".into());

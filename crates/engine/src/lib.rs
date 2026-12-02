@@ -37,6 +37,7 @@ pub mod below;
 pub mod cell_floor;
 pub mod cells;
 pub mod chart;
+pub mod closest;
 pub mod floor;
 pub mod frames;
 pub mod giants;
