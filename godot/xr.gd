@@ -1,10 +1,10 @@
 extends Node
 ## The headset (OpenXR: the Meta Quest), started by main.gd when OpenXR is: the drone's camera (fly.gd's, flown as on
 ## the screen) carries an XROrigin3D, so the head looks about from where the drone is, its eyes the drone's size apart
-## (the world scale is the drone's: a real meter is a meter of the drone's); the controllers fly it as a mode-2 radio
-## does: the left stick throttle (up: forward thrust) and yaw, the right stick pitch and roll, the triggers scale (right
-## up, left down), the grips zoom (right in, left out), A clicks (selects what the view points at; let go, as the click
-## lets go), B flies the next map. The screen's text, HUD and settings panel aren't drawn in the headset (2D isn't), nor
+## (the world scale is the drone's: a real meter is a meter of the drone's); the controllers fly it as the user wants
+## it: the left stick throttle (up: forward thrust) and roll, the right stick pitch (pulled back: nose up) and yaw, the
+## triggers scale (right up, left down), the grips zoom (right in, left out), A clicks (selects what the view points at;
+## let go, as the click lets go), B flies the next map. The screen's text, HUD and settings panel aren't drawn in the headset (2D isn't), nor
 ## the fog (it reads the screen's depth, one eye's).
 
 ## Sticks inside this are at rest (a Quest stick reads a little off center)
@@ -57,7 +57,7 @@ func _process(_delta: float) -> void:
 	var l := stick(left.get_vector2("primary"))
 	var r := stick(right.get_vector2("primary"))
 	var effects := {
-		"throttle": l.y, "yaw": l.x, "pitch": r.y, "roll": r.x,
+		"throttle": l.y, "roll": l.x, "pitch": -r.y, "yaw": r.x,
 		"scale": right.get_float("trigger") - left.get_float("trigger"),
 		"zoom": right.get_float("grip") - left.get_float("grip"),
 	}
