@@ -101,6 +101,12 @@ it (`mesh_pieces::lattice_point` then `mesh_pieces::build`; a level kept whole f
 level's scale, the posts and beams counted, the point's own frame, every 97th piece whole and every piece in the sums).
 Keys and counts exactly, places and scales to their last bits, the pieces to a billionth of a cell: the Python walks
 and lays out with numpy.
+`mesh_giants.json`: `maps` is a list of flat-faced surface maps (their mesh, world and pieces as the map's settings
+give them), each with the pieces' measures the add-on's `parts.Shape` worked out (`solids::Measures`), and cases of
+`mesh_giants::build` the add-on's `surface.add_levels` and `parts.exact_build` worked out at points near and very near
+its surface with two view windows: the point below, the camera, the drone's height, the view's window, and for each
+giant level its window and cells' size, the pieces picked for it (each one's kind and keys, in order: exactly) and the
+faces cut to it (counted, their corners counted and summed, every 31st whole: to a billionth of the window).
 `numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own
 `pow` and `log2` (as they are in Python), so those two are held to the recording give or take the last place.
 

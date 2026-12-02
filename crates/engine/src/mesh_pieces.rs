@@ -85,6 +85,50 @@ pub fn build(
     beams: bool,
     whole: Option<&Whole>,
 ) -> Result<Pieces, Stop> {
+    laid(mesh, chart, world, levels, k, level, center, radius, solids, posts, beams, whole).map(|(pieces, _)| pieces)
+}
+
+/// The lattice a level's pieces were laid out on ([`build`]): its points (their keys: Near::key()), its inner points'
+/// rows in order (the posts', in turn) and the edges' rows (the beams'), for what each piece stands on
+pub struct Laid {
+    pub near: crate::mesh::Near,
+    pub inner: Vec<usize>,
+    pub edges: Vec<[usize; 2]>,
+    pub posts: usize,
+}
+
+impl Laid {
+    /// The lattice rows piece row stands on (parts.LaidOut.piece_rows()): a post's point then its neighbors, a beam's
+    /// two ends
+    pub fn piece_rows(&self, row: usize) -> Vec<usize> {
+        if row < self.posts {
+            let r = self.inner[row];
+            let width = self.near.width;
+            let around =
+                self.near.neighbors[r * width..(r + 1) * width].iter().filter(|&&n| n >= 0).map(|&n| n as usize);
+            std::iter::once(r).chain(around).collect()
+        } else {
+            self.edges[row - self.posts].to_vec()
+        }
+    }
+}
+
+/// [`build`], with the lattice it laid the pieces out on
+#[allow(clippy::too_many_arguments)]
+pub fn laid(
+    mesh: &Mesh,
+    chart: &Chart,
+    world: &World,
+    levels: i64,
+    k: i64,
+    level: i64,
+    center: &(usize, IBig, IBig, IBig),
+    radius: f64,
+    solids: &Solids,
+    posts: bool,
+    beams: bool,
+    whole: Option<&Whole>,
+) -> Result<(Pieces, Laid), Stop> {
     let (f, i, j, m) = center;
     let key = mesh.key(*f, i, j, m);
     let reach = if radius.is_finite() { radius } else { WHOLE_RADIUS };
@@ -144,5 +188,7 @@ pub fn build(
             out.distance_points.push([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])]);
         }
     }
-    Ok(out)
+    let laid =
+        Laid { near, inner, edges, posts: if posts { out.kinds.iter().filter(|&&k| k == 0).count() } else { 0 } };
+    Ok((out, laid))
 }

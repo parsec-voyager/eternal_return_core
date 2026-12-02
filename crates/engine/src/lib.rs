@@ -14,6 +14,7 @@
 //! - [`layout`]: the 3D frames' pieces laid out on a level's lattice points: posts and beams, their frames and sizes.
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`mesh`]: a mesh's lattice near a point, face by face: what a surface map's frames stand on.
+//! - [`mesh_giants`]: a surface map's giant frames levels: the pieces reaching a window round the camera, exactly.
 //! - [`mesh_pieces`]: a surface map's frames level built round a lattice point: its lattice, pieces and place.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
@@ -25,6 +26,7 @@
 //! - [`inside`]: which of a level's bars a point is in, and how far from their edges (the giant levels' tint).
 //! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
 //!   piece that holds a point, and points past a face's sides.
+//! - [`solids`]: the frames' pieces as solids: their faces, and the measures the lay-out and the giant levels take.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
 //! - [`view`]: which of a frames level's pieces are shown: near the point below the camera, or in its view.
 //!
@@ -49,6 +51,7 @@ pub mod keep;
 pub mod layout;
 pub mod level;
 pub mod mesh;
+pub mod mesh_giants;
 pub mod mesh_pieces;
 pub mod motion;
 pub mod near;
@@ -60,5 +63,6 @@ pub mod rule;
 pub mod settle;
 pub mod tick;
 pub mod smooth;
+pub mod solids;
 pub mod tiling;
 pub mod view;

@@ -271,6 +271,11 @@ impl Mesh {
         self.sigma_lo[f]
     }
 
+    /// How far a step of face f's parameters moves its point at most, anywhere on it
+    pub fn sigma_hi(&self, f: usize) -> f64 {
+        self.sigma_hi[f]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.sides.is_empty()
     }

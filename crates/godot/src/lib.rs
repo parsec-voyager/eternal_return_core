@@ -410,9 +410,11 @@ impl ErSurfaceMap {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
         let frames = self.frames.as_ref().map_or(String::new(), |f| {
             let mean = if f.ticks > 0 { f.total_ms / f.ticks as f64 } else { 0.0 };
+            let giants = f.giant_stats();
             format!(
-                ", frames {} levels {} pieces, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms",
-                f.shown, f.pieces, f.most_ms, f.most_build_ms
+                ", frames {} levels {} pieces, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms, giant levels {} \
+                 ({} windows, most {:.1} ms)",
+                f.shown, f.pieces, f.most_ms, f.most_build_ms, giants.0, giants.1, giants.2
             )
         });
         GString::from(format!(
@@ -723,6 +725,7 @@ impl ErSurfaceMap {
         // The 3D frames, standing on the floor's surface (not pushed)
         if let (Some(frames_map), Some(frames)) = (map.frames.as_ref(), self.frames.as_mut()) {
             let here = frames::Here {
+                map: &map,
                 mesh: &map.mesh,
                 chart: &map.chart,
                 world: &world,

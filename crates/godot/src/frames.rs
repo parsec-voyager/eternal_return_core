@@ -3,27 +3,35 @@
 //! (cells "fine" times under the drone's height) to those whose cells are exact_from drone heights. Each level is built
 //! round the lattice point below the drone out to "build" of its cells (the coarsest kept whole when it's small), on
 //! the main thread within the add-on's budget a tick as Blender builds a flat map's, rated by the core's
-//! frames::due(), and drawn as instances of its pieces' solids (one MultiMesh for its posts, one for its beams) placed
-//! by one transform, exact from the anchor at any depth. With no fade (every one of the exported maps) every piece
+//! frames::due(), and drawn as instances of its pieces' solids (its posts' and its beams' MultiMeshes, in chunks the
+//! view culls) placed by one transform, exact from the anchor at any depth. With no fade (every one of the exported maps) every piece
 //! stands, as in Blender.
 //!
-//! Not yet: the giant levels (cells past exact_from drone heights, drawn in Blender as one exact window mesh round the
-//! camera: parts.settle_exact()), a fade's sinking, and the view's reach (Blender's needs a map's builds on workers).
+//! The giant levels (cells past exact_from drone heights) are each the faces of its pieces that reach a window round
+//! the camera, worked out exactly and cut to it on a thread of their own (mesh_giants, as parts.settle_exact() asks
+//! for them: a level's window built again before the view outgrows it), drawn as one mesh placed by its build's
+//! transform; a level handed over to them stays instanced until its window lands (sinking).
+//!
+//! Not yet: a fade's sinking, and the view's reach (Blender's needs a map's builds on workers).
 
+use crate::map::Map;
 use crate::map::{field, number};
 use eternal_return_engine::below::{Below, World};
 use eternal_return_engine::chart::{Bilinear, Chart, V3};
 use eternal_return_engine::frames as due;
 use eternal_return_engine::layout::Solids;
 use eternal_return_engine::mesh::{Mesh, Whole};
+use eternal_return_engine::mesh_giants::{self, GiantShape};
 use eternal_return_engine::mesh_pieces::{self, Pieces};
 use eternal_return_engine::motion::Motion;
 use eternal_return_engine::settle;
+use eternal_return_engine::solids::{Measures, Piece};
 use godot::classes::multi_mesh::TransformFormat;
-use godot::classes::{ArrayMesh, MultiMesh, MultiMeshInstance3D, Node3D, Shader, ShaderMaterial};
+use godot::classes::{ArrayMesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node3D, Shader, ShaderMaterial};
 use godot::prelude::*;
 use serde_json::Value;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 /// A level's instances in GRID x GRID chunks of each kind across the surface (write())
@@ -37,81 +45,6 @@ void fragment() {
     if (!FRONT_FACING) { NORMAL = -NORMAL; }
 }
 ";
-
-/// A piece's solid (the add-on's parts.Prism, tiling.solid_faces()): a polygon in two of its axes (a, b) extruded
-/// along the third (k) from low to high, its caps unless open ("+z", "-y", ...)
-struct Prism {
-    a: usize,
-    b: usize,
-    k: usize,
-    polygon: Vec<[f64; 2]>,
-    low: f64,
-    high: f64,
-    open: Vec<String>,
-}
-
-impl Prism {
-    /// Its corners: the polygon at low, then at high
-    fn corners(&self) -> Vec<V3> {
-        [self.low, self.high]
-            .iter()
-            .flat_map(|&w| {
-                self.polygon.iter().map(move |p| {
-                    let mut c = [0.0; 3];
-                    (c[self.a], c[self.b], c[self.k]) = (p[0], p[1], w);
-                    c
-                })
-            })
-            .collect()
-    }
-
-    /// Its faces, each its corners in turn, wound to face out (tiling.solid_faces()), with its triangles (corners'
-    /// indices): its sides (quads), then its caps (ear clipped: an arch's outline isn't convex)
-    fn faces(&self) -> Vec<(Vec<V3>, Vec<[usize; 3]>)> {
-        let count = self.polygon.len();
-        let area: f64 = (0..count)
-            .map(|i| {
-                let (p, q) = (self.polygon[i], self.polygon[(i + 1) % count]);
-                p[0] * q[1] - q[0] * p[1]
-            })
-            .sum();
-        let cyclic = matches!((self.a, self.b, self.k), (0, 1, 2) | (1, 2, 0) | (2, 0, 1));
-        let mut polygon = self.polygon.clone();
-        if (area < 0.0) == cyclic {
-            polygon.reverse();
-        }
-        let ring = |w: f64| -> Vec<V3> {
-            polygon
-                .iter()
-                .map(|p| {
-                    let mut c = [0.0; 3];
-                    (c[self.a], c[self.b], c[self.k]) = (p[0], p[1], w);
-                    c
-                })
-                .collect()
-        };
-        let (bottom, top) = (ring(self.low), ring(self.high));
-        let mut faces: Vec<(Vec<V3>, Vec<[usize; 3]>)> = (0..count)
-            .map(|i| {
-                (vec![bottom[i], bottom[(i + 1) % count], top[(i + 1) % count], top[i]], vec![[0, 1, 2], [0, 2, 3]])
-            })
-            .collect();
-        let axis = ["x", "y", "z"][self.k];
-        let mut caps = Vec::new();
-        if !self.open.iter().any(|o| *o == format!("+{axis}")) {
-            caps.push(top.clone());
-        }
-        if !self.open.iter().any(|o| *o == format!("-{axis}")) {
-            caps.push(bottom.iter().rev().copied().collect());
-        }
-        for cap in caps {
-            let plan: Vec<[f64; 2]> = cap.iter().map(|c| [c[self.a], c[self.b]]).collect();
-            let triangles = ear_triangles(&plan);
-            faces.push((cap, triangles));
-        }
-        faces
-    }
-}
 
 /// A flat polygon's unit normal by Newell's sums (right at any corner of a polygon that isn't convex, where the first
 /// three corners' cross product can point the other way)
@@ -129,43 +62,6 @@ fn newell(p: &[V3]) -> Vector3 {
     } else {
         Vector3::UP
     }
-}
-
-/// A simple polygon in triangles, each three of its corners' indices, wound as it is (the add-on's
-/// parts.ear_triangles()); a degenerate rest goes as a fan
-fn ear_triangles(points: &[[f64; 2]]) -> Vec<[usize; 3]> {
-    let n = points.len();
-    let area: f64 = (0..n).map(|i| points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1]).sum();
-    let sign = if area > 0.0 { 1.0 } else { -1.0 };
-    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    let mut left: Vec<usize> = (0..n).collect();
-    let mut triangles = Vec::new();
-    'clip: while left.len() > 3 {
-        let m = left.len();
-        for k in 0..m {
-            let (i0, i1, i2) = (left[(k + m - 1) % m], left[k], left[(k + 1) % m]);
-            let (p0, p1, p2) = (points[i0], points[i1], points[i2]);
-            if cross(p0, p1, p2) * sign <= 0.0 {
-                continue;
-            }
-            let inside = left.iter().filter(|&&j| j != i0 && j != i1 && j != i2).any(|&j| {
-                cross(p0, p1, points[j]) * sign > 0.0
-                    && cross(p1, p2, points[j]) * sign > 0.0
-                    && cross(p2, p0, points[j]) * sign > 0.0
-            });
-            if inside {
-                continue;
-            }
-            triangles.push([i0, i1, i2]);
-            left.remove(k);
-            continue 'clip;
-        }
-        break;
-    }
-    for k in 1..left.len().saturating_sub(1) {
-        triangles.push([left[0], left[k], left[k + 1]]);
-    }
-    triangles
 }
 
 /// A level color's pieces of a kind as a mesh: each face's corners once (its normal: flat; its piece's color), and
@@ -198,6 +94,9 @@ pub struct FramesMap {
     pub beams: bool,
     /// Each level color's posts, then its beams (phase * 2 + kind)
     pub refs: Vec<Solid>,
+    /// The giant levels' shape, and each piece's colors (a level's phase picks one)
+    pub giant: GiantShape,
+    pub colors: Vec<Vec<[f32; 4]>>,
     pub budget: f64,
     pub loops_stale: i64,
     pub ink: f64,
@@ -206,6 +105,14 @@ pub struct FramesMap {
     pub rising_late: f64,
     pub global_points: f64,
     pub first_reach: f64,
+    /// The giant levels' windows (parts.py's LEVEL_CELLS, CLIMB_LEAD, VIEWS_LEAST, VIEWS_MOST, SHELL_STEP;
+    /// schedule.OVERBUILT)
+    pub level_cells: f64,
+    pub climb_lead: f64,
+    pub views_least: f64,
+    pub views_most: f64,
+    pub shell_step: f64,
+    pub overbuilt: f64,
 }
 
 /// The map's frames, or None if it has none
@@ -217,7 +124,7 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
         Some(f) if f.len() >= 2 => Some([f[0].as_f64().unwrap_or(4.0), f[1].as_f64().unwrap_or(8.0)]),
         _ => None,
     };
-    let mut prisms: [Vec<(Prism, Vec<[f32; 4]>)>; 2] = [Vec::new(), Vec::new()];
+    let (mut pieces, mut colors): (Vec<Piece>, Vec<Vec<[f32; 4]>>) = (Vec::new(), Vec::new());
     for piece in field(frames, "pieces")?.as_array().ok_or("frames' pieces: not a list")? {
         let axes = piece.get("axes").and_then(|a| a.as_str()).unwrap_or("xy");
         let axis = |ch: Option<char>| "xyz".find(ch.unwrap_or('x')).unwrap_or(0);
@@ -231,63 +138,39 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
         if polygon.len() < 3 || a == b {
             return Err("a piece's polygon: under three corners, or one axis twice".into());
         }
-        let colors: Vec<[f32; 4]> = piece
-            .get("colors")
-            .and_then(|c| c.as_array())
-            .map(|list| list.iter().map(|c| [0, 1, 2, 3].map(|i| c[i].as_f64().unwrap_or(1.0) as f32)).collect())
-            .filter(|list: &Vec<[f32; 4]>| !list.is_empty())
-            .unwrap_or_else(|| vec![[0.8, 0.8, 0.8, 1.0]]);
-        let open = piece
-            .get("open")
-            .and_then(|o| o.as_array())
-            .map(|o| o.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-            .unwrap_or_default();
-        let kind = usize::from(piece.get("on").and_then(|o| o.as_str()) == Some("edge"));
-        let prism = Prism {
+        colors.push(
+            piece
+                .get("colors")
+                .and_then(|c| c.as_array())
+                .map(|list| list.iter().map(|c| [0, 1, 2, 3].map(|i| c[i].as_f64().unwrap_or(1.0) as f32)).collect())
+                .filter(|list: &Vec<[f32; 4]>| !list.is_empty())
+                .unwrap_or_else(|| vec![[0.8, 0.8, 0.8, 1.0]]),
+        );
+        pieces.push(Piece {
+            kind: usize::from(piece.get("on").and_then(|o| o.as_str()) == Some("edge")),
             a,
             b,
-            k: 3 - a - b,
             polygon,
             low: piece.get("low").and_then(|v| v.as_f64()).unwrap_or(0.0),
             high: piece.get("high").and_then(|v| v.as_f64()).unwrap_or(1.0),
-            open,
-        };
-        prisms[kind].push((prism, colors));
+            open: piece
+                .get("open")
+                .and_then(|o| o.as_array())
+                .map(|o| o.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
+        });
     }
-    let phases = prisms.iter().flatten().map(|(_, c)| c.len()).max().unwrap_or(1).max(1);
-    // The shape's measures (parts.Shape): each kind's top, lowest point, reach from where its distance is measured
-    // (a post's vertex, a beam's middle) and reach in plan; the height beams meet their posts at
-    let (mut heights, mut floors, mut reach, mut plan) = ([0.0; 2], [0.0; 2], [0.0f64; 2], [0.0f64; 2]);
-    let mut meet = 0.0;
-    for kind in 0..2 {
-        let mut corners: Vec<V3> = prisms[kind].iter().flat_map(|(p, _)| p.corners()).collect();
-        if corners.is_empty() {
-            corners.push([0.0; 3]);
-        }
-        let from = if kind == 0 { [0.0; 3] } else { [0.5, 0.0, 0.0] };
-        if !prisms[kind].is_empty() {
-            heights[kind] = corners.iter().map(|c| c[2]).fold(f64::NEG_INFINITY, f64::max);
-        }
-        floors[kind] = corners.iter().map(|c| c[2]).fold(f64::INFINITY, f64::min);
-        reach[kind] = corners
-            .iter()
-            .map(|c| ((c[0] - from[0]).powi(2) + (c[1] - from[1]).powi(2) + (c[2] - from[2]).powi(2)).sqrt())
-            .fold(0.0, f64::max);
-        plan[kind] = corners.iter().map(|c| if kind == 0 { c[0].hypot(c[1]) } else { c[1].abs() }).fold(0.0, f64::max);
-        if kind == 1 && !prisms[1].is_empty() {
-            let post = if prisms[0].is_empty() { 0.0 } else { plan[0] };
-            let ends: Vec<f64> = corners.iter().filter(|c| c[0] <= post || c[0] >= 1.0 - post).map(|c| c[2]).collect();
-            meet = if ends.is_empty() { 0.0 } else { ends.iter().sum::<f64>() / ends.len() as f64 };
-        }
-    }
+    let phases = colors.iter().map(|c| c.len()).max().unwrap_or(1).max(1);
+    let measures = Measures::of(&pieces);
+    // Each level color's posts, then its beams: every piece of the kind in its color at that phase
     let mut refs = Vec::new();
     for phase in 0..phases {
-        for kind_prisms in &prisms {
+        for kind in 0..2 {
             let mut solid = Solid::default();
-            for (prism, colors) in kind_prisms {
-                let c = colors[phase % colors.len()];
+            for (piece, piece_colors) in pieces.iter().zip(&colors).filter(|(p, _)| p.kind == kind) {
+                let c = piece_colors[phase % piece_colors.len()];
                 let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
-                for (face, triangles) in prism.faces() {
+                for (face, triangles) in piece.faces() {
                     let normal = newell(&face);
                     let base = solid.corners.len() as i32;
                     for p in &face {
@@ -312,16 +195,12 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
         count: number(s, "count")?.max(1.0) as usize,
         fade,
         phases,
-        solids: Solids {
-            vertex_top: heights[0],
-            vertex_low: floors[0],
-            vertex_plan: plan[0],
-            edge_top: heights[1],
-            meet,
-        },
-        reach: reach[0].max(reach[1]),
-        posts: !prisms[0].is_empty(),
-        beams: !prisms[1].is_empty(),
+        solids: measures.solids(),
+        reach: measures.reach[0].max(measures.reach[1]),
+        posts: pieces.iter().any(|p| p.kind == 0),
+        beams: pieces.iter().any(|p| p.kind == 1),
+        giant: GiantShape::of(&pieces),
+        colors,
         refs,
         budget: number(c, "build_budget")?,
         loops_stale: number(c, "loops_stale")? as i64,
@@ -331,6 +210,12 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
         rising_late: number(c, "rising_late")?,
         global_points: number(c, "global_points")?,
         first_reach: number(c, "first_reach")?,
+        level_cells: number(c, "level_cells")?,
+        climb_lead: number(c, "climb_lead")?,
+        views_least: number(c, "views_least")?,
+        views_most: number(c, "views_most")?,
+        shell_step: number(c, "shell_step")?,
+        overbuilt: number(c, "overbuilt")?,
     }))
 }
 
@@ -363,6 +248,7 @@ pub struct Frames {
     /// The levels kept whole: their whole lattices, made once (surface.Topology.level_lattice())
     wholes: std::collections::BTreeMap<i64, Whole>,
     boundary: Option<i64>,
+    giants: Giants,
     pub shown: usize,
     pub pieces: usize,
     pub built: usize,
@@ -376,6 +262,7 @@ pub struct Frames {
 /// What the tick needs of the map this frame: its mesh and chart, the world now (its text and levels) and the point
 /// below the camera, the camera (map units), the drone's height over the surface and the clip end (map units)
 pub struct Here<'a> {
+    pub map: &'a Arc<Map>,
     pub mesh: &'a Mesh,
     pub chart: &'a Bilinear,
     pub world: &'a Arc<World>,
@@ -389,6 +276,11 @@ pub struct Here<'a> {
 }
 
 impl Frames {
+    /// The giant levels drawn (those with faces), their window builds taken in and the longest one (ms)
+    pub fn giant_stats(&self) -> (usize, u64, f64) {
+        (self.giants.nodes.len(), self.giants.built, self.giants.most_ms)
+    }
+
     /// The level objects, made under parent (the map's node: Blender's axes), and the pieces' meshes
     pub fn new(map: &FramesMap, parent: &mut Gd<Node3D>) -> Frames {
         let mut shader = Shader::new_gd();
@@ -426,11 +318,36 @@ impl Frames {
                 Slot { level: None, node, chunks, built: None, failed: None }
             })
             .collect();
+        let mut container = Node3D::new_alloc();
+        parent.add_child(&container);
+        container.set_name("giant levels");
+        let (jobs, asked) = mpsc::channel::<GiantJob>();
+        let (finished, done) = mpsc::channel::<GiantDone>();
+        std::thread::Builder::new()
+            .name("giant levels".into())
+            .spawn(move || giant_worker(asked, finished))
+            .expect("a thread for the giant levels");
+        let giants = Giants {
+            jobs,
+            done,
+            pending: false,
+            failures: 0,
+            exact: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+            free: Vec::new(),
+            container,
+            material: material.clone(),
+            places: BTreeMap::new(),
+            numbers: 0,
+            built: 0,
+            most_ms: 0.0,
+        };
         Frames {
             slots,
             meshes,
             wholes: Default::default(),
             boundary: None,
+            giants,
             shown: 0,
             pieces: 0,
             built: 0,
@@ -446,6 +363,9 @@ impl Frames {
     /// in today's map about the camera
     pub fn tick(&mut self, map: &FramesMap, here: &Here, motion: &mut Motion, tunables: &settle::Tunables) {
         let start = Instant::now();
+        // The giant levels' window builds finished on their thread, taken in first: a level they hand over to the
+        // giant levels is hidden in this same tick (sinking)
+        let landed = self.giants.land();
         let (h, k) = (here.h, here.k);
         let chart = Chart::Flat(here.chart);
         let window = map.window * here.clip_end;
@@ -478,7 +398,18 @@ impl Frames {
         {
             rising.push(boundary - 1 - rising.len() as i64);
         }
+        // Diving, a level past the boundary whose pieces the giant levels' window doesn't have yet stays instanced until
+        // they're written (sinking), the way a rising level waits for its instances
+        let sinking: Vec<i64> = self
+            .slots
+            .iter()
+            .filter_map(|s| {
+                s.level
+                    .filter(|&l| s.built.is_some() && l >= first && l < boundary && !self.giants.exact.contains_key(&l))
+            })
+            .collect();
         let mut instanced = rising.clone();
+        instanced.extend(&sinking);
         instanced.extend(wanted.iter().copied().filter(|&l| l >= boundary));
         // Level objects let go of the levels no longer instanced; each instanced level its object
         for slot in &mut self.slots {
@@ -543,6 +474,7 @@ impl Frames {
         };
         let levels: Vec<due::Level> = instanced
             .iter()
+            .filter(|level| !sinking.contains(level))
             .filter_map(|&level| {
                 let slot = self.slots.iter().find(|s| s.level == Some(level))?;
                 let built = slot.built.as_ref().and_then(|b| {
@@ -647,7 +579,9 @@ impl Frames {
         let (mut shown, mut pieces) = (0, 0);
         for slot in &mut self.slots {
             let visible = match (slot.level, slot.built.as_ref()) {
-                (Some(level), Some(built)) if level >= boundary && instanced.contains(&level) => {
+                (Some(level), Some(built))
+                    if (level >= boundary || sinking.contains(&level)) && instanced.contains(&level) =>
+                {
                     let (_, offset, scale) = built.placed.as_ref().expect("placed above");
                     let p = &built.pieces;
                     let at = [0, 1, 2].map(|i| offset[i] + scale * p.origin[i] - here.camera[i]);
@@ -665,6 +599,8 @@ impl Frames {
             }
         }
         (self.shown, self.pieces) = (shown, pieces);
+        let giant = if wanted.is_empty() { 0..0 } else { first..boundary };
+        self.giants.tick(map, here, giant, &size, window, exact_from, motion.descent, landed);
         let took = 1000.0 * start.elapsed().as_secs_f64();
         self.ticks += 1;
         self.total_ms += took;
@@ -785,4 +721,292 @@ fn wanted_levels(map: &FramesMap, size: &dyn Fn(i64) -> f64, levels: i64, ratio:
         (Some(c), Some(f)) => (map.first.max(c - 1)..f + 2).collect(),
         _ => Vec::new(),
     }
+}
+
+/// A giant levels' window build asked of their thread: the map, the world it's for (and its levels), the point
+/// below and the camera (map units) then, the drone's height, the view's window and each level's (level, window, its
+/// cells' size: map units)
+struct GiantJob {
+    map: Arc<Map>,
+    world: Arc<World>,
+    levels: i64,
+    below: Below,
+    camera: V3,
+    h: f64,
+    view: f64,
+    windows: Vec<(i64, f64, f64)>,
+}
+
+/// A window build finished: what it was asked for, and its levels (or why it failed) and how long it ran (s)
+struct GiantDone {
+    world: Arc<World>,
+    levels: i64,
+    camera: V3,
+    view: f64,
+    built: Result<Vec<mesh_giants::Level>, String>,
+    ran: f64,
+}
+
+/// A window build taken in (the add-on's parts.Exact): the world it was built in (and its levels), the camera it
+/// was for (map units then: every face is from it), the view's window then, and each level it built; numbered, for
+/// what its levels' nodes are placed for
+struct GiantBuild {
+    world: Arc<World>,
+    levels: i64,
+    center: V3,
+    view: f64,
+    built: BTreeMap<i64, mesh_giants::Level>,
+    number: u64,
+}
+
+/// The giant levels as drawn (parts.settle_exact()): their builds' thread (asked one build at a time), each level's
+/// build, a node for each level with faces (under their container, made free when a level has none), where each build
+/// is in today's map, and the builds' numbers
+struct Giants {
+    jobs: mpsc::Sender<GiantJob>,
+    done: mpsc::Receiver<GiantDone>,
+    pending: bool,
+    failures: u32,
+    exact: BTreeMap<i64, Arc<GiantBuild>>,
+    nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
+    free: Vec<Gd<MeshInstance3D>>,
+    container: Gd<Node3D>,
+    material: Gd<ShaderMaterial>,
+    places: BTreeMap<u64, (String, V3, f64)>,
+    numbers: u64,
+    built: u64,
+    most_ms: f64,
+}
+
+/// The giant levels' builds stop being asked for once this many in a row have failed (parts.EXACT_FAILURES)
+const GIANT_FAILURES: u32 = 3;
+
+/// The giant levels' thread: each window build asked for (mesh_giants::build()), the levels kept whole given their
+/// whole lattices (made once here)
+fn giant_worker(jobs: mpsc::Receiver<GiantJob>, done: mpsc::Sender<GiantDone>) {
+    let mut wholes: BTreeMap<i64, Arc<Whole>> = BTreeMap::new();
+    while let Ok(job) = jobs.recv() {
+        let began = Instant::now();
+        let built = (|| {
+            let frames = job.map.frames.as_ref().ok_or("a map with no frames")?;
+            let chart = Chart::Flat(&job.map.chart);
+            for &(level, ..) in &job.windows {
+                let m = dashu::integer::IBig::from(job.map.k).pow(level.max(0) as usize);
+                if !wholes.contains_key(&level) && mesh_pieces::is_whole(&job.map.mesh, &m, frames.global_points) {
+                    let whole =
+                        job.map.mesh.whole(&chart, &m).map_err(|e| format!("level {level}'s whole lattice: {e:?}"))?;
+                    wholes.insert(level, Arc::new(whole));
+                }
+            }
+            let here = mesh_giants::Here {
+                mesh: &job.map.mesh,
+                chart: &chart,
+                world: &job.world,
+                levels: job.levels,
+                k: job.map.k,
+                below: &job.below,
+                camera: job.camera,
+                h: job.h,
+                view: job.view,
+            };
+            mesh_giants::build(&here, &frames.giant, &job.windows, &|level| wholes.get(&level).cloned())
+                .map_err(|e| format!("{e:?}"))
+        })();
+        let ran = began.elapsed().as_secs_f64();
+        let answer = GiantDone { world: job.world, levels: job.levels, camera: job.camera, view: job.view, built, ran };
+        if done.send(answer).is_err() {
+            return;
+        }
+    }
+}
+
+impl Giants {
+    /// The window builds finished since the last tick, taken in (parts.land_exact()): the levels they built
+    fn land(&mut self) -> Vec<i64> {
+        let mut landed = Vec::new();
+        while let Ok(done) = self.done.try_recv() {
+            self.pending = false;
+            match done.built {
+                Ok(levels) => {
+                    self.failures = 0;
+                    self.built += 1;
+                    self.most_ms = self.most_ms.max(1000.0 * done.ran);
+                    self.numbers += 1;
+                    let build = Arc::new(GiantBuild {
+                        world: done.world,
+                        levels: done.levels,
+                        center: done.camera,
+                        view: done.view,
+                        built: levels.into_iter().map(|l| (l.level, l)).collect(),
+                        number: self.numbers,
+                    });
+                    for &level in build.built.keys() {
+                        self.exact.insert(level, build.clone());
+                        landed.push(level);
+                    }
+                }
+                Err(error) => {
+                    self.failures += 1;
+                    godot_warn!("ErSurfaceMap: the giant levels' windows ({} failed): {error}", self.failures);
+                }
+            }
+        }
+        landed
+    }
+
+    /// Where a build's map is in today's (cached by today's text)
+    fn place(&mut self, here: &Here, build: &GiantBuild) -> Option<(V3, f64)> {
+        if let Some((text, offset, scale)) = self.places.get(&build.number)
+            && text == here.text
+        {
+            return Some((*offset, *scale));
+        }
+        let chart = Chart::Flat(here.chart);
+        let (offset, scale) = here.world.place_of(&chart, &build.world, here.k, here.levels, build.levels).ok()?;
+        self.places.insert(build.number, (here.text.to_string(), offset, scale));
+        Some((offset, scale))
+    }
+
+    /// The giant levels this tick (parts.settle_exact()): those no longer giant let go; those due (never built, a
+    /// window the view will outgrow CLIMB_LEAD s from now while it stays giant, or faces too far from their build's
+    /// camera for their float32 corners) asked for in one build, if none is under way; the landed levels' faces written;
+    /// each level with faces placed about the camera. Levels from first up to boundary are giant; size is a level's
+    /// cells where the drone is, window the view's (map units), landed the levels taken in this tick.
+    #[allow(clippy::too_many_arguments)]
+    fn tick(
+        &mut self,
+        map: &FramesMap,
+        here: &Here,
+        giant: std::ops::Range<i64>,
+        size: &dyn Fn(i64) -> f64,
+        window: f64,
+        exact_from: f64,
+        descent: f64,
+        landed: Vec<i64>,
+    ) {
+        let mut changed: Vec<i64> = landed;
+        let gone: Vec<i64> = self.exact.keys().copied().filter(|l| !giant.contains(l)).collect();
+        for level in gone {
+            self.exact.remove(&level);
+            changed.push(level);
+        }
+        let growth = (descent.max(0.0) * map.climb_lead).min(30.0).exp();
+        let mut due = Vec::new();
+        for level in giant.clone() {
+            let Some(build) = self.exact.get(&level).cloned() else {
+                due.push(level);
+                continue;
+            };
+            let Some((offset, scale)) = self.place(here, &build) else {
+                due.push(level);
+                continue;
+            };
+            let c = here.camera;
+            let own = [0, 1, 2].map(|i| (c[i] - offset[i]) / scale - build.center[i]);
+            let distance = (own[0] * own[0] + own[1] * own[1] + own[2] * own[2]).sqrt();
+            let entry = &build.built[&level];
+            // (The view while it stays giant: until its cells are exact_from drone heights)
+            let grown = growth.min((entry.size * scale / (exact_from * here.h)).max(1.0));
+            // (Not ">": a NaN distance is due, as the add-on's "not <=")
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            let outgrown = !(distance + grown * here.clip_end / scale <= entry.reach);
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            let far =
+                entry.faces.is_some() && !(build.view.max(map.shell_step * distance) <= map.overbuilt * window / scale);
+            if outgrown || far {
+                due.push(level);
+            }
+        }
+        if !due.is_empty() && !self.pending && self.failures < GIANT_FAILURES {
+            // Each level's window: LEVEL_CELLS of its cells or the view's window times views, whichever is less, never
+            // less than the view's (parts.level_windows())
+            let views = (growth * growth).max(map.views_least).min(map.views_most);
+            let windows: Vec<(i64, f64, f64)> = due
+                .iter()
+                .map(|&level| {
+                    let cells = size(level);
+                    (level, window.max((map.level_cells * cells).min(views * window)), cells)
+                })
+                .collect();
+            let job = GiantJob {
+                map: here.map.clone(),
+                world: here.world.clone(),
+                levels: here.levels,
+                below: here.below.clone(),
+                camera: here.camera,
+                h: here.h,
+                view: window,
+                windows,
+            };
+            self.pending = self.jobs.send(job).is_ok();
+        }
+        // The levels taken in or let go: their faces written, or their nodes made free
+        for level in changed {
+            let faces = self.exact.get(&level).and_then(|b| b.built[&level].faces.clone());
+            let Some((corners, sizes, index)) = faces else {
+                if let Some(mut node) = self.nodes.remove(&level) {
+                    node.set_visible(false);
+                    self.free.push(node);
+                }
+                continue;
+            };
+            let phase = level.rem_euclid(map.phases as i64) as usize;
+            let mesh = giant_mesh(map, &corners, &sizes, &index, phase);
+            let mut node = match self.nodes.remove(&level).or_else(|| self.free.pop()) {
+                Some(node) => node,
+                None => {
+                    let mut node = MeshInstance3D::new_alloc();
+                    node.set_material_override(&self.material);
+                    self.container.add_child(&node);
+                    node
+                }
+            };
+            node.set_mesh(&mesh);
+            self.nodes.insert(level, node);
+        }
+        // Each placed where its build is in today's map, about the camera
+        let levels: Vec<i64> = self.nodes.keys().copied().collect();
+        for level in levels {
+            let Some(build) = self.exact.get(&level).cloned() else { continue };
+            let placed = self.place(here, &build);
+            let Some(node) = self.nodes.get_mut(&level) else { continue };
+            match placed {
+                Some((offset, scale)) => {
+                    let at = [0, 1, 2].map(|i| offset[i] + scale * build.center[i] - here.camera[i]);
+                    node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
+                    node.set_scale(Vector3::splat(scale as f32));
+                    node.set_visible(true);
+                }
+                None => node.set_visible(false),
+            }
+        }
+        self.places.retain(|number, _| self.exact.values().any(|b| b.number == *number));
+    }
+}
+
+/// A giant level's faces as a mesh: each face (convex: a solid's side or cap triangle, cut to cubes) fanned from its
+/// first corner, its normal flat, its piece's color at the level's phase
+fn giant_mesh(map: &FramesMap, corners: &[f64], sizes: &[i64], index: &[i64], phase: usize) -> Gd<ArrayMesh> {
+    let (mut vertices, mut normals, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut at = 0usize;
+    for (face, &count) in sizes.iter().enumerate() {
+        let count = count as usize;
+        let points: Vec<V3> =
+            (at..at + count).map(|c| [corners[3 * c], corners[3 * c + 1], corners[3 * c + 2]]).collect();
+        at += count;
+        let normal = newell(&points);
+        let c =
+            map.colors.get(index[face].max(0) as usize).map_or([0.8, 0.8, 0.8, 1.0], |list| list[phase % list.len()]);
+        let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
+        let base = vertices.len() as i32;
+        for p in &points {
+            vertices.push(Vector3::new(p[0] as f32, p[1] as f32, p[2] as f32));
+            normals.push(normal);
+            colors.push(color);
+        }
+        for t in 1..count.saturating_sub(1) as i32 {
+            indices.extend([base, base + t, base + t + 1]);
+        }
+    }
+    crate::array_mesh(vertices, normals, colors, indices)
 }
