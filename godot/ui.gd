@@ -312,7 +312,8 @@ func refresh() -> void:
 
 # ----- opening and closing -----
 
-## The panel's keys: Tab and the controller's menu button open and close it, Esc closes it. Here, not main.gd's: the
+## The panel's keys: Tab and the controller's menu button open and close it, Esc closes it, a gamepad's shoulder
+## buttons go to the tab before or after. Here, not main.gd's: the
 ## panel goes on while the flight's paused (Pause, Assign); and before its own widgets see them (Tab moves their focus
 ## otherwise) and fly.gd's (Esc frees the mouse in free flight): a child's _input comes before its parent's
 func _input(event: InputEvent) -> void:
@@ -323,6 +324,14 @@ func _input(event: InputEvent) -> void:
 		set_open(false)
 	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
 		toggle(true)
+	elif is_open and event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+		# A gamepad's shoulder buttons: the tab before or after (its d-pad moves between the settings)
+		var step := -1 if event.button_index == JOY_BUTTON_LEFT_SHOULDER else 1
+		var tab := posmod(current_tab() + step, tab_buttons.size())
+		tab_buttons[tab].button_pressed = true
+		var first := first_focus(pages[tab])
+		if first != null:
+			first.grab_focus()
 	else:
 		return
 	get_viewport().set_input_as_handled()
@@ -446,7 +455,7 @@ func build() -> void:
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(message)
 	var hint := Label.new()
-	hint.text = "Tab or the menu button: open and close    Hover a setting for what it does"
+	hint.text = "Tab or the menu button: open and close    Shoulder buttons: tabs    Hover a setting for what it does"
 	hint.add_theme_color_override("font_color", DIM)
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
