@@ -960,23 +960,23 @@ fn world_text(levels: i64, key: &Key) -> String {
     }
 }
 
-/// The map's own surface about base: each face within the cube reach map units each way (World::face_about(): its
-/// corners exactly, however deep), in map units from base; None if none of it is there
+/// The map's own surface about base: each face within the cube reach map units each way, as its lattice's cells about
+/// the camera (World::face_about(): flat however deep, a bent face too), in map units from base; None if none of it is
+/// there
 fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> Option<Gd<ArrayMesh>> {
     let (mut vertices, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
     for f in 0..map.corners.len() {
-        let Ok(p) = world.face_about(chart, f, map.mesh.sides(f), base, reach) else { continue };
-        if p.len() < 3 {
-            continue;
-        }
-        let normal = polygon_normal(&p);
-        let first = vertices.len() as i32;
-        for q in &p {
-            vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
-            normals.push(normal);
-        }
-        for i in 1..p.len() as i32 - 1 {
-            indices.extend([first, first + i, first + i + 1]);
+        let Ok(cells) = world.face_about(chart, f, map.mesh.sides(f), base, reach, map.k as u32) else { continue };
+        for p in cells {
+            let normal = polygon_normal(&p);
+            let first = vertices.len() as i32;
+            for q in &p {
+                vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
+                normals.push(normal);
+            }
+            for i in 1..p.len() as i32 - 1 {
+                indices.extend([first, first + i, first + i + 1]);
+            }
         }
     }
     if indices.is_empty() {

@@ -179,35 +179,71 @@ fn records_placed_in_todays_map() {
     assert!(records.placed(&mut places, &mesh, &flat, 2, b, &there).is_err());
 }
 
+/// The polygons' area seen from above (the shoelace sum of each, its corners' x and y)
+fn area_xy(cells: &[Vec<V3>]) -> f64 {
+    cells
+        .iter()
+        .map(|p| {
+            (0..p.len())
+                .map(|i| p[i][0] * p[(i + 1) % p.len()][1] - p[(i + 1) % p.len()][0] * p[i][1])
+                .sum::<f64>()
+                .abs()
+                / 2.0
+        })
+        .sum()
+}
+
 #[test]
 fn a_face_about_the_camera() {
     // World A (anchor the bottom face's middle, 1024 units a face, rho 1.5): face 0 whole within a big cube, its corners
-    // 768 map units from the anchor along x and y; within a cube of 10 about (1, 2, 0), clipped to the 20 x 20 square
+    // 768 map units from the anchor along x and y; within a cube of 10 about (1, 2, 0), its cells clipped to the 20 x 20
+    // square, all of it
     let (positions, faces) = cube();
     let chart = Bilinear::new(&positions, &faces).unwrap();
     let flat = Chart::Flat(&chart);
     let a = World::new(IBig::from(1024), 1.5, 0, IBig::from(512), IBig::from(512));
-    let whole = a.face_about(&flat, 0, 4, [0.0; 3], 1e4).unwrap();
-    let mut sorted: Vec<[i64; 3]> = whole.iter().map(|c| c.map(|x| x as i64)).collect();
+    let whole = a.face_about(&flat, 0, 4, [0.0; 3], 1e4, 2).unwrap();
+    assert_eq!(whole.len(), 1, "a face small against the reach is itself");
+    let mut sorted: Vec<[i64; 3]> = whole[0].iter().map(|c| c.map(|x| x as i64)).collect();
     sorted.sort();
     assert_eq!(sorted, [[-768, -768, 0], [-768, 768, 0], [768, -768, 0], [768, 768, 0]]);
-    let clipped = a.face_about(&flat, 0, 4, [1.0, 2.0, 0.0], 10.0).unwrap();
-    assert!(
-        clipped.len() == 4 && clipped.iter().all(|c| c[0].abs() == 10.0 && c[1].abs() == 10.0 && c[2] == 0.0),
-        "{clipped:?}"
-    );
+    let clipped = a.face_about(&flat, 0, 4, [1.0, 2.0, 0.0], 10.0, 2).unwrap();
+    assert!(clipped.iter().flatten().all(|c| c[0].abs() <= 10.0 && c[1].abs() <= 10.0 && c[2] == 0.0), "{clipped:?}");
+    assert!((area_xy(&clipped) - 400.0).abs() < 1e-9, "{}", area_xy(&clipped));
     // A side face (x = 1, 768 map units off along x) is wholly past the small cube: nothing
-    assert!(a.face_about(&flat, 5, 4, [0.0; 3], 10.0).unwrap().is_empty());
-    // 3^700 units a face (its corners past a float's range): clipped exactly, the same square
+    assert!(a.face_about(&flat, 5, 4, [0.0; 3], 10.0, 2).unwrap().is_empty());
+    // 3^700 units a face (its corners past a float's range): its cells about the camera, the same square
     let n = IBig::from(3).pow(700);
     let half = &n / IBig::from(2);
     let deep = World::new(n, 1.0, 0, half.clone(), half);
-    let clipped = deep.face_about(&flat, 0, 4, [0.0; 3], 10.0).unwrap();
-    assert!(
-        clipped.len() == 4
-            && clipped
-                .iter()
-                .all(|c| (c[0].abs() - 10.0).abs() < 1e-9 && (c[1].abs() - 10.0).abs() < 1e-9 && c[2].abs() < 1e-9),
-        "{clipped:?}"
-    );
+    let clipped = deep.face_about(&flat, 0, 4, [0.0; 3], 10.0, 3).unwrap();
+    assert!(clipped.iter().flatten().all(|c| c[2].abs() < 1e-9), "{clipped:?}");
+    assert!((area_xy(&clipped) - 400.0).abs() < 1e-6, "{}", area_xy(&clipped));
+}
+
+#[test]
+fn a_bent_face_about_the_camera_deep_down() {
+    // The bottom face bent (its corner (1, 1) raised 0.2: z = 0.2 x y on it) and the cube turned 30 degrees about z (a
+    // bent face's sections along its own sides are straight, so one lined up with the axes clipped right anyway), 2^40
+    // units a face, the camera 3 over its middle: its corners' polygon is ~10^10 units off the face there and missed
+    // the cube (nothing drawn: the monkey's sky through the floor); its cells are the face, tilted 0.1 along its own x
+    // and y, all of the 20 x 20 square
+    let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let (mut positions, faces) = cube();
+    positions[3][2] = 0.2;
+    for p in positions.iter_mut() {
+        *p = [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]];
+    }
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let flat = Chart::Flat(&chart);
+    let n = IBig::from(2).pow(40);
+    let half = &n / IBig::from(2);
+    let deep = World::new(n, 1.0, 0, half.clone(), half);
+    let cells = deep.face_about(&flat, 0, 4, [0.0, 0.0, 3.0], 10.0, 2).unwrap();
+    assert!(!cells.is_empty(), "the face is there under the camera");
+    for p in cells.iter().flatten() {
+        let (x, y) = (c * p[0] + s * p[1], -s * p[0] + c * p[1]);
+        assert!((p[2] + 3.0 - 0.1 * x - 0.1 * y).abs() < 1e-6, "off the face: {p:?}");
+    }
+    assert!((area_xy(&cells) - 400.0).abs() < 1e-6, "{}", area_xy(&cells));
 }
