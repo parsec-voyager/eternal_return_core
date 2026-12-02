@@ -5,7 +5,8 @@ extends Node
 ## it: the left stick throttle (up: forward thrust) and roll, the right stick pitch (pulled back: nose up) and yaw, each
 ## axis with its own deadzone and an expo curve (the panel's Quest Stick Deadzone and Expo: a short stick is touchy, the
 ## radio's long one isn't), the triggers scale (right up, left down), the grips zoom (right in, left out), A clicks
-## (selects what the view points at; let go, as the click lets go), B flies the next map. The head is tracked in
+## (selects what the view points at; let go, as the click lets go), B flies the next map, the left X marks the moment in
+## the log (for a test following it to take the headset's picture). The head is tracked in
 ## OpenXR's local space (project.godot): its origin where the head was when the app started, so the eyes start on the
 ## drone's camera and only leaning moves them (in the room's space they sat a standing height above it, scaled by the
 ## drone's size: scaling the drone moved the view).
@@ -71,6 +72,8 @@ var right: XRController3D
 var clicked := false
 var next_pressed := false
 var menu_pressed := false
+var mark_pressed := false
+var marks := 0
 ## The sky HUD's mesh (at the eyes), its labels (the gimbals' values, the readouts' lines, the screen's text) and their
 ## font (the default's, its letters spaced)
 var sky: MeshInstance3D
@@ -213,6 +216,13 @@ func _process(delta: float) -> void:
 	main.camera.extra = effects
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
 	sticks = [rv.x, rv.y, lv.y, lv.x]
+	# The left X marks the moment in the log ("XR SHOT mark <n>": a test following the log takes the headset's picture
+	# then, so what the user sees can be looked at)
+	var mark: bool = left.is_button_pressed("ax_button")
+	if mark and not mark_pressed:
+		marks += 1
+		print("XR SHOT mark%d %s | %s" % [marks, main.map.stats() if main.map.has_method("stats") else "", main.map.readouts().replace("\n", ", ") if main.map.has_method("readouts") else ""])
+	mark_pressed = mark
 	# The left menu button opens and closes the panel, in front of the head
 	var menu: bool = left.is_button_pressed("menu_button")
 	if menu and not menu_pressed:

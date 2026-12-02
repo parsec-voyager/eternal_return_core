@@ -16,6 +16,8 @@ extends Camera3D
 ## clicks then (and lets go 0.2 s later). --trace prints every
 ## frame.
 
+const Args := preload("res://args.gd")
+
 var map
 @export var speed := 1.0
 @export var turn := 0.003
@@ -45,7 +47,7 @@ var reported := {}
 
 
 func _ready() -> void:
-	for argument in OS.get_cmdline_user_args():
+	for argument in Args.user():
 		if argument.begins_with("--autopilot"):
 			autopilot = float(argument.trim_prefix("--autopilot=")) if "=" in argument else 20.0
 		elif argument.begins_with("--sticks="):
@@ -59,7 +61,7 @@ func _ready() -> void:
 		elif argument.begins_with("--controls="):
 			for pair in argument.trim_prefix("--controls=").split(","):
 				held[pair.get_slice(":", 0)] = float(pair.get_slice(":", 1))
-	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty() or not held.is_empty()
+	drone = "--drone" in Args.user() or not sticks.is_empty() or not held.is_empty()
 
 
 func _input(event: InputEvent) -> void:
@@ -147,7 +149,7 @@ func _process(delta: float) -> void:
 		global_transform.basis = map.camera_basis()
 		if autopilot > 0.0:
 			flown += delta
-			if "--trace" in OS.get_cmdline_user_args():
+			if "--trace" in Args.user():
 				print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
 			if flown - printed >= 1.0:
 				printed = flown
@@ -170,7 +172,7 @@ func _process(delta: float) -> void:
 		flown += delta
 		# Dive: toward the surface at most of the height a second (--dive), gliding along the view half that
 		move = global_transform.basis.inverse() * (-map.up() * dive) + Vector3(0.0, 0.0, -0.5 * maxf(dive, 0.4))
-		if "--trace" in OS.get_cmdline_user_args():
+		if "--trace" in Args.user():
 			print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
 		if flown - printed >= 1.0:
 			printed = flown

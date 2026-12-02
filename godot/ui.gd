@@ -13,6 +13,8 @@ extends CanvasLayer
 ## the axes live, Assign (move the stick to give a control its axis), each rate's curve with the stick on it. The Maps
 ## tab: every map with its picture (taken of its view: user://<profile>_thumbnails/), to fly; back to the start.
 
+const Args := preload("res://args.gd")
+
 signal app_changed(id: String, value: Variant)
 ## The Maps tab: a map to fly (the one flown: back to its start), and a new picture of it wanted (main.gd takes it)
 signal map_chosen(path: String)
@@ -103,7 +105,7 @@ func _ready() -> void:
 	layout = read_json(LAYOUT)
 	for entry in layout.get("app", []):
 		schema.get_or_add("app", {})[entry["id"]] = entry
-	for argument in OS.get_cmdline_user_args():
+	for argument in Args.user():
 		if argument.begins_with("--profile="):
 			profile_path = argument.trim_prefix("--profile=")
 	var saved = read_json(profile_path)

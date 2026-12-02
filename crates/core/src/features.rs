@@ -888,7 +888,7 @@ impl Features {
     }
 
     /// The drone scaled by factor about pivot (None: its camera), the clip planes with it if asked (Bounded: the clip
-    /// start no nearer than the lower bound, else scaled too). Past the scale's limits it loops about looping (the
+    /// start no nearer than the lower bound). Past the scale's limits it loops about looping (the
     /// point the world repeats around: what auto scale measures to) if the scene loops and there's a selection, else
     /// is held at them. The share of factor the limits held back (1 if none).
     #[allow(clippy::too_many_arguments)]
@@ -931,7 +931,9 @@ impl Features {
         pose.scale *= applied;
         if lens_clip {
             if bounded {
-                self.clip_start = self.lower_bound(pose, settings).max(self.clip_start);
+                // Scaled with the drone too, never nearer than the lower bound: kept where it was, scaling the drone
+                // down left it far out in the drone's own meters, cutting away everything near
+                self.clip_start = self.lower_bound(pose, settings).max(self.clip_start * applied);
             } else {
                 self.clip_start *= applied;
             }

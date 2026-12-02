@@ -19,10 +19,6 @@ shaders/enabled.android=true
 ; The head tracked from where it was when the app started (Local), not from the floor of the room (Stage): its offset
 ; from the drone's camera is scaled by the drone's size, so the eyes must start on it (xr.gd)
 openxr/reference_space=0
-; The Quest's fixed foveated rendering: the edges of each eye's view (blurred by its lenses anyway) drawn coarser,
-; more of it as the GPU's load needs (dynamic): the dense maps held it at its top clock, dropping frames
-openxr/foveation_level=2
-openxr/foveation_dynamic=true
 
 [shader_globals]
 

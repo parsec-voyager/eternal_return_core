@@ -3,9 +3,12 @@ extends Node3D
 ## camera flown about it (fly.gd), a sun, the scene's sky (sky.gdshader: its fog color, the sun's disc and glow) and
 ## fog (fog.gdshader: Blender's Rendered fog), a readout (the map, the controller and its axes as Godot reads them, and
 ## the floor's stats), and the drone's HUD (hud.gd: the add-on's ring, gimbals, horizon, velocity marker and readouts,
-## the frame rate first). F1 shows or hides all the text, remembered from run to run. The maps are those the add-on's
+## the frame rate first). F1 shows or hides the text at the top left (the panel's Text; the HUD's readouts are its
+## Readouts), remembered from run to run. The maps are those the add-on's
 ## tools/export_map.py wrote into maps/, and the scenes its tools/export_scene.py did (.scene.json); N: the next one;
 ## --map=<path> starts with another.
+
+const Args := preload("res://args.gd")
 
 @export var map_path := "res://maps/torus_strapwork.json"
 var map
@@ -42,9 +45,9 @@ func _ready() -> void:
 	process_priority = 10
 	# Maximized, filling the screen as Blender does; a recording (--write-movie: the "movie" feature) keeps its size, as
 	# does a test flight given --window (the frame rate at a size of its own)
-	if not OS.has_feature("movie") and not OS.get_cmdline_user_args().has("--window"):
+	if not OS.has_feature("movie") and not Args.user().has("--window"):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
-	for argument in OS.get_cmdline_user_args():
+	for argument in Args.user():
 		if argument.begins_with("--map="):
 			map_path = argument.trim_prefix("--map=")
 	environment = Environment.new()
@@ -100,10 +103,10 @@ func _ready() -> void:
 		xr.start(self)
 		show_fog()
 	# A test flight's --text: the text shown this run, the choice left as it was
-	if OS.get_cmdline_user_args().has("--text"):
+	if Args.user().has("--text"):
 		show_text(true)
 	# A test flight's --ui (and --ui-tab=<n or name>): the settings panel open from the start
-	for argument in OS.get_cmdline_user_args():
+	for argument in Args.user():
 		if argument == "--ui":
 			ui.set_open(true)
 		elif argument.begins_with("--ui-tab="):

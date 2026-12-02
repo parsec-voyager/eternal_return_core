@@ -9,6 +9,8 @@ extends Node
 ## view's count of those and how far off the worst is, saves the pictures (--out=<folder>: each view's sky, screen and
 ## headset, and the headset's with those pixels red), then PASS or FAIL and quits.
 
+const Args := preload("res://args.gd")
+
 ## Wait this long for the map's builds before looking (s), and this many frames after each change before a picture
 const SETTLE := 8.0
 const FRAMES := 20
@@ -27,7 +29,7 @@ var out := ""
 
 func _ready() -> void:
 	main = get_parent()
-	for argument in OS.get_cmdline_user_args():
+	for argument in Args.user():
 		if argument.begins_with("--out="):
 			out = argument.trim_prefix("--out=")
 	run.call_deferred()
