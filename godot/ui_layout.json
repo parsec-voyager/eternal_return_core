@@ -26,6 +26,12 @@
      ]
     },
     {
+     "name": "Quest controllers",
+     "items": [
+      {"group": "app", "id": "quest_deadzone", "scope": "user"}
+     ]
+    },
+    {
      "name": "Throttle",
      "items": [
       {"group": "control_axes", "id": "throttle", "scope": "device", "text": "Axis", "widget": "axis"},
@@ -195,7 +201,7 @@
       {"group": "control_settings", "id": "auto_scale", "scope": "map"},
       {"group": "control_settings", "id": "auto_scale_mesh", "scope": "map", "text": "To Mesh", "under": "auto_scale"},
       {"group": "control_settings", "id": "auto_scale_max_at_start", "scope": "map", "text": "Max Distance From the Start", "under": "auto_scale"},
-      {"group": "control_settings", "id": "auto_scale_max_distance", "scope": "map", "text": "Max Distance", "under": "auto_scale_max_at_start", "when": [false]},
+      {"group": "control_settings", "id": "auto_scale_max_distance", "scope": "map", "text": "Max Distance", "under": "auto_scale_max_at_start", "when": [ false ]},
       {"group": "control_settings", "id": "auto_scale_split_axes", "scope": "map", "text": "Split Axes", "under": "auto_scale"},
       {"group": "control_settings", "id": "auto_scale_x", "scope": "map", "text": "X", "under": "auto_scale_split_axes"},
       {"group": "control_settings", "id": "auto_scale_y", "scope": "map", "text": "Y", "under": "auto_scale_split_axes"},
@@ -356,6 +362,7 @@
  "app": [
   {"id": "text", "kind": "bool", "name": "Text", "description": "The text over the view: the map's name, the controller, the floor's numbers, and the HUD's readouts (F1)", "default": true},
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
-  {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true}
+  {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},
+  {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0}
  ]
 }

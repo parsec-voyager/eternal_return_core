@@ -12,6 +12,10 @@ var camera: Camera3D
 var text_shown := true
 ## The frame rate first among the readouts (the panel's Frame Rate)
 var show_fps := true
+## The headset's (xr.gd): the gimbals' sticks (the radio's axes 0 to 3: the right gimbal's x, y, the left's y, x) and
+## the deadzone on each axis (a share of its throw), in place of the controller's and the scene's
+var sticks_override: Array = []
+var band_override := NAN
 
 # The add-on's sizes, in HUD units (hud.py, horizon.py, velocity.py)
 const SHAPE_DEPTH := 0.1008
@@ -190,7 +194,7 @@ func _draw() -> void:
 		return
 	var z := SHAPE_DEPTH
 	var travel := GIMBAL_HALF - GIMBAL_DOT_HALF
-	var axes := [stick(0), stick(1), stick(2), stick(3)]
+	var axes: Array = sticks_override if sticks_override.size() == 4 else [stick(0), stick(1), stick(2), stick(3)]
 	# Fills: the crosshairs' spikes and the gimbals' squares; then the deadzones on them
 	if settings["crosshairs"]:
 		var half := CROSSHAIR_TIP_WIDTH / 2.0
@@ -207,7 +211,7 @@ func _draw() -> void:
 		fill(square(middle, GIMBAL_HALF, z), COLOR)
 		if settings["deadzones"]:
 			for pair in [[g[1], true], [g[2], false]]:
-				var band: Vector2 = settings["bands"][pair[0]]
+				var band: Vector2 = Vector2(-band_override, band_override) if not is_nan(band_override) else settings["bands"][pair[0]]
 				if is_nan(band.x):
 					continue
 				var low := signf(band.x) * GIMBAL_HALF if absf(band.x) >= 1.0 else travel * band.x
