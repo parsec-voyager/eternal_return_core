@@ -51,7 +51,8 @@ impl Drone {
         }
     }
 
-    /// A frame of dt flown by the controller's raw axes (as many as it has) and the keyboard's overrides (a control's
+    /// A frame of dt flown by the controller's raw axes (as many as it has; NaN for one that hasn't reported yet: at
+    /// rest) and the keyboard's overrides (a control's
     /// effect by name, -1 to 1, one-way ones 0 to 1, as if its stick were moved that way: the scene's inverts don't
     /// apply to it), with the scene's settings, through what the host knows of its surroundings (world: the selected
     /// object measured, a surface crossed)
@@ -72,7 +73,10 @@ impl Drone {
             if let Some(effect) = overrides(name) {
                 return flip(if one_way { 2.0 * effect - 1.0 } else { effect });
             }
-            axis.and_then(|a| axes.get(a as usize).copied()).unwrap_or_else(|| flip(if one_way { -1.0 } else { 0.0 }))
+            // An axis the controller hasn't reported yet (NaN) or doesn't have is at rest too
+            axis.and_then(|a| axes.get(a as usize).copied())
+                .filter(|x| x.is_finite())
+                .unwrap_or_else(|| flip(if one_way { -1.0 } else { 0.0 }))
         };
         let [ta, ya, pa, ra] = flight.axes;
         let sticks = Sticks {

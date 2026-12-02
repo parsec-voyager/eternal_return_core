@@ -33,6 +33,9 @@ var flown := 0.0
 var printed := 0.0
 var aimed := false
 var clicked := false
+## The controller axes that have reported a position (device, axis): Godot reads an axis as 0 until it first moves, which
+## for a one-way control (the orbit switch, a throttle at the bottom of its stick) is halfway on; until then it's at rest
+var reported := {}
 
 
 func _ready() -> void:
@@ -49,6 +52,16 @@ func _ready() -> void:
 			for pair in argument.trim_prefix("--controls=").split(","):
 				held[pair.get_slice(":", 0)] = float(pair.get_slice(":", 1))
 	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty() or not held.is_empty()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadMotion:
+		reported[Vector2i(event.device, event.axis)] = true
+
+
+## An axis's raw position, NAN until it has reported one (the core takes that as the control at rest)
+func axis(device: int, a: int) -> float:
+	return Input.get_joy_axis(device, a) if reported.has(Vector2i(device, a)) else NAN
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -88,7 +101,8 @@ func _process(delta: float) -> void:
 		fov = map.fov()
 	var pads := Input.get_connected_joypads()
 	if map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
-		var pressed: bool = map.click_pressed(Input.get_joy_axis(pads[0], map.click_axis()))
+		var raw := axis(pads[0], map.click_axis())
+		var pressed: bool = not is_nan(raw) and map.click_pressed(raw)
 		if pressed and not clicked:
 			map.select_center()
 		clicked = pressed
@@ -98,7 +112,7 @@ func _process(delta: float) -> void:
 		var axes := PackedFloat64Array()
 		if not pads.is_empty() and sticks.is_empty() and held.is_empty():
 			for a in range(8):
-				axes.append(Input.get_joy_axis(pads[0], a))
+				axes.append(axis(pads[0], a))
 		map.fly_controls(axes, keys(), delta)
 		global_transform.basis = map.camera_basis()
 		if autopilot > 0.0:
