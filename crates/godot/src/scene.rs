@@ -4,6 +4,8 @@
 //! its place worked out in f64 each frame (the camera at the origin: a tiny object steady beside one 10^15 times its
 //! size), and the nearest geometry (auto scale's size, gravity's way down) is the triangles' nearest point
 //! (closest::Triangles). Each object takes its color (the palette's for its size's power of two) with dark outlines.
+//! The drone stops SURFACE_FLOOR of an object's size off its surface: a mesh's corners are float32 in its own units, so
+//! a face of an object 10^15 across can't be drawn a hair from the camera (nearer than that, the screen went black).
 
 use crate::drone::{Drone, godot_axes, map_axes};
 use crate::map::{Flight, color, field, flight, floats};
@@ -16,6 +18,10 @@ use godot::prelude::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Instant;
+
+/// How near the drone comes to a surface, in its object's sizes: float32 corners are about 6e-8 of the object's size
+/// apart at worst, so a face this near is still drawn where it is
+const SURFACE_FLOOR: f64 = 1e-5;
 
 /// The outlines: each object's back faces drawn again a few pixels wider, unlit
 const OUTLINE: &str = "shader_type spatial;
@@ -47,10 +53,14 @@ pub struct ErScene {
     /// Each object's node and its place (Blender's world units and axes, f64)
     objects: Vec<(Gd<Node3D>, V3)>,
     triangles: Option<Triangles>,
+    /// Each triangle's object (its place in `sizes`), and each object's size (world units)
+    owners: Vec<usize>,
+    sizes: Vec<f64>,
     flight: Result<Flight, String>,
     drone: Drone,
     camera: V3,
-    nearest: Option<(V3, f64)>,
+    /// The nearest geometry: its point, how far, and its object's size
+    nearest: Option<(V3, f64, f64)>,
     background: Color,
     spent: f64,
     ticks: u64,
@@ -65,6 +75,8 @@ impl INode3D for ErScene {
             name: String::new(),
             objects: Vec::new(),
             triangles: None,
+            owners: Vec::new(),
+            sizes: Vec::new(),
             flight: Err("not loaded".into()),
             drone: Drone::default(),
             camera: [0.0; 3],
@@ -84,7 +96,7 @@ impl INode3D for ErScene {
 
     fn process(&mut self, _delta: f64) {
         let began = Instant::now();
-        self.nearest = self.triangles.as_ref().and_then(|t| t.nearest(self.camera));
+        self.nearest = self.nearest_at(self.camera);
         for (node, at) in self.objects.iter_mut() {
             node.set_position(godot_axes([at[0] - self.camera[0], at[1] - self.camera[1], at[2] - self.camera[2]]));
         }
@@ -119,14 +131,25 @@ impl ErScene {
         self.drone = Drone::new(self.flight.as_ref().ok());
         // The objects: their places and colors by their Godot names
         let mut wanted: BTreeMap<String, (V3, [f32; 4])> = BTreeMap::new();
-        for (name, entry) in field(&data, "objects")?.as_object().ok_or("objects: not a table")? {
+        let objects = field(&data, "objects")?.as_object().ok_or("objects: not a table")?;
+        for (name, entry) in objects {
             let at: V3 = floats(entry, "location")?.try_into().map_err(|_| format!("{name}: a location not three numbers"))?;
             wanted.insert(node_name(name), (at, color(field(entry, "color")?)?));
+        }
+        // Each triangle's object, the objects' triangles in turn as the file has them
+        for (k, name) in field(&data, "order")?.as_array().ok_or("order: not a list")?.iter().enumerate() {
+            let entry = name.as_str().and_then(|n| objects.get(n)).ok_or("order: an object the scene hasn't")?;
+            let count = entry.get("triangles").and_then(|c| c.as_u64()).ok_or("an object's count of triangles")? as usize;
+            self.sizes.push(entry.get("size").and_then(|s| s.as_f64()).unwrap_or(0.0));
+            self.owners.extend(std::iter::repeat_n(k, count));
         }
         // The triangles, every three corners nine f64s
         let bytes = std::fs::read(folder.join(field(&data, "triangles")?.as_str().ok_or("the triangles' file")?)).map_err(|e| format!("the triangles: {e}"))?;
         let values: Vec<f64> = bytes.as_chunks::<8>().0.iter().map(|b| f64::from_le_bytes(*b)).collect();
         let triangles: Vec<[V3; 3]> = values.as_chunks::<9>().0.iter().map(|t| [[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]]).collect();
+        if triangles.len() != self.owners.len() {
+            return Err(format!("{} triangles for objects of {}", triangles.len(), self.owners.len()));
+        }
         self.triangles = Some(Triangles::new(triangles));
         // The meshes
         let glb = folder.join(field(&data, "glb")?.as_str().ok_or("the glTF's file")?);
@@ -176,7 +199,31 @@ impl ErScene {
     }
 
     fn height_now(&self) -> f64 {
-        self.nearest.map_or(1.0, |(_, d)| d.max(1e-300))
+        self.nearest.map_or(1.0, |(_, d, _)| d.max(1e-300))
+    }
+
+    /// The geometry nearest p: its point, how far, and its object's size
+    fn nearest_at(&self, p: V3) -> Option<(V3, f64, f64)> {
+        let (point, d, t) = self.triangles.as_ref()?.nearest_triangle(p)?;
+        Some((point, d, self.owners.get(t).and_then(|&o| self.sizes.get(o)).copied().unwrap_or(0.0)))
+    }
+
+    /// The camera kept SURFACE_FLOOR of the nearest object's size off its surface (moved back out along the way it
+    /// was off it, the drone's velocity into it taken away); the nearest geometry from there
+    fn keep_off(&mut self, away: V3) {
+        let Some((point, d, size)) = self.nearest_at(self.camera) else { return };
+        let floor = size * SURFACE_FLOOR;
+        if d < floor {
+            let out = if d > 0.0 {
+                [(self.camera[0] - point[0]) / d, (self.camera[1] - point[1]) / d, (self.camera[2] - point[2]) / d]
+            } else {
+                let length = (away[0] * away[0] + away[1] * away[1] + away[2] * away[2]).sqrt();
+                if length > 0.0 { [away[0] / length, away[1] / length, away[2] / length] } else { [0.0, 0.0, 1.0] }
+            };
+            self.camera = [point[0] + out[0] * floor, point[1] + out[1] * floor, point[2] + out[2] * floor];
+            self.drone.stop_into(out);
+        }
+        self.nearest = self.nearest_at(self.camera);
     }
 }
 
@@ -185,20 +232,23 @@ impl ErScene {
     /// The camera moved by delta (Godot's axes, world units)
     #[func]
     fn fly(&mut self, delta: Vector3) {
+        let away = self.nearest.map_or([0.0; 3], |(p, _, _)| [self.camera[0] - p[0], self.camera[1] - p[1], self.camera[2] - p[2]]);
         let d = map_axes(delta);
         self.camera = [self.camera[0] + d[0], self.camera[1] + d[1], self.camera[2] + d[2]];
+        self.keep_off(away);
     }
 
     /// The drone flown by its sticks for dt (ErSurfaceMap.fly_sticks()), the nearest geometry its surface
     #[func]
     fn fly_sticks(&mut self, throttle: f64, yaw: f64, pitch: f64, roll: f64, dt: f64) {
-        let (Ok(flight), Some((point, _))) = (self.flight.as_ref(), self.nearest) else { return };
+        let (Ok(flight), Some((point, _, _))) = (self.flight.as_ref(), self.nearest) else { return };
         let away = [self.camera[0] - point[0], self.camera[1] - point[1], self.camera[2] - point[2]];
         let height = self.height_now();
         let step = self.drone.fly(flight, [throttle, yaw, pitch, roll], dt, away, height);
         for k in 0..3 {
             self.camera[k] += step[k];
         }
+        self.keep_off(away);
     }
 
     /// How far the camera is from the nearest geometry (world units)
@@ -220,7 +270,7 @@ impl ErScene {
     /// Away from the nearest geometry (Godot's axes); zero before the first frame
     #[func]
     fn up(&self) -> Vector3 {
-        let Some((point, d)) = self.nearest else { return Vector3::ZERO };
+        let Some((point, d, _)) = self.nearest else { return Vector3::ZERO };
         if d <= 0.0 || d.is_nan() {
             return Vector3::ZERO;
         }

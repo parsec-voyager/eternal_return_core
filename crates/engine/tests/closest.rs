@@ -10,6 +10,8 @@ fn a_square_by_hand() {
     assert_eq!(square.nearest([0.25, 0.5, 2.0]), Some(([0.25, 0.5, 0.0], 2.0)), "over it: straight down");
     assert_eq!(square.nearest([2.0, 0.5, 0.0]), Some(([1.0, 0.5, 0.0], 1.0)), "beside it: its side");
     assert_eq!(square.nearest([-3.0, -4.0, 0.0]), Some(([0.0, 0.0, 0.0], 5.0)), "off a corner: the corner");
+    assert_eq!(square.nearest_triangle([0.75, 0.25, 1.0]).map(|(_, _, t)| t), Some(0), "the triangle under it");
+    assert_eq!(square.nearest_triangle([0.25, 0.75, 1.0]).map(|(_, _, t)| t), Some(1));
     assert_eq!(Triangles::new(vec![]).nearest([0.0; 3]), None);
 }
 

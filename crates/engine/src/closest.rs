@@ -132,10 +132,16 @@ impl Triangles {
 
     /// The point of the triangles nearest p and its distance; None for no triangles
     pub fn nearest(&self, p: V3) -> Option<(V3, f64)> {
+        self.nearest_triangle(p).map(|(q, d, _)| (q, d))
+    }
+
+    /// The point of the triangles nearest p, its distance, and which triangle it's on (its place in the triangles
+    /// given); None for no triangles
+    pub fn nearest_triangle(&self, p: V3) -> Option<(V3, f64, usize)> {
         if self.nodes.is_empty() {
             return None;
         }
-        let (mut best, mut best2) = ([0.0; 3], f64::INFINITY);
+        let (mut best, mut best2, mut which) = ([0.0; 3], f64::INFINITY, 0);
         let mut stack = vec![0usize];
         while let Some(n) = stack.pop() {
             let node = &self.nodes[n];
@@ -149,7 +155,7 @@ impl Triangles {
                     let d = sub(q, p);
                     let d2 = dot(d, d);
                     if d2 < best2 {
-                        (best, best2) = (q, d2);
+                        (best, best2, which) = (q, d2, t);
                     }
                 }
             } else {
@@ -163,6 +169,6 @@ impl Triangles {
                 }
             }
         }
-        Some((best, best2.sqrt()))
+        Some((best, best2.sqrt(), which))
     }
 }

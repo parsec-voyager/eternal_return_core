@@ -57,6 +57,16 @@ impl Drone {
         [next.position[0] * scale, next.position[1] * scale, next.position[2] * scale]
     }
 
+    /// The drone stopped at a surface (the add-on's stop_at_surface()): its velocity into it, against `away` (a unit
+    /// vector out of it), taken away
+    pub fn stop_into(&mut self, away: V3) {
+        let v = self.state.velocity;
+        let into = v[0] * away[0] + v[1] * away[1] + v[2] * away[2];
+        if into < 0.0 {
+            self.state.velocity = [v[0] - into * away[0], v[1] - into * away[1], v[2] - into * away[2]];
+        }
+    }
+
     /// The camera's rotation in Godot's axes: the drone's, then the camera's own on it
     pub fn camera_basis(&self, flight: Option<&Flight>) -> Basis {
         let c = flight.map(|f| f.camera).unwrap_or([1.0, 0.0, 0.0, 0.0]);
