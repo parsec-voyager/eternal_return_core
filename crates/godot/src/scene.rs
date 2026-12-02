@@ -4,7 +4,10 @@
 //! its place worked out in f64 each frame (the camera at the origin: a tiny object steady beside one 10^15 times its
 //! size), and the nearest geometry (auto scale's size, gravity's way down) is the triangles' nearest point
 //! (closest::Triangles). Each object takes its color (the palette's for its size's power of two) with dark outlines.
-//! The drone stops SURFACE_FLOOR of an object's size off its surface: a mesh's corners are float32 in its own units, so
+//! Auto scale measures to the selected object (the add-on's): its origin, or with the scene's Mesh setting its surface
+//! (here, the nearest geometry's), the drone's scale kept in step with how far it is from the time it was selected; the
+//! click selects what the view points at (the first triangle a ray from the camera hits), and at the start the object
+//! in view. The drone stops SURFACE_FLOOR of an object's size off its surface: a mesh's corners are float32 in its own units, so
 //! a face of an object 10^15 across can't be drawn a hair from the camera (nearer than that, the screen went black).
 
 use crate::drone::{Drone, godot_axes, map_axes};
@@ -53,9 +56,15 @@ pub struct ErScene {
     /// Each object's node and its place (Blender's world units and axes, f64)
     objects: Vec<(Gd<Node3D>, V3)>,
     triangles: Option<Triangles>,
-    /// Each triangle's object (its place in `sizes`), and each object's size (world units)
+    /// Each triangle's object (its place in `sizes`), and each object's size, origin (world units) and name
     owners: Vec<usize>,
     sizes: Vec<f64>,
+    origins: Vec<V3>,
+    names: Vec<String>,
+    /// The selected object, and how far from what auto scale measures to the drone was a drone meter at its size
+    /// when it was selected (world units: its scale stays that distance over this)
+    selected: Option<usize>,
+    per_meter: Option<f64>,
     flight: Result<Flight, String>,
     drone: Drone,
     camera: V3,
@@ -77,6 +86,10 @@ impl INode3D for ErScene {
             triangles: None,
             owners: Vec::new(),
             sizes: Vec::new(),
+            origins: Vec::new(),
+            names: Vec::new(),
+            selected: None,
+            per_meter: None,
             flight: Err("not loaded".into()),
             drone: Drone::default(),
             camera: [0.0; 3],
@@ -97,6 +110,9 @@ impl INode3D for ErScene {
     fn process(&mut self, _delta: f64) {
         let began = Instant::now();
         self.nearest = self.nearest_at(self.camera);
+        if self.selected.is_none() && self.flight.is_ok() {
+            self.select_center();
+        }
         for (node, at) in self.objects.iter_mut() {
             node.set_position(godot_axes([at[0] - self.camera[0], at[1] - self.camera[1], at[2] - self.camera[2]]));
         }
@@ -141,12 +157,18 @@ impl ErScene {
             let entry = name.as_str().and_then(|n| objects.get(n)).ok_or("order: an object the scene hasn't")?;
             let count = entry.get("triangles").and_then(|c| c.as_u64()).ok_or("an object's count of triangles")? as usize;
             self.sizes.push(entry.get("size").and_then(|s| s.as_f64()).unwrap_or(0.0));
+            self.origins.push(floats(entry, "location")?.try_into().map_err(|_| "an object's location")?);
+            self.names.push(name.as_str().unwrap_or("").to_string());
             self.owners.extend(std::iter::repeat_n(k, count));
         }
         // The triangles, every three corners nine f64s
         let bytes = std::fs::read(folder.join(field(&data, "triangles")?.as_str().ok_or("the triangles' file")?)).map_err(|e| format!("the triangles: {e}"))?;
         let values: Vec<f64> = bytes.as_chunks::<8>().0.iter().map(|b| f64::from_le_bytes(*b)).collect();
         let triangles: Vec<[V3; 3]> = values.as_chunks::<9>().0.iter().map(|t| [[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]]).collect();
+        // Selected at the start, if the export chose (else the object in view at the first frame)
+        if let Some(name) = data.get("selected").and_then(|n| n.as_str()) {
+            self.selected = self.names.iter().position(|n| n == name);
+        }
         if triangles.len() != self.owners.len() {
             return Err(format!("{} triangles for objects of {}", triangles.len(), self.owners.len()));
         }
@@ -202,6 +224,20 @@ impl ErScene {
         self.nearest.map_or(1.0, |(_, d, _)| d.max(1e-300))
     }
 
+    /// What auto scale and gravity measure to: how far it is, and the way from it to the camera (the selected object's
+    /// origin; with the scene's Mesh setting, or nothing selected, the nearest geometry)
+    fn measured(&self) -> Option<(f64, V3)> {
+        let mesh = self.flight.as_ref().map_or(true, |f| f.auto_scale_mesh);
+        match (self.selected, mesh) {
+            (Some(o), false) => {
+                let at = self.origins[o];
+                let away = [self.camera[0] - at[0], self.camera[1] - at[1], self.camera[2] - at[2]];
+                Some(((away[0] * away[0] + away[1] * away[1] + away[2] * away[2]).sqrt(), away))
+            }
+            _ => self.nearest.map(|(point, d, _)| (d, [self.camera[0] - point[0], self.camera[1] - point[1], self.camera[2] - point[2]])),
+        }
+    }
+
     /// The geometry nearest p: its point, how far, and its object's size
     fn nearest_at(&self, p: V3) -> Option<(V3, f64, f64)> {
         let (point, d, t) = self.triangles.as_ref()?.nearest_triangle(p)?;
@@ -241,14 +277,64 @@ impl ErScene {
     /// The drone flown by its sticks for dt (ErSurfaceMap.fly_sticks()), the nearest geometry its surface
     #[func]
     fn fly_sticks(&mut self, throttle: f64, yaw: f64, pitch: f64, roll: f64, dt: f64) {
-        let (Ok(flight), Some((point, _, _))) = (self.flight.as_ref(), self.nearest) else { return };
-        let away = [self.camera[0] - point[0], self.camera[1] - point[1], self.camera[2] - point[2]];
-        let height = self.height_now();
-        let step = self.drone.fly(flight, [throttle, yaw, pitch, roll], dt, away, height);
+        let (Ok(flight), Some((d, away))) = (self.flight.as_ref(), self.measured()) else { return };
+        let per_meter = *self.per_meter.get_or_insert(d / flight.drone_scale);
+        let scale = if per_meter > 0.0 { d / per_meter } else { flight.drone_scale };
+        let step = self.drone.fly(flight, [throttle, yaw, pitch, roll], dt, away, scale);
         for k in 0..3 {
             self.camera[k] += step[k];
         }
         self.keep_off(away);
+    }
+
+    /// The click: the object the view points at selected (the first triangle a ray from the camera along the view
+    /// hits), auto scale measuring to it from now, the drone at its size now; nothing hit, the selection stays
+    #[func]
+    fn select_center(&mut self) {
+        let (Some(triangles), Ok(flight)) = (self.triangles.as_ref(), self.flight.as_ref()) else { return };
+        let Some((_, t)) = triangles.ray(self.camera, self.drone.view(Some(flight))) else { return };
+        let Some(&owner) = self.owners.get(t) else { return };
+        // The drone's size now, before the measure changes
+        let scale = match (self.measured(), self.per_meter) {
+            (Some((d, _)), Some(per)) if per > 0.0 => d / per,
+            _ => flight.drone_scale,
+        };
+        self.selected = Some(owner);
+        self.per_meter = self.measured().map(|(d, _)| d / scale);
+    }
+
+    /// The selected object's name ("" for none)
+    #[func]
+    fn selected_name(&self) -> GString {
+        GString::from(self.selected.map_or("", |o| self.names[o].as_str()))
+    }
+
+    /// The camera's horizontal field of view (degrees: the scene's lens), 0 if none
+    #[func]
+    fn fov(&self) -> f64 {
+        self.flight.as_ref().ok().and_then(|f| f.fov).unwrap_or(0.0)
+    }
+
+    /// The click's controller axis, -1 for none
+    #[func]
+    fn click_axis(&self) -> i64 {
+        self.flight.as_ref().ok().and_then(|f| f.click).unwrap_or(-1)
+    }
+
+    /// The click read from its axis's raw position (-1 to 1) as the scene converts it (inverted, a one-way control's
+    /// stick mapped to 0..1, the deadzone cut out): pressed past half
+    #[func]
+    fn click_pressed(&self, raw: f64) -> bool {
+        let Ok(f) = self.flight.as_ref() else { return false };
+        let mut x = if f.click_invert { -raw } else { raw };
+        if !f.click_centered {
+            x = (x + 1.0) / 2.0;
+        }
+        x = x.clamp(0.0, 1.0);
+        if f.click_deadzone > 0.0 {
+            x = if x <= f.click_deadzone { 0.0 } else { (x - f.click_deadzone) / (1.0 - f.click_deadzone) };
+        }
+        x > 0.5
     }
 
     /// How far the camera is from the nearest geometry (world units)
@@ -306,7 +392,13 @@ impl ErScene {
     #[func]
     fn stats(&self) -> GString {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
-        GString::from(format!("nearest geometry {:.3e} away, {} objects, tick {:.2} ms", self.height_now(), self.objects.len(), ms).as_str())
+        let mesh = self.flight.as_ref().map_or(true, |f| f.auto_scale_mesh);
+        let about = match self.selected {
+            Some(o) if !mesh => format!("auto scale about {}'s origin, {:.3e} away", self.names[o], self.measured().map_or(0.0, |(d, _)| d)),
+            Some(o) => format!("auto scale to the nearest surface ({} selected)", self.names[o]),
+            None => "auto scale to the nearest surface".to_string(),
+        };
+        GString::from(format!("nearest geometry {:.3e} away, {about}, tick {:.2} ms", self.height_now(), ms).as_str())
     }
 
     #[func]

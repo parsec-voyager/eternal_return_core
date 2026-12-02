@@ -1,8 +1,9 @@
 //! The drone as the core flies it, for any of the host's nodes (a surface map's, a scene's): its sticks turned into
 //! thrust and rates by the scene's settings (the core's rates), its physics stepped in its own meters (the core's
-//! step()), gravity toward the nearest surface, and auto scale's size: the drone's height over that surface stays
-//! DRONE_HEIGHT of its meters (it shrinks as it nears the surface, so a dive goes on). Map or world units in the
-//! map's or Blender's axes (z up); the camera sits on the drone as the scene's rig has it.
+//! step()), gravity toward what it's pulled to, and moved at auto scale's size (world units a drone meter: the host
+//! keeps it in step with how far the drone is from what auto scale measures to, so it shrinks as it nears it and a
+//! dive goes on; a surface map's: its height over DRONE_HEIGHT). Map or world units in the map's or Blender's axes (z
+//! up); the camera sits on the drone as the scene's rig has it.
 
 use crate::map::Flight;
 use eternal_return_core::physics::{quat_multiply, rotation_matrix};
@@ -11,7 +12,7 @@ use eternal_return_core::{DroneParams, DroneState};
 use eternal_return_engine::chart::V3;
 use godot::prelude::{Basis, Vector3};
 
-/// The drone's height over the nearest surface in its own meters, which auto scale keeps
+/// A surface map's drone: its height over the surface in its own meters, which auto scale keeps
 pub const DRONE_HEIGHT: f64 = 10.0;
 
 /// The drone's velocity (its meters a second) and orientation; its place is the host's camera's
@@ -33,9 +34,9 @@ impl Drone {
         drone
     }
 
-    /// Flown by raw sticks (throttle, yaw, pitch, roll: -1 to 1, as the controller reports them) for dt, the nearest
-    /// surface `height` away (units) the way `away` points from it: the camera's move (units)
-    pub fn fly(&mut self, flight: &Flight, sticks: [f64; 4], dt: f64, away: V3, height: f64) -> V3 {
+    /// Flown by raw sticks (throttle, yaw, pitch, roll: -1 to 1, as the controller reports them) for dt, pulled
+    /// against `away` (from what gravity pulls toward), at `scale` world units a drone meter: the camera's move
+    pub fn fly(&mut self, flight: &Flight, sticks: [f64; 4], dt: f64, away: V3, scale: f64) -> V3 {
         let [throttle, yaw, pitch, roll] = sticks;
         let commands = sticks_to_commands(&Sticks { throttle, yaw, pitch, roll }, &flight.settings);
         let (level, limit) = flight_mode_params(&flight.settings);
@@ -52,7 +53,6 @@ impl Drone {
             angle_limit: limit,
         };
         let next = eternal_return_core::step(&self.state, &commands, &params, dt);
-        let scale = height / DRONE_HEIGHT;
         self.state = DroneState { position: [0.0; 3], velocity: next.velocity, orientation: next.orientation };
         [next.position[0] * scale, next.position[1] * scale, next.position[2] * scale]
     }
@@ -65,6 +65,13 @@ impl Drone {
         if into < 0.0 {
             self.state.velocity = [v[0] - into * away[0], v[1] - into * away[1], v[2] - into * away[2]];
         }
+    }
+
+    /// Which way the camera looks, in the map's or Blender's axes (a unit vector)
+    pub fn view(&self, flight: Option<&Flight>) -> V3 {
+        let c = flight.map(|f| f.camera).unwrap_or([1.0, 0.0, 0.0, 0.0]);
+        let r = rotation_matrix(quat_multiply(self.state.orientation, c));
+        [-r[0][2], -r[1][2], -r[2][2]]
     }
 
     /// The camera's rotation in Godot's axes: the drone's, then the camera's own on it

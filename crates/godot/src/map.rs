@@ -65,6 +65,29 @@ pub struct Flight {
     pub gravity: f64,
     pub camera_rotation: Option<Quat>,
     pub camera: Quat,
+    /// The click (select what the view points at): its controller axis, inverted, centered, deadzone
+    pub click: Option<i64>,
+    pub click_invert: bool,
+    pub click_centered: bool,
+    pub click_deadzone: f64,
+    /// Auto scale measured to the selected object's surface (true) or its origin (false)
+    pub auto_scale_mesh: bool,
+    /// The drone's scale at the start (world units a drone meter)
+    pub drone_scale: f64,
+    /// The camera's horizontal field of view (degrees), from its lens and sensor
+    pub fov: Option<f64>,
+}
+
+/// A camera's horizontal field of view (degrees) from its lens (mm), sensor (mm), its fit and the picture's aspect,
+/// as Blender works it out: the sensor across the width (horizontal, or automatic on a wide picture), else the height
+fn field_of_view(lens: &Value) -> Option<f64> {
+    let (focal, sensor) = (lens.get("lens")?.as_f64()?, lens.get("sensor")?.as_f64()?);
+    let aspect = lens.get("aspect").and_then(|a| a.as_f64()).unwrap_or(16.0 / 9.0);
+    let fit = lens.get("fit").and_then(|f| f.as_str()).unwrap_or("AUTO");
+    let across = (sensor / (2.0 * focal)).atan();
+    let width_fit = fit == "HORIZONTAL" || (fit == "AUTO" && aspect >= 1.0);
+    let horizontal = if width_fit { across } else { (across.tan() * aspect).atan() };
+    (focal > 0.0).then_some(2.0 * horizontal.to_degrees())
 }
 
 /// A scene's flight as tools/export_common.py writes it
@@ -105,6 +128,13 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
         gravity: number(value, "gravity")?,
         camera_rotation: quat("camera_rotation")?,
         camera: quat("camera")?.unwrap_or([1.0, 0.0, 0.0, 0.0]),
+        click: value.get("click").and_then(|a| a.as_i64()),
+        click_invert: value.get("click_invert").and_then(|b| b.as_bool()).unwrap_or(false),
+        click_centered: value.get("click_centered").and_then(|b| b.as_bool()).unwrap_or(false),
+        click_deadzone: value.get("click_deadzone").and_then(|d| d.as_f64()).unwrap_or(0.1),
+        auto_scale_mesh: value.get("auto_scale_mesh").and_then(|b| b.as_bool()).unwrap_or(true),
+        drone_scale: value.get("drone_scale").and_then(|d| d.as_f64()).filter(|d| *d > 0.0).unwrap_or(1.0),
+        fov: value.get("lens").and_then(field_of_view),
     })
 }
 

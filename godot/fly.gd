@@ -4,6 +4,8 @@ extends Camera3D
 ## - The drone (a controller connected, or --drone): the scene's sticks fly the engine's drone (ErSurfaceMap
 ##   .fly_sticks(): the core's rates and physics, auto scale's size), its axes mapped as the scene maps them; without
 ##   a controller the keys read as the radio's sticks would: W/S throttle, A/D yaw, the arrows pitch and roll.
+## - The click (the scene's click axis on the controller, or Space) selects what the view points at: a scene's auto
+##   scale measures to it from then.
 ## - Free flight otherwise: WASD move along the view, Q/E down and up, the mouse turns it; its speed is its height
 ##   over the surface a second (times speed), so it flies the same at every scale.
 ## --autopilot=<s>: a test flight of that long, the floor's stats printed every second, then quit: a dive toward the
@@ -19,6 +21,7 @@ var drone := false
 var flown := 0.0
 var printed := 0.0
 var aimed := false
+var clicked := false
 
 
 func _ready() -> void:
@@ -36,6 +39,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate(Vector3.UP, -event.relative.x * turn)
 		rotate_object_local(Vector3.RIGHT, -event.relative.y * turn)
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_SPACE and map.has_method("select_center"):
+		map.select_center()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 
@@ -53,6 +58,15 @@ func _process(delta: float) -> void:
 	var h: float = map.height()
 	near = map.clip_start()
 	far = map.clip_end()
+	if map.has_method("fov") and map.fov() > 0.0:
+		keep_aspect = Camera3D.KEEP_WIDTH
+		fov = map.fov()
+	var pads := Input.get_connected_joypads()
+	if map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
+		var pressed: bool = map.click_pressed(Input.get_joy_axis(pads[0], map.click_axis()))
+		if pressed and not clicked:
+			map.select_center()
+		clicked = pressed
 	# A controller found since (Godot finds them a few frames in) flies the drone too
 	var flying := drone or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())
 	if flying and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:

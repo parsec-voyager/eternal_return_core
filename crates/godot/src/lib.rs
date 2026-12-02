@@ -13,7 +13,7 @@ mod scene;
 mod workers;
 
 use dashu::integer::IBig;
-use drone::{Drone, godot_axes, map_axes};
+use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes};
 use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
 use eternal_return_engine::cells::Floor;
@@ -193,7 +193,7 @@ impl ErSurfaceMap {
         let Some(flight) = map.flight.as_ref().ok() else { return };
         let rho = map.rho;
         let away = [self.camera[0] - rho * found.foot[0], self.camera[1] - rho * found.foot[1], self.camera[2] - rho * found.foot[2]];
-        let step = self.drone.fly(flight, [throttle, yaw, pitch, roll], dt, away, self.height);
+        let step = self.drone.fly(flight, [throttle, yaw, pitch, roll], dt, away, self.height / DRONE_HEIGHT);
         for k in 0..3 {
             self.camera[k] += step[k];
         }
@@ -209,6 +209,18 @@ impl ErSurfaceMap {
     #[func]
     fn stick_inverted(&self, stick: GString) -> bool {
         stick_index(&stick.to_string()).and_then(|i| Some(self.map.as_ref()?.flight.as_ref().ok()?.invert[i])).unwrap_or(false)
+    }
+
+    /// The camera's horizontal field of view (degrees: the scene's lens), 0 if the map has none
+    #[func]
+    fn fov(&self) -> f64 {
+        self.map.as_ref().and_then(|m| m.flight.as_ref().ok()?.fov).unwrap_or(0.0)
+    }
+
+    /// The click's controller axis, -1 for none
+    #[func]
+    fn click_axis(&self) -> i64 {
+        self.map.as_ref().and_then(|m| m.flight.as_ref().ok()?.click).unwrap_or(-1)
     }
 
     /// Whether the map came with a flight to fly (the scene's sticks and physics)

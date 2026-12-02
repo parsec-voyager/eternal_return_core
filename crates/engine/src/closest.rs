@@ -1,7 +1,8 @@
-//! The point of a set of triangles nearest a point: a scene's meshes, for how far the drone is from the nearest
-//! geometry (auto scale's size, gravity's way down) where no surface map gives a point below. The triangles in a
-//! bounding volume hierarchy (their middles split in half along the longest side, a few to a leaf), searched nearest
-//! box first and pruned by the nearest point found so far.
+//! The point of a set of triangles nearest a point, and the first a ray hits: a scene's meshes, for how far the drone
+//! is from the nearest geometry (auto scale's size, gravity's way down) where no surface map gives a point below, and
+//! what the drone's view points at (the add-on's click at the middle of the view). The triangles in a bounding volume
+//! hierarchy (their middles split in half along the longest side, a few to a leaf), searched nearest box first and
+//! pruned by the best found so far.
 
 use crate::chart::V3;
 
@@ -68,6 +69,49 @@ pub fn nearest_on_triangle(p: V3, a: V3, b: V3, c: V3) -> V3 {
     let denominator = 1.0 / (va + vb + vc);
     let (v, w) = (vb * denominator, vc * denominator);
     [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w]
+}
+
+/// How far along a ray (origin, direction) it enters the box lo..hi, if it does before `most` (0 starting inside)
+fn box_entry(origin: V3, inverse: V3, lo: V3, hi: V3, most: f64) -> Option<f64> {
+    let (mut near, mut far) = (0.0f64, most);
+    for k in 0..3 {
+        let (a, b) = ((lo[k] - origin[k]) * inverse[k], (hi[k] - origin[k]) * inverse[k]);
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        // (A NaN, a ray along a face of the box, keeps the bounds it had)
+        if a > near {
+            near = a;
+        }
+        if b < far {
+            far = b;
+        }
+        if near > far {
+            return None;
+        }
+    }
+    Some(near)
+}
+
+/// How far along a ray (origin, direction) it hits triangle abc, if it does ahead of it (Moller and Trumbore's test)
+pub fn ray_triangle(origin: V3, direction: V3, a: V3, b: V3, c: V3) -> Option<f64> {
+    let (ab, ac) = (sub(b, a), sub(c, a));
+    let p = [direction[1] * ac[2] - direction[2] * ac[1], direction[2] * ac[0] - direction[0] * ac[2], direction[0] * ac[1] - direction[1] * ac[0]];
+    let det = dot(ab, p);
+    if det == 0.0 || det.is_nan() {
+        return None;
+    }
+    let inverse = 1.0 / det;
+    let t0 = sub(origin, a);
+    let u = dot(t0, p) * inverse;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = [t0[1] * ab[2] - t0[2] * ab[1], t0[2] * ab[0] - t0[0] * ab[2], t0[0] * ab[1] - t0[1] * ab[0]];
+    let v = dot(direction, q) * inverse;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = dot(ac, q) * inverse;
+    (t > 0.0).then_some(t)
 }
 
 /// The square of the distance from p to the box lo..hi (0 inside)
@@ -170,5 +214,41 @@ impl Triangles {
             }
         }
         Some((best, best2.sqrt(), which))
+    }
+
+    /// The first triangle a ray (origin, direction) hits: how far along it (in direction's lengths), and which
+    /// triangle; None if it hits none
+    pub fn ray(&self, origin: V3, direction: V3) -> Option<(f64, usize)> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let inverse = [1.0 / direction[0], 1.0 / direction[1], 1.0 / direction[2]];
+        let (mut best, mut which) = (f64::INFINITY, None);
+        let mut stack = vec![0usize];
+        while let Some(n) = stack.pop() {
+            let node = &self.nodes[n];
+            if box_entry(origin, inverse, node.lo, node.hi, best).is_none() {
+                continue;
+            }
+            if node.count > 0 {
+                for &t in &self.order[node.start..node.start + node.count] {
+                    let [a, b, c] = self.triangles[t];
+                    if let Some(at) = ray_triangle(origin, direction, a, b, c)
+                        && at < best
+                    {
+                        (best, which) = (at, Some(t));
+                    }
+                }
+            } else {
+                let (left, right) = (n + 1, node.right);
+                let entry = |i: usize| box_entry(origin, inverse, self.nodes[i].lo, self.nodes[i].hi, best).unwrap_or(f64::INFINITY);
+                if entry(left) < entry(right) {
+                    stack.extend([right, left]);
+                } else {
+                    stack.extend([left, right]);
+                }
+            }
+        }
+        which.map(|t| (best, t))
     }
 }
