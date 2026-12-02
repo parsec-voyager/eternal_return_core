@@ -2,3 +2,6 @@
 bin/
 maps/
 .godot/
+build/
+addons/godotopenxrvendors/
+android/

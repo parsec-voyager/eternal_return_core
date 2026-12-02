@@ -29,6 +29,8 @@ var maps: Array[String] = []
 var since_load := 0.0
 const THUMBNAIL_AFTER := 2.0
 var taking := false
+## The headset (xr.gd), when OpenXR started (the Quest)
+var xr: Node
 
 
 func _ready() -> void:
@@ -84,6 +86,15 @@ func _ready() -> void:
 	add_child(layer)
 	show_text(ui.app("text"))
 	hud.show_fps = ui.app("fps")
+	# The headset, if OpenXR started (project setting xr/openxr/enabled, on for Android: the Quest)
+	var openxr := XRServer.find_interface("OpenXR")
+	if openxr != null and openxr.is_initialized():
+		xr = Node.new()
+		xr.set_script(load("res://xr.gd"))
+		add_child(xr)
+		xr.start(self)
+		if fog != null:
+			fog.visible = false
 	# A test flight's --text: the text shown this run, the choice left as it was
 	if OS.get_cmdline_user_args().has("--text"):
 		show_text(true)
@@ -125,7 +136,7 @@ func app_changed(id: String, value: Variant) -> void:
 			hud.show_fps = value
 		"fog":
 			if fog != null:
-				fog.visible = map_fog and value
+				fog.visible = map_fog and value and xr == null
 
 
 ## The map at path flown from its start, in place of the one before
@@ -168,7 +179,7 @@ func load_map(path: String) -> void:
 		fog.material_override.shader = load("res://fog.gdshader")
 		camera.add_child(fog)
 	map_fog = sky.has("fog_extinction")
-	fog.visible = map_fog and ui.app("fog")
+	fog.visible = map_fog and ui.app("fog") and xr == null
 	if map_fog:
 		var color: Color = sky["color"]
 		fog.material_override.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
@@ -222,13 +233,15 @@ func _process(delta: float) -> void:
 		return
 	# A map with no picture yet gets one of its view a few seconds in (not a headless run's: it draws nothing)
 	since_load += delta
-	if since_load >= THUMBNAIL_AFTER and since_load - delta < THUMBNAIL_AFTER and not ui.is_open \
+	if since_load >= THUMBNAIL_AFTER and since_load - delta < THUMBNAIL_AFTER and not ui.is_open and xr == null \
 			and DisplayServer.get_name() != "headless" and not ui.has_thumbnail():
 		take_thumbnail()
 	# The view's clip planes and lens, and the fog's distance, as the frame's flight and the map's tick left the drone
 	# (this runs after both: process_priority): a surface map's loop or recenter rescales the world in its tick, and set
 	# before it, both were a loop's factor off for that frame
 	camera.view()
+	if xr != null:
+		xr.place()
 	if fog != null and fog.visible:
 		fog.material_override.set_shader_parameter("distance", map.fog_distance())
 	if not text_shown:

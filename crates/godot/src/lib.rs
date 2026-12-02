@@ -158,8 +158,7 @@ impl INode3D for ErSurfaceMap {
     }
 
     fn ready(&mut self) {
-        let path = godot::classes::ProjectSettings::singleton().globalize_path(&self.map_path).to_string();
-        let map = match Map::load(&path) {
+        let map = match Map::load(&self.map_path.to_string()) {
             Ok(map) => Arc::new(map),
             Err(error) => {
                 godot_error!("ErSurfaceMap: {error}");
@@ -387,6 +386,13 @@ impl ErSurfaceMap {
     #[func]
     fn height(&self) -> f64 {
         self.height
+    }
+
+    /// The drone's size: map units a drone meter (its shown pose's scale), what a VR host's world scale follows so a
+    /// real meter of head movement is a meter of the drone's
+    #[func]
+    fn drone_scale(&self) -> f64 {
+        self.drone.shown().scale
     }
 
     #[func]
@@ -916,6 +922,21 @@ impl ErSurfaceMap {
         }
         (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
     }
+}
+
+/// A file's bytes as Godot reads it (FileAccess: res:// in the project or the APK, user://, or a path on disk), so a
+/// map's files load where res:// is no folder (the Quest: inside the APK, where std::fs can't reach)
+pub(crate) fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    use godot::classes::FileAccess;
+    let gpath = GString::from(path);
+    if !FileAccess::file_exists(&gpath) {
+        return Err(format!("{path}: no such file"));
+    }
+    let bytes = FileAccess::get_file_as_bytes(&gpath);
+    if bytes.is_empty() {
+        return Err(format!("{path}: {:?}", FileAccess::get_open_error()));
+    }
+    Ok(bytes.to_vec())
 }
 
 /// A scene's sky for main.gd's sky and fog (sky.gdshader, fog.gdshader): color (linear), and with a sun its direction

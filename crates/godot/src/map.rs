@@ -760,8 +760,10 @@ fn bars(value: &Value) -> Result<Vec<OwnedBars>, String> {
 }
 
 impl Map {
+    /// A map from its file (the add-on's tools/export_map.py), read through Godot's files (read_file(): inside the
+    /// APK on the Quest, where res:// isn't a folder)
     pub fn load(path: &str) -> Result<Map, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let text = String::from_utf8(crate::read_file(path)?).map_err(|e| format!("{path}: {e}"))?;
         let data: Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
         let m = field(&data, "mesh")?;
         let corners: Vec<Vec<usize>> = field(m, "corners")?

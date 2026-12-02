@@ -33,6 +33,8 @@ var held := {}
 const KEYS := {"throttle": [KEY_W, KEY_S], "yaw": [KEY_D, KEY_A], "pitch": [KEY_UP, KEY_DOWN], "roll": [KEY_RIGHT, KEY_LEFT],
 	"scale": [KEY_X, KEY_Z], "zoom": [KEY_V, KEY_C], "lens_clip": [KEY_BRACKETRIGHT, KEY_BRACKETLEFT], "brake": [KEY_B, KEY_NONE], "orbit": [KEY_O, KEY_NONE]}
 var drone := false
+## Controls' effects from elsewhere (xr.gd: the headset's controllers), on top of the keyboard's
+var extra := {}
 var flown := 0.0
 var printed := 0.0
 var aimed := false
@@ -92,7 +94,7 @@ func keys() -> Dictionary:
 		for k in range(mini(sticks.size(), 4)):
 			out[["throttle", "yaw", "pitch", "roll"][k]] = sticks[k]
 		return out
-	var out := {}
+	var out := extra.duplicate()
 	for control in KEYS:
 		var plus: Key = KEYS[control][0]
 		var minus: Key = KEYS[control][1]

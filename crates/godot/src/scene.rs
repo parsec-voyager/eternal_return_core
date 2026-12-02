@@ -244,10 +244,14 @@ impl Surroundings for Around<'_> {
 
 impl ErScene {
     fn load(&mut self) -> Result<(), String> {
-        let path = godot::classes::ProjectSettings::singleton().globalize_path(&self.map_path).to_string();
-        let folder = std::path::Path::new(&path).parent().ok_or("a scene path without a folder")?.to_path_buf();
-        let data: Value = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?)
-            .map_err(|e| format!("{path}: {e}"))?;
+        // Read through Godot's files (crate::read_file(): inside the APK on the Quest), its other files beside it
+        let path = self.map_path.to_string();
+        let folder = match path.rfind('/') {
+            Some(i) => path[..=i].to_string(),
+            None => String::new(),
+        };
+        let text = String::from_utf8(crate::read_file(&path)?).map_err(|e| format!("{path}: {e}"))?;
+        let data: Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
         self.name = field(&data, "name")?.as_str().unwrap_or("scene").to_string();
         let colors = field(&data, "colors")?;
         let (outline, background) = (color(field(colors, "outline")?)?, color(field(colors, "background")?)?);
@@ -298,7 +302,7 @@ impl ErScene {
         // Selected at the start: the one the scene pins, else the export's choice (its config is in the flight already)
         self.selected = self.pinned.or(data.get("selected").and_then(|n| n.as_str()).and_then(index));
         // The triangles, every three corners nine f64s
-        let bytes = std::fs::read(folder.join(field(&data, "triangles")?.as_str().ok_or("the triangles' file")?))
+        let bytes = crate::read_file(&format!("{folder}{}", field(&data, "triangles")?.as_str().ok_or("the triangles' file")?))
             .map_err(|e| format!("the triangles: {e}"))?;
         let values: Vec<f64> = bytes.as_chunks::<8>().0.iter().map(|b| f64::from_le_bytes(*b)).collect();
         let triangles: Vec<[V3; 3]> = values
@@ -313,12 +317,12 @@ impl ErScene {
         self.triangles = Some(Triangles::new(triangles));
         self.own = self.own_triangles();
         // The meshes, under the stage
-        let glb = folder.join(field(&data, "glb")?.as_str().ok_or("the glTF's file")?);
+        let glb = format!("{folder}{}", field(&data, "glb")?.as_str().ok_or("the glTF's file")?);
         let mut document = GltfDocument::new_gd();
         let state = GltfState::new_gd();
-        let error = document.append_from_file(glb.to_string_lossy().as_ref(), &state);
+        let error = document.append_from_file(&glb, &state);
         if error != godot::global::Error::OK {
-            return Err(format!("{}: {error:?}", glb.display()));
+            return Err(format!("{glb}: {error:?}"));
         }
         let root = document.generate_scene(&state).ok_or("the glTF made no scene")?;
         let mut stage = Node3D::new_alloc();
@@ -527,6 +531,13 @@ impl ErScene {
     #[func]
     fn height(&self) -> f64 {
         self.height_now()
+    }
+
+    /// The drone's size: map units a drone meter (its shown pose's scale), what a VR host's world scale follows so a
+    /// real meter of head movement is a meter of the drone's
+    #[func]
+    fn drone_scale(&self) -> f64 {
+        self.drone.shown().scale
     }
 
     #[func]

@@ -1,4 +1,6 @@
-; The engine's host (crates/godot), built with `cargo build --release -p eternal_return_godot` and copied to bin/
+; The engine's host (crates/godot), built with `cargo build --release -p eternal_return_godot` and copied to bin/;
+; for the Quest (Android, arm64) with `cargo ndk -t arm64-v8a -P 29 build --release -p eternal_return_godot`, to
+; bin/android/arm64/
 [configuration]
 entry_symbol = "gdext_rust_init"
 compatibility_minimum = 4.7
@@ -11,3 +13,5 @@ linux.debug.x86_64 = "res://bin/libeternal_return_godot.so"
 linux.release.x86_64 = "res://bin/libeternal_return_godot.so"
 windows.debug.x86_64 = "res://bin/eternal_return_godot.dll"
 windows.release.x86_64 = "res://bin/eternal_return_godot.dll"
+android.debug.arm64 = "res://bin/android/arm64/libeternal_return_godot.so"
+android.release.arm64 = "res://bin/android/arm64/libeternal_return_godot.so"
