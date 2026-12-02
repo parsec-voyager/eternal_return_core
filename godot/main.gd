@@ -1,9 +1,10 @@
 extends Node3D
 ## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor), a camera flown about it (fly.gd), a sun,
-## a plain sky, a readout (F1 hides it): the map, the controller and its axes as Godot reads them, and the floor's
-## stats; and the HUD's readouts, bottom right (Altitude, Speed, Scale, Scale Speed: those the scene shows). The maps are those the add-on's tools/export_map.py wrote into maps/, and the scenes its
-## tools/export_scene.py did (.scene.json: ErScene, a Blender scene of objects); N: the next one; --map=<path> starts
-## with another.
+## the scene's sky (sky.gdshader: its fog color, the sun's disc and glow), a readout (F1 hides it: the map, the
+## controller and its axes as Godot reads them, and the floor's stats), and the HUD's readouts, bottom right (Altitude,
+## Speed, Scale, Scale Speed: those the scene shows). The maps are those the add-on's tools/export_map.py wrote into
+## maps/, and the scenes its tools/export_scene.py did (.scene.json: ErScene, a Blender scene of objects); N: the next
+## one; --map=<path> starts with another.
 
 @export var map_path := "res://maps/torus_strapwork.json"
 var map
@@ -67,7 +68,26 @@ func load_map(path: String) -> void:
 	map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErSurfaceMap")
 	map.map_path = path
 	add_child(map)
-	environment.background_color = map.background() if map.has_method("background") else SKY
+	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one
+	var sky: Dictionary = map.sky() if map.has_method("sky") else {}
+	if sky.is_empty():
+		environment.background_mode = Environment.BG_COLOR
+		environment.background_color = map.background() if map.has_method("background") else SKY
+	else:
+		var material := ShaderMaterial.new()
+		material.shader = load("res://sky.gdshader")
+		var color: Color = sky["color"]
+		material.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
+		if sky.has("sun_direction"):
+			var sun: Color = sky["sun_color"]
+			material.set_shader_parameter("sun_direction", sky["sun_direction"])
+			material.set_shader_parameter("sun_color", Vector3(sun.r, sun.g, sun.b))
+			for name in ["whole", "starts", "brightness", "glow_strength", "glow_width"]:
+				material.set_shader_parameter(name, sky[name])
+		var whole_sky := Sky.new()
+		whole_sky.sky_material = material
+		environment.sky = whole_sky
+		environment.background_mode = Environment.BG_SKY
 	camera.map = map
 	camera.aimed = false
 	camera.basis = Basis()

@@ -228,6 +228,30 @@ impl ErSurfaceMap {
         self.map.as_ref().is_some_and(|m| m.flight.is_ok())
     }
 
+    /// The scene's sky (empty: the host's own): color (linear), and with a sun its direction (Godot's axes), color,
+    /// whole and starts (the cosines where its disc is whole and starts), brightness, and glow strengths and widths
+    #[func]
+    fn sky(&self) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Some(sky) = self.map.as_ref().and_then(|m| m.sky.clone()) else { return out };
+        let rgb = |c: [f64; 3]| Color::from_rgba(c[0] as f32, c[1] as f32, c[2] as f32, 1.0);
+        out.set("color", rgb(sky.color));
+        if let Some(sun) = sky.sun {
+            out.set("sun_direction", godot_axes(sun.direction));
+            out.set("sun_color", rgb(sun.color));
+            out.set("whole", sun.whole);
+            out.set("starts", sun.starts);
+            out.set("brightness", sun.brightness);
+            let glow = |k: usize| -> Vector3 {
+                let pick = |i: usize| sun.glow.get(i).map_or(0.0, |g| if k == 0 { g.0 } else { g.1 }) as f32;
+                Vector3::new(pick(0), pick(1), pick(2))
+            };
+            out.set("glow_strength", glow(0));
+            out.set("glow_width", glow(1));
+        }
+        out
+    }
+
     /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each
     #[func]
     fn readouts(&self) -> GString {

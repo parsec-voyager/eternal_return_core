@@ -11,7 +11,7 @@ extends Camera3D
 ##   window (Esc locks it, and frees it again: free at the start); its speed is its height over the surface a second
 ##   (times speed), so it flies the same at every scale.
 ## --autopilot=<s>: a test flight of that long, the floor's stats printed every second, then quit: a dive toward the
-## surface, or with --sticks=<throttle>,<yaw>,<pitch>,<roll> (effects: forward thrust is positive) and
+## surface (--look=<degrees under the horizon>, --dive=<heights a second>), or with --sticks=<throttle>,<yaw>,<pitch>,<roll> (effects: forward thrust is positive) and
 ## --controls=<control>:<effect>,... (scale, zoom, lens_clip, brake, orbit) the drone flown by those held. --trace prints every
 ## frame.
 
@@ -19,6 +19,10 @@ var map
 @export var speed := 1.0
 @export var turn := 0.003
 var autopilot := 0.0
+## The autopilot's view (degrees under the horizon) and how fast it dives (heights a second; it glides along the view
+## half that)
+var look := 51.3
+var dive := 0.8
 var sticks := []
 var held := {}
 ## The keyboard's controls: each control's keys (more, less)
@@ -37,6 +41,10 @@ func _ready() -> void:
 			autopilot = float(argument.trim_prefix("--autopilot=")) if "=" in argument else 20.0
 		elif argument.begins_with("--sticks="):
 			sticks = Array(argument.trim_prefix("--sticks=").split(",")).map(func(x): return float(x))
+		elif argument.begins_with("--look="):
+			look = float(argument.trim_prefix("--look="))
+		elif argument.begins_with("--dive="):
+			dive = float(argument.trim_prefix("--dive="))
 		elif argument.begins_with("--controls="):
 			for pair in argument.trim_prefix("--controls=").split(","):
 				held[pair.get_slice(":", 0)] = float(pair.get_slice(":", 1))
@@ -105,19 +113,19 @@ func _process(delta: float) -> void:
 		return
 	var up: Vector3 = map.up()
 	if up != Vector3.ZERO and (not aimed or autopilot > 0.0):
-		# Looking down at the surface, some 50 degrees under the horizon, ahead the way it looked before
+		# Looking down at the surface, some 50 degrees under the horizon (--look), ahead the way it looked before
 		var ahead := -global_transform.basis.z
 		ahead = (ahead - up * ahead.dot(up))
 		if ahead.length() < 1e-3:
 			ahead = up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.FORWARD)
 		ahead = ahead.normalized()
-		look_at(ahead * 0.8 - up, up)
+		look_at(ahead * cos(deg_to_rad(look)) - up * sin(deg_to_rad(look)), up)
 		aimed = true
 	var move := Vector3.ZERO
 	if autopilot > 0.0:
 		flown += delta
-		# Dive: toward the surface at most of the height a second, gliding along the view a share of it
-		move = global_transform.basis.inverse() * (-map.up() * 0.8) + Vector3(0.0, 0.0, -0.4)
+		# Dive: toward the surface at most of the height a second (--dive), gliding along the view half that
+		move = global_transform.basis.inverse() * (-map.up() * dive) + Vector3(0.0, 0.0, -0.5 * maxf(dive, 0.4))
 		if "--trace" in OS.get_cmdline_user_args():
 			print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
 		if flown - printed >= 1.0:

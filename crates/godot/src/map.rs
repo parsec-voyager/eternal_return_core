@@ -300,6 +300,47 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
     })
 }
 
+/// A scene's sky as the add-on's Solid mode draws it (the exporter's sky()): the fog color everywhere (linear), and the
+/// sun's disc and glow over it
+#[derive(Clone, Debug)]
+pub struct Sky {
+    pub color: [f64; 3],
+    pub sun: Option<Sun>,
+}
+
+/// The sky's sun: toward it (the map's axes), its color, the cosines of the angle where its disc is whole and where it
+/// starts, its brightness over the sky, and its glow's (strength, width) terms, each strength exp((cos angle - 1) / width)
+#[derive(Clone, Debug)]
+pub struct Sun {
+    pub direction: V3,
+    pub color: [f64; 3],
+    pub whole: f64,
+    pub starts: f64,
+    pub brightness: f64,
+    pub glow: Vec<(f64, f64)>,
+}
+
+fn sky(value: &Value) -> Option<Sky> {
+    let three =
+        |v: &Value| -> Option<[f64; 3]> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?, v.get(2)?.as_f64()?]) };
+    let sun = value.get("sun").filter(|s| !s.is_null()).and_then(|s| {
+        Some(Sun {
+            direction: three(s.get("direction")?)?,
+            color: three(s.get("color")?)?,
+            whole: s.get("whole")?.as_f64()?,
+            starts: s.get("starts")?.as_f64()?,
+            brightness: s.get("brightness")?.as_f64()?,
+            glow: s
+                .get("glow")?
+                .as_array()?
+                .iter()
+                .filter_map(|g| Some((g.get(0)?.as_f64()?, g.get(1)?.as_f64()?)))
+                .collect(),
+        })
+    });
+    Some(Sky { color: three(value.get("color")?)?, sun })
+}
+
 pub struct Map {
     pub name: String,
     pub corners: Vec<Vec<usize>>,
@@ -334,6 +375,8 @@ pub struct Map {
     pub camera: Option<V3>,
     /// The scene's flight, or why there's none to fly (the map is drawn either way)
     pub flight: Result<Flight, String>,
+    /// The scene's sky (None: the host's own)
+    pub sky: Option<Sky>,
 }
 
 pub fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
@@ -530,6 +573,7 @@ impl Map {
             recenter_heights: number(k_, "recenter_heights")?,
             constants,
             camera: if camera.is_null() { None } else { triples(&floats(&data, "camera")?).first().copied() },
+            sky: data.get("sky").and_then(sky),
             // A surface map's loops are its world's (the host's keep_world()): the scene's loop, set for a float32
             // host's scale limits, would jump the drone again on top of them
             flight: match data.get("flight") {
