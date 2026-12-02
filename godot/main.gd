@@ -1,10 +1,11 @@
 extends Node3D
-## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor), a camera flown about it (fly.gd), a sun,
-## the scene's sky (sky.gdshader: its fog color, the sun's disc and glow), a readout (the map, the controller and its
-## axes as Godot reads them, and the floor's stats), and the HUD's readouts, bottom right (the frame rate, then Altitude,
-## Speed, Scale, Scale Speed: those the scene shows). F1 shows or hides all the text, remembered from run to run. The maps are those the add-on's tools/export_map.py wrote into
-## maps/, and the scenes its tools/export_scene.py did (.scene.json: ErScene, a Blender scene of objects); N: the next
-## one; --map=<path> starts with another.
+## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor, or ErScene: a Blender scene of objects), a
+## camera flown about it (fly.gd), a sun, the scene's sky (sky.gdshader: its fog color, the sun's disc and glow) and
+## fog (fog.gdshader: Blender's Rendered fog), a readout (the map, the controller and its axes as Godot reads them, and
+## the floor's stats), and the HUD's readouts, bottom right (the frame rate, then Altitude, Speed, Scale, Scale Speed:
+## those the scene shows). F1 shows or hides all the text, remembered from run to run. The maps are those the add-on's
+## tools/export_map.py wrote into maps/, and the scenes its tools/export_scene.py did (.scene.json); N: the next one;
+## --map=<path> starts with another.
 
 @export var map_path := "res://maps/torus_strapwork.json"
 var map
@@ -13,6 +14,8 @@ var environment: Environment
 const SKY := Color(0.55, 0.62, 0.72)
 var readout: Label
 var readings: Label
+## The scene's fog, drawn over the whole screen (fog.gdshader), if it has one
+var fog: MeshInstance3D
 ## Whether the text is shown (F1), and where that's remembered
 var text_shown := true
 const SETTINGS := "user://settings.cfg"
@@ -109,6 +112,23 @@ func load_map(path: String) -> void:
 		whole_sky.sky_material = material
 		environment.sky = whole_sky
 		environment.background_mode = Environment.BG_SKY
+	# Its fog, as Blender's Rendered viewport has it
+	if fog == null:
+		fog = MeshInstance3D.new()
+		var quad := QuadMesh.new()
+		quad.size = Vector2(2.0, 2.0)
+		fog.mesh = quad
+		# (Drawn over the whole screen from its vertex shader: never culled where the camera looks)
+		fog.extra_cull_margin = 16384.0
+		fog.material_override = ShaderMaterial.new()
+		fog.material_override.shader = load("res://fog.gdshader")
+		camera.add_child(fog)
+	fog.visible = sky.has("fog_extinction")
+	if fog.visible:
+		var color: Color = sky["color"]
+		fog.material_override.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
+		fog.material_override.set_shader_parameter("extinction", sky["fog_extinction"])
+		fog.material_override.set_shader_parameter("airlight", sky["fog_airlight"])
 	camera.map = map
 	camera.aimed = false
 	camera.basis = Basis()
@@ -125,6 +145,8 @@ func _process(_delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
 	if map == null or readings == null:
 		return
+	if fog != null and fog.visible:
+		fog.material_override.set_shader_parameter("distance", map.fog_distance())
 	if not text_shown:
 		return
 	var lines: String = map.readouts() if map.has_method("readouts") else ""

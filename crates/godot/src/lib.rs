@@ -295,24 +295,15 @@ impl ErSurfaceMap {
     /// whole and starts (the cosines where its disc is whole and starts), brightness, and glow strengths and widths
     #[func]
     fn sky(&self) -> VarDictionary {
-        let mut out = VarDictionary::new();
-        let Some(sky) = self.map.as_ref().and_then(|m| m.sky.clone()) else { return out };
-        let rgb = |c: [f64; 3]| Color::from_rgba(c[0] as f32, c[1] as f32, c[2] as f32, 1.0);
-        out.set("color", rgb(sky.color));
-        if let Some(sun) = sky.sun {
-            out.set("sun_direction", godot_axes(sun.direction));
-            out.set("sun_color", rgb(sun.color));
-            out.set("whole", sun.whole);
-            out.set("starts", sun.starts);
-            out.set("brightness", sun.brightness);
-            let glow = |k: usize| -> Vector3 {
-                let pick = |i: usize| sun.glow.get(i).map_or(0.0, |g| if k == 0 { g.0 } else { g.1 }) as f32;
-                Vector3::new(pick(0), pick(1), pick(2))
-            };
-            out.set("glow_strength", glow(0));
-            out.set("glow_width", glow(1));
-        }
-        out
+        self.map.as_ref().and_then(|m| m.sky.as_ref()).map(sky_dictionary).unwrap_or_default()
+    }
+
+    /// How far the fog's distances reach now (world units): the scene's fog distance at the drone's scale, so it grows
+    /// and shrinks with the drone as Blender's does; 0 without fog
+    #[func]
+    fn fog_distance(&self) -> f64 {
+        let fog = self.map.as_ref().and_then(|m| m.sky.as_ref()).and_then(|s| s.fog.as_ref());
+        fog.map_or(0.0, |f| f.distance * self.drone.shown().scale)
     }
 
     /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each
@@ -828,6 +819,34 @@ impl ErSurfaceMap {
         }
         (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
     }
+}
+
+/// A scene's sky for main.gd's sky and fog (sky.gdshader, fog.gdshader): color (linear), and with a sun its direction
+/// (Godot's axes), color, whole and starts (the cosines where its disc is whole and starts), brightness, and glow
+/// strengths and widths; with fog, its extinction and airlight distances (fog distances)
+pub(crate) fn sky_dictionary(sky: &map::Sky) -> VarDictionary {
+    let mut out = VarDictionary::new();
+    let rgb = |c: [f64; 3]| Color::from_rgba(c[0] as f32, c[1] as f32, c[2] as f32, 1.0);
+    let vector = |v: [f64; 3]| Vector3::new(v[0] as f32, v[1] as f32, v[2] as f32);
+    out.set("color", rgb(sky.color));
+    if let Some(sun) = &sky.sun {
+        out.set("sun_direction", godot_axes(sun.direction));
+        out.set("sun_color", rgb(sun.color));
+        out.set("whole", sun.whole);
+        out.set("starts", sun.starts);
+        out.set("brightness", sun.brightness);
+        let glow = |k: usize| -> Vector3 {
+            let pick = |i: usize| sun.glow.get(i).map_or(0.0, |g| if k == 0 { g.0 } else { g.1 }) as f32;
+            Vector3::new(pick(0), pick(1), pick(2))
+        };
+        out.set("glow_strength", glow(0));
+        out.set("glow_width", glow(1));
+    }
+    if let Some(fog) = &sky.fog {
+        out.set("fog_extinction", vector(fog.extinction));
+        out.set("fog_airlight", vector(fog.airlight));
+    }
+    out
 }
 
 /// A stick's place in a flight's per-stick arrays (throttle, yaw, pitch, roll)

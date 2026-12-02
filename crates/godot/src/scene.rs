@@ -16,7 +16,7 @@
 //! black).
 
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
-use crate::map::{Configs, Flight, color, configs, field, flight, floats};
+use crate::map::{Configs, Flight, Sky, color, configs, field, flight, floats, sky};
 use eternal_return_core::Quat;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
@@ -97,6 +97,8 @@ pub struct ErScene {
     /// The nearest geometry to the camera shown: its point, how far, and its object's size
     nearest: Option<(V3, f64, f64)>,
     background: Color,
+    /// The scene's sky and fog (None: the background color)
+    sky: Option<Sky>,
     spent: f64,
     ticks: u64,
     base: Base<Node3D>,
@@ -129,6 +131,7 @@ impl INode3D for ErScene {
             drone: Drone::default(),
             nearest: None,
             background: Color::from_rgba(0.0, 0.0, 0.0, 1.0),
+            sky: None,
             spent: 0.0,
             ticks: 0,
             base,
@@ -279,6 +282,7 @@ impl ErScene {
         let index = |name: &str| names.iter().position(|n| n == name);
         self.targets = target_names.iter().map(|t| t.as_deref().and_then(index)).collect();
         self.config_frame = configs(data.get("configs"));
+        self.sky = data.get("sky").filter(|s| !s.is_null()).and_then(sky);
         self.pinned = self.flight.as_ref().ok().and_then(|f| f.pinned.as_deref()).and_then(index);
         // Selected at the start: the one the scene pins, else the export's choice (its config is in the flight already)
         self.selected = self.pinned.or(data.get("selected").and_then(|n| n.as_str()).and_then(index));
@@ -530,6 +534,18 @@ impl ErScene {
     #[func]
     fn background(&self) -> Color {
         self.background
+    }
+
+    /// The scene's sky and fog for main.gd (empty: the background color)
+    #[func]
+    fn sky(&self) -> VarDictionary {
+        self.sky.as_ref().map(crate::sky_dictionary).unwrap_or_default()
+    }
+
+    /// How far the fog's distances reach now (world units): the scene's fog distance at the drone's scale; 0 without
+    #[func]
+    fn fog_distance(&self) -> f64 {
+        self.sky.as_ref().and_then(|s| s.fog.as_ref()).map_or(0.0, |f| f.distance * self.drone.shown().scale)
     }
 
     /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each

@@ -485,6 +485,17 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
 pub struct Sky {
     pub color: [f64; 3],
     pub sun: Option<Sun>,
+    pub fog: Option<Fog>,
+}
+
+/// The scene's fog (the add-on's Rendered fog, tools/fog_look.py): how far you see at scale 1 (world units), and each
+/// channel's extinction (a surface's light fades to 1/e) and airlight (the sky's light builds up to 1 - 1/e)
+/// distances, in fog distances
+#[derive(Clone, Debug)]
+pub struct Fog {
+    pub distance: f64,
+    pub extinction: [f64; 3],
+    pub airlight: [f64; 3],
 }
 
 /// The sky's sun: toward it (the map's axes), its color, the cosines of the angle where its disc is whole and where it
@@ -499,7 +510,7 @@ pub struct Sun {
     pub glow: Vec<(f64, f64)>,
 }
 
-fn sky(value: &Value) -> Option<Sky> {
+pub fn sky(value: &Value) -> Option<Sky> {
     let three =
         |v: &Value| -> Option<[f64; 3]> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?, v.get(2)?.as_f64()?]) };
     let sun = value.get("sun").filter(|s| !s.is_null()).and_then(|s| {
@@ -517,7 +528,14 @@ fn sky(value: &Value) -> Option<Sky> {
                 .collect(),
         })
     });
-    Some(Sky { color: three(value.get("color")?)?, sun })
+    let fog = value.get("fog").filter(|f| !f.is_null()).and_then(|f| {
+        Some(Fog {
+            distance: f.get("distance")?.as_f64()?,
+            extinction: three(f.get("extinction")?)?,
+            airlight: three(f.get("airlight")?)?,
+        })
+    });
+    Some(Sky { color: three(value.get("color")?)?, sun, fog })
 }
 
 pub struct Map {
