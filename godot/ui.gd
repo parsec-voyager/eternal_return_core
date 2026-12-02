@@ -312,6 +312,22 @@ func refresh() -> void:
 
 # ----- opening and closing -----
 
+## The panel's keys: Tab and the controller's menu button open and close it, Esc closes it. Here, not main.gd's: the
+## panel goes on while the flight's paused (Pause, Assign); and before its own widgets see them (Tab moves their focus
+## otherwise) and fly.gd's (Esc frees the mouse in free flight): a child's _input comes before its parent's
+func _input(event: InputEvent) -> void:
+	var key: bool = event is InputEventKey and event.pressed and not event.echo
+	if key and event.keycode == KEY_TAB:
+		toggle()
+	elif key and event.keycode == KEY_ESCAPE and is_open:
+		set_open(false)
+	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
+		toggle(true)
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
 func toggle(by_controller := false) -> void:
 	set_open(not is_open, by_controller)
 

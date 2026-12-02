@@ -209,21 +209,6 @@ func take_thumbnail() -> void:
 		ui.keep_thumbnail(image)
 
 
-## The settings panel's keys, before the panel's own widgets see them (Tab moves their focus otherwise) and before
-## fly.gd's (Esc frees the mouse in free flight): Tab and the controller's menu button open and close it, Esc closes it
-func _input(event: InputEvent) -> void:
-	var key: bool = event is InputEventKey and event.pressed and not event.echo
-	if key and event.keycode == KEY_TAB:
-		ui.toggle()
-	elif key and event.keycode == KEY_ESCAPE and ui.is_open:
-		ui.set_open(false)
-	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
-		ui.toggle(true)
-	else:
-		return
-	get_viewport().set_input_as_handled()
-
-
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F1:
 		ui.change("app", "text", not text_shown)

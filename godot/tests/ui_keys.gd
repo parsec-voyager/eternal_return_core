@@ -1,7 +1,7 @@
 extends Node
 ## The settings panel's keys (main.gd --test=res://tests/ui_keys.gd): Tab opens it; a widget in it given the keyboard's
 ## focus (as a click gives it); Tab closes it all the same; Tab opens it again; Esc closes it and the mouse is as it
-## was before it opened (free flight's captured mouse). Prints each step and PASS or FAIL, then quits. Run it in a window
+## was before it opened (free flight's captured mouse); paused, Tab closes it and the flight goes on. Prints each step and PASS or FAIL, then quits. Run it in a window
 ## (--window): headless Godot has no mouse to capture, so its two mouse checks fail there.
 
 var main
@@ -55,6 +55,12 @@ func run() -> void:
 	check("Esc left the mouse as it was (captured)", Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	await press(KEY_TAB)
 	check("Tab opens it after Esc", ui.is_open)
+	# Paused (Pause, or Assign waiting for a stick): Tab still closes it, and the flight goes on
+	ui.pause_button.button_pressed = true
+	check("Pause pauses the flight", get_tree().paused)
+	await press(KEY_TAB)
+	check("Tab closes it while paused", not ui.is_open)
+	check("and the flight goes on", not get_tree().paused)
 	print("UI KEYS %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().quit()
