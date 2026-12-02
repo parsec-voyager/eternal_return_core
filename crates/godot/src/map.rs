@@ -1,10 +1,10 @@
 //! A surface map as the add-on's tools/export_map.py writes it (R7a's first cut), loaded: what the engine's floor
 //! needs and never changes in flight. A flat-faced cells map for now (its chart the mesh's own).
 
-use eternal_return_core::rates::{FlightMode, RotationAxes, StickAxes, StickSettings};
 use eternal_return_core::Quat;
-use eternal_return_engine::below::{Search, World};
+use eternal_return_core::rates::{FlightMode, RotationAxes, StickAxes, StickSettings};
 use eternal_return_engine::bars::Bars;
+use eternal_return_engine::below::{Search, World};
 use eternal_return_engine::cell_floor::BuildConstants;
 use eternal_return_engine::chart::{Bilinear, V3};
 use eternal_return_engine::inside::{Bars as Pieces, CellMotif};
@@ -25,7 +25,16 @@ pub struct OwnedBars {
 
 impl OwnedBars {
     pub fn borrowed(&self) -> Bars<'_> {
-        Bars { kind: self.kind, mirror: false, polygons: &self.polygons, counts: &self.counts, codes: &self.codes, width: self.width, span: self.span, probe: &self.probe }
+        Bars {
+            kind: self.kind,
+            mirror: false,
+            polygons: &self.polygons,
+            counts: &self.counts,
+            codes: &self.codes,
+            width: self.width,
+            span: self.span,
+            probe: &self.probe,
+        }
     }
 }
 
@@ -52,12 +61,11 @@ pub struct Settings {
 }
 
 /// The scene's flight as the core flies it: the stick settings, which controller axis is each stick (throttle, yaw,
-/// pitch, roll; None: unmapped) and whether each is inverted, the drone's physics (gravity: its pull's strength, toward
+/// pitch, roll; None: unmapped), the drone's physics (gravity: its pull's strength, toward
 /// the surface), and its camera: its rotation in the map's axes at the start, and on the drone
 pub struct Flight {
     pub settings: StickSettings,
     pub axes: [Option<i64>; 4],
-    pub invert: [bool; 4],
     pub mass: f64,
     pub drag_coefficient: f64,
     pub air_density: f64,
@@ -76,6 +84,34 @@ pub struct Flight {
     pub drone_scale: f64,
     /// The camera's horizontal field of view (degrees), from its lens and sensor
     pub fov: Option<f64>,
+    /// The scaling features' controls (scale, zoom, lens clip, brake, camera: each its axis and conversion) and settings
+    pub controls: Vec<(String, Control)>,
+    pub features: Features,
+    /// The camera's clip planes (drone meters)
+    pub clip: [f64; 2],
+}
+
+/// A feature control: its controller axis, and how its raw position converts (features::convert_control())
+#[derive(Clone, Debug)]
+pub struct Control {
+    pub axis: Option<i64>,
+    pub invert: bool,
+    pub one_way: bool,
+    pub centered: bool,
+    pub deadzone: f64,
+    pub factor: f64,
+}
+
+/// The scene's settings for the scaling features (eternal_return_core::features::Settings without the physics)
+#[derive(Clone, Debug)]
+pub struct Features {
+    pub auto_scale: bool,
+    pub bounded: bool,
+    pub default_clip_start: f64,
+    pub scale_lens_clip: bool,
+    pub scale_lens_clip_zoom: bool,
+    pub auto_brake: bool,
+    pub brake_factor: f64,
 }
 
 /// A camera's horizontal field of view (degrees) from its lens (mm), sensor (mm), its fit and the picture's aspect,
@@ -93,7 +129,9 @@ fn field_of_view(lens: &Value) -> Option<f64> {
 /// A scene's flight as tools/export_common.py writes it
 pub fn flight(value: &Value) -> Result<Flight, String> {
     let per = |name: &str, axis: &str| -> Result<f64, String> { number(field(value, name)?, axis) };
-    let flag = |name: &str, axis: &str| -> Result<bool, String> { field(field(value, name)?, axis)?.as_bool().ok_or_else(|| format!("{name}.{axis}: not true or false")) };
+    let flag = |name: &str, axis: &str| -> Result<bool, String> {
+        field(field(value, name)?, axis)?.as_bool().ok_or_else(|| format!("{name}.{axis}: not true or false"))
+    };
     let quat = |name: &str| -> Result<Option<Quat>, String> {
         match value.get(name) {
             None | Some(Value::Null) => Ok(None),
@@ -101,15 +139,33 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
         }
     };
     let mode = field(value, "mode")?.as_str().ok_or("the flight mode")?;
-    let invert = StickAxes { throttle: flag("invert", "throttle")?, yaw: flag("invert", "yaw")?, pitch: flag("invert", "pitch")?, roll: flag("invert", "roll")? };
+    let invert = StickAxes {
+        throttle: flag("invert", "throttle")?,
+        yaw: flag("invert", "yaw")?,
+        pitch: flag("invert", "pitch")?,
+        roll: flag("invert", "roll")?,
+    };
     let settings = StickSettings {
         mode: FlightMode::from_name(mode).ok_or_else(|| format!("a flight mode {mode}"))?,
         invert,
-        deadzone: StickAxes { throttle: per("deadzone", "throttle")?, yaw: per("deadzone", "yaw")?, pitch: per("deadzone", "pitch")?, roll: per("deadzone", "roll")? },
+        deadzone: StickAxes {
+            throttle: per("deadzone", "throttle")?,
+            yaw: per("deadzone", "yaw")?,
+            pitch: per("deadzone", "pitch")?,
+            roll: per("deadzone", "roll")?,
+        },
         throttle_centered: field(value, "throttle_centered")?.as_bool().unwrap_or(false),
         max_thrust: number(value, "max_thrust")?,
-        center_rate: RotationAxes { yaw: per("center_rate", "yaw")?, pitch: per("center_rate", "pitch")?, roll: per("center_rate", "roll")? },
-        max_rate: RotationAxes { yaw: per("max_rate", "yaw")?, pitch: per("max_rate", "pitch")?, roll: per("max_rate", "roll")? },
+        center_rate: RotationAxes {
+            yaw: per("center_rate", "yaw")?,
+            pitch: per("center_rate", "pitch")?,
+            roll: per("center_rate", "roll")?,
+        },
+        max_rate: RotationAxes {
+            yaw: per("max_rate", "yaw")?,
+            pitch: per("max_rate", "pitch")?,
+            roll: per("max_rate", "roll")?,
+        },
         expo: RotationAxes { yaw: per("expo", "yaw")?, pitch: per("expo", "pitch")?, roll: per("expo", "roll")? },
         auto_level_strength: number(value, "level_strength")?,
         angle_limit: number(value, "angle_limit")?,
@@ -120,7 +176,6 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
     Ok(Flight {
         settings,
         axes: [axis("throttle"), axis("yaw"), axis("pitch"), axis("roll")],
-        invert: [invert.throttle, invert.yaw, invert.pitch, invert.roll],
         mass: number(value, "mass")?,
         drag_coefficient: number(value, "drag_coefficient")?,
         air_density: number(value, "air_density")?,
@@ -135,6 +190,49 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
         auto_scale_mesh: value.get("auto_scale_mesh").and_then(|b| b.as_bool()).unwrap_or(true),
         drone_scale: value.get("drone_scale").and_then(|d| d.as_f64()).filter(|d| *d > 0.0).unwrap_or(1.0),
         fov: value.get("lens").and_then(field_of_view),
+        controls: value
+            .get("controls")
+            .and_then(|c| c.as_object())
+            .map(|table| {
+                table
+                    .iter()
+                    .map(|(name, c)| {
+                        let flag = |k: &str| c.get(k).and_then(|b| b.as_bool()).unwrap_or(false);
+                        let number = |k: &str, default: f64| c.get(k).and_then(|x| x.as_f64()).unwrap_or(default);
+                        (
+                            name.clone(),
+                            Control {
+                                axis: c.get("axis").and_then(|a| a.as_i64()),
+                                invert: flag("invert"),
+                                one_way: flag("one_way"),
+                                centered: flag("centered"),
+                                deadzone: number("deadzone", 0.1),
+                                factor: number("factor", 1.0),
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        features: {
+            let f = value.get("features");
+            let flag = |k: &str, default: bool| f.and_then(|f| f.get(k)).and_then(|b| b.as_bool()).unwrap_or(default);
+            let number = |k: &str, default: f64| f.and_then(|f| f.get(k)).and_then(|x| x.as_f64()).unwrap_or(default);
+            Features {
+                auto_scale: flag("auto_scale", true),
+                bounded: flag("bounded", false),
+                default_clip_start: number("default_clip_start", 0.5),
+                scale_lens_clip: flag("scale_lens_clip", true),
+                scale_lens_clip_zoom: flag("scale_lens_clip_zoom", true),
+                auto_brake: flag("auto_brake", false),
+                brake_factor: number("brake_factor", 10.0),
+            }
+        },
+        clip: value
+            .get("clip")
+            .and_then(|c| c.as_array())
+            .and_then(|c| Some([c.first()?.as_f64()?, c.get(1)?.as_f64()?]))
+            .unwrap_or([0.1, 10000.0]),
     })
 }
 
@@ -180,11 +278,21 @@ pub fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
 }
 
 pub fn floats(value: &Value, name: &str) -> Result<Vec<f64>, String> {
-    field(value, name)?.as_array().ok_or_else(|| format!("{name}: not a list"))?.iter().map(|x| x.as_f64().ok_or_else(|| format!("{name}: not a number"))).collect()
+    field(value, name)?
+        .as_array()
+        .ok_or_else(|| format!("{name}: not a list"))?
+        .iter()
+        .map(|x| x.as_f64().ok_or_else(|| format!("{name}: not a number")))
+        .collect()
 }
 
 pub fn ints(value: &Value, name: &str) -> Result<Vec<i64>, String> {
-    field(value, name)?.as_array().ok_or_else(|| format!("{name}: not a list"))?.iter().map(|x| x.as_i64().ok_or_else(|| format!("{name}: not a whole number"))).collect()
+    field(value, name)?
+        .as_array()
+        .ok_or_else(|| format!("{name}: not a list"))?
+        .iter()
+        .map(|x| x.as_i64().ok_or_else(|| format!("{name}: not a whole number")))
+        .collect()
 }
 
 pub fn number(value: &Value, name: &str) -> Result<f64, String> {
@@ -232,12 +340,18 @@ impl Map {
             .as_array()
             .ok_or("corners: not a list")?
             .iter()
-            .map(|f| f.as_array().map(|c| c.iter().filter_map(|v| v.as_u64().map(|v| v as usize)).collect()).ok_or("a face: not a list"))
+            .map(|f| {
+                f.as_array()
+                    .map(|c| c.iter().filter_map(|v| v.as_u64().map(|v| v as usize)).collect())
+                    .ok_or("a face: not a list")
+            })
             .collect::<Result<_, _>>()?;
         let positions = triples(&floats(m, "positions")?);
-        let mesh = Mesh::new(corners.clone(), floats(m, "sigma_lo")?, floats(m, "sigma_hi")?, floats(m, "bend")?).map_err(|e| e.0)?;
+        let mesh = Mesh::new(corners.clone(), floats(m, "sigma_lo")?, floats(m, "sigma_hi")?, floats(m, "bend")?)
+            .map_err(|e| e.0)?;
         let chart = Bilinear::new(&positions, &corners).map_err(|e| format!("{e:?}"))?;
-        let search = Search { middle: triples(&floats(m, "middle")?), radius: floats(m, "radius")?, order: 0, patches: None };
+        let search =
+            Search { middle: triples(&floats(m, "middle")?), radius: floats(m, "radius")?, order: 0, patches: None };
         let w = field(&data, "world")?;
         let world_text = field(w, "text")?.as_str().ok_or("the world's text")?.to_string();
         let (rho, k) = (number(w, "rho")?, number(w, "k")? as i64);
@@ -249,7 +363,16 @@ impl Map {
         let mut motif = CellMotif::default();
         for item in field(&data, "pieces")?.as_array().ok_or("pieces: not a list")? {
             let kind = number(item, "kind")? as i64;
-            motif.bars.insert(kind, Pieces { polygons: floats(item, "polygons")?, reversed: Vec::new(), width: number(item, "width")? as usize, counts: ints(item, "counts")?, edges: ints(item, "edges")?.into_iter().map(|e| e != 0).collect() });
+            motif.bars.insert(
+                kind,
+                Pieces {
+                    polygons: floats(item, "polygons")?,
+                    reversed: Vec::new(),
+                    width: number(item, "width")? as usize,
+                    counts: ints(item, "counts")?,
+                    edges: ints(item, "edges")?.into_iter().map(|e| e != 0).collect(),
+                },
+            );
             motif.paints.insert(kind, ints(item, "paints")?);
         }
         let c = field(&data, "colors")?;
@@ -262,7 +385,14 @@ impl Map {
             paints: if paints.is_null() {
                 None
             } else {
-                Some(paints.as_array().ok_or("paints: not a list")?.iter().map(|p| if p.is_null() { Ok(None) } else { colors(p).map(Some) }).collect::<Result<_, String>>()?)
+                Some(
+                    paints
+                        .as_array()
+                        .ok_or("paints: not a list")?
+                        .iter()
+                        .map(|p| if p.is_null() { Ok(None) } else { colors(p).map(Some) })
+                        .collect::<Result<_, String>>()?,
+                )
             },
         };
         let s = field(&data, "settings")?;

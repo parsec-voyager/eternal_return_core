@@ -13,7 +13,8 @@ mod scene;
 mod workers;
 
 use dashu::integer::IBig;
-use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes};
+use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
+use eternal_return_core::features::Target;
 use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
 use eternal_return_engine::cells::Floor;
@@ -51,10 +52,6 @@ unsafe impl ExtensionLibrary for EternalReturn {
     }
 }
 
-/// The camera's near clip as a share of its height over the surface, and its far clip's ratio to its near one (the
-/// add-on's maps fly at 0.5 to 50,000)
-pub(crate) const NEAR_SHARE: f64 = 0.1;
-pub(crate) const CLIP_RATIO: f64 = 100_000.0;
 /// Worker threads for the builds
 const WORKERS: usize = 4;
 /// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
@@ -90,8 +87,8 @@ pub struct ErSurfaceMap {
     /// The drone as the core flies it (its place is the camera's)
     drone: Drone,
     workers: Option<Workers>,
-    /// The camera's place, map units (f64: the scene is drawn about it)
-    camera: V3,
+    /// Whether the drone has been sized yet (at the first point below: DRONE_HEIGHT of its meters over the surface)
+    started: bool,
     below: Option<Below>,
     height: f64,
     /// Finished builds' bars until they're written
@@ -123,7 +120,7 @@ impl INode3D for ErSurfaceMap {
             motion: Motion::default(),
             drone: Drone::default(),
             workers: None,
-            camera: [0.0; 3],
+            started: false,
             below: None,
             height: 1.0,
             ready: BTreeMap::new(),
@@ -157,8 +154,7 @@ impl INode3D for ErSurfaceMap {
         let mut shader = Shader::new_gd();
         shader.set_code(SHADER);
         self.shader = Some(shader);
-        self.camera = map.camera.unwrap_or([0.0, -3.0, 2.0]);
-        self.drone = Drone::new(map.flight.as_ref().ok());
+        self.drone = Drone::new(map.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
         self.surface = Some(self.surface_mesh(&map));
         self.workers = Some(Workers::new(map.clone(), WORKERS));
         let Some((levels, world)) = World::from_text(&map.text, map.rho, map.k, &map.mesh) else { return };
@@ -176,39 +172,31 @@ impl INode3D for ErSurfaceMap {
 
 #[godot_api]
 impl ErSurfaceMap {
-    /// The camera moved by delta (Godot's axes, map units)
+    /// Free flight: the camera moved by delta (Godot's axes, map units), then a frame of dt with the controls at rest
+    /// (auto scale still at work)
     #[func]
-    fn fly(&mut self, delta: Vector3) {
-        let d = map_axes(delta);
-        self.camera = [self.camera[0] + d[0], self.camera[1] + d[1], self.camera[2] + d[2]];
+    fn fly(&mut self, delta: Vector3, dt: f64) {
+        self.drone.moved(map_axes(delta));
+        self.fly_frame(&[], &BTreeMap::new(), dt);
     }
 
-    /// The drone flown by its sticks for dt (raw positions -1 to 1, as the controller reports them: the scene's
-    /// inverts, deadzones and rates are the core's): the physics steps it in its own meters, with gravity (the scene's
-    /// strength) toward the surface, and the camera moves by its step in map units, auto scale's: its height over
-    /// drone::DRONE_HEIGHT a meter
+    /// The drone flown for dt by the controller's raw axes and the keyboard's overrides (a control's name to its
+    /// effect, -1 to 1, one-way ones 0 to 1: the scene's inverts don't apply to them): drone::Drone::frame(), auto
+    /// scale measuring to the surface below
     #[func]
-    fn fly_sticks(&mut self, throttle: f64, yaw: f64, pitch: f64, roll: f64, dt: f64) {
-        let (Some(map), Some(found)) = (self.map.clone(), self.below.as_ref()) else { return };
-        let Some(flight) = map.flight.as_ref().ok() else { return };
-        let rho = map.rho;
-        let away = [self.camera[0] - rho * found.foot[0], self.camera[1] - rho * found.foot[1], self.camera[2] - rho * found.foot[2]];
-        let step = self.drone.fly(flight, [throttle, yaw, pitch, roll], dt, away, self.height / DRONE_HEIGHT);
-        for k in 0..3 {
-            self.camera[k] += step[k];
-        }
+    fn fly_controls(&mut self, axes: PackedFloat64Array, keys: VarDictionary, dt: f64) {
+        self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
     }
 
-    /// The controller axis a stick is mapped to (throttle, yaw, pitch or roll), -1 for none
+    /// The controller axis a control is mapped to (a flight stick or a feature control), -1 for none
     #[func]
     fn stick_axis(&self, stick: GString) -> i64 {
-        stick_index(&stick.to_string()).and_then(|i| self.map.as_ref()?.flight.as_ref().ok()?.axes[i]).unwrap_or(-1)
-    }
-
-    /// Whether a stick is inverted in the scene (a keyboard's keys are made to read as the radio's stick would)
-    #[func]
-    fn stick_inverted(&self, stick: GString) -> bool {
-        stick_index(&stick.to_string()).and_then(|i| Some(self.map.as_ref()?.flight.as_ref().ok()?.invert[i])).unwrap_or(false)
+        let Some(f) = self.map.as_ref().and_then(|m| m.flight.as_ref().ok()) else { return -1 };
+        let name = stick.to_string();
+        stick_index(&name)
+            .and_then(|i| f.axes[i])
+            .or_else(|| f.controls.iter().find(|(n, _)| *n == name).and_then(|(_, c)| c.axis))
+            .unwrap_or(-1)
     }
 
     /// The camera's horizontal field of view (degrees: the scene's lens), 0 if the map has none
@@ -243,12 +231,12 @@ impl ErSurfaceMap {
 
     #[func]
     fn clip_start(&self) -> f64 {
-        self.height * NEAR_SHARE
+        self.drone.features.clip_start
     }
 
     #[func]
     fn clip_end(&self) -> f64 {
-        self.height * NEAR_SHARE * CLIP_RATIO
+        self.drone.features.clip_end
     }
 
     /// Up from the camera's point below: toward the camera (Godot's axes); zero before the first tick
@@ -256,7 +244,8 @@ impl ErSurfaceMap {
     fn up(&self) -> Vector3 {
         let (Some(found), Some(map)) = (self.below.as_ref(), self.map.as_ref()) else { return Vector3::ZERO };
         let rho = map.rho;
-        let d = [self.camera[0] - rho * found.foot[0], self.camera[1] - rho * found.foot[1], self.camera[2] - rho * found.foot[2]];
+        let c = self.drone.shown().position;
+        let d = [c[0] - rho * found.foot[0], c[1] - rho * found.foot[1], c[2] - rho * found.foot[2]];
         let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if length <= 0.0 || length.is_nan() {
             return Vector3::ZERO;
@@ -267,8 +256,14 @@ impl ErSurfaceMap {
     /// The last tick in a line: world level, camera (map units), height, levels placed, where it stopped short
     #[func]
     fn trace(&self) -> GString {
-        let c = self.camera;
-        GString::from(format!("n {} camera ({:.4}, {:.4}, {:.4}) h {:.4} placed {} {}", self.levels, c[0], c[1], c[2], self.height, self.placed, self.stopped).as_str())
+        let c = self.drone.shown().position;
+        GString::from(
+            format!(
+                "n {} camera ({:.4}, {:.4}, {:.4}) h {:.4} placed {} {}",
+                self.levels, c[0], c[1], c[2], self.height, self.placed, self.stopped
+            )
+            .as_str(),
+        )
     }
 
     /// A line of what the floor is doing: levels drawn and waiting, builds waiting and under way, the tick's mean ms
@@ -298,7 +293,10 @@ impl ErSurfaceMap {
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(self.shader.as_ref().expect("made at ready"));
         material.set_shader_parameter("shown", &shown.to_variant());
-        material.set_shader_parameter("floor_color", &Color::from_rgba(floor[0], floor[1], floor[2], floor[3]).to_variant());
+        material.set_shader_parameter(
+            "floor_color",
+            &Color::from_rgba(floor[0], floor[1], floor[2], floor[3]).to_variant(),
+        );
         material
     }
 
@@ -339,7 +337,9 @@ impl ErSurfaceMap {
         let mut at = 0usize;
         for (bar, &size) in bars.sizes.iter().enumerate() {
             let size = size as usize;
-            let p: Vec<V3> = (at..at + size).map(|c| [bars.corners[3 * c] as f64, bars.corners[3 * c + 1] as f64, bars.corners[3 * c + 2] as f64]).collect();
+            let p: Vec<V3> = (at..at + size)
+                .map(|c| [bars.corners[3 * c] as f64, bars.corners[3 * c + 1] as f64, bars.corners[3 * c + 2] as f64])
+                .collect();
             at += size;
             let normal = polygon_normal(&p);
             let c = table.get(bars.codes[bar].max(0) as usize).copied().unwrap_or(map.colors.outline);
@@ -384,10 +384,11 @@ impl ErSurfaceMap {
         let now = self.clock.elapsed().as_secs_f64();
         let chart = Chart::Flat(&map.chart);
         self.keep_world(&map, &chart);
+        let camera = self.drone.shown().position;
         let Some(world) = self.world.clone() else { return };
         let text = self.text.clone();
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
-        let found = match below(&map.mesh, &chart, &map.search, &world, self.camera, start) {
+        let found = match below(&map.mesh, &chart, &map.search, &world, camera, start) {
             Ok(found) => found,
             Err(error) => {
                 godot_warn!("ErSurfaceMap: the point below: {error:?}");
@@ -395,6 +396,11 @@ impl ErSurfaceMap {
             }
         };
         self.height = (found.height.abs() * map.rho).max(1e-300);
+        if !self.started {
+            // The drone sized at the first point below: DRONE_HEIGHT of its meters over the surface
+            self.drone = Drone::new(map.flight.as_ref().ok(), self.drone.pose.position, self.height / DRONE_HEIGHT);
+            self.started = true;
+        }
         // The builds finished since: kept to write if the floor still waits for them (it takes in only those)
         let jobs: Vec<i64> = self.floor.jobs.iter().map(|(d, _)| *d).collect();
         let mut finished = Vec::new();
@@ -419,7 +425,7 @@ impl ErSurfaceMap {
             outline: s.outline,
             radius: s.radius,
             min_bar_px: s.min_bar_px,
-            sight: s.window * self.height * NEAR_SHARE * CLIP_RATIO,
+            sight: s.window * self.drone.features.clip_end,
             fade: s.fade.clone(),
             fade_grain: map.fade_grain,
             fade_steps: map.fade_steps,
@@ -441,7 +447,18 @@ impl ErSurfaceMap {
             height: found.height,
             foot: found.foot,
         };
-        let decided = match self.floor.tick(&mut self.motion, &at, self.camera, settings, &map.tunables, now, now, false, true, finished) {
+        let decided = match self.floor.tick(
+            &mut self.motion,
+            &at,
+            camera,
+            settings,
+            &map.tunables,
+            now,
+            now,
+            false,
+            true,
+            finished,
+        ) {
             Ok(Ticked::Flight(decided)) => decided,
             Ok(Ticked::Start) => {
                 self.stopped = "a start";
@@ -464,9 +481,28 @@ impl ErSurfaceMap {
                 }
                 Action::Recolor { d, shown } => self.set_shown(*d, *shown),
                 Action::Ask { d, priority, urgent, coarse, center, .. } => {
-                    let (Some(ask), Some(workers)) = (self.floor.build_ask(action), self.workers.as_ref()) else { continue };
-                    match workers.ask(Job { d: *d, priority: *priority, ask, world: world.clone(), text: text.clone(), levels: self.levels }) {
-                        Asked::Submitted => self.floor.submitted(*d, cell_floor::Job { asked: now, priority: *priority, center: *center, world: text.clone(), coarse: *coarse, urgent: *urgent }),
+                    let (Some(ask), Some(workers)) = (self.floor.build_ask(action), self.workers.as_ref()) else {
+                        continue;
+                    };
+                    match workers.ask(Job {
+                        d: *d,
+                        priority: *priority,
+                        ask,
+                        world: world.clone(),
+                        text: text.clone(),
+                        levels: self.levels,
+                    }) {
+                        Asked::Submitted => self.floor.submitted(
+                            *d,
+                            cell_floor::Job {
+                                asked: now,
+                                priority: *priority,
+                                center: *center,
+                                world: text.clone(),
+                                coarse: *coarse,
+                                urgent: *urgent,
+                            },
+                        ),
                         Asked::Running => self.floor.rerated(*d, *priority, *urgent),
                     }
                 }
@@ -505,7 +541,7 @@ impl ErSurfaceMap {
         for (d, center, scale) in &done.places {
             if let Some(node) = self.nodes.get_mut(d) {
                 let p = 1.0 + push.get(d).copied().unwrap_or(0.0);
-                let at = [(center[0] - self.camera[0]) * p, (center[1] - self.camera[1]) * p, (center[2] - self.camera[2]) * p];
+                let at = [(center[0] - camera[0]) * p, (center[1] - camera[1]) * p, (center[2] - camera[2]) * p];
                 node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
                 node.set_scale(Vector3::splat((scale * p) as f32));
                 node.set_visible(true);
@@ -525,16 +561,40 @@ impl ErSurfaceMap {
         };
         if let Some(surface) = self.surface.as_mut() {
             let p = 1.0 + deepest;
-            let place = [-self.camera[0] * p, -self.camera[1] * p, -self.camera[2] * p];
+            let place = [-camera[0] * p, -camera[1] * p, -camera[2] * p];
             surface.set_position(Vector3::new(place[0] as f32, place[1] as f32, place[2] as f32));
             surface.set_scale(Vector3::splat(p as f32));
             if let Some(material) = surface.get_material_override() {
                 let mut material = material.cast::<ShaderMaterial>();
-                material.set_shader_parameter("floor_color", &Color::from_rgba(tint[0], tint[1], tint[2], tint[3]).to_variant());
+                material.set_shader_parameter(
+                    "floor_color",
+                    &Color::from_rgba(tint[0], tint[1], tint[2], tint[3]).to_variant(),
+                );
             }
         }
         self.below = Some(found);
         self.stopped = "";
+    }
+}
+
+impl ErSurfaceMap {
+    /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (drone::Drone::frame()), auto scale
+    /// measuring to the surface below (the point below the camera at each step)
+    fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
+        let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
+        let Ok(flight) = map.flight.as_ref() else { return };
+        if !self.started {
+            return;
+        }
+        let chart = Chart::Flat(&map.chart);
+        let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
+        let rho = map.rho;
+        let mut measured = |p: V3| -> Option<Target> {
+            let found = below(&map.mesh, &chart, &map.search, &world, p, start.clone()).ok()?;
+            let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
+            Some(Target { point, fixed: false, pivot: point, surface: None, selection: 1 })
+        };
+        self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut measured);
     }
 }
 
@@ -561,14 +621,16 @@ impl ErSurfaceMap {
             let kb = IBig::from(k);
             map.mesh.key(world.face, &(&world.u * &kb), &(&world.v * &kb), &(&world.n * &kb))
         } else {
-            let c = self.camera;
+            let c = self.drone.pose.position;
             let far = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt() / map.rho;
             if level == self.levels && far < map.recenter_units.max(units * map.recenter_heights) {
                 return;
             }
             // The lattice point of the level nearest the point below
             let m = IBig::from(k).pow(level as usize);
-            let Some((u, v)) = cell_place(self.levels, k, (&found.base.0, &found.base.1), found.d, level) else { return };
+            let Some((u, v)) = cell_place(self.levels, k, (&found.base.0, &found.base.1), found.d, level) else {
+                return;
+            };
             let (i, j) = nearest_point_exact(map.mesh.sides(found.face), &u, &v, &m);
             map.mesh.key(found.face, &i, &j, &m)
         };
@@ -584,7 +646,7 @@ impl ErSurfaceMap {
                 return;
             }
         };
-        self.camera = [offset[0] + scale * self.camera[0], offset[1] + scale * self.camera[1], offset[2] + scale * self.camera[2]];
+        self.drone.rescale(scale, offset);
         if levels == self.levels {
             self.recenters += 1;
         } else {
@@ -612,10 +674,17 @@ fn polygon_normal(p: &[V3]) -> Vector3 {
     if p.len() < 3 {
         return Vector3::UP;
     }
-    let (a, b) = ([p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]], [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]]);
+    let (a, b) = (
+        [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]],
+        [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]],
+    );
     let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-    if length > 0.0 { Vector3::new((n[0] / length) as f32, (n[1] / length) as f32, (n[2] / length) as f32) } else { Vector3::UP }
+    if length > 0.0 {
+        Vector3::new((n[0] / length) as f32, (n[1] / length) as f32, (n[2] / length) as f32)
+    } else {
+        Vector3::UP
+    }
 }
 
 fn array_mesh(vertices: Vec<Vector3>, normals: Vec<Vector3>, colors: Vec<Color>, indices: Vec<i32>) -> Gd<ArrayMesh> {

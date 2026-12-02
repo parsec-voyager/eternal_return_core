@@ -2,22 +2,27 @@ extends Camera3D
 ## Flies the camera about the map. It stays at the origin: the map is drawn about it, so the scene's floats stay small
 ## however deep it flies.
 ## - The drone (a controller connected, or --drone): the scene's sticks fly the engine's drone (ErSurfaceMap
-##   .fly_sticks(): the core's rates and physics, auto scale's size), its axes mapped as the scene maps them; without
-##   a controller the keys read as the radio's sticks would: W/S throttle, A/D yaw, the arrows pitch and roll.
+##   .fly_controls(): the core's rates, physics and scaling features), its axes mapped as the scene maps them; without
+##   a controller the keys: W/S throttle, A/D yaw, the arrows pitch and roll, Z/X scale, C/V zoom, [ and ] lens clip, B brake.
 ## - The click (the scene's click axis on the controller, or Space) selects what the view points at: a scene's auto
 ##   scale measures to it from then.
 ## - Free flight otherwise: WASD move along the view, Q/E down and up, the mouse turns it while it's locked to the
 ##   window (Esc locks it, and frees it again: free at the start); its speed is its height over the surface a second
 ##   (times speed), so it flies the same at every scale.
 ## --autopilot=<s>: a test flight of that long, the floor's stats printed every second, then quit: a dive toward the
-## surface, or with --sticks=<throttle>,<yaw>,<pitch>,<roll> the drone flown by those raw sticks. --trace prints
-## every frame.
+## surface, or with --sticks=<throttle>,<yaw>,<pitch>,<roll> (effects: forward thrust is positive) and
+## --controls=<control>:<effect>,... (scale, zoom, lens_clip, brake) the drone flown by those held. --trace prints every
+## frame.
 
 var map
 @export var speed := 1.0
 @export var turn := 0.003
 var autopilot := 0.0
 var sticks := []
+var held := {}
+## The keyboard's controls: each control's keys (more, less)
+const KEYS := {"throttle": [KEY_W, KEY_S], "yaw": [KEY_D, KEY_A], "pitch": [KEY_UP, KEY_DOWN], "roll": [KEY_RIGHT, KEY_LEFT],
+	"scale": [KEY_X, KEY_Z], "zoom": [KEY_V, KEY_C], "lens_clip": [KEY_BRACKETRIGHT, KEY_BRACKETLEFT], "brake": [KEY_B, KEY_NONE]}
 var drone := false
 var flown := 0.0
 var printed := 0.0
@@ -31,7 +36,10 @@ func _ready() -> void:
 			autopilot = float(argument.trim_prefix("--autopilot=")) if "=" in argument else 20.0
 		elif argument.begins_with("--sticks="):
 			sticks = Array(argument.trim_prefix("--sticks=").split(",")).map(func(x): return float(x))
-	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty()
+		elif argument.begins_with("--controls="):
+			for pair in argument.trim_prefix("--controls=").split(","):
+				held[pair.get_slice(":", 0)] = float(pair.get_slice(":", 1))
+	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty() or not held.is_empty()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -44,13 +52,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 
 
-## A stick's raw position: its controller axis as the scene maps it, else the keys made to read as the radio would
-func stick(name: String, plus: Key, minus: Key) -> float:
-	var axis: int = map.stick_axis(name)
-	if not Input.get_connected_joypads().is_empty() and axis >= 0:
-		return Input.get_joy_axis(Input.get_connected_joypads()[0], axis)
-	var value := float(Input.is_key_pressed(plus)) - float(Input.is_key_pressed(minus))
-	return -value if map.stick_inverted(name) else value
+## The keyboard's controls, as effects (-1 to 1: the scene's inverts don't apply), those pressed; --sticks and
+## --controls (a test flight's) held instead
+func keys() -> Dictionary:
+	if not sticks.is_empty() or not held.is_empty():
+		var out := held.duplicate()
+		for k in range(mini(sticks.size(), 4)):
+			out[["throttle", "yaw", "pitch", "roll"][k]] = sticks[k]
+		return out
+	var out := {}
+	for control in KEYS:
+		var plus: Key = KEYS[control][0]
+		var minus: Key = KEYS[control][1]
+		var effect := float(Input.is_key_pressed(plus)) - float(Input.is_key_pressed(minus))
+		if effect != 0.0:
+			out[control] = effect
+	return out
 
 
 func _process(delta: float) -> void:
@@ -69,9 +86,11 @@ func _process(delta: float) -> void:
 	# A controller found since (Godot finds them a few frames in) flies the drone too
 	var flying := drone or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())
 	if flying and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
-		var raw: Array = sticks if not sticks.is_empty() else [stick("throttle", KEY_W, KEY_S), stick("yaw", KEY_D, KEY_A),
-			stick("pitch", KEY_UP, KEY_DOWN), stick("roll", KEY_RIGHT, KEY_LEFT)]
-		map.fly_sticks(raw[0], raw[1], raw[2], raw[3], delta)
+		var axes := PackedFloat64Array()
+		if not pads.is_empty() and sticks.is_empty() and held.is_empty():
+			for a in range(8):
+				axes.append(Input.get_joy_axis(pads[0], a))
+		map.fly_controls(axes, keys(), delta)
 		global_transform.basis = map.camera_basis()
 		if autopilot > 0.0:
 			flown += delta
@@ -112,5 +131,4 @@ func _process(delta: float) -> void:
 		move.y = float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q)) + Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT)
 		rotate(Vector3.UP, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_X) * 2.0 * delta)
 		rotate_object_local(Vector3.RIGHT, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y) * 2.0 * delta)
-	if move.length() > 0.0:
-		map.fly(global_transform.basis * move * h * speed * delta)
+	map.fly(global_transform.basis * move * h * speed * delta, delta)

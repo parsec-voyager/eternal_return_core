@@ -2,6 +2,7 @@
 //!
 //! - [`physics`]: the drone's flight model as one pure [`physics::step`], in f64 (`spec/physics.md`).
 //! - [`rates`]: raw stick positions to thrust and rotation rates (`spec/rates.md`).
+//! - [`features`]: the drone's scaling features (brake, auto scale, scale, zoom, lens clip) on its pose, in fixed steps.
 //!
 //! The crate has no dependencies and no host types, so the Python binding (for Blender) and a later Godot
 //! binding wrap the same code. Bindings call the `validate` methods before stepping, because a panic must never
@@ -9,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod features;
 pub mod physics;
 pub mod rates;
 
