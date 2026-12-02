@@ -54,7 +54,10 @@ A jump (a wrap, a loop, the host's own rescale) moves the pose a step ago with i
 8. **Wrap**, before measuring too: back within the ranges by whole ranges, a jump; the selected object measured again.
 9. **Auto scale** (on): the drone's scale kept in step with its distance (to the origin, or the nearest point with its
    Mesh setting, along its Split Axes) since the selection; within the lower bound, shrunk until it's that far;
-   nothing while zoom is held.
+   nothing while zoom is held. With **Max Distance** (`auto_scale_max_distance`, 0 for none) both distances of a step
+   are taken at most that far: past it the scale holds, back within it auto scale goes on from there. It's measured
+   where the object was selected: loops, the scale limits' fit and the host's rescales carry it, as they carry the
+   reference distance (zoom, which moves the drone, doesn't).
 10. **Scale control**: about the camera; Bounded with auto scale, grown only until the distance is a lower bound away;
     what auto scale still owes scales with it.
 11. **Zoom**: about the selected object's origin; the distance and auto scale's reference scale with it (measured

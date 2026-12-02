@@ -126,6 +126,8 @@ pub struct Control {
 pub struct Features {
     pub auto_scale: bool,
     pub auto_scale_mesh: bool,
+    /// Past this distance (where the object was selected; 0: none), auto scale holds the drone's scale
+    pub auto_scale_max_distance: f64,
     pub auto_scale_axes: Axes,
     pub bounded: bool,
     pub default_clip_start: f64,
@@ -245,7 +247,7 @@ fn field_of_view(lens: &Value) -> Option<f64> {
 
 /// Which control_settings property each key of a scaling config sets (the add-on's flight.SCALING_CONFIG_PATHS): the key's
 /// path in the config's JSON
-const CONFIG_PATHS: [(&str, &[&str]); 32] = [
+const CONFIG_PATHS: [(&str, &[&str]); 33] = [
     ("loop", &["loop"]),
     ("loop_factor", &["loop_factor"]),
     ("wrap", &["wrap"]),
@@ -261,6 +263,7 @@ const CONFIG_PATHS: [(&str, &[&str]); 32] = [
     ("wrap_pivot", &["wrap_config", "wrap_pivot"]),
     ("auto_scale", &["auto_scale"]),
     ("auto_scale_mesh", &["auto_scale_config", "auto_scale_mesh"]),
+    ("auto_scale_max_distance", &["auto_scale_config", "auto_scale_max_distance"]),
     ("auto_scale_split_axes", &["auto_scale_config", "auto_scale_split_axes"]),
     ("auto_scale_x", &["auto_scale_config", "auto_scale_x"]),
     ("auto_scale_y", &["auto_scale_config", "auto_scale_y"]),
@@ -479,6 +482,7 @@ pub fn flight_of(scene: &Value, rig: &Value, frame: &Configs) -> Result<Flight, 
     let features = Features {
         auto_scale: flag(cs, "auto_scale"),
         auto_scale_mesh: flag(cs, "auto_scale_mesh"),
+        auto_scale_max_distance: cs.get("auto_scale_max_distance").and_then(|x| x.as_f64()).unwrap_or(0.0),
         auto_scale_axes: split("auto_scale"),
         bounded: flag(cs, "bounded"),
         default_clip_start: number(cs, "default_clip_start")?,

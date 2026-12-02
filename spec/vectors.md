@@ -116,13 +116,18 @@ Recorded from the add-on's flight.py by `tools/record_reference_features.py`: ea
 flight harness (its `tools/flight_sim.py`, the real tick every 0.01 s), `tools/features_probe.py` logging every tick.
 The drone stays at rest, so the features alone move it: the scale control (up, and down through a loop), zoom (about
 the selected object, and about the camera with nothing selected), lens clip (Bounded and not) and orbit (yaw about
-the view axis, pitch round the object).
+the view axis, pitch round the object). Auto scale needs flight: `"moved": true` marks a flight the thrust moves (Max
+Distance's), whose physics the add-on steps a frame at a time (60 a second) between its ticks; the replay follows the
+add-on's path instead (a tick's features where the last step left the drone, then this step's place) and holds the
+features to what they made of it, the scale and the clip planes.
 
 ```
 {
   "name", "description", "source", "dt": 0.01,
   "settings": { the scene's control_settings the features read, "camera_tilt", "gravity" },
-  "initial": { "position": [3], "orientation": [w, x, y, z] (the drone camera's), "scale", "clip": [start, end] },
+  "initial": { "position": [3], "orientation": [w, x, y, z] (the drone camera's), "scale", "clip": [start, end],
+               "camera_on_drone": [w, x, y, z] (the camera's turn on the drone) },
+  "moved": true (optional: a flight the thrust moves),
   "steps": [ { "controls": { the add-on's converted controls: "throttle" (N), "yaw", "pitch", "roll" (rad/s),
                "scale", "zoom", "lens_clip", "brake", "camera" (factors a second), "orbit", "click" (0 to 1) },
                "position", "orientation", "scale", "clip", "selected": [3] | null (the selected object's origin) }, ... ]
@@ -130,8 +135,8 @@ the view axis, pitch round the object).
 ```
 
 `steps[i]` is what the add-on left after its tick with `steps[i].controls` and that selection. Replay every tick in
-turn (`crates/core/tests/features_vectors.rs`: the camera's turn as the pose's orientation, the camera's own on the
-drone the identity, the selection's origin as the target with Mesh off) and compare: a place to 1e-4 of the lengths it
+turn (`crates/core/tests/features_vectors.rs`: the drone's turn the camera's turned back by its turn on the drone, the
+selection's origin as the target with Mesh off) and compare: a place to 1e-4 of the lengths it
 was worked from (its distance from the origin plus its distance from the selected object), a turn to 5e-4 rad, the
 scale and clip planes to 1e-4 of themselves. Measured (2026-12-02): the worst is the yaw orbit's place at 9e-6 and
 turn at 1.6e-5 rad (the add-on's float32 camera drifts round the 60-unit lever), everything else under 3.4e-6.

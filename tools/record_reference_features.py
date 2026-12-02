@@ -5,7 +5,8 @@ Each scenario is flown headlessly through the add-on's own flight code by its fl
 tools/flight_sim.py: the real ER_OT_Fly tick every 0.01 s, a virtual controller), with tools/features_probe.py logging
 every tick. It drives the add-on from outside and contains none of its code. The drone stays at rest (no thrust, no
 gravity), so what moves it is the features alone: the scale and zoom controls, lens clip, the loop and orbit, which
-the core replays exactly, tick for tick.
+the core replays exactly, tick for tick; but for auto scale's, which needs flight (the thrust): the add-on's physics steps a frame at a time,
+the core's a tick at a time, so a flight moved by the thrust is replayed along the add-on's own path ("moved").
 
 The scene: the add-on's template (eternal_return.blend) with a cube to aim at, Keep Drone at Origin off; built once into
 ~/blender_tests/features_vectors/features.blend. A controller has eight axes, all mapped by default, so a scenario
@@ -68,6 +69,10 @@ SCENARIOS = {
     "orbit_yaw": ("The orbit switch on and the yaw stick at half for a second: the drone turns about the target's "
                   "origin, the sticks not turning it in place as well",
                   {}, HOLD + [{"t": 0.0, "orbit": 1.0, "yaw": 0.0}, {"t": 0.05, "yaw": 0.5}], 1.0, {}),
+    "auto_scale_capped": ("Auto scale on with Max Distance 63 and the throttle held for two seconds: the drone flies away "
+                          "from the target's origin (60 away), auto scale growing it in step until 63, then holding it",
+                          {"auto_scale": True, "auto_scale_max_distance": 63.0},
+                          HOLD + [{"t": 0.0, "throttle": 0.0}, {"t": 0.05, "throttle": -0.8}], 2.0, {}),
     "orbit_pitch": ("The orbit switch on and the pitch stick at half for a second: the drone swings round the target's "
                     "origin", {}, HOLD + [{"t": 0.0, "orbit": 1.0, "pitch": 0.0}, {"t": 0.05, "pitch": 0.5}], 1.0, {}),
 }
@@ -98,6 +103,16 @@ def main():
                                  env=env, capture_output=True, text=True)
             lines = [line for line in run.stdout.splitlines() if line.startswith(("FEATURES", "Traceback", "Error"))]
             print("\n".join(lines) or run.stdout[-2000:] + run.stderr[-2000:])
+            # Flown by the thrust: the add-on steps its physics a frame at a time (60 a second), the core a tick at a
+            # time, so the core replays such a flight along the add-on's own path ("moved": the replay takes each
+            # tick's place from the recording, and checks what the features made of it)
+            if any(key.get("throttle") for key in sticks):
+                path = os.path.join(out, name + ".json")
+                with open(path) as f:
+                    vector = json.load(f)
+                vector["moved"] = True
+                with open(path, "w") as f:
+                    json.dump(vector, f, indent=1)
 
 
 if __name__ == "__main__":

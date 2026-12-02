@@ -28,7 +28,7 @@ def settings(scene, m):
     c = scene.control_settings
     keys = ("auto_scale", "auto_scale_mesh", "bounded", "default_clip_start", "scale_lens_clip", "scale_lens_clip_zoom",
             "scale_camera", "scale_camera_zoom", "auto_brake", "brake_factor", "min_scale", "max_scale", "loop",
-            "loop_factor", "orbit_axes", "tidal_lock", "wrap", "keep_drone_at_origin")
+            "loop_factor", "orbit_axes", "tidal_lock", "wrap", "keep_drone_at_origin", "auto_scale_max_distance")
     out = {k: getattr(c, k) for k in keys}
     out["camera_tilt"] = scene.drone_physics.camera_tilt
     out["gravity"] = scene.drone_physics.gravity
@@ -48,6 +48,10 @@ def setup(m):
     def convert(raw, scene):
         if not START:
             START.update(state(m), settings=settings(bpy.context.scene, m))
+            # The camera's turn on the drone (the physics thrusts along the drone's own up, not the camera's)
+            turn = m.drone_obj.matrix_world.to_3x3().normalized().inverted() @ m.drone_camera.matrix_world.to_3x3().normalized()
+            q = turn.to_quaternion()
+            START["camera_on_drone"] = [q.w, q.x, q.y, q.z]
         elif PENDING:
             record(m)
         PENDING[:] = [real(raw, scene)]

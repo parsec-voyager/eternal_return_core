@@ -12,6 +12,7 @@ fn settings() -> Settings {
     Settings {
         auto_scale: false,
         auto_scale_mesh: false,
+        auto_scale_max_distance: 0.0,
         auto_scale_axes: None,
         bounded: false,
         default_clip_start: 0.5,
@@ -126,6 +127,30 @@ fn auto_scale_keeps_the_drone_in_step_with_its_distance() {
     // Another selection starts over: the drone keeps its size
     f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(9.0, 2));
     assert!(near(p.scale, 0.5));
+}
+
+#[test]
+fn max_distance_holds_auto_scale_and_the_worlds_rescales_carry_it() {
+    // Max Distance 20, the drone 10 from what it measures to: out to 40, it grows only as far as 20 does (twice), then
+    // back in to 15 it's in step again (1.5)
+    let s = Settings { auto_scale: true, auto_scale_max_distance: 20.0, ..settings() };
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-30.0, 1));
+    assert!(near(p.scale, 2.0), "held at Max Distance: {}", p.scale);
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-5.0, 1));
+    assert!(near(p.scale, 1.5), "back in step: {}", p.scale);
+    // The host's world relabeled 4 times bigger (a loop): Max Distance goes with it, 80 of these units; the drone 60
+    // away (15 of the old) at scale 6, out to 80 it's in step still (8), past it it holds (without the carry, 20 would
+    // have held it at 6)
+    f.rescale(4.0, [0.0; 3]);
+    (p.position, p.scale) = ([p.position[0] * 4.0, 0.0, 0.0], p.scale * 4.0);
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-20.0, 1));
+    assert!(near(p.scale, 6.0), "{}", p.scale);
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-40.0, 1));
+    assert!(near(p.scale, 8.0), "carried to 80: {}", p.scale);
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-80.0, 1));
+    assert!(near(p.scale, 8.0), "held past it: {}", p.scale);
 }
 
 #[test]

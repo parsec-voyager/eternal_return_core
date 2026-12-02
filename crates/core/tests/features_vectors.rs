@@ -6,6 +6,7 @@
 //! about), a turn to 5e-4 rad, a scale and the clip planes to 1e-4 of themselves.
 
 use eternal_return_core::features::{Controls, Features, OrbitAxes, Pose, Settings, Target};
+use eternal_return_core::physics::quat_multiply;
 use eternal_return_core::{Commands, DroneParams, DroneState};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -34,13 +35,14 @@ fn four(v: &Value) -> [f64; 4] {
 }
 
 /// The scene's settings as the add-on's tick takes them (min_scale no lower than its floor, the loop's factor no more
-/// than the limits' ratio); the camera's turn is the pose's own (the recorded orientation is the camera's)
-fn settings(s: &Value) -> Settings {
+/// than the limits' ratio), the camera turned on the drone as recorded (camera)
+fn settings(s: &Value, camera: [f64; 4]) -> Settings {
     let min_scale = number(s, "min_scale").max(DEFAULT_MIN_SCALE);
     let max_scale = number(s, "max_scale");
     Settings {
         auto_scale: flag(s, "auto_scale"),
         auto_scale_mesh: flag(s, "auto_scale_mesh"),
+        auto_scale_max_distance: s.get("auto_scale_max_distance").and_then(|x| x.as_f64()).unwrap_or(0.0),
         auto_scale_axes: None,
         bounded: flag(s, "bounded"),
         default_clip_start: number(s, "default_clip_start"),
@@ -61,7 +63,7 @@ fn settings(s: &Value) -> Settings {
             Some("world_axes") => OrbitAxes::World,
             _ => OrbitAxes::Drone,
         },
-        camera: [1.0, 0.0, 0.0, 0.0],
+        camera,
         camera_tilt: number(s, "camera_tilt"),
         wrap: None,
         unit_log2: 0.0,
@@ -95,23 +97,32 @@ fn features_vectors() {
     for path in files {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let name = v["name"].as_str().unwrap_or("?").to_string();
-        let s = settings(&v["settings"]);
         let initial = &v["initial"];
+        // The recorded orientations are the camera's: the drone's is that turned back by the camera's turn on it (the
+        // physics thrusts along the drone's up)
+        let on_drone = if initial["camera_on_drone"].is_null() { [1.0, 0.0, 0.0, 0.0] } else { four(&initial["camera_on_drone"]) };
+        let s = settings(&v["settings"], on_drone);
+        let back = [on_drone[0], -on_drone[1], -on_drone[2], -on_drone[3]];
         let clip = &initial["clip"];
         let mut f = Features::new(clip[0].as_f64().unwrap(), clip[1].as_f64().unwrap());
         let mut pose = Pose {
             position: three(&initial["position"]),
-            orientation: four(&initial["orientation"]),
+            orientation: quat_multiply(four(&initial["orientation"]), back),
             frame: [1.0, 0.0, 0.0, 0.0],
             scale: number(initial, "scale"),
         };
         let mut drone = DroneState::default();
         let (mut worst_place, mut worst_turn, mut worst_scale, mut worst_clip) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        // Flown by the thrust: the add-on's physics steps a frame at a time (60 a second), between its ticks, so the
+        // replay follows the add-on's path: a tick's features where the last tick's record left the drone, then the
+        // physics' move to this one's (auto scale scales about the camera: it doesn't move it); what's checked is what
+        // the features made of it, the scale and the clip planes
+        let moved = v["moved"].as_bool().unwrap_or(false);
         for (i, step) in v["steps"].as_array().unwrap().iter().enumerate() {
             let c = &step["controls"];
             let controls = Controls {
                 commands: Commands {
-                    thrust: number(c, "throttle"),
+                    thrust: if moved { 0.0 } else { number(c, "throttle") },
                     pitch_rate: number(c, "pitch"),
                     roll_rate: number(c, "roll"),
                     yaw_rate: number(c, "yaw"),
@@ -134,6 +145,9 @@ fn features_vectors() {
                 })
             };
             f.frame(&mut pose, &mut drone, &controls, &s, number(&v, "dt"), &mut measure);
+            if moved {
+                pose.position = three(&step["position"]);
+            }
             // A place to float32's rounding of the lengths it was worked from: its distance from the origin, and from
             // the selected object it was turned or scaled about
             let want = three(&step["position"]);
@@ -141,7 +155,7 @@ fn features_vectors() {
             let lever = selected.map_or(0.0, |o| length([want[0] - o[0], want[1] - o[1], want[2] - o[2]]));
             let place = length([pose.position[0] - want[0], pose.position[1] - want[1], pose.position[2] - want[2]])
                 / (1.0 + length(want) + lever);
-            let turn = angle(pose.orientation, four(&step["orientation"]));
+            let turn = angle(quat_multiply(pose.orientation, on_drone), four(&step["orientation"]));
             let scale = (pose.scale / number(step, "scale") - 1.0).abs();
             let clips = &step["clip"];
             let clip = (f.clip_start / clips[0].as_f64().unwrap() - 1.0)

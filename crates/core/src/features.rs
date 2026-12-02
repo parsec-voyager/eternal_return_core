@@ -101,6 +101,9 @@ pub struct Wrap {
 pub struct Settings {
     pub auto_scale: bool,
     pub auto_scale_mesh: bool,
+    /// Auto scale's Max Distance (world units where the object was selected: loops and the host's rescales carry it;
+    /// 0 for none): past it, the distance auto scale keeps the drone in step with is held at it
+    pub auto_scale_max_distance: f64,
     pub auto_scale_axes: Option<SplitAxes>,
     pub bounded: bool,
     pub default_clip_start: f64,
@@ -250,6 +253,9 @@ pub struct Features {
     pub readings: Option<Readings>,
     reference: Option<f64>,
     remainder: f64,
+    /// How much loops and the host's rescales have relabeled the world since auto scale's reference was taken: Max
+    /// Distance is measured there
+    carry: f64,
     selection: Option<u64>,
     brake_density: Option<f64>,
     pull: Option<Vec3>,
@@ -376,6 +382,7 @@ impl Features {
             readings: None,
             reference: None,
             remainder: 1.0,
+            carry: 1.0,
             selection: None,
             brake_density: None,
             pull: None,
@@ -396,6 +403,7 @@ impl Features {
         self.clip_start *= s;
         self.clip_end *= s;
         self.reference = self.reference.map(|r| r * s);
+        self.carry *= s;
         let moved = |p: Vec3| add(offset, times(p, s));
         if let Some((_, p)) = self.surface_start.as_mut() {
             *p = moved(*p);
@@ -509,6 +517,7 @@ impl Features {
             self.selection = Some(target.selection);
             self.reference = None;
             self.remainder = 1.0;
+            self.carry = 1.0;
         }
         // Outside the scale's limits (a click's scaling config changed them): within them at once, by looping if the
         // scene loops (the view the same), else in place (the add-on's fit_scale_range()); a loop isn't flight, so
@@ -524,6 +533,7 @@ impl Features {
                 let after = self.distance(pose, &target, settings);
                 if before > 0.0 {
                     self.reference = self.reference.map(|r| r * after / before);
+                    self.carry *= after / before;
                 }
                 self.looped = false;
             }
@@ -541,6 +551,7 @@ impl Features {
             // Turned back on, auto scale starts over from the distance then
             self.reference = None;
             self.remainder = 1.0;
+            self.carry = 1.0;
         }
         if controls.scale != 1.0 {
             let mut factor = controls.scale.powf(STEP);
@@ -593,6 +604,7 @@ impl Features {
             distance = self.distance(pose, &target, settings);
             if old > 0.0 {
                 self.reference = self.reference.map(|r| r * distance / old);
+                self.carry *= distance / old;
             }
         }
         if controls.orbit > 0.0 {
@@ -955,6 +967,7 @@ impl Features {
         let Some(reference) = self.reference else {
             self.reference = Some(distance);
             self.remainder = 1.0;
+            self.carry = 1.0;
             return;
         };
         if controls.zoom != 1.0 {
@@ -979,7 +992,18 @@ impl Features {
             self.reference = Some(distance);
             return;
         }
-        let held = self.scale_about(pose, distance / reference * self.remainder, None, true, false, looping, settings);
+        // Max Distance: past it, the distance the drone is kept in step with is held at it, so its scale holds out there
+        // and goes on from it once back within (flown out of an object, its scale and speed grew without end)
+        let (mut old, mut new) = (reference, distance);
+        let most = settings.auto_scale_max_distance * self.carry;
+        if most > 0.0 {
+            (old, new) = (old.min(most), new.min(most));
+            if old == new {
+                self.reference = Some(distance);
+                return;
+            }
+        }
+        let held = self.scale_about(pose, new / old * self.remainder, None, true, false, looping, settings);
         self.remainder = self.owed(held, settings);
         self.reference = Some(distance);
     }
