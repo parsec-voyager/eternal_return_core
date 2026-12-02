@@ -2,8 +2,8 @@ extends Node3D
 ## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor, or ErScene: a Blender scene of objects), a
 ## camera flown about it (fly.gd), a sun, the scene's sky (sky.gdshader: its fog color, the sun's disc and glow) and
 ## fog (fog.gdshader: Blender's Rendered fog), a readout (the map, the controller and its axes as Godot reads them, and
-## the floor's stats), and the HUD's readouts, bottom right (the frame rate, then Altitude, Speed, Scale, Scale Speed:
-## those the scene shows). F1 shows or hides all the text, remembered from run to run. The maps are those the add-on's
+## the floor's stats), and the drone's HUD (hud.gd: the add-on's ring, gimbals, horizon, velocity marker and readouts,
+## the frame rate first). F1 shows or hides all the text, remembered from run to run. The maps are those the add-on's
 ## tools/export_map.py wrote into maps/, and the scenes its tools/export_scene.py did (.scene.json); N: the next one;
 ## --map=<path> starts with another.
 
@@ -13,7 +13,8 @@ var camera: Camera3D
 var environment: Environment
 const SKY := Color(0.55, 0.62, 0.72)
 var readout: Label
-var readings: Label
+## The drone's HUD (hud.gd): its ring, gimbals, horizon, velocity marker and readouts
+var hud: Control
 ## The scene's fog, drawn over the whole screen (fog.gdshader), if it has one
 var fog: MeshInstance3D
 ## Whether the text is shown (F1), and where that's remembered
@@ -57,27 +58,28 @@ func _ready() -> void:
 	readout.add_theme_color_override("font_outline_color", Color.BLACK)
 	readout.add_theme_constant_override("outline_size", 4)
 	layer.add_child(readout)
-	readings = Label.new()
-	readings.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_KEEP_SIZE, 12)
-	readings.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	readings.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	readings.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	readings.add_theme_color_override("font_color", Color.WHITE)
-	readings.add_theme_color_override("font_outline_color", Color.BLACK)
-	readings.add_theme_constant_override("outline_size", 4)
-	layer.add_child(readings)
+	hud = Control.new()
+	hud.set_script(load("res://hud.gd"))
+	hud.map = map
+	hud.camera = camera
+	layer.add_child(hud)
 	add_child(layer)
 	var settings := ConfigFile.new()
 	if settings.load(SETTINGS) == OK:
 		text_shown = settings.get_value("view", "text", true)
 	show_text(text_shown)
+	# A test flight's --text: the text shown this run, the choice left as it was
+	if OS.get_cmdline_user_args().has("--text"):
+		show_text(true, false)
 
 
-## All the text shown or hidden (F1), and the choice remembered
-func show_text(shown: bool) -> void:
+## All the text shown or hidden (F1), and the choice remembered (unless not)
+func show_text(shown: bool, remember := true) -> void:
 	text_shown = shown
 	readout.visible = shown
-	readings.visible = shown
+	hud.text_shown = shown
+	if not remember:
+		return
 	var settings := ConfigFile.new()
 	settings.load(SETTINGS)
 	settings.set_value("view", "text", shown)
@@ -130,6 +132,8 @@ func load_map(path: String) -> void:
 		fog.material_override.set_shader_parameter("extinction", sky["fog_extinction"])
 		fog.material_override.set_shader_parameter("airlight", sky["fog_airlight"])
 	camera.map = map
+	if hud != null:
+		hud.map = map
 	camera.aimed = false
 	camera.basis = Basis()
 
@@ -143,14 +147,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(_delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
-	if map == null or readings == null:
+	if map == null or hud == null:
 		return
 	if fog != null and fog.visible:
 		fog.material_override.set_shader_parameter("distance", map.fog_distance())
 	if not text_shown:
 		return
-	var lines: String = map.readouts() if map.has_method("readouts") else ""
-	readings.text = "FPS: %d" % Engine.get_frames_per_second() + ("\n" + lines if lines != "" else "")
 	var pads := Input.get_connected_joypads()
 	var line := "no controller"
 	if not pads.is_empty():

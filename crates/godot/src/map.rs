@@ -82,6 +82,8 @@ pub struct Flight {
     pub click_deadzone: f64,
     /// Auto Deselect (letting go of the click lets go of the object), and a selection the scene pins
     pub auto_deselect: bool,
+    /// The HUD's switches
+    pub hud: Hud,
     pub pinned: Option<String>,
     /// The drone's scale at the start (world units a drone meter)
     pub drone_scale: f64,
@@ -92,6 +94,16 @@ pub struct Flight {
     pub features: Features,
     /// The camera's clip planes (drone meters)
     pub clip: [f64; 2],
+}
+
+/// The HUD's switches (the add-on's DroneHUD): the ring, crosshairs, gimbals with their values and deadzones
+#[derive(Clone, Copy, Debug)]
+pub struct Hud {
+    pub ring: bool,
+    pub crosshairs: bool,
+    pub gimbals: bool,
+    pub gimbal_values: bool,
+    pub deadzones: bool,
 }
 
 /// A feature control: its controller axis, and how its raw position converts (features::convert_control())
@@ -128,6 +140,11 @@ pub struct Features {
     pub tidal_lock_mesh: bool,
     pub tidal_lock_axes: Axes,
     pub gravity_mesh: bool,
+    /// The HUD's horizon (level with the selected object, its surface with its Mesh setting, else gravity) and
+    /// velocity marker shown
+    pub horizon: bool,
+    pub horizon_mesh: bool,
+    pub velocity: bool,
     pub orbit_axes: OrbitAxes,
     pub camera_tilt: f64,
     pub wrap: WrapSettings,
@@ -250,8 +267,7 @@ fn set_axes(config: &Value, group: &str, prefix: &str, frame: &Configs, into: &m
 
 impl Features {
     /// A scaling config applied as the add-on applies one on a click (FlightFeatures.set_scaling_config(), the keys of
-    /// its SCALING_CONFIG_PATHS): only the keys it has, each on its own; a null pivot turns the Pivot off. The
-    /// horizon's keys are the HUD's, which this host doesn't draw.
+    /// its SCALING_CONFIG_PATHS): only the keys it has, each on its own; a null pivot turns the Pivot off
     pub fn apply_config(&mut self, config: &Value, frame: &Configs) {
         set_bool(config, &["loop"], &mut self.loop_on);
         set_number(config, &["loop_factor"], &mut self.loop_factor);
@@ -283,6 +299,8 @@ impl Features {
         set_bool(config, &["tidal_lock_config", "tidal_lock_mesh"], &mut self.tidal_lock_mesh);
         set_axes(config, "tidal_lock_config", "tidal_lock", frame, &mut self.tidal_lock_axes);
         set_bool(config, &["gravity_config", "gravity_mesh"], &mut self.gravity_mesh);
+        set_bool(config, &["horizon"], &mut self.horizon);
+        set_bool(config, &["horizon_config", "horizon_mesh"], &mut self.horizon_mesh);
         set_number(config, &["min_scale"], &mut self.min_scale);
         set_number(config, &["max_scale"], &mut self.max_scale);
     }
@@ -455,6 +473,9 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
                 tidal_lock_mesh: flag("tidal_lock_mesh", false),
                 tidal_lock_axes: split_axes(get("tidal_lock_axes")),
                 gravity_mesh: flag("gravity_mesh", false),
+                horizon: flag("horizon", false),
+                horizon_mesh: flag("horizon_mesh", false),
+                velocity: flag("velocity", true),
                 orbit_axes: match get("orbit_axes").and_then(|a| a.as_str()) {
                     Some("selected_obj_axes") => OrbitAxes::Selected,
                     Some("world_axes") => OrbitAxes::World,
@@ -470,6 +491,18 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
             }
         },
         auto_deselect: value.get("auto_deselect").and_then(|b| b.as_bool()).unwrap_or(false),
+        hud: {
+            let flag = |k: &str, default: bool| {
+                value.get("hud").and_then(|h| h.get(k)).and_then(|b| b.as_bool()).unwrap_or(default)
+            };
+            Hud {
+                ring: flag("ring", true),
+                crosshairs: flag("crosshairs", false),
+                gimbals: flag("gimbals", true),
+                gimbal_values: flag("gimbal_values", true),
+                deadzones: flag("deadzones", false),
+            }
+        },
         pinned: value.get("pinned").and_then(|n| n.as_str()).map(String::from),
         clip: value
             .get("clip")

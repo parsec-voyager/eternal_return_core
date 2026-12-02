@@ -175,6 +175,40 @@ impl Drone {
             .join("\n")
     }
 
+    /// The drone's velocity (world or map axes, drone meters a second)
+    pub fn velocity(&self) -> V3 {
+        self.state.velocity
+    }
+
+    /// What the HUD's horizon is level with, from the camera shown (the add-on's get_horizon_level()), in the map's or
+    /// Blender's axes: toward the selected object (target: its origin and its nearest surface point; with Horizon's
+    /// Mesh the point, else the origin, a surface map's center) along auto scale's Split Axes, or with nothing selected
+    /// the way the drone's gravity pulls (down the frame's Z at its strength); None while hidden or with no down
+    pub fn horizon_down(
+        &self,
+        flight: &Flight,
+        features: &crate::map::Features,
+        target: Option<(V3, Option<V3>)>,
+    ) -> Option<V3> {
+        if !features.horizon {
+            return None;
+        }
+        let down = match target {
+            Some((origin, nearest)) => {
+                let point = if features.horizon_mesh { nearest.unwrap_or(origin) } else { origin };
+                let c = self.shown().position;
+                let way = [point[0] - c[0], point[1] - c[1], point[2] - c[2]];
+                features.auto_scale_axes.get().map_or(way, |a| a.project(way))
+            }
+            None if flight.gravity != 0.0 => {
+                let r = rotation_matrix(self.shown().frame);
+                [r[0][2] * flight.gravity, r[1][2] * flight.gravity, r[2][2] * flight.gravity]
+            }
+            None => return None,
+        };
+        (down.iter().any(|x| *x != 0.0)).then_some(down)
+    }
+
     /// The pose to show now (between the last two steps)
     pub fn shown(&self) -> Pose {
         self.features.shown(&self.pose)
@@ -275,4 +309,64 @@ fn factor(log10: f64, unit: &str) -> String {
         return format!("{}{unit}", plain(mantissa, power));
     }
     format!("{mantissa:.2}e{power}{unit}")
+}
+
+/// The HUD's settings for main.gd's hud.gd: its switches, the velocity marker's, and each gimbal axis's (0-3)
+/// deadzone band (the stick positions the deadzone of the control on that axis takes in, low to high, NaN for none:
+/// the add-on's hud.deadzone_band())
+pub fn hud_dictionary(flight: &Flight, features: &crate::map::Features) -> godot::prelude::VarDictionary {
+    use godot::prelude::{Array, ToGodot, Variant, Vector2};
+    let mut out = godot::prelude::VarDictionary::new();
+    let h = flight.hud;
+    out.set("ring", h.ring);
+    out.set("crosshairs", h.crosshairs);
+    out.set("gimbals", h.gimbals);
+    out.set("gimbal_values", h.gimbal_values);
+    out.set("deadzones", h.deadzones);
+    out.set("velocity", features.velocity);
+    let mut bands: Array<Variant> = Array::new();
+    for axis in 0..4 {
+        let band = deadzone_band(flight, axis).unwrap_or((f64::NAN, f64::NAN));
+        bands.push(&Vector2::new(band.0 as f32, band.1 as f32).to_variant());
+    }
+    out.set("bands", &bands);
+    out
+}
+
+/// The deadzone band of the control on controller axis `axis` (the add-on's hud.deadzone_band()): about the center,
+/// or for a one-way control on its whole stick (a throttle not centered, outside 3D) at its resting end
+fn deadzone_band(flight: &Flight, axis: i64) -> Option<(f64, f64)> {
+    let s = &flight.settings;
+    let three_d = s.mode == FlightMode::ThreeD;
+    let sticks = [
+        (flight.axes[0], s.deadzone.throttle, s.invert.throttle, !s.throttle_centered && !three_d),
+        (flight.axes[1], s.deadzone.yaw, s.invert.yaw, false),
+        (flight.axes[2], s.deadzone.pitch, s.invert.pitch, false),
+        (flight.axes[3], s.deadzone.roll, s.invert.roll, false),
+    ];
+    // The add-on's order of controls: the sticks, then the rest (the click among them)
+    let found = sticks
+        .iter()
+        .find(|(a, ..)| *a == Some(axis))
+        .map(|&(_, d, i, w)| (d, i, w))
+        .or_else(|| {
+            flight
+                .controls
+                .iter()
+                .find(|(_, c)| c.axis == Some(axis))
+                .map(|(_, c)| (c.deadzone, c.invert, c.one_way && !c.centered))
+        })
+        .or_else(|| {
+            (flight.click == Some(axis)).then_some((flight.click_deadzone, flight.click_invert, !flight.click_centered))
+        });
+    let (deadzone, invert, whole_stick) = found?;
+    let deadzone = deadzone.min(1.0);
+    if deadzone <= 0.0 {
+        return None;
+    }
+    if whole_stick {
+        let edge = 2.0 * deadzone - 1.0;
+        return Some(if invert { (-edge, 1.0) } else { (-1.0, edge) });
+    }
+    Some((-deadzone, deadzone))
 }

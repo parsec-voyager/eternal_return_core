@@ -298,6 +298,38 @@ impl ErSurfaceMap {
         self.map.as_ref().and_then(|m| m.sky.as_ref()).map(sky_dictionary).unwrap_or_default()
     }
 
+    /// The HUD's settings (drone::hud_dictionary())
+    #[func]
+    fn hud(&self) -> VarDictionary {
+        match (self.map.as_ref().and_then(|m| m.flight.as_ref().ok()), self.features.as_ref()) {
+            (Some(flight), Some(features)) => drone::hud_dictionary(flight, features),
+            _ => VarDictionary::new(),
+        }
+    }
+
+    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the map's surface below (Horizon's Mesh)
+    /// or its center, else the drone's gravity with the map let go
+    #[func]
+    fn horizon_down(&mut self) -> Vector3 {
+        let (Some(map), Some(features)) = (self.map.clone(), self.features.clone()) else { return Vector3::ZERO };
+        let (Ok(flight), Some(found), Some(world)) = (map.flight.as_ref(), self.below.as_ref(), self.world.clone())
+        else {
+            return Vector3::ZERO;
+        };
+        let rho = map.rho;
+        let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
+        let center = self.mesh_origin(&Chart::Flat(&map.chart), &world);
+        let origin = if center.iter().all(|x| x.abs() <= f32::MAX as f64) { center } else { point };
+        let target = self.selected.then_some((origin, Some(point)));
+        self.drone.horizon_down(flight, &features, target).map_or(Vector3::ZERO, godot_axes)
+    }
+
+    /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
+    #[func]
+    fn velocity(&self) -> Vector3 {
+        godot_axes(self.drone.velocity())
+    }
+
     /// How far the fog's distances reach now (world units): the scene's fog distance at the drone's scale, so it grows
     /// and shrinks with the drone as Blender's does; 0 without fog
     #[func]
