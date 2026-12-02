@@ -21,7 +21,7 @@ use eternal_return_core::Quat;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::closest::Triangles;
-use godot::classes::base_material_3d::Feature;
+use godot::classes::base_material_3d::{CullMode, Feature};
 use godot::classes::{
     GltfDocument, GltfState, INode3D, MeshInstance3D, Node, Node3D, Shader, ShaderMaterial, StandardMaterial3D,
 };
@@ -38,7 +38,7 @@ const SURFACE_FLOOR: f64 = 1e-5;
 /// the stage's offset (float32, good to 6e-8 of itself) is then never more than a ten-thousandth of a clip start off
 const REBASE: f64 = 1e3;
 
-/// The outlines: each object's back faces drawn again a few pixels wider, unlit
+/// The outlines: each object's back faces drawn again a few pixels wider, unlit, a hair behind the object's own faces
 const OUTLINE: &str = "shader_type spatial;
 render_mode unshaded, cull_front;
 uniform vec4 color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
@@ -51,6 +51,9 @@ void vertex() {
     if (length_ > 0.0) {
         clip.xy += offset / length_ * width * 2.0 / VIEWPORT_SIZE * clip.w;
     }
+    // A hair behind the object's own faces (Godot's depth is reversed: smaller is farther), which are drawn from both
+    // sides: inside an object, its inner faces show, as in Blender's Solid mode, not this shell's black back faces
+    clip.z *= 0.999;
     POSITION = clip;
 }
 void fragment() {
@@ -318,6 +321,8 @@ impl ErScene {
             material.set_metallic(0.25);
             material.set_roughness(0.45);
             material.set_feature(Feature::EMISSION, true);
+            // Both sides: flown inside an object, its inside shows, shaded (Blender's Solid mode, no backface culling)
+            material.set_cull_mode(CullMode::DISABLED);
             material.set_emission(Color::from_rgba(c[0], c[1], c[2], 1.0));
             material.set_emission_energy_multiplier(0.18);
             material.set_next_pass(&outline_material);
