@@ -125,8 +125,8 @@ impl ErScene {
         }
         // The triangles, every three corners nine f64s
         let bytes = std::fs::read(folder.join(field(&data, "triangles")?.as_str().ok_or("the triangles' file")?)).map_err(|e| format!("the triangles: {e}"))?;
-        let values: Vec<f64> = bytes.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().expect("8 bytes"))).collect();
-        let triangles: Vec<[V3; 3]> = values.chunks_exact(9).map(|t| [[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]]).collect();
+        let values: Vec<f64> = bytes.as_chunks::<8>().0.iter().map(|b| f64::from_le_bytes(*b)).collect();
+        let triangles: Vec<[V3; 3]> = values.as_chunks::<9>().0.iter().map(|t| [[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]]).collect();
         self.triangles = Some(Triangles::new(triangles));
         // The meshes
         let glb = folder.join(field(&data, "glb")?.as_str().ok_or("the glTF's file")?);
