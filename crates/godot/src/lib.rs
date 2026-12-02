@@ -317,6 +317,15 @@ impl ErSurfaceMap {
         GString::from(self.live.defaults().map(|d| d.to_string()).unwrap_or_default().as_str())
     }
 
+    /// Settings the map was exported without, at defaults (JSON, group -> property -> value: the settings schema's);
+    /// the map's own are kept (map::Live::fill())
+    #[func]
+    fn fill_settings(&mut self, defaults: GString) {
+        if let Ok(defaults) = serde_json::from_str(&defaults.to_string()) {
+            self.live.fill(&defaults);
+        }
+    }
+
     /// One setting changed (the settings panel's): group's property prop to value (JSON); "" if it's taken, else why not
     #[func]
     fn set_setting(&mut self, group: GString, prop: GString, value: GString) -> GString {
@@ -767,6 +776,13 @@ impl ErSurfaceMap {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
         if !self.started || self.live.flight.is_err() {
             return;
+        }
+        // Select Nearest: the map is the one object there is, selected (its config applied) whenever it's let go
+        if !self.selected && self.live.flight.as_ref().is_ok_and(|f| f.select_nearest) {
+            self.selected = true;
+            if let Some(config) = map.config.as_ref() {
+                self.live.apply_config(config);
+            }
         }
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
         let chart = Chart::Flat(&map.chart);

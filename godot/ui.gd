@@ -94,10 +94,25 @@ func attach(new_map) -> void:
 	waiting = map != null and map.has_method("settings_json") and map.settings_json() == ""
 	if map == null or not map.has_method("settings_json") or waiting:
 		return
+	# A map exported before a setting existed gets it at the add-on's default, as an old .blend opened with a newer
+	# add-on does (the map's own settings stay)
+	map.fill_settings(JSON.stringify(schema_defaults()))
 	for group in profile["settings"]:
 		for id in profile["settings"][group]:
 			map.set_setting(group, id, JSON.stringify(profile["settings"][group][id]))
 	refresh()
+
+
+## Every setting's default in the schema (group -> id -> value), the app's left out (they're Godot's own)
+func schema_defaults() -> Dictionary:
+	var out := {}
+	for group in schema:
+		if group == "app":
+			continue
+		for id in schema[group]:
+			if schema[group][id].has("default"):
+				out.get_or_add(group, {})[id] = schema[group][id]["default"]
+	return out
 
 
 ## An app setting's value (yours, else its default)

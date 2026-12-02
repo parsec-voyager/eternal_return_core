@@ -100,7 +100,8 @@ fn features_vectors() {
         let initial = &v["initial"];
         // The recorded orientations are the camera's: the drone's is that turned back by the camera's turn on it (the
         // physics thrusts along the drone's up)
-        let on_drone = if initial["camera_on_drone"].is_null() { [1.0, 0.0, 0.0, 0.0] } else { four(&initial["camera_on_drone"]) };
+        let on_drone =
+            if initial["camera_on_drone"].is_null() { [1.0, 0.0, 0.0, 0.0] } else { four(&initial["camera_on_drone"]) };
         let s = settings(&v["settings"], on_drone);
         let back = [on_drone[0], -on_drone[1], -on_drone[2], -on_drone[3]];
         let clip = &initial["clip"];

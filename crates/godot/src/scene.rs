@@ -30,6 +30,11 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+/// Select Nearest: how often the nearest object is looked for (s), and how much nearer than the selected one another has
+/// to be to take over (a share of its distance), as the add-on's (flight.py's NEAREST_EVERY, NEAREST_MARGIN)
+const NEAREST_EVERY: f64 = 0.1;
+const NEAREST_MARGIN: f64 = 0.1;
+
 /// How near the drone comes to a surface, in its object's sizes: float32 corners are about 6e-8 of the object's size
 /// apart at worst, so a face this near is still drawn where it is
 const SURFACE_FLOOR: f64 = 1e-5;
@@ -83,6 +88,8 @@ pub struct ErScene {
     /// The selected object, and which selection it is (another starts auto scale over)
     selected: Option<usize>,
     selection: u64,
+    /// Select Nearest: the time until it looks for the nearest object again (s)
+    nearest_wait: f64,
     /// Each object's triangles (where they start in the file, how many), scaling config and the object a click on it
     /// selects instead (its scaling target); the selected object's own triangles (its surface: the Mesh settings, stop
     /// at surface); the scene's default config and configs' frame; a selection the scene pins
@@ -122,6 +129,7 @@ impl INode3D for ErScene {
             names: Vec::new(),
             selected: None,
             selection: 0,
+            nearest_wait: 0.0,
             ranges: Vec::new(),
             configs: Vec::new(),
             targets: Vec::new(),
@@ -379,6 +387,7 @@ impl ErScene {
 
     /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame())
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
+        self.select_nearest(dt);
         let (Ok(flight), Some(triangles)) = (self.live.flight.as_ref(), self.triangles.as_ref()) else { return };
         let mut around = Around {
             triangles,
@@ -406,6 +415,35 @@ impl ErScene {
             self.selection += 1;
             self.own = self.own_triangles();
         }
+    }
+
+    /// Select Nearest (the add-on's select_nearest()): every NEAREST_EVERY s, the object whose surface is nearest the
+    /// camera selected as a click on it selects it (its scaling target in its place, its scaling config applied), once
+    /// it's NEAREST_MARGIN nearer than the selected object's surface; a selection the scene pins stays
+    fn select_nearest(&mut self, dt: f64) {
+        if !self.live.flight.as_ref().is_ok_and(|f| f.select_nearest) || self.pinned.is_some() {
+            self.nearest_wait = 0.0;
+            return;
+        }
+        self.nearest_wait -= dt;
+        if self.nearest_wait > 0.0 {
+            return;
+        }
+        self.nearest_wait = NEAREST_EVERY;
+        let c = self.drone.shown().position;
+        let Some((_, distance, t)) = self.triangles.as_ref().and_then(|tr| tr.nearest_triangle(c)) else { return };
+        let Some(&owner) = self.owners.get(t) else { return };
+        let best = self.targets[owner].unwrap_or(owner);
+        if Some(best) == self.selected {
+            return;
+        }
+        if let Some((_, held)) = self.own.as_ref().and_then(|own| own.nearest(c))
+            && !(distance < (1.0 - NEAREST_MARGIN) * held)
+        {
+            return;
+        }
+        self.select(Some(best));
+        self.apply_config(self.configs[best].clone());
     }
 
     /// A scaling config applied to the flight's settings, as the add-on applies one on a click
@@ -551,6 +589,15 @@ impl ErScene {
     #[func]
     fn defaults_json(&self) -> GString {
         GString::from(self.live.defaults().map(|d| d.to_string()).unwrap_or_default().as_str())
+    }
+
+    /// Settings the map was exported without, at defaults (JSON, group -> property -> value: the settings schema's);
+    /// the map's own are kept (map::Live::fill())
+    #[func]
+    fn fill_settings(&mut self, defaults: GString) {
+        if let Ok(defaults) = serde_json::from_str(&defaults.to_string()) {
+            self.live.fill(&defaults);
+        }
     }
 
     /// One setting changed (the settings panel's): group's property prop to value (JSON); "" if it's taken, else why not

@@ -83,6 +83,8 @@ pub struct Flight {
     pub click_deadzone: f64,
     /// Auto Deselect (letting go of the click lets go of the object), and a selection the scene pins
     pub auto_deselect: bool,
+    /// Select Nearest: the selection follows the object nearest the drone (its config and all)
+    pub select_nearest: bool,
     /// The HUD's switches
     pub hud: Hud,
     pub pinned: Option<String>,
@@ -342,6 +344,27 @@ impl Live {
         (!self.defaults.is_null()).then_some(&self.defaults)
     }
 
+    /// Settings the map was exported without, at defaults (group -> property -> value: the settings schema's, the
+    /// add-on's own defaults): a map exported before a setting existed flies with its default, as an old .blend opened
+    /// with a newer add-on does, and the panel can change it. Never changes a setting the map has; the map's defaults
+    /// (reset) gain them too.
+    pub fn fill(&mut self, defaults: &Value) {
+        let Some(groups) = defaults.as_object() else { return };
+        for settings in [&mut self.settings, &mut self.defaults] {
+            for (group, values) in groups {
+                let (Some(table), Some(values)) =
+                    (settings.get_mut(group).and_then(|g| g.as_object_mut()), values.as_object())
+                else {
+                    continue;
+                };
+                for (prop, value) in values {
+                    table.entry(prop.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        self.derive();
+    }
+
     /// No flight (before a map's loaded)
     pub fn none() -> Live {
         Live::new(None, Value::Null, configs(None), false)
@@ -540,6 +563,7 @@ pub fn flight_of(scene: &Value, rig: &Value, frame: &Configs) -> Result<Flight, 
         click_centered: flag(cs, "click_centered"),
         click_deadzone: percent("click_deadzone").unwrap_or(0.1),
         auto_deselect: flag(cs, "auto_deselect"),
+        select_nearest: flag(cs, "select_nearest"),
         hud: Hud {
             ring: flag(hud, "ring"),
             crosshairs: flag(hud, "crosshairs"),

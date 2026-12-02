@@ -171,6 +171,16 @@
     "default": false
    },
    {
+    "id": "auto_scale_max_distance",
+    "kind": "float",
+    "name": "Auto Scale Max Distance",
+    "description": "Past this distance from what auto scale measures to (the selected object's origin, or its surface with To Mesh), auto scale holds the drone's scale, so flying out of an object its scale and speed stop growing; back within it, auto scale goes on from there. Measured where the object was selected: a loop carries it along. 0: no limit",
+    "default": 0.0,
+    "min": 0.0,
+    "soft_max": 1000.0,
+    "subtype": "DISTANCE"
+   },
+   {
     "id": "auto_scale_split_axes",
     "kind": "bool",
     "name": "Auto Scale Split Axes",
@@ -313,6 +323,13 @@
     "kind": "bool",
     "name": "Auto Deselect",
     "description": "Deselect everything when the click is let go, so nothing is selected between clicks, and apply the default_config text.",
+    "default": false
+   },
+   {
+    "id": "select_nearest",
+    "kind": "bool",
+    "name": "Select Nearest",
+    "description": "Select whichever object is nearest the drone (its surface), as a click on it would: its scaling target in its place and its scaling config applied. Another object takes over once it's a tenth nearer than the selected one, a clicked one too. Click Override's object stays",
     "default": false
    },
    {

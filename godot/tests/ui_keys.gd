@@ -1,7 +1,8 @@
 extends Node
 ## The settings panel's keys (main.gd --test=res://tests/ui_keys.gd): Tab opens it; a widget in it given the keyboard's
 ## focus (as a click gives it); Tab closes it all the same; Tab opens it again; Esc closes it and the mouse is as it
-## was before it opened (free flight's captured mouse). Prints each step and PASS or FAIL, then quits.
+## was before it opened (free flight's captured mouse). Prints each step and PASS or FAIL, then quits. Run it in a window
+## (--window): headless Godot has no mouse to capture, so its two mouse checks fail there.
 
 var main
 var failures := 0

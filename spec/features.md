@@ -87,6 +87,9 @@ next turn grew without bound.
 - Picks: a click selects what the view points at (an object's `scaling_target` in its place), applying its scaling
   config (the add-on's `set_scaling_config`: only the keys it has); a click at nothing selects nothing; letting go
   with Auto Deselect selects nothing and applies the scene's `default_config`; a selection the scene pins stays.
+  With Select Nearest (`select_nearest`), every 0.1 s the object whose surface is nearest the camera is selected as a
+  click on it would be (its target, its config), once it's a tenth nearer than the selected one's surface; a pinned
+  selection stays.
 - Measures as the add-on does: the selected object's own surface with the Mesh settings; a surface map always to its
   surface, its origin the mesh's (a torus's center), the point below past float32's range.
 
