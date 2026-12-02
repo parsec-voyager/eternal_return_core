@@ -1,9 +1,9 @@
 extends Node
 ## The headset (OpenXR: the Meta Quest), started by main.gd when OpenXR is: the drone's camera (fly.gd's, flown as on
 ## the screen) carries an XROrigin3D, so the head looks about from where the drone is, its eyes the drone's size apart
-## (a drone meter is a drawn unit: place()); the controllers fly it as the user wants it: a grip starts the throttle and
-## the triggers add to it (either grip fully squeezed a third, each trigger fully squeezed another third: the user's,
-## after EarthQuest's), the left stick scale (as the radio's throttle stick does) and roll, the right stick pitch
+## (a drone meter is a drawn unit: place()); the controllers fly it as the user wants it: a grip starts the throttle (the
+## right forward, the left back) and the triggers add to it (a grip fully squeezed a third, each trigger fully squeezed
+## another third: the user's, after EarthQuest's), the left stick scale (as the radio's throttle stick does) and roll, the right stick pitch
 ## (pulled back: nose up) and yaw, each stick axis with its own deadzone and an expo curve (the panel's Quest Stick
 ## Deadzone and Expo: a short stick is touchy, the radio's long one isn't), A the click as the radio's switch is (pressed
 ## once: on, selecting what the view points at; again: off, letting go as the scene's Auto Deselect has it), B flies the
@@ -40,8 +40,9 @@ const TICK_ANGLE := 0.0035 / 0.1032
 ##   SCREEN_DOWN below (the screen HUD all lies in there): each line of text along its latitude, curving round the user
 ##   as the horizon does, its letters widened by 1 / cos(latitude) to keep their shape;
 ## - the horizon (its line, the circles 45 degrees either side, the dots on down and up): a whole-sphere equirect layer
-##   turned so its poles are up and down, so its picture never changes: rows of latitude only, HORIZON_PPD a degree (a few
-##   columns: nothing changes along a row);
+##   turned so its poles are up and down and its azimuth fixed in the world, so its picture never changes: HORIZON_PPD
+##   rows a degree, HORIZON_COLUMNS round; checkered (the user's: so turning shows), each band in CHECKER_SEGMENTS round,
+##   its two halves across offset, each dot in DOT_SECTORS round and two rings, in the HUD's light and dark;
 ## - the velocity marker: a quad layer VELOCITY_LAYER_DISTANCE room meters out the way the drone flies, its picture
 ##   (VELOCITY_PX across) drawn once.
 ## The text laid out by angles (degrees): the screen HUD's sizes taken as angles came out huge round the user (a flat
@@ -55,6 +56,13 @@ const SCREEN_SIDE := 66.0
 const SCREEN_UP := 30.0
 const SCREEN_DOWN := 42.0
 const HORIZON_PPD := 20.0
+const HORIZON_COLUMNS := 720
+const CHECKER_SEGMENTS := 24
+const DOT_SECTORS := 8
+## The layers' vertical angles stay this short of 90 degrees (Godot's setter takes a float32, whose pi / 2 rounds past
+## the double pi / 2 it checks against: at 90 the setting failed, the whole horizon squeezed into the default range and
+## the dots gone)
+const POLE_SHORT := 0.001
 const VELOCITY_LAYER_DISTANCE := 1000.0
 const VELOCITY_PX := 256
 const FONT_PX := 64
@@ -100,6 +108,9 @@ var marks := 0
 var screen_layer: OpenXRCompositionLayerEquirect
 var screen_canvas: Control
 var horizon_layer: OpenXRCompositionLayerEquirect
+## The horizon's picture and the parts it was drawn with (main.hud's horizon_parts: redrawn when they change)
+var horizon_texture: ImageTexture
+var horizon_drawn := {}
 var velocity_layer: OpenXRCompositionLayerQuad
 var font: FontVariation
 ## The screen layer's this frame: shapes (each [points in the HUD's space, color, width in radians (0: filled),
@@ -158,9 +169,11 @@ func start(owner_main) -> void:
 	screen_canvas.draw.connect(draw_screen)
 	screen_view.add_child(screen_canvas)
 	screen_layer = equirect(screen_view, SCREEN_SIDE, SCREEN_UP, SCREEN_DOWN, 3)
-	var horizon_view := viewport(Vector2i(8, roundi(180.0 * HORIZON_PPD)))
+	var horizon_view := viewport(Vector2i(HORIZON_COLUMNS, roundi(180.0 * HORIZON_PPD)))
 	var horizon := TextureRect.new()
-	horizon.texture = ImageTexture.create_from_image(horizon_picture())
+	horizon_drawn = main.hud.horizon_parts.duplicate()
+	horizon_texture = ImageTexture.create_from_image(horizon_picture(horizon_drawn))
+	horizon.texture = horizon_texture
 	horizon.stretch_mode = TextureRect.STRETCH_SCALE
 	horizon.size = Vector2(horizon_view.size)
 	horizon_view.add_child(horizon)
@@ -237,12 +250,14 @@ func _process(delta: float) -> void:
 	var lv: Vector2 = left.get_vector2("primary")
 	var rv: Vector2 = right.get_vector2("primary")
 	var open: bool = main.ui.is_open
-	# The throttle: only while a grip is squeezed, the firmer grip plus both triggers, a third each (the right trigger
-	# is the panel's click while it's open)
-	var grip := maxf(left.get_float("grip"), right.get_float("grip"))
+	# The throttle: only while a grip is squeezed, the right grip forward, the left back (reverse thrust: 3D flight mode's),
+	# the firmer grip plus both triggers, a third each (the right trigger is the panel's click while it's open)
+	var forward: float = right.get_float("grip")
+	var back: float = left.get_float("grip")
+	var grip := maxf(forward, back)
 	var throttle := 0.0
-	if grip > GRIP_STARTS:
-		throttle = (grip + left.get_float("trigger") + (0.0 if open else right.get_float("trigger"))) / 3.0
+	if grip > GRIP_STARTS and forward != back:
+		throttle = signf(forward - back) * (grip + left.get_float("trigger") + (0.0 if open else right.get_float("trigger"))) / 3.0
 	var effects := {
 		"throttle": throttle, "scale": axis(lv.y, expo), "roll": axis(lv.x, expo), "pitch": -axis(rv.y, expo),
 		"yaw": axis(rv.x, expo),
@@ -255,6 +270,12 @@ func _process(delta: float) -> void:
 		if absf(effects[key]) < 0.01:
 			effects.erase(key)
 	main.camera.extra = effects
+	# The panel's Quest controllers table, live
+	main.ui.quest_state = {
+		"right_grip": forward, "left_grip": back, "left_trigger": left.get_float("trigger"),
+		"right_trigger": right.get_float("trigger"), "left_y": lv.y, "left_x": lv.x, "right_y": rv.y, "right_x": rv.x,
+		"click": clicked, "throttle": throttle,
+	}
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
 	sticks = [rv.x, rv.y, lv.y, lv.x]
 	# The left X marks the moment in the log ("XR SHOT mark <n>": a test following the log takes the headset's picture
@@ -422,31 +443,53 @@ func equirect(v: SubViewport, side: float, up: float, down: float, order: int) -
 	layer.layer_viewport = v
 	layer.radius = INF
 	layer.central_horizontal_angle = deg_to_rad(2.0 * side)
-	layer.upper_vertical_angle = deg_to_rad(up)
-	layer.lower_vertical_angle = deg_to_rad(down)
+	layer.upper_vertical_angle = deg_to_rad(minf(up, 90.0 - POLE_SHORT))
+	layer.lower_vertical_angle = deg_to_rad(minf(down, 90.0 - POLE_SHORT))
 	layer.alpha_blend = true
 	layer.sort_order = order
 	origin.add_child(layer)
 	return layer
 
 
-## The horizon's picture: rows of latitude (+90 at the top, -90 at the bottom, HORIZON_PPD a degree), each the share
-## of it the horizon's line (latitude 0), its circles (45 either side) and its dots (within DOT_ANGLE of the poles)
-## cover, in the HUD's color: drawn once (the layer's turned instead)
-func horizon_picture() -> Image:
+## The horizon's picture: rows of latitude (+90 at the top, -90 at the bottom, HORIZON_PPD a degree) by columns of
+## azimuth (HORIZON_COLUMNS round): the horizon's line (latitude 0), its circles (45 either side) and its dots (within
+## DOT_ANGLE of the poles), each pixel the share of it they cover, checkered in the HUD's light and dark: a band's
+## segments (CHECKER_SEGMENTS round) alternate, its two halves across offset; a dot's sectors (DOT_SECTORS) and its two
+## rings alternate. Drawn once (the layer's turned instead), with the parts shown (parts: line, dots, rings)
+func horizon_picture(parts: Dictionary) -> Image:
 	var rows := roundi(180.0 * HORIZON_PPD)
-	var image := Image.create(8, rows, false, Image.FORMAT_RGBA8)
-	var bands := [[0.0, rad_to_deg(HORIZON_HALF)], [45.0, rad_to_deg(LATITUDE_HALF)], [-45.0, rad_to_deg(LATITUDE_HALF)],
-		[90.0, rad_to_deg(DOT_ANGLE)], [-90.0, rad_to_deg(DOT_ANGLE)]]
+	var image := Image.create(HORIZON_COLUMNS, rows, false, Image.FORMAT_RGBA8)
+	# Each: its latitude, half width (degrees), and whether it's a dot (its sectors and rings) or a band
+	var bands := []
+	if parts.get("line", true):
+		bands.append([0.0, rad_to_deg(HORIZON_HALF), false])
+	if parts.get("rings", true):
+		bands.append_array([[45.0, rad_to_deg(LATITUDE_HALF), false], [-45.0, rad_to_deg(LATITUDE_HALF), false]])
+	if parts.get("dots", true):
+		bands.append_array([[90.0, rad_to_deg(DOT_ANGLE), true], [-90.0, rad_to_deg(DOT_ANGLE), true]])
 	for row in range(rows):
 		var top := 90.0 - row / HORIZON_PPD
 		var bottom := top - 1.0 / HORIZON_PPD
+		var middle := (top + bottom) / 2.0
+		# The band this row is in (its share of it) and which half or ring
 		var covered := 0.0
+		var odd := false
+		var dot := false
 		for band in bands:
-			covered += maxf(0.0, minf(top, band[0] + band[1]) - maxf(bottom, band[0] - band[1])) * HORIZON_PPD
-		var color := Color(HUD.COLOR, clampf(covered, 0.0, 1.0))
-		for column in range(8):
-			image.set_pixel(column, row, color)
+			var share := maxf(0.0, minf(top, band[0] + band[1]) - maxf(bottom, band[0] - band[1])) * HORIZON_PPD
+			if share > covered:
+				covered = share
+				dot = band[2]
+				# Which half across (a band), or which ring (a dot: nearer the pole or not)
+				odd = middle > band[0] if not dot else absf(middle - band[0]) > band[1] / 2.0
+		if covered <= 0.0:
+			continue
+		covered = minf(covered, 1.0)
+		var pieces := DOT_SECTORS if dot else CHECKER_SEGMENTS
+		for column in range(HORIZON_COLUMNS):
+			var piece := int(float(column) * pieces / HORIZON_COLUMNS)
+			var light := (piece % 2 == 0) != odd
+			image.set_pixel(column, row, Color(HUD.COLOR if light else HUD.MARKS, covered))
 	return image
 
 
@@ -480,10 +523,19 @@ func draw_hud() -> void:
 	var to_local: Basis = origin.global_transform.basis.orthonormalized().inverse()
 	var down: Vector3 = main.map.horizon_down() if not settings.is_empty() else Vector3.ZERO
 	horizon_layer.visible = down != Vector3.ZERO
+	if main.hud.horizon_parts != horizon_drawn:
+		horizon_drawn = main.hud.horizon_parts.duplicate()
+		horizon_texture.update(horizon_picture(horizon_drawn))
 	if horizon_layer.visible:
-		var up := -(to_local * down).normalized()
-		var side := up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
-		horizon_layer.transform = Transform3D(Basis(side, up, side.cross(up)), Vector3.ZERO)
+		# Its poles the map's up and down, its azimuth fixed in the world (the world's x along up's square, or its z when
+		# up is near x), so the checkers move as the drone turns
+		var up := -down.normalized()
+		var side := Vector3.RIGHT - up * up.x
+		if side.length() < 0.1:
+			side = Vector3.BACK - up * up.z
+		side = side.normalized()
+		var world := Basis(side, up, side.cross(up))
+		horizon_layer.transform = Transform3D(to_local * world, Vector3.ZERO)
 	var velocity: Vector3 = main.map.velocity() if not settings.is_empty() else Vector3.ZERO
 	velocity_layer.visible = settings.get("velocity", false) and velocity.length() > HUD.MIN_SPEED
 	if velocity_layer.visible:

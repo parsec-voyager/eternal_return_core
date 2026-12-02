@@ -13,6 +13,8 @@ var camera: Camera3D
 var readouts_shown := true
 ## The frame rate first among the readouts (the panel's Frame Rate)
 var show_fps := true
+## The horizon's parts shown (the panel's Horizon Line, Up and Down Dots, 45° Rings: main.gd)
+var horizon_parts := {"line": true, "dots": true, "rings": true}
 
 # The add-on's sizes, in HUD units (hud.py, horizon.py, velocity.py)
 const SHAPE_DEPTH := 0.1008
@@ -137,6 +139,9 @@ func horizon(down: Vector3) -> Array:
 	var across_too := down.cross(across)
 	var curves := []
 	for step in range(1, 180 / LATITUDE_STEP):
+		var line := 2 * step * LATITUDE_STEP == 180
+		if not horizon_parts["line" if line else "rings"]:
+			continue
 		var latitude := deg_to_rad(step * LATITUDE_STEP)
 		var middle := cos(latitude) * down.z
 		var swing := sin(latitude) * Vector2(across.z, across_too.z).length()
@@ -149,10 +154,10 @@ func horizon(down: Vector3) -> Array:
 			var angle := widest + (-1.0 + 2.0 * i / (2.0 * ARC_POINTS - 2.0)) * sweep
 			var direction := cos(latitude) * down + sin(latitude) * (cos(angle) * across + sin(angle) * across_too)
 			points.append(direction * (HORIZON_DEPTH / direction.z))
-		curves.append([points, HORIZON_RADIUS if 2 * step * LATITUDE_STEP == 180 else LATITUDE_RADIUS])
+		curves.append([points, HORIZON_RADIUS if line else LATITUDE_RADIUS])
 	var dots := []
 	for direction in [down, -down]:
-		if direction.z > MIN_VIEW_Z:
+		if horizon_parts["dots"] and direction.z > MIN_VIEW_Z:
 			dots.append(direction * (DOT_DEPTH / direction.z))
 	return [curves, dots]
 

@@ -121,6 +121,8 @@ pub struct ErScene {
     pinned: Option<usize>,
     /// The flight's settings as they are now and the flight from them
     live: Live,
+    /// The host's clip start (drone meters; None: the scene's: set_clip_start())
+    host_clip_start: Option<f64>,
     drone: Drone,
     /// The nearest geometry to the camera shown: its point, how far, and its object's size
     nearest: Option<(V3, f64, f64)>,
@@ -157,6 +159,7 @@ impl INode3D for ErScene {
             config_frame: configs(None),
             pinned: None,
             live: Live::none(),
+            host_clip_start: None,
             drone: Drone::default(),
             nearest: None,
             background: Color::from_rgba(0.0, 0.0, 0.0, 1.0),
@@ -288,6 +291,7 @@ impl ErScene {
         }
         let scale = self.live.flight.as_ref().map_or(1.0, |f| f.drone_scale);
         self.drone = Drone::new(self.live.flight.as_ref().ok(), camera, scale);
+        self.drone.set_host_clip_start(self.host_clip_start);
         // The objects: their places and colors by their Godot names
         let mut wanted: BTreeMap<String, (V3, [f32; 4])> = BTreeMap::new();
         let objects = field(&data, "objects")?.as_object().ok_or("objects: not a table")?;
@@ -559,6 +563,14 @@ impl ErScene {
     #[func]
     fn clip_start(&self) -> f64 {
         self.drone.features.clip_start
+    }
+
+    /// The host's clip start (drone meters, Godot's own: main.gd's Clip Start), in place of the scene's: its Clip Start
+    /// (Bounded's lower bound) and the clip start now and whenever the drone starts over; the clip end as it is
+    #[func]
+    fn set_clip_start(&mut self, drone_meters: f64) {
+        self.host_clip_start = (drone_meters > 0.0).then_some(drone_meters);
+        self.drone.set_host_clip_start(self.host_clip_start);
     }
 
     #[func]

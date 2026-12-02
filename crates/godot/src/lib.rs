@@ -94,6 +94,8 @@ pub struct ErSurfaceMap {
     recenters: i64,
     floor: CellFloor,
     motion: Motion,
+    /// The host's clip start (drone meters; None: the scene's: set_clip_start())
+    host_clip_start: Option<f64>,
     /// The drone as the core flies it (its place is the camera's)
     drone: Drone,
     workers: Option<Workers>,
@@ -138,6 +140,7 @@ impl INode3D for ErSurfaceMap {
             recenters: 0,
             floor: CellFloor::default(),
             motion: Motion::default(),
+            host_clip_start: None,
             drone: Drone::default(),
             workers: None,
             started: false,
@@ -180,6 +183,7 @@ impl INode3D for ErSurfaceMap {
         shader.set_code(&material_code(SHADER));
         self.shader = Some(shader);
         self.drone = Drone::new(self.live.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
+        self.drone.set_host_clip_start(self.host_clip_start);
         self.surface = Some(self.surface_node(&map));
         if let Some(frames) = map.frames.as_ref() {
             let made = frames::Frames::new(frames, &mut self.base_mut());
@@ -404,6 +408,14 @@ impl ErSurfaceMap {
         self.drone.features.clip_start
     }
 
+    /// The host's clip start (drone meters, Godot's own: main.gd's Clip Start), in place of the scene's: its Clip Start
+    /// (Bounded's lower bound) and the clip start now and whenever the drone starts over; the clip end as it is
+    #[func]
+    fn set_clip_start(&mut self, drone_meters: f64) {
+        self.host_clip_start = (drone_meters > 0.0).then_some(drone_meters);
+        self.drone.set_host_clip_start(self.host_clip_start);
+    }
+
     #[func]
     fn clip_end(&self) -> f64 {
         self.drone.features.clip_end
@@ -564,6 +576,7 @@ impl ErSurfaceMap {
             // The drone sized at the first point below: DRONE_HEIGHT of its meters over the surface
             self.drone =
                 Drone::new(self.live.flight.as_ref().ok(), self.drone.pose.position, self.height / DRONE_HEIGHT);
+            self.drone.set_host_clip_start(self.host_clip_start);
             self.started = true;
         }
         // The builds finished since: kept to write if the floor still waits for them (it takes in only those)

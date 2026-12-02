@@ -1,18 +1,29 @@
 {
- "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user), for the map flown (scope map: over the map's own, which Map Defaults goes back to) or for the controller connected (scope device: its axes and how they're read, over the map's own); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off (with 'when', unless it's one of those values); 'widget' axis gives an axis its Assign (learn) button and live bar; 'custom' items are the panel's own instruments (device, axes, a rate curve, the maps and this flight's buttons); 'suffix' shows a number's unit in place of the schema's (a rate's \u00b0/s); 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
+ "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user), for the map flown (scope map: over the map's own, which Map Defaults goes back to) or for the controller connected (scope device: its axes and how they're read, over the map's own); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off (with 'when', unless it's one of those values); 'widget' axis gives an axis its Assign (learn) button and live bar; 'custom' items are the panel's own instruments (device, axes, a rate curve, the maps and this flight's buttons); 'suffix' shows a number's unit in place of the schema's (a rate's °/s); 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
  "tabs": [
   {
    "name": "Controller",
    "accent": [240, 225, 127],
    "sections": [
     {
+     "name": "Quest controllers",
+     "only": "headset",
+     "items": [
+      {"custom": "quest"},
+      {"group": "app", "id": "quest_deadzone", "scope": "user"},
+      {"group": "app", "id": "quest_expo", "scope": "user"}
+     ]
+    },
+    {
      "name": "Controller",
+     "only": "screen",
      "items": [
       {"custom": "device"}
      ]
     },
     {
      "name": "Axes",
+     "only": "screen",
      "items": [
       {"custom": "axes"}
      ]
@@ -26,14 +37,8 @@
      ]
     },
     {
-     "name": "Quest controllers",
-     "items": [
-      {"group": "app", "id": "quest_deadzone", "scope": "user"},
-      {"group": "app", "id": "quest_expo", "scope": "user"}
-     ]
-    },
-    {
      "name": "Throttle",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "throttle", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "throttle_invert", "scope": "device", "text": "Invert"},
@@ -43,42 +48,46 @@
     },
     {
      "name": "Yaw",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "yaw", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "yaw_invert", "scope": "device", "text": "Invert"},
       {"group": "control_settings", "id": "yaw_deadzone", "scope": "device", "text": "Deadzone"},
-      {"group": "stick_rates", "id": "yaw_center_sensitivity", "scope": "user", "suffix": "\u00b0/s"},
-      {"group": "stick_rates", "id": "yaw_max_rate", "scope": "user", "suffix": "\u00b0/s"},
+      {"group": "stick_rates", "id": "yaw_center_sensitivity", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "yaw_max_rate", "scope": "user", "suffix": "°/s"},
       {"group": "stick_rates", "id": "yaw_expo", "scope": "user"},
       {"custom": "curve", "axis": "yaw"}
      ]
     },
     {
      "name": "Pitch",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "pitch", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "pitch_invert", "scope": "device", "text": "Invert"},
       {"group": "control_settings", "id": "pitch_deadzone", "scope": "device", "text": "Deadzone"},
-      {"group": "stick_rates", "id": "pitch_center_sensitivity", "scope": "user", "suffix": "\u00b0/s"},
-      {"group": "stick_rates", "id": "pitch_max_rate", "scope": "user", "suffix": "\u00b0/s"},
+      {"group": "stick_rates", "id": "pitch_center_sensitivity", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "pitch_max_rate", "scope": "user", "suffix": "°/s"},
       {"group": "stick_rates", "id": "pitch_expo", "scope": "user"},
       {"custom": "curve", "axis": "pitch"}
      ]
     },
     {
      "name": "Roll",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "roll", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "roll_invert", "scope": "device", "text": "Invert"},
       {"group": "control_settings", "id": "roll_deadzone", "scope": "device", "text": "Deadzone"},
-      {"group": "stick_rates", "id": "roll_center_sensitivity", "scope": "user", "suffix": "\u00b0/s"},
-      {"group": "stick_rates", "id": "roll_max_rate", "scope": "user", "suffix": "\u00b0/s"},
+      {"group": "stick_rates", "id": "roll_center_sensitivity", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "roll_max_rate", "scope": "user", "suffix": "°/s"},
       {"group": "stick_rates", "id": "roll_expo", "scope": "user"},
       {"custom": "curve", "axis": "roll"}
      ]
     },
     {
      "name": "Scale",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "scale", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "scale_invert", "scope": "device", "text": "Invert"},
@@ -87,6 +96,7 @@
     },
     {
      "name": "Zoom",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "zoom", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "zoom_invert", "scope": "device", "text": "Invert"},
@@ -95,6 +105,7 @@
     },
     {
      "name": "Camera",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "camera", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "camera_invert", "scope": "device", "text": "Invert"},
@@ -103,6 +114,7 @@
     },
     {
      "name": "Lens Clip",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "lens_clip", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "lens_clip_invert", "scope": "device", "text": "Invert"},
@@ -111,6 +123,7 @@
     },
     {
      "name": "Brake",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "brake", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "brake_invert", "scope": "device", "text": "Invert"},
@@ -120,6 +133,7 @@
     },
     {
      "name": "Orbit",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "orbit", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "orbit_invert", "scope": "device", "text": "Invert"},
@@ -129,6 +143,7 @@
     },
     {
      "name": "Click",
+     "only": "screen",
      "items": [
       {"group": "control_axes", "id": "click", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "click_invert", "scope": "device", "text": "Invert"},
@@ -172,7 +187,7 @@
      "name": "Lens Clip",
      "items": [
       {"group": "control_settings", "id": "lens_clip_factor", "scope": "map"},
-      {"group": "control_settings", "id": "default_clip_start", "scope": "map", "text": "Clip Start"},
+      {"group": "app", "id": "clip_start", "scope": "user"},
       {"group": "control_settings", "id": "bounded", "scope": "map"}
      ]
     },
@@ -307,6 +322,9 @@
      "name": "Horizon and velocity",
      "items": [
       {"group": "control_settings", "id": "horizon", "scope": "user"},
+      {"group": "app", "id": "horizon_line", "scope": "user", "under": "control_settings.horizon"},
+      {"group": "app", "id": "horizon_dots", "scope": "user", "under": "control_settings.horizon"},
+      {"group": "app", "id": "horizon_rings", "scope": "user", "under": "control_settings.horizon"},
       {"group": "control_settings", "id": "horizon_mesh", "scope": "user", "under": "horizon"},
       {"group": "control_settings", "id": "velocity", "scope": "user"}
      ]
@@ -367,6 +385,10 @@
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
   {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},
   {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0},
-  {"id": "quest_expo", "kind": "float", "name": "Quest Stick Expo", "description": "How much each Quest controller stick's response is softened round its middle, the same at full deflection (RC expo: a short stick is touchier than a radio's long gimbal)", "default": 50.0, "min": 0.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0}
+  {"id": "quest_expo", "kind": "float", "name": "Quest Stick Expo", "description": "How much each Quest controller stick's response is softened round its middle, the same at full deflection (RC expo: a short stick is touchier than a radio's long gimbal)", "default": 50.0, "min": 0.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0},
+  {"id": "horizon_line", "kind": "bool", "name": "Horizon Line", "description": "The horizon's line, level with down", "default": true},
+  {"id": "horizon_dots", "kind": "bool", "name": "Up and Down Dots", "description": "The dots straight up and straight down", "default": true},
+  {"id": "horizon_rings", "kind": "bool", "name": "45° Rings", "description": "The rings halfway between the horizon and the dots, 45 degrees above and below it", "default": true},
+  {"id": "clip_start", "kind": "float", "name": "Clip Start", "description": "How near the view starts, in drone lengths, on every map; the clip end stays the map's. 0.1 on the screen (its depth buffer tells apart surfaces a millionth of their distance apart), 0.5 in the headset: the Quest's depth buffer is coarser, and at 0.1 it couldn't tell apart surfaces 1% of their distance apart 30 km out (tests/xr_depth.gd)", "default": 0.1, "min": 0.01, "max": 10.0, "precision": 2, "headset_default": 0.5}
  ]
 }

@@ -24,6 +24,11 @@ pub struct Drone {
     pub pose: Pose,
     state: DroneState,
     pub features: Features,
+    /// The host's own clip start (drone meters; None: the scene's), in place of the scene's Clip Start (Bounded's lower
+    /// bound) and the clip start it starts with: Godot's depth buffer on the screen tells apart a millionth of the
+    /// distance with the near plane at 0.1, where Blender's flickered below the scenes' 0.5 (the Quest's can't: there
+    /// it stays 0.5, tests/xr_depth.gd)
+    host_clip_start: Option<f64>,
 }
 
 impl Default for Drone {
@@ -48,6 +53,15 @@ impl Drone {
             pose: Pose { position, orientation, frame: [1.0, 0.0, 0.0, 0.0], scale },
             state: DroneState::default(),
             features: Features::new(clip[0] * scale, clip[1] * scale),
+            host_clip_start: None,
+        }
+    }
+
+    /// The host's clip start (drone meters; None: the scene's) from here on, and the clip start now with it
+    pub fn set_host_clip_start(&mut self, drone_meters: Option<f64>) {
+        self.host_clip_start = drone_meters;
+        if let Some(c) = drone_meters {
+            self.features.clip_start = c * self.pose.scale;
         }
     }
 
@@ -123,7 +137,7 @@ impl Drone {
             auto_scale_max_at_start: f.auto_scale_max_at_start,
             auto_scale_axes: f.auto_scale_axes.get(),
             bounded: f.bounded,
-            default_clip_start: f.default_clip_start,
+            default_clip_start: self.host_clip_start.unwrap_or(f.default_clip_start),
             scale_lens_clip: f.scale_lens_clip,
             scale_lens_clip_zoom: f.scale_lens_clip_zoom,
             auto_brake: f.auto_brake,

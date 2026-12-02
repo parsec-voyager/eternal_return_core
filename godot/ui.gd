@@ -35,6 +35,23 @@ const GLASS := Color(0.05, 0.06, 0.11, 0.84)
 const EDGE := Color(1.0, 1.0, 1.0, 0.09)
 const TEXT := Color(0.92, 0.93, 0.97)
 const DIM := Color(0.62, 0.64, 0.72)
+## The Quest controllers' table (xr.gd's controls): each control, what it does, and its quest_state key (none: a button
+## with no state to show); a row this tall
+const QUEST_ROWS := [
+	["Right grip", "Forward throttle: squeezed fully, a third", "right_grip"],
+	["Left grip", "Back throttle (3D flight mode): fully, a third", "left_grip"],
+	["Left trigger", "With a grip: another third of throttle", "left_trigger"],
+	["Right trigger", "With a grip: another third (the panel's click)", "right_trigger"],
+	["Left stick up / down", "Scale: up grows the drone, down shrinks it", "left_y"],
+	["Left stick left / right", "Roll", "left_x"],
+	["Right stick up / down", "Pitch: pull back, nose up (the panel: scroll)", "right_y"],
+	["Right stick left / right", "Yaw", "right_x"],
+	["A (right)", "Click: once on, selecting what's mid-view; again off", "click"],
+	["B (right)", "The next map", ""],
+	["Menu (left)", "This panel, open and shut", ""],
+	["X / Y (left)", "Tests: mark the moment / the black-speck check", ""],
+]
+const QUEST_ROW := 40
 
 var map
 ## The map's name (its file's), which its own saved settings go under, and its file
@@ -75,6 +92,10 @@ const LEARN_TRAVEL := 0.5
 const LEARN_WAIT := 10.0
 ## The instruments redrawn every frame while the panel is open (the axes' bars, the rate curves, the axis rows' bars)
 var instruments: Array[Control] = []
+## In the headset (OpenXR running): the layout's sections for the screen only left out, the headset's shown; and the
+## Quest controllers as xr.gd reads them each frame (grips, triggers, sticks, the click's switch, the throttle)
+var headset := false
+var quest_state := {}
 ## How many of the controller's axes can be mapped (the add-on's NUM_AXES)
 const AXES := 8
 ## A test's controller (tests/ui_controller.gd: Godot can't connect a pretend one), its name and axes in place of a real
@@ -103,7 +124,12 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	schema = load_schema()
 	layout = read_json(LAYOUT)
+	var openxr := XRServer.find_interface("OpenXR")
+	headset = openxr != null and openxr.is_initialized()
 	for entry in layout.get("app", []):
+		# A setting whose default differs in the headset (each device keeps its own profile)
+		if headset and entry.has("headset_default"):
+			entry["default"] = entry["headset_default"]
 		schema.get_or_add("app", {})[entry["id"]] = entry
 	for argument in Args.user():
 		if argument.begins_with("--profile="):
@@ -498,6 +524,9 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 		back.pressed.connect(func() -> void: map_defaults(page))
 		note.add_child(back)
 	for section in tab.get("sections", []):
+		# A section for the screen only (a radio's axes) or the headset only (the Quest controllers)
+		if String(section.get("only", "")) == ("screen" if headset else "headset"):
+			continue
 		var box := PanelContainer.new()
 		box.add_theme_stylebox_override("panel", glass(Color(1.0, 1.0, 1.0, 0.04), 12.0, Color(accent, 0.35)))
 		page.add_child(box)
@@ -856,6 +885,13 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 			picture.pressed.connect(func() -> void: thumbnail_wanted.emit())
 			line.add_child(picture)
 			return line
+		"quest":
+			var table := Control.new()
+			table.custom_minimum_size = Vector2(0, QUEST_ROWS.size() * QUEST_ROW + 24)
+			table.tooltip_text = "What each Quest controller control does, and each one now"
+			table.draw.connect(func() -> void: draw_quest(table, accent))
+			instruments.append(table)
+			return table
 		"curve":
 			var curve := Control.new()
 			curve.custom_minimum_size = Vector2(0, 110)
@@ -864,6 +900,31 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 			instruments.append(curve)
 			return curve
 	return Control.new()
+
+
+## The Quest controllers' table (in the headset): each control, what it does, and where it is now (a bar, or on and off)
+func draw_quest(on: Control, accent: Color) -> void:
+	var font := ThemeDB.fallback_font
+	var width := on.size.x
+	for i in range(QUEST_ROWS.size()):
+		var row: Array = QUEST_ROWS[i]
+		var y := i * QUEST_ROW
+		on.draw_string(font, Vector2(0, y + 15), row[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent)
+		on.draw_string(font, Vector2(0, y + 32), row[1], HORIZONTAL_ALIGNMENT_LEFT, width, 12, DIM)
+		var value = quest_state.get(row[2], null)
+		var at := Rect2(width - 90, y + 6, 90, 10)
+		if value is bool:
+			on.draw_string(font, Vector2(at.position.x, y + 15), "ON" if value else "off", HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, accent if value else DIM)
+		elif value is float:
+			on.draw_rect(at, Color(1.0, 1.0, 1.0, 0.08))
+			var two_way: bool = row[2] in ["left_y", "left_x", "right_y", "right_x", "throttle"]
+			var middle := at.position.x + (at.size.x / 2.0 if two_way else 0.0)
+			var end := middle + clampf(value, -1.0, 1.0) * at.size.x * (0.5 if two_way else 1.0)
+			on.draw_rect(Rect2(Vector2(minf(middle, end), at.position.y), Vector2(absf(end - middle), at.size.y)), accent)
+	var throttle: float = quest_state.get("throttle", 0.0)
+	on.draw_string(font, Vector2(0, QUEST_ROWS.size() * QUEST_ROW + 16),
+		"Throttle now: %d%% %s" % [roundi(absf(throttle) * 100.0), "back" if throttle < 0.0 else "forward" if throttle > 0.0 else ""],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 13, TEXT)
 
 
 ## Each axis: its number, the controls it flies, and its position live

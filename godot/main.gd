@@ -97,6 +97,8 @@ func _ready() -> void:
 	show_text(ui.app("text"))
 	hud.show_fps = ui.app("fps")
 	hud.readouts_shown = ui.app("readouts")
+	for part in hud.horizon_parts:
+		hud.horizon_parts[part] = ui.app("horizon_" + part)
 	# The headset, if OpenXR started (project setting xr/openxr/enabled, on for Android: the Quest)
 	var openxr := XRServer.find_interface("OpenXR")
 	if openxr != null and openxr.is_initialized():
@@ -147,6 +149,11 @@ func app_changed(id: String, value: Variant) -> void:
 			show_text(value)
 		"readouts":
 			hud.readouts_shown = value
+		"horizon_line", "horizon_dots", "horizon_rings":
+			hud.horizon_parts[id.trim_prefix("horizon_")] = value
+		"clip_start":
+			if map != null and map.has_method("set_clip_start"):
+				map.set_clip_start(float(value))
 		"fps":
 			hud.show_fps = value
 		"fog":
@@ -215,6 +222,9 @@ func load_map(path: String) -> void:
 	camera.basis = Basis()
 	since_load = 0.0
 	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene"), map_path)
+	# Godot's own clip start on every map (the panel's Clip Start, drone lengths), in place of the scene's
+	if map.has_method("set_clip_start"):
+		map.set_clip_start(float(ui.app("clip_start")))
 
 
 ## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn

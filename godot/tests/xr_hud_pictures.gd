@@ -21,6 +21,7 @@ func run() -> void:
 	xr.font.base_font = ThemeDB.fallback_font
 	xr.font.spacing_glyph = 3
 	xr.horizon_layer = OpenXRCompositionLayerEquirect.new()
+	xr.horizon_drawn = main.hud.horizon_parts.duplicate()
 	xr.velocity_layer = OpenXRCompositionLayerQuad.new()
 	var view: SubViewport = xr.viewport(Vector2i(roundi(2.0 * xr.SCREEN_SIDE * xr.SCREEN_PPD), roundi((xr.SCREEN_UP + xr.SCREEN_DOWN) * xr.SCREEN_PPD)))
 	view.transparent_bg = false
@@ -33,6 +34,6 @@ func run() -> void:
 	for i in range(5):
 		await RenderingServer.frame_post_draw
 	view.get_texture().get_image().save_png(OS.get_environment("OUT") + "/screen_layer.png")
-	xr.horizon_picture().save_png(OS.get_environment("OUT") + "/horizon_picture.png")
+	xr.horizon_picture(main.hud.horizon_parts).save_png(OS.get_environment("OUT") + "/horizon_picture.png")
 	print("HUD PICTURES saved; horizon visible ", xr.horizon_layer.visible, " velocity visible ", xr.velocity_layer.visible)
 	get_tree().quit()
