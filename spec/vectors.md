@@ -96,3 +96,29 @@ at a time (`slow`). Whole numbers to the last, floats to a few last bits.
 the next level's made from them, in order. Whole numbers: exactly.
 `numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own
 `pow` and `log2` (as they are in Python), so those two are held to the recording give or take the last place.
+
+## Flight features: `vectors/features/*.json`
+
+Recorded from the add-on's flight.py by `tools/record_reference_features.py`: each scenario flown through the add-on's
+flight harness (its `tools/flight_sim.py`, the real tick every 0.01 s), `tools/features_probe.py` logging every tick.
+The drone stays at rest, so the features alone move it: the scale control (up, and down through a loop), zoom (about
+the selected object, and about the camera with nothing selected), lens clip (Bounded and not) and orbit (yaw about
+the view axis, pitch round the object).
+
+```
+{
+  "name", "description", "source", "dt": 0.01,
+  "settings": { the scene's control_settings the features read, "camera_tilt", "gravity" },
+  "initial": { "position": [3], "orientation": [w, x, y, z] (the drone camera's), "scale", "clip": [start, end] },
+  "steps": [ { "controls": { the add-on's converted controls: "throttle" (N), "yaw", "pitch", "roll" (rad/s),
+               "scale", "zoom", "lens_clip", "brake", "camera" (factors a second), "orbit", "click" (0 to 1) },
+               "position", "orientation", "scale", "clip", "selected": [3] | null (the selected object's origin) }, ... ]
+}
+```
+
+`steps[i]` is what the add-on left after its tick with `steps[i].controls` and that selection. Replay every tick in
+turn (`crates/core/tests/features_vectors.rs`: the camera's turn as the pose's orientation, the camera's own on the
+drone the identity, the selection's origin as the target with Mesh off) and compare: a place to 1e-4 of the lengths it
+was worked from (its distance from the origin plus its distance from the selected object), a turn to 5e-4 rad, the
+scale and clip planes to 1e-4 of themselves. Measured (2026-12-02): the worst is the yaw orbit's place at 9e-6 and
+turn at 1.6e-5 rad (the add-on's float32 camera drifts round the 60-unit lever), everything else under 3.4e-6.

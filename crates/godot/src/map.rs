@@ -3,6 +3,7 @@
 
 use eternal_return_core::Quat;
 use eternal_return_core::features::{OrbitAxes, SplitAxes, Wrap};
+use eternal_return_core::physics::{quat_from_euler_xyz, quat_multiply};
 use eternal_return_core::rates::{FlightMode, RotationAxes, StickAxes, StickSettings};
 use eternal_return_engine::bars::Bars;
 use eternal_return_engine::below::{Search, World};
@@ -79,8 +80,9 @@ pub struct Flight {
     pub click_invert: bool,
     pub click_centered: bool,
     pub click_deadzone: f64,
-    /// Auto scale measured to the selected object's surface (true) or its origin (false)
-    pub auto_scale_mesh: bool,
+    /// Auto Deselect (letting go of the click lets go of the object), and a selection the scene pins
+    pub auto_deselect: bool,
+    pub pinned: Option<String>,
     /// The drone's scale at the start (world units a drone meter)
     pub drone_scale: f64,
     /// The camera's horizontal field of view (degrees), from its lens and sensor
@@ -103,12 +105,15 @@ pub struct Control {
     pub factor: f64,
 }
 
-/// The scene's settings for the flight features (eternal_return_core::features::Settings without the physics): the
-/// scale's limits and the loop's factor (Some: the scene loops at them), Split Axes, tidal lock, gravity's Mesh
-/// setting, orbit's axes and the camera's tilt, wrap, the meters a unit is (log2), and the HUD's readouts shown
+/// The scene's settings for the flight features (eternal_return_core::features::Settings without the physics), as a
+/// scaling config can change them: auto scale with its Mesh setting and Split Axes; the scale's limits and the loop
+/// (on, and its factor); tidal lock; gravity's Mesh setting; orbit's axes and the camera's tilt; wrap; the meters a
+/// unit is (log2); and the HUD's readouts shown
 #[derive(Clone, Debug)]
 pub struct Features {
     pub auto_scale: bool,
+    pub auto_scale_mesh: bool,
+    pub auto_scale_axes: Axes,
     pub bounded: bool,
     pub default_clip_start: f64,
     pub scale_lens_clip: bool,
@@ -117,17 +122,170 @@ pub struct Features {
     pub brake_factor: f64,
     pub min_scale: f64,
     pub max_scale: f64,
-    pub loop_factor: Option<f64>,
-    pub auto_scale_axes: Option<SplitAxes>,
+    pub loop_on: bool,
+    pub loop_factor: f64,
     pub tidal_lock: bool,
     pub tidal_lock_mesh: bool,
-    pub tidal_lock_axes: Option<SplitAxes>,
+    pub tidal_lock_axes: Axes,
     pub gravity_mesh: bool,
     pub orbit_axes: OrbitAxes,
     pub camera_tilt: f64,
-    pub wrap: Option<Wrap>,
+    pub wrap: WrapSettings,
     pub unit_log2: f64,
     pub readouts: Vec<String>,
+}
+
+/// Auto scale's or tidal lock's Split Axes as the scene has them: on or off, which of X, Y and Z, their rotation
+#[derive(Clone, Copy, Debug)]
+pub struct Axes {
+    pub split: bool,
+    pub on: [bool; 3],
+    pub rotation: Quat,
+}
+
+impl Axes {
+    pub fn get(&self) -> Option<SplitAxes> {
+        self.split.then_some(SplitAxes { axes: self.on, rotation: self.rotation })
+    }
+}
+
+/// Wrap as the scene has it: on or off, Split Axes with each axis's on and range, the one range without it, the
+/// ranges' rotation, and the Pivot (on or off, where: the frame's units)
+#[derive(Clone, Copy, Debug)]
+pub struct WrapSettings {
+    pub on: bool,
+    pub split: bool,
+    pub range: (f64, f64),
+    pub split_on: [bool; 3],
+    pub ranges: [(f64, f64); 3],
+    pub rotation: Quat,
+    pub custom_pivot: bool,
+    pub pivot: V3,
+}
+
+impl WrapSettings {
+    pub fn get(&self) -> Option<Wrap> {
+        if !self.on {
+            return None;
+        }
+        let ranges =
+            std::array::from_fn(
+                |k| if self.split { self.split_on[k].then_some(self.ranges[k]) } else { Some(self.range) },
+            );
+        Some(Wrap { ranges, rotation: self.rotation, pivot: self.custom_pivot.then_some(self.pivot) })
+    }
+}
+
+/// What applying a scene's scaling configs in flight needs: the default config (applied when the drone lets go), and
+/// how a config's places and turns (the scene's world, its first coordinates) go into the frame: its inverse matrix,
+/// its rotation, and Keep Drone at Origin's offset
+#[derive(Clone, Debug)]
+pub struct Configs {
+    pub default: Option<Value>,
+    pub inverse: [[f64; 4]; 4],
+    pub rotation: Quat,
+    pub world_offset: V3,
+}
+
+/// A scene's configs from its export (none: an identity frame, no default)
+pub fn configs(value: Option<&Value>) -> Configs {
+    let row = |r: &Value| -> Option<[f64; 4]> {
+        Some([r.get(0)?.as_f64()?, r.get(1)?.as_f64()?, r.get(2)?.as_f64()?, r.get(3)?.as_f64()?])
+    };
+    let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+    let inverse = value
+        .and_then(|v| v.get("frame_inverse")?.as_array()?.iter().map(row).collect::<Option<Vec<_>>>())
+        .and_then(|rows| rows.try_into().ok())
+        .unwrap_or(identity);
+    Configs {
+        default: value.and_then(|v| v.get("default")).filter(|d| d.is_object()).cloned(),
+        inverse,
+        rotation: quaternion(value.and_then(|v| v.get("frame_rotation"))),
+        world_offset: value.and_then(|v| v.get("world_offset")).and_then(three).unwrap_or([0.0; 3]),
+    }
+}
+
+fn three(v: &Value) -> Option<V3> {
+    Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?, v.get(2)?.as_f64()?])
+}
+
+fn at<'a>(config: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    path.iter().try_fold(config, |v, k| v.get(*k))
+}
+
+fn set_bool(config: &Value, path: &[&str], into: &mut bool) {
+    if let Some(b) = at(config, path).and_then(|v| v.as_bool()) {
+        *into = b;
+    }
+}
+
+fn set_number(config: &Value, path: &[&str], into: &mut f64) {
+    if let Some(x) = at(config, path).and_then(|v| v.as_f64()) {
+        *into = x;
+    }
+}
+
+fn set_range(config: &Value, path: &[&str], into: &mut (f64, f64)) {
+    if let Some(r) = at(config, path).and_then(|v| Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?))) {
+        *into = r;
+    }
+}
+
+/// A config's rotation (degrees, XYZ Euler in the world's axes, as the add-on's UI shows it) into the frame's axes
+fn set_rotation(config: &Value, path: &[&str], frame: &Configs, into: &mut Quat) {
+    if let Some(d) = at(config, path).and_then(three) {
+        let world = quat_from_euler_xyz(d.map(f64::to_radians));
+        let r = frame.rotation;
+        *into = quat_multiply([r[0], -r[1], -r[2], -r[3]], world);
+    }
+}
+
+fn set_axes(config: &Value, group: &str, prefix: &str, frame: &Configs, into: &mut Axes) {
+    set_bool(config, &[group, &format!("{prefix}_split_axes")], &mut into.split);
+    for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+        set_bool(config, &[group, &format!("{prefix}_{axis}")], &mut into.on[k]);
+    }
+    set_rotation(config, &[group, &format!("{prefix}_rotation")], frame, &mut into.rotation);
+}
+
+impl Features {
+    /// A scaling config applied as the add-on applies one on a click (FlightFeatures.set_scaling_config(), the keys of
+    /// its SCALING_CONFIG_PATHS): only the keys it has, each on its own; a null pivot turns the Pivot off. The
+    /// horizon's keys are the HUD's, which this host doesn't draw.
+    pub fn apply_config(&mut self, config: &Value, frame: &Configs) {
+        set_bool(config, &["loop"], &mut self.loop_on);
+        set_number(config, &["loop_factor"], &mut self.loop_factor);
+        set_bool(config, &["wrap"], &mut self.wrap.on);
+        set_bool(config, &["wrap_config", "wrap_split_axes"], &mut self.wrap.split);
+        set_range(config, &["wrap_config", "wrap_range"], &mut self.wrap.range);
+        for (k, axis) in ["x", "y", "z"].iter().enumerate() {
+            set_bool(config, &["wrap_config", &format!("wrap_split_axes_{axis}")], &mut self.wrap.split_on[k]);
+            set_range(config, &["wrap_config", &format!("wrap_range_{axis}")], &mut self.wrap.ranges[k]);
+        }
+        set_rotation(config, &["wrap_config", "wrap_rotation"], frame, &mut self.wrap.rotation);
+        match at(config, &["wrap_config", "wrap_pivot"]) {
+            Some(Value::Null) => self.wrap.custom_pivot = false,
+            Some(p) => {
+                if let Some(p) = three(p) {
+                    let (m, o) = (frame.inverse, frame.world_offset);
+                    let q = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+                    self.wrap.pivot =
+                        std::array::from_fn(|i| m[i][0] * q[0] + m[i][1] * q[1] + m[i][2] * q[2] + m[i][3]);
+                    self.wrap.custom_pivot = true;
+                }
+            }
+            None => {}
+        }
+        set_bool(config, &["auto_scale"], &mut self.auto_scale);
+        set_bool(config, &["auto_scale_config", "auto_scale_mesh"], &mut self.auto_scale_mesh);
+        set_axes(config, "auto_scale_config", "auto_scale", frame, &mut self.auto_scale_axes);
+        set_bool(config, &["tidal_lock"], &mut self.tidal_lock);
+        set_bool(config, &["tidal_lock_config", "tidal_lock_mesh"], &mut self.tidal_lock_mesh);
+        set_axes(config, "tidal_lock_config", "tidal_lock", frame, &mut self.tidal_lock_axes);
+        set_bool(config, &["gravity_config", "gravity_mesh"], &mut self.gravity_mesh);
+        set_number(config, &["min_scale"], &mut self.min_scale);
+        set_number(config, &["max_scale"], &mut self.max_scale);
+    }
 }
 
 /// A quaternion (w, x, y, z) from JSON, the identity if it isn't one
@@ -137,23 +295,41 @@ fn quaternion(value: Option<&Value>) -> Quat {
     q.try_into().unwrap_or([1.0, 0.0, 0.0, 0.0])
 }
 
-/// Split Axes from the export (None: off)
-fn split_axes(value: Option<&Value>) -> Option<SplitAxes> {
-    let v = value.filter(|v| !v.is_null())?;
-    let on: Vec<bool> = v.get("axes")?.as_array()?.iter().map(|b| b.as_bool().unwrap_or(false)).collect();
-    Some(SplitAxes { axes: on.try_into().ok()?, rotation: quaternion(v.get("rotation")) })
+/// Split Axes from the export (off if missing)
+fn split_axes(value: Option<&Value>) -> Axes {
+    let flag = |k: &str| value.and_then(|v| v.get(k)).and_then(|b| b.as_bool()).unwrap_or(false);
+    let on: Vec<bool> = value
+        .and_then(|v| v.get("axes")?.as_array().cloned())
+        .map(|a| a.iter().map(|b| b.as_bool().unwrap_or(true)).collect())
+        .unwrap_or_else(|| vec![true; 3]);
+    Axes {
+        split: flag("split"),
+        on: on.try_into().unwrap_or([true; 3]),
+        rotation: quaternion(value.and_then(|v| v.get("rotation"))),
+    }
 }
 
-/// Wrap from the export (None: off)
-fn wrap(value: Option<&Value>) -> Option<Wrap> {
-    let v = value.filter(|v| !v.is_null())?;
+/// Wrap from the export (off if missing)
+fn wrap(value: Option<&Value>) -> WrapSettings {
+    let get = |k: &str| value.and_then(|v| v.get(k));
+    let flag = |k: &str| get(k).and_then(|b| b.as_bool()).unwrap_or(false);
     let range = |r: &Value| Some((r.get(0)?.as_f64()?, r.get(1)?.as_f64()?));
-    let ranges: Vec<Option<(f64, f64)>> = v.get("ranges")?.as_array()?.iter().map(range).collect();
-    let pivot = v
-        .get("pivot")
-        .and_then(|p| p.as_array())
-        .and_then(|p| Some([p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?]));
-    Some(Wrap { ranges: ranges.try_into().ok()?, rotation: quaternion(v.get("rotation")), pivot })
+    let ranges: Vec<(f64, f64)> =
+        get("ranges").and_then(|r| r.as_array()).map(|r| r.iter().filter_map(range).collect()).unwrap_or_default();
+    let split_on: Vec<bool> = get("split_axes")
+        .and_then(|r| r.as_array())
+        .map(|r| r.iter().map(|b| b.as_bool().unwrap_or(false)).collect())
+        .unwrap_or_default();
+    WrapSettings {
+        on: flag("on"),
+        split: flag("split"),
+        range: get("range").and_then(range).unwrap_or((-10.0, 10.0)),
+        split_on: split_on.try_into().unwrap_or([false; 3]),
+        ranges: ranges.try_into().unwrap_or([(-10.0, 10.0); 3]),
+        rotation: quaternion(get("rotation")),
+        custom_pivot: flag("custom_pivot"),
+        pivot: get("pivot").and_then(three).unwrap_or([0.0; 3]),
+    }
 }
 
 /// A camera's horizontal field of view (degrees) from its lens (mm), sensor (mm), its fit and the picture's aspect,
@@ -229,7 +405,6 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
         click_invert: value.get("click_invert").and_then(|b| b.as_bool()).unwrap_or(false),
         click_centered: value.get("click_centered").and_then(|b| b.as_bool()).unwrap_or(false),
         click_deadzone: value.get("click_deadzone").and_then(|d| d.as_f64()).unwrap_or(0.1),
-        auto_scale_mesh: value.get("auto_scale_mesh").and_then(|b| b.as_bool()).unwrap_or(true),
         drone_scale: value.get("drone_scale").and_then(|d| d.as_f64()).filter(|d| *d > 0.0).unwrap_or(1.0),
         fov: value.get("lens").and_then(field_of_view),
         controls: value
@@ -264,6 +439,8 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
             let unit = number("unit_scale", 1.0);
             Features {
                 auto_scale: flag("auto_scale", true),
+                auto_scale_mesh: value.get("auto_scale_mesh").and_then(|b| b.as_bool()).unwrap_or(true),
+                auto_scale_axes: split_axes(get("auto_scale_axes")),
                 bounded: flag("bounded", false),
                 default_clip_start: number("default_clip_start", 0.5),
                 scale_lens_clip: flag("scale_lens_clip", true),
@@ -272,8 +449,8 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
                 brake_factor: number("brake_factor", 10.0),
                 min_scale: number("min_scale", 0.0),
                 max_scale: number("max_scale", f64::INFINITY),
-                loop_factor: flag("loop", false).then(|| number("loop_factor", 1.0)),
-                auto_scale_axes: split_axes(get("auto_scale_axes")),
+                loop_on: flag("loop", false),
+                loop_factor: number("loop_factor", 1.0),
                 tidal_lock: flag("tidal_lock", false),
                 tidal_lock_mesh: flag("tidal_lock_mesh", false),
                 tidal_lock_axes: split_axes(get("tidal_lock_axes")),
@@ -292,6 +469,8 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
                     .unwrap_or_else(|| ["Altitude", "Speed", "Scale", "Scale Speed"].map(String::from).to_vec()),
             }
         },
+        auto_deselect: value.get("auto_deselect").and_then(|b| b.as_bool()).unwrap_or(false),
+        pinned: value.get("pinned").and_then(|n| n.as_str()).map(String::from),
         clip: value
             .get("clip")
             .and_then(|c| c.as_array())
@@ -377,6 +556,9 @@ pub struct Map {
     pub flight: Result<Flight, String>,
     /// The scene's sky (None: the host's own)
     pub sky: Option<Sky>,
+    /// The map's scaling config (applied again when a click selects it) and the scene's configs
+    pub config: Option<Value>,
+    pub configs: Configs,
 }
 
 pub fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
@@ -574,12 +756,14 @@ impl Map {
             constants,
             camera: if camera.is_null() { None } else { triples(&floats(&data, "camera")?).first().copied() },
             sky: data.get("sky").and_then(sky),
+            config: data.get("config").filter(|c| c.is_object()).cloned(),
+            configs: configs(data.get("configs")),
             // A surface map's loops are its world's (the host's keep_world()): the scene's loop, set for a float32
             // host's scale limits, would jump the drone again on top of them
             flight: match data.get("flight") {
                 None | Some(Value::Null) => Err("none exported".to_string()),
                 Some(f) => flight(f).map(|mut f| {
-                    f.features.loop_factor = None;
+                    f.features.loop_on = false;
                     f
                 }),
             },

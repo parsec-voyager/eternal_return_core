@@ -5,14 +5,15 @@ extends Camera3D
 ##   .fly_controls(): the core's rates, physics and scaling features), its axes mapped as the scene maps them; without
 ##   a controller the keys: W/S throttle, A/D yaw, the arrows pitch and roll, Z/X scale, C/V zoom, [ and ] lens clip, B brake,
 ##   O orbit (held: the turns turn the drone about the selected object).
-## - The click (the scene's click axis on the controller, or Space) selects what the view points at: a scene's auto
-##   scale measures to it from then.
+## - The click (the scene's click axis on the controller, or Space) selects what the view points at, its scaling config
+##   applied, as the add-on's click does; with the scene's Auto Deselect, letting go lets go of it.
 ## - Free flight otherwise: WASD move along the view, Q/E down and up, the mouse turns it while it's locked to the
 ##   window (Esc locks it, and frees it again: free at the start); its speed is its height over the surface a second
 ##   (times speed), so it flies the same at every scale.
 ## --autopilot=<s>: a test flight of that long, the floor's stats printed every second, then quit: a dive toward the
 ## surface (--look=<degrees under the horizon>, --dive=<heights a second>), or with --sticks=<throttle>,<yaw>,<pitch>,<roll> (effects: forward thrust is positive) and
-## --controls=<control>:<effect>,... (scale, zoom, lens_clip, brake, orbit) the drone flown by those held. --trace prints every
+## --controls=<control>:<effect>,... (scale, zoom, lens_clip, brake, orbit) the drone flown by those held; --click=<s>
+## clicks then (and lets go 0.2 s later). --trace prints every
 ## frame.
 
 var map
@@ -23,6 +24,9 @@ var autopilot := 0.0
 ## half that)
 var look := 51.3
 var dive := 0.8
+## A test flight's click (--click=<s>): pressed then, let go 0.2 s later
+var click_at := -1.0
+var click_state := 0
 var sticks := []
 var held := {}
 ## The keyboard's controls: each control's keys (more, less)
@@ -44,6 +48,8 @@ func _ready() -> void:
 			autopilot = float(argument.trim_prefix("--autopilot=")) if "=" in argument else 20.0
 		elif argument.begins_with("--sticks="):
 			sticks = Array(argument.trim_prefix("--sticks=").split(",")).map(func(x): return float(x))
+		elif argument.begins_with("--click="):
+			click_at = float(argument.trim_prefix("--click="))
 		elif argument.begins_with("--look="):
 			look = float(argument.trim_prefix("--look="))
 		elif argument.begins_with("--dive="):
@@ -68,8 +74,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate(Vector3.UP, -event.relative.x * turn)
 		rotate_object_local(Vector3.RIGHT, -event.relative.y * turn)
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_SPACE and map.has_method("select_center"):
-		map.select_center()
+	elif event is InputEventKey and event.keycode == KEY_SPACE and not event.echo and map.has_method("select_center"):
+		# The click: pressed selects what the view points at, let go lets go of it with Auto Deselect
+		if event.pressed:
+			map.select_center()
+		elif map.has_method("click_released"):
+			map.click_released()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 
@@ -104,12 +114,24 @@ func view() -> void:
 
 func _process(delta: float) -> void:
 	var h: float = map.height()
+	if click_at >= 0.0 and map.has_method("select_center"):
+		if click_state == 0 and flown >= click_at:
+			map.select_center()
+			click_state = 1
+			print("click at %.2f s: %s" % [flown, map.stats()])
+		elif click_state == 1 and flown >= click_at + 0.2:
+			if map.has_method("click_released"):
+				map.click_released()
+			click_state = 2
+			print("let go at %.2f s: %s" % [flown, map.stats()])
 	var pads := Input.get_connected_joypads()
 	if map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
 		var raw := axis(pads[0], map.click_axis())
 		var pressed: bool = not is_nan(raw) and map.click_pressed(raw)
 		if pressed and not clicked:
 			map.select_center()
+		elif clicked and not pressed and map.has_method("click_released"):
+			map.click_released()
 		clicked = pressed
 	# A controller found since (Godot finds them a few frames in) flies the drone too
 	var flying := drone or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())

@@ -16,7 +16,7 @@
 //! black).
 
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
-use crate::map::{Flight, color, field, flight, floats};
+use crate::map::{Configs, Flight, color, configs, field, flight, floats};
 use eternal_return_core::Quat;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
@@ -83,6 +83,15 @@ pub struct ErScene {
     /// The selected object, and which selection it is (another starts auto scale over)
     selected: Option<usize>,
     selection: u64,
+    /// Each object's triangles (where they start in the file, how many), scaling config and the object a click on it
+    /// selects instead (its scaling target); the selected object's own triangles (its surface: the Mesh settings, stop
+    /// at surface); the scene's default config and configs' frame; a selection the scene pins
+    ranges: Vec<(usize, usize)>,
+    configs: Vec<Option<Value>>,
+    targets: Vec<Option<usize>>,
+    own: Option<Triangles>,
+    config_frame: Configs,
+    pinned: Option<usize>,
     flight: Result<Flight, String>,
     drone: Drone,
     /// The nearest geometry to the camera shown: its point, how far, and its object's size
@@ -110,6 +119,12 @@ impl INode3D for ErScene {
             names: Vec::new(),
             selected: None,
             selection: 0,
+            ranges: Vec::new(),
+            configs: Vec::new(),
+            targets: Vec::new(),
+            own: None,
+            config_frame: configs(None),
+            pinned: None,
             flight: Err("not loaded".into()),
             drone: Drone::default(),
             nearest: None,
@@ -130,9 +145,6 @@ impl INode3D for ErScene {
         let began = Instant::now();
         let shown = self.drone.shown();
         self.nearest = self.nearest_at(shown.position);
-        if self.selected.is_none() && self.flight.is_ok() && self.nearest.is_some() {
-            self.select_center();
-        }
         let reach = REBASE * self.drone.features.clip_start;
         let far = |a: V3, b: V3| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
         // Placed again when far, or when the distance isn't a number at all
@@ -161,10 +173,11 @@ fn node_name(name: &str) -> String {
     name.chars().map(|c| if matches!(c, '.' | ':' | '@' | '/' | '"' | '%') { '_' } else { c }).collect()
 }
 
-/// What the drone flies through, for the core's features: the triangles (each one's object), the objects' sizes,
-/// origins and rotations, and the selected object
+/// What the drone flies through, for the core's features: the triangles (each one's object; the selected object's
+/// own), the objects' sizes, origins and rotations, and the selected object
 struct Around<'a> {
     triangles: &'a Triangles,
+    own: Option<&'a Triangles>,
     owners: &'a [usize],
     sizes: &'a [f64],
     origins: &'a [V3],
@@ -174,37 +187,29 @@ struct Around<'a> {
 }
 
 impl Surroundings for Around<'_> {
-    /// The selected object from p: its origin and rotation, the nearest geometry (the scene's triangles: the selected
-    /// object's surface wherever it's near, as in the add-on's mesh mode) and SURFACE_FLOOR of its object's size; with
-    /// nothing selected, the nearest geometry's point (selection 0)
+    /// The selected object from p: its origin and rotation, and the nearest point of its own surface (the add-on's
+    /// mesh mode measures to the selected object's mesh); None with nothing selected
     fn measure(&mut self, p: V3) -> Option<Target> {
-        let (point, _, t) = self.triangles.nearest_triangle(p)?;
-        let size = self.owners.get(t).and_then(|&o| self.sizes.get(o)).copied().unwrap_or(0.0);
-        let near = Target {
-            origin: point,
-            nearest: Some(point),
-            floor: size * SURFACE_FLOOR,
+        let o = self.selected?;
+        Some(Target {
+            origin: self.origins[o],
+            nearest: self.own.and_then(|t| t.nearest(p)).map(|(point, _)| point),
             surface_only: false,
-            rotation: [1.0, 0.0, 0.0, 0.0],
-            selection: 0,
-        };
-        Some(match self.selected {
-            Some(o) => {
-                Target { origin: self.origins[o], rotation: self.rotations[o], selection: self.selection, ..near }
-            }
-            None => near,
+            rotation: self.rotations[o],
+            selection: self.selection,
         })
     }
 
-    /// The first triangle the move from a to b passes through: the signed distances of a and b from its plane, if they
-    /// lie on its two sides
+    /// The first face of the selected object the move from a to b passes through (the add-on ray casts its mesh): the
+    /// signed distances of a and b from its plane, if they lie on its two sides
     fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
+        let own = self.own?;
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let (along, t) = self.triangles.ray(a, d)?;
+        let (along, t) = own.ray(a, d)?;
         if along > 1.0 {
             return None;
         }
-        let [p, q, r] = self.triangles.triangle(t);
+        let [p, q, r] = own.triangle(t);
         let (u, v) = ([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [r[0] - p[0], r[1] - p[1], r[2] - p[2]]);
         let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
         let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
@@ -214,6 +219,14 @@ impl Surroundings for Around<'_> {
         let side = |x: V3| ((x[0] - p[0]) * n[0] + (x[1] - p[1]) * n[1] + (x[2] - p[2]) * n[2]) / length;
         let (s, e) = (side(a), side(b));
         ((s > 0.0 && e <= 0.0) || (s < 0.0 && e >= 0.0)).then_some((s, e))
+    }
+
+    /// SURFACE_FLOOR of the nearest object's size off its surface, selected or not: float32 corners can't draw a face
+    /// nearer
+    fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
+        let (point, _, t) = self.triangles.nearest_triangle(p)?;
+        let size = self.owners.get(t).and_then(|&o| self.sizes.get(o)).copied().unwrap_or(0.0);
+        Some((point, size * SURFACE_FLOOR))
     }
 }
 
@@ -246,6 +259,7 @@ impl ErScene {
             wanted.insert(node_name(name), (at, color(field(entry, "color")?)?));
         }
         // Each triangle's object, the objects' triangles in turn as the file has them
+        let mut target_names = Vec::new();
         for (k, name) in field(&data, "order")?.as_array().ok_or("order: not a list")?.iter().enumerate() {
             let entry = name.as_str().and_then(|n| objects.get(n)).ok_or("order: an object the scene hasn't")?;
             let count =
@@ -256,12 +270,18 @@ impl ErScene {
                 entry.get("rotation").map(|_| floats(entry, "rotation")).transpose()?.unwrap_or_default();
             self.rotations.push(rotation.try_into().unwrap_or([1.0, 0.0, 0.0, 0.0]));
             self.names.push(name.as_str().unwrap_or("").to_string());
+            self.ranges.push((self.owners.len(), count));
             self.owners.extend(std::iter::repeat_n(k, count));
+            self.configs.push(entry.get("config").filter(|c| c.is_object()).cloned());
+            target_names.push(entry.get("target").and_then(|t| t.as_str()).map(String::from));
         }
-        // Selected at the start, if the export chose (else the object in view at the first frame)
-        if let Some(name) = data.get("selected").and_then(|n| n.as_str()) {
-            self.selected = self.names.iter().position(|n| n == name);
-        }
+        let names = self.names.clone();
+        let index = |name: &str| names.iter().position(|n| n == name);
+        self.targets = target_names.iter().map(|t| t.as_deref().and_then(index)).collect();
+        self.config_frame = configs(data.get("configs"));
+        self.pinned = self.flight.as_ref().ok().and_then(|f| f.pinned.as_deref()).and_then(index);
+        // Selected at the start: the one the scene pins, else the export's choice (its config is in the flight already)
+        self.selected = self.pinned.or(data.get("selected").and_then(|n| n.as_str()).and_then(index));
         // The triangles, every three corners nine f64s
         let bytes = std::fs::read(folder.join(field(&data, "triangles")?.as_str().ok_or("the triangles' file")?))
             .map_err(|e| format!("the triangles: {e}"))?;
@@ -276,6 +296,7 @@ impl ErScene {
             return Err(format!("{} triangles for objects of {}", triangles.len(), self.owners.len()));
         }
         self.triangles = Some(Triangles::new(triangles));
+        self.own = self.own_triangles();
         // The meshes, under the stage
         let glb = folder.join(field(&data, "glb")?.as_str().ok_or("the glTF's file")?);
         let mut document = GltfDocument::new_gd();
@@ -354,6 +375,7 @@ impl ErScene {
         let (Ok(flight), Some(triangles)) = (self.flight.as_ref(), self.triangles.as_ref()) else { return };
         let mut around = Around {
             triangles,
+            own: self.own.as_ref(),
             owners: &self.owners,
             sizes: &self.sizes,
             origins: &self.origins,
@@ -361,7 +383,29 @@ impl ErScene {
             selected: self.selected,
             selection: self.selection,
         };
-        self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
+        self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
+    }
+
+    /// The selected object's own triangles, searched for its surface (None: nothing selected)
+    fn own_triangles(&self) -> Option<Triangles> {
+        let (all, (start, count)) = (self.triangles.as_ref()?, *self.ranges.get(self.selected?)?);
+        Some(Triangles::new((start..start + count).map(|t| all.triangle(t)).collect()))
+    }
+
+    /// Another selection (None: nothing): auto scale starts over, its own triangles found
+    fn select(&mut self, selected: Option<usize>) {
+        if selected != self.selected {
+            self.selected = selected;
+            self.selection += 1;
+            self.own = self.own_triangles();
+        }
+    }
+
+    /// A scaling config applied to the flight's settings, as the add-on applies one on a click
+    fn apply_config(&mut self, config: Option<Value>) {
+        if let (Some(config), Ok(flight)) = (config, self.flight.as_mut()) {
+            flight.features.apply_config(&config, &self.config_frame);
+        }
     }
 }
 
@@ -382,15 +426,28 @@ impl ErScene {
         self.fly_frame(&[], &BTreeMap::new(), dt);
     }
 
-    /// The click: the object the view points at selected (the first triangle a ray from the camera along the view
-    /// hits), auto scale measuring to it from now (the drone at its size now); nothing hit, the selection stays
+    /// The click pressed (the add-on's click()): the object the view points at selected (the first triangle a ray from
+    /// the camera along the view hits; an object's scaling target in its place), its scaling config applied; nothing
+    /// hit, nothing selected. A selection the scene pins stays, its config applied again.
     #[func]
     fn select_center(&mut self) {
         let (Some(triangles), Ok(flight)) = (self.triangles.as_ref(), self.flight.as_ref()) else { return };
-        let Some((_, t)) = triangles.ray(self.drone.shown().position, self.drone.view(Some(flight))) else { return };
-        if let Some(&owner) = self.owners.get(t) {
-            self.selected = Some(owner);
-            self.selection += 1;
+        let hit = triangles.ray(self.drone.shown().position, self.drone.view(Some(flight)));
+        let owner = hit.and_then(|(_, t)| self.owners.get(t).copied());
+        let selected = self.pinned.or(owner.map(|o| self.targets[o].unwrap_or(o)));
+        self.select(selected);
+        if let Some(o) = selected {
+            self.apply_config(self.configs[o].clone());
+        }
+    }
+
+    /// The click let go (the add-on's click(), released): with Auto Deselect, nothing selected (unless the scene pins a
+    /// selection) and the scene's default config applied
+    #[func]
+    fn click_released(&mut self) {
+        if self.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
+            self.select(self.pinned);
+            self.apply_config(self.config_frame.default.clone());
         }
     }
 
@@ -484,7 +541,7 @@ impl ErScene {
     #[func]
     fn stats(&self) -> GString {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
-        let mesh = self.flight.as_ref().map_or(true, |f| f.auto_scale_mesh);
+        let mesh = self.flight.as_ref().map_or(true, |f| f.features.auto_scale_mesh);
         let on = self.flight.as_ref().is_ok_and(|f| f.features.auto_scale);
         let about = match self.selected {
             Some(o) if !on => format!("auto scale off ({} selected)", self.names[o]),

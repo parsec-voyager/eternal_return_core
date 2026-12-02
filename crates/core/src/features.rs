@@ -127,14 +127,13 @@ pub struct Settings {
 
 /// The selected object to the drone, as the host measures it: its origin (the pivot zoom and orbit scale and turn
 /// about, and what auto scale, tidal lock and gravity measure to without their Mesh settings), the nearest point of its
-/// surface (with their Mesh settings) if the host has one, how near the drone may come to that (a float32 host's
-/// precision floor, 0 for none), whether it's always measured to its surface (a surface map: its origin is its center),
-/// its rotation (orbit about its axes) and which selection it is (another starts auto scale over)
+/// surface (with their Mesh settings) if the host has one, whether it's always measured to its surface (a surface map:
+/// its origin is its center), its rotation (orbit about its axes) and which selection it is (another starts auto
+/// scale over)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Target {
     pub origin: Vec3,
     pub nearest: Option<Vec3>,
-    pub floor: f64,
     pub surface_only: bool,
     pub rotation: Quat,
     pub selection: u64,
@@ -148,6 +147,12 @@ pub trait Surroundings {
     /// Whether the straight move from a to b crosses the selected object's surface (stop at surface, with the Mesh
     /// setting or on a surface map): the signed distances of a and b from it if so
     fn crossing(&mut self, _a: Vec3, _b: Vec3) -> Option<(f64, f64)> {
+        None
+    }
+
+    /// The host's own floor, selected or not: the nearest surface to p and how near the drone may come to it (a
+    /// float32 host can't draw a face nearer than a share of its object's size); None for none
+    fn floor(&mut self, _p: Vec3) -> Option<(Vec3, f64)> {
         None
     }
 }
@@ -475,27 +480,28 @@ impl Features {
             self.odometer.start(pose.position, unit, self.true_scale(pose, unit));
         }
         self.physics(pose, drone, controls, settings);
+        if let Some((point, floor)) = world.floor(pose.position) {
+            Self::keep_off(pose, drone, point, floor);
+        }
         let Some(mut target) = world.measure(pose.position) else {
             (self.pull, self.reference, self.selection, self.surface_start, self.tidal) =
                 (None, None, None, None, None);
-            // The scale control works with nothing selected (unbounded); zoom and Bounded need something
+            // With nothing selected, the scale control works unbounded, and zoom scales about the camera (the add-on's
+            // selection falls back to the drone camera); no loop, which needs something to loop about
             if controls.scale != 1.0 {
-                self.scale_about(
-                    pose,
-                    controls.scale.powf(STEP),
-                    None,
-                    settings.scale_lens_clip,
-                    false,
-                    None,
-                    settings,
-                );
+                let factor = controls.scale.powf(STEP);
+                self.scale_about(pose, factor, None, settings.scale_lens_clip, false, None, settings);
+            }
+            if controls.zoom != 1.0 {
+                let factor = controls.zoom.powf(STEP);
+                self.scale_about(pose, factor, None, settings.scale_lens_clip_zoom, false, None, settings);
             }
             self.lens_clip(None, controls, settings, pose);
             self.wrap(pose, None, settings);
             self.read(pose, None, settings);
             return None;
         };
-        self.stop_at_surface(pose, drone, &target, settings, world);
+        self.stop_at_surface(pose, &target, settings, world);
         if settings.tidal_lock {
             self.tidal_lock(pose, drone, &target, settings);
         }
@@ -503,6 +509,24 @@ impl Features {
             self.selection = Some(target.selection);
             self.reference = None;
             self.remainder = 1.0;
+        }
+        // Outside the scale's limits (a click's scaling config changed them): within them at once, by looping if the
+        // scene loops (the view the same), else in place (the add-on's fit_scale_range()); a loop isn't flight, so
+        // auto scale's reference goes with it
+        if pose.scale < settings.min_scale || pose.scale > settings.max_scale {
+            let before = self.distance(pose, &target, settings);
+            let looping = Some(target.point(settings.auto_scale_mesh));
+            if self.scale_about(pose, 1.0, None, true, false, looping, settings) != 1.0 {
+                self.remainder = 1.0;
+            }
+            if self.looped {
+                target = world.measure(pose.position)?;
+                let after = self.distance(pose, &target, settings);
+                if before > 0.0 {
+                    self.reference = self.reference.map(|r| r * after / before);
+                }
+                self.looped = false;
+            }
         }
         // Wrapped before measuring too: a fast drone can leave the repeating part of the world in a step, and measured
         // from out there, auto scale would grow it for being far away. The distance after the jump is the real one.
@@ -643,18 +667,25 @@ impl Features {
         drone.velocity = rotate(turn, drone.velocity);
     }
 
+    /// The host's floor: no nearer the surface at point than floor, the drone's speed into it gone
+    fn keep_off(pose: &mut Pose, drone: &mut DroneState, point: Vec3, floor: f64) {
+        let away = sub(pose.position, point);
+        let d = length(away);
+        if d < floor {
+            let out = if d > 0.0 { times(away, 1.0 / d) } else { [0.0, 0.0, 1.0] };
+            pose.position = add(point, times(out, floor));
+            let into = dot(drone.velocity, out);
+            if into < 0.0 {
+                drone.velocity = sub(drone.velocity, times(out, into));
+            }
+        }
+    }
+
     /// Stop at surface (with auto scale): a step that carried the drone through the surface auto scale measures to
     /// (the selected object's, with the Mesh setting or on a surface map: the host's crossing(); a plane with Split Axes
     /// on one axis) is taken back to halfway to it, no nearer than half the lower bound, as auto scale keeping up would
-    /// have it. Then the host's floor: no nearer the nearest surface than it allows.
-    fn stop_at_surface(
-        &mut self,
-        pose: &mut Pose,
-        drone: &mut DroneState,
-        target: &Target,
-        settings: &Settings,
-        world: &mut dyn Surroundings,
-    ) {
+    /// have it.
+    fn stop_at_surface(&mut self, pose: &mut Pose, target: &Target, settings: &Settings, world: &mut dyn Surroundings) {
         if settings.auto_scale
             && let Some((selection, start)) = self.surface_start
             && selection == target.selection
@@ -680,20 +711,6 @@ impl Features {
                     let halfway = s / (s + e) / 2.0;
                     let standoff = (s - self.lower_bound(pose, settings) / 2.0) / (s + e);
                     pose.position = add(start, times(sub(end, start), halfway.min(standoff).max(0.0)));
-                }
-            }
-        }
-        if target.floor > 0.0
-            && let Some(point) = target.nearest
-        {
-            let away = sub(pose.position, point);
-            let d = length(away);
-            if d < target.floor {
-                let out = if d > 0.0 { times(away, 1.0 / d) } else { [0.0, 0.0, 1.0] };
-                pose.position = add(point, times(out, target.floor));
-                let into = dot(drone.velocity, out);
-                if into < 0.0 {
-                    drone.velocity = sub(drone.velocity, times(out, into));
                 }
             }
         }

@@ -1,8 +1,8 @@
 //! The drone's flight features ([`eternal_return_core::features`]), each on its own, by hand.
 
 use eternal_return_core::features::{
-    Controls, Features, OrbitAxes, Pose, READ_STEPS, STEP, Settings, SplitAxes, Target, Wrap, control_position,
-    convert_control,
+    Controls, Features, OrbitAxes, Pose, READ_STEPS, STEP, Settings, SplitAxes, Surroundings, Target, Wrap,
+    control_position, convert_control,
 };
 use eternal_return_core::{Commands, DroneParams, DroneState};
 
@@ -53,7 +53,7 @@ fn pose() -> Pose {
 }
 
 fn target(x: f64, selection: u64) -> Target {
-    Target { origin: [x, 0.0, 0.0], nearest: None, floor: 0.0, surface_only: false, rotation: NO_TURN, selection }
+    Target { origin: [x, 0.0, 0.0], nearest: None, surface_only: false, rotation: NO_TURN, selection }
 }
 
 /// The selected object's origin at (x, 0, 0)
@@ -176,15 +176,27 @@ fn lens_clip_moves_the_clip_planes() {
     assert!(f.clip_start > 1.0 && f.clip_start <= 9.9 + 1e-9, "{}", f.clip_start);
 }
 
+/// Nothing selected, and the host's floor 0.1 off a surface at the origin
+struct Floored;
+
+impl Surroundings for Floored {
+    fn measure(&mut self, _p: [f64; 3]) -> Option<Target> {
+        None
+    }
+
+    fn floor(&mut self, _p: [f64; 3]) -> Option<([f64; 3], f64)> {
+        Some(([0.0; 3], 0.1))
+    }
+}
+
 #[test]
 fn the_hosts_floor_keeps_the_drone_off_the_surface() {
-    // Flying at a surface 1 away, at 50 m/s, the host's floor 0.1: held 0.1 off it, its speed into it gone
+    // Flying at a surface 1 away, at 50 m/s, the host's floor 0.1, nothing selected: held 0.1 off it, its speed into
+    // it gone
     let (mut f, mut p) = (Features::new(0.1, 1e4), Pose { position: [1.0, 0.0, 0.0], ..pose() });
     let mut d = DroneState { velocity: [-50.0, 0.0, 0.0], ..DroneState::default() };
     for _ in 0..10 {
-        f.frame(&mut p, &mut d, &controls(), &settings(), STEP, &mut |_: [f64; 3]| {
-            Some(Target { nearest: Some([0.0; 3]), floor: 0.1, ..target(0.0, 1) })
-        });
+        f.frame(&mut p, &mut d, &controls(), &settings(), STEP, &mut Floored);
     }
     assert!(near(p.position[0], 0.1) && d.velocity[0] >= 0.0, "{p:?} {d:?}");
 }
@@ -352,4 +364,18 @@ fn a_long_orbit_stays_a_rotation() {
     let norm = |q: [f64; 4]| (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
     assert!((norm(p.orientation) - 1.0).abs() < 1e-12 && (norm(p.frame) - 1.0).abs() < 1e-12, "{p:?}");
     assert!((distance(p.position, [0.0; 3]) - 27.5).abs() < 1e-9, "{p:?}");
+}
+
+#[test]
+fn new_scale_limits_take_hold_at_once() {
+    // At scale 1, the limits become 4 to 16 (a click's config) with a loop by 8: looped up to 8 at once, as far from
+    // the object for its size as before; without the loop, held at the nearer limit, in place
+    let s = Settings { min_scale: 4.0, max_scale: 16.0, loop_factor: Some(8.0), ..vacuum() };
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    assert!(near(p.scale, 8.0) && near(p.position[0], 80.0), "{p:?}");
+    let s = Settings { loop_factor: None, ..s };
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    assert!(near(p.scale, 4.0) && near(p.position[0], 10.0), "{p:?}");
 }

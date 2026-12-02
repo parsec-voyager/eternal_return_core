@@ -96,6 +96,10 @@ pub struct ErSurfaceMap {
     started: bool,
     /// The mesh's origin (a torus's center: what zoom and orbit turn about) in map units, for the world of that text
     center: Option<(String, V3)>,
+    /// The flight's settings as clicks' scaling configs leave them, and whether the map is selected (auto scale and
+    /// the rest measure to it; a click on empty sky, or letting go with Auto Deselect, lets go of it)
+    features: Option<map::Features>,
+    selected: bool,
     below: Option<Below>,
     height: f64,
     /// Finished builds' bars until they're written
@@ -131,6 +135,8 @@ impl INode3D for ErSurfaceMap {
             workers: None,
             started: false,
             center: None,
+            features: None,
+            selected: true,
             below: None,
             height: 1.0,
             ready: BTreeMap::new(),
@@ -166,6 +172,7 @@ impl INode3D for ErSurfaceMap {
         shader.set_code(SHADER);
         self.shader = Some(shader);
         self.drone = Drone::new(map.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
+        self.features = map.flight.as_ref().ok().map(|f| f.features.clone());
         self.surface = Some(self.surface_node(&map));
         self.workers = Some(Workers::new(map.clone(), WORKERS));
         let Some((levels, world)) = World::from_text(&map.text, map.rho, map.k, &map.mesh) else { return };
@@ -214,6 +221,62 @@ impl ErSurfaceMap {
     #[func]
     fn fov(&self) -> f64 {
         self.map.as_ref().and_then(|m| m.flight.as_ref().ok()?.fov).unwrap_or(0.0)
+    }
+
+    /// The click read from its axis's raw position (-1 to 1) as the scene converts it: pressed past half
+    #[func]
+    fn click_pressed(&self, raw: f64) -> bool {
+        let Some(f) = self.map.as_ref().and_then(|m| m.flight.as_ref().ok()) else { return false };
+        eternal_return_core::features::control_position(raw, f.click_invert, true, f.click_centered, f.click_deadzone)
+            > 0.5
+    }
+
+    /// The click pressed (the add-on's click()): the map selected if the view points at its surface (a ray from the
+    /// camera, sphere traced by the point below's height, meets it within the clip end), its scaling config applied
+    /// again; at empty sky, nothing selected
+    #[func]
+    fn select_center(&mut self) {
+        let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
+        let Ok(flight) = map.flight.as_ref() else { return };
+        let chart = Chart::Flat(&map.chart);
+        let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
+        let reach = self.drone.features.clip_end;
+        let mut start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
+        let (mut along, mut hit) = (0.0, false);
+        for _ in 0..256 {
+            let p = [from[0] + way[0] * along, from[1] + way[1] * along, from[2] + way[2] * along];
+            let Ok(found) = below(&map.mesh, &chart, &map.search, &world, p, start.clone()) else { break };
+            let height = found.height.abs() * map.rho;
+            if height <= 1e-6 * (along + height) {
+                hit = true;
+                break;
+            }
+            along += height;
+            if along > reach {
+                break;
+            }
+            start = Some((found.face, found.base.0.clone(), found.base.1.clone()));
+        }
+        self.selected = hit;
+        if hit && let (Some(config), Some(features)) = (map.config.as_ref(), self.features.as_mut()) {
+            features.apply_config(config, &map.configs);
+            // A surface map's loops are its world's, whatever its config says (set for a float32 host)
+            features.loop_on = false;
+        }
+    }
+
+    /// The click let go (the add-on's click(), released): with Auto Deselect, the map let go and the scene's default
+    /// config applied
+    #[func]
+    fn click_released(&mut self) {
+        let Some(map) = self.map.clone() else { return };
+        if map.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
+            self.selected = false;
+            if let (Some(config), Some(features)) = (map.configs.default.as_ref(), self.features.as_mut()) {
+                features.apply_config(config, &map.configs);
+                features.loop_on = false;
+            }
+        }
     }
 
     /// The click's controller axis, -1 for none
@@ -640,8 +703,9 @@ impl ErSurfaceMap {
         // below: the add-on's get_pivot_vector() falls back to it past a float's range, and Blender's float32 drone
         // can't be turned about a point further out (pivoting about one 10^301 away flung the drone out of range)
         let center = Some(origin).filter(|c| c.iter().all(|x| x.abs() <= f32::MAX as f64));
-        let mut around = MapAround { map: &map, chart, world: &world, start, center };
-        self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
+        let Some(features) = self.features.as_ref() else { return };
+        let mut around = MapAround { map: &map, chart, world: &world, start, center, selected: self.selected };
+        self.drone.frame(flight, features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 }
 
@@ -653,6 +717,7 @@ struct MapAround<'a> {
     world: &'a World,
     start: Option<(usize, IBig, IBig)>,
     center: Option<V3>,
+    selected: bool,
 }
 
 impl MapAround<'_> {
@@ -666,13 +731,15 @@ impl Surroundings for MapAround<'_> {
     /// origin the mesh's (a torus's center), which zoom and orbit turn about and tidal lock without its Mesh setting
     /// measures to, as in the add-on (the point below past a float's range)
     fn measure(&mut self, p: V3) -> Option<Target> {
+        if !self.selected {
+            return None;
+        }
         let found = self.below(p)?;
         let rho = self.map.rho;
         let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
         Some(Target {
             origin: self.center.unwrap_or(point),
             nearest: Some(point),
-            floor: 0.0,
             surface_only: true,
             rotation: [1.0, 0.0, 0.0, 0.0],
             selection: 1,

@@ -59,6 +59,7 @@ impl Drone {
     pub fn frame(
         &mut self,
         flight: &Flight,
+        features: &crate::map::Features,
         axes: &[f64],
         overrides: &dyn Fn(&str) -> Option<f64>,
         dt: f64,
@@ -110,14 +111,15 @@ impl Drone {
             orbit: position("orbit").unwrap_or(0.0),
         };
         let (level, limit) = flight_mode_params(s);
-        let f = &flight.features;
-        // The scale's limits only where the scene loops at them: a float64 host needs none of its own
-        let (min_scale, max_scale) =
-            if f.loop_factor.is_some() { (f.min_scale, f.max_scale) } else { (0.0, f64::INFINITY) };
+        let f = features;
+        // The scale's limits only where the scene loops at them: a float64 host needs none of its own. The loop's
+        // factor no more than their ratio, as the add-on keeps it, so a loop always lands within them.
+        let (min_scale, max_scale) = if f.loop_on { (f.min_scale, f.max_scale) } else { (0.0, f64::INFINITY) };
+        let loop_factor = f.loop_on.then(|| f.loop_factor.min(f.max_scale / f.min_scale));
         let settings = Settings {
             auto_scale: f.auto_scale,
-            auto_scale_mesh: flight.auto_scale_mesh,
-            auto_scale_axes: f.auto_scale_axes,
+            auto_scale_mesh: f.auto_scale_mesh,
+            auto_scale_axes: f.auto_scale_axes.get(),
             bounded: f.bounded,
             default_clip_start: f.default_clip_start,
             scale_lens_clip: f.scale_lens_clip,
@@ -126,16 +128,16 @@ impl Drone {
             brake_factor: f.brake_factor,
             min_scale,
             max_scale,
-            loop_factor: f.loop_factor,
+            loop_factor,
             loops_go_deeper: false,
             tidal_lock: f.tidal_lock,
             tidal_lock_mesh: f.tidal_lock_mesh,
-            tidal_lock_axes: f.tidal_lock_axes,
+            tidal_lock_axes: f.tidal_lock_axes.get(),
             gravity_mesh: f.gravity_mesh,
             orbit_axes: f.orbit_axes,
             camera: flight.camera,
             camera_tilt: f.camera_tilt,
-            wrap: f.wrap,
+            wrap: f.wrap.get(),
             unit_log2: f.unit_log2,
             physics: DroneParams {
                 mass: flight.mass,
