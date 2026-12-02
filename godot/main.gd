@@ -85,6 +85,11 @@ func _ready() -> void:
 			ui.set_open(true)
 		elif argument.begins_with("--ui-tab="):
 			ui.tab_buttons[int(argument.trim_prefix("--ui-tab="))].button_pressed = true
+		elif argument.begins_with("--test="):
+			# --test=<script>: a test of the app (tests/*.gd), a node added here that drives it and quits
+			var test := Node.new()
+			test.set_script(load(argument.trim_prefix("--test=")))
+			add_child(test)
 		elif argument.begins_with("--set="):
 			# --set=<group>.<id>=<JSON>: a change made as the panel makes it (with --profile=<path>, saved there)
 			var parts := argument.trim_prefix("--set=").split("=", true, 1)
@@ -173,15 +178,23 @@ func load_map(path: String) -> void:
 	ui.attach(map)
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and event.keycode == KEY_TAB:
+## The settings panel's keys, before the panel's own widgets see them (Tab moves their focus otherwise) and before
+## fly.gd's (Esc frees the mouse in free flight): Tab and the controller's menu button open and close it, Esc closes it
+func _input(event: InputEvent) -> void:
+	var key: bool = event is InputEventKey and event.pressed and not event.echo
+	if key and event.keycode == KEY_TAB:
 		ui.toggle()
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and ui.is_open:
+	elif key and event.keycode == KEY_ESCAPE and ui.is_open:
 		ui.set_open(false)
-		get_viewport().set_input_as_handled()
 	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
 		ui.toggle(true)
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_F1:
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_F1:
 		ui.change("app", "text", not text_shown)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_N and not maps.is_empty():
 		load_map(maps[(maps.find(map_path) + 1) % maps.size()])

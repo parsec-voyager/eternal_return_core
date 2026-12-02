@@ -35,6 +35,8 @@ var profile := {"settings": {}, "app": {}}
 ## Each setting's widget and what it was made from ("group.id" -> {control, entry, item, row})
 var widgets := {}
 var is_open := false
+## The mouse's mode before the panel opened (given back when it closes)
+var mouse_before := Input.MOUSE_MODE_VISIBLE
 ## A map still loading (its settings not there yet: a big scene's glTF), attached once they are; your settings changed
 ## and not yet saved (saved SAVE_AFTER s on, not every step of a slider's drag)
 var waiting := false
@@ -66,6 +68,7 @@ func _ready() -> void:
 	build()
 	get_viewport().size_changed.connect(place)
 	place()
+	panel.visible = false
 
 
 func read_json(path: String) -> Variant:
@@ -184,19 +187,28 @@ func toggle(by_controller := false) -> void:
 
 
 func set_open(open: bool, by_controller := false) -> void:
+	if open == is_open:
+		return
 	is_open = open
-	if open:
-		refresh()
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var view := get_viewport().get_visible_rect().size / units
 	var tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	var x := view.x - WIDTH - MARGIN if open else view.x + MARGIN
-	tween.tween_property(panel, "position:x", x, SLIDE_TIME)
-	if open and by_controller:
-		var first := first_focus(pages[current_tab()])
-		if first != null:
-			first.grab_focus()
-	elif not open:
+	if open:
+		# The mouse free while it's open (free flight captures it), as it was again once it closes
+		mouse_before = Input.mouse_mode
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		refresh()
+		panel.visible = true
+		tween.tween_property(panel, "position:x", view.x - WIDTH - MARGIN, SLIDE_TIME)
+		if by_controller:
+			var first := first_focus(pages[current_tab()])
+			if first != null:
+				first.grab_focus()
+	else:
+		# Hidden once it's slid out, and no widget of it left with the keyboard's focus
+		get_viewport().gui_release_focus()
+		tween.tween_property(panel, "position:x", view.x + MARGIN, SLIDE_TIME)
+		tween.tween_callback(func() -> void: panel.visible = is_open)
+		Input.mouse_mode = mouse_before
 		get_tree().paused = false
 		pause_button.button_pressed = false
 
