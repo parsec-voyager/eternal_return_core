@@ -92,13 +92,18 @@ func keys() -> Dictionary:
 	return out
 
 
-func _process(delta: float) -> void:
-	var h: float = map.height()
+## The camera's clip planes and lens as the map has them, after this frame's flight: set before it, a loop's frame
+## drew with the clip end 64 times short of the drone's new size, black where things lay past it
+func view() -> void:
 	near = map.clip_start()
 	far = map.clip_end()
 	if map.has_method("fov") and map.fov() > 0.0:
 		keep_aspect = Camera3D.KEEP_WIDTH
 		fov = map.fov()
+
+
+func _process(delta: float) -> void:
+	var h: float = map.height()
 	var pads := Input.get_connected_joypads()
 	if map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
 		var raw := axis(pads[0], map.click_axis())
@@ -114,6 +119,7 @@ func _process(delta: float) -> void:
 			for a in range(8):
 				axes.append(axis(pads[0], a))
 		map.fly_controls(axes, keys(), delta)
+		view()
 		global_transform.basis = map.camera_basis()
 		if autopilot > 0.0:
 			flown += delta
@@ -155,3 +161,4 @@ func _process(delta: float) -> void:
 		rotate(Vector3.UP, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_X) * 2.0 * delta)
 		rotate_object_local(Vector3.RIGHT, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y) * 2.0 * delta)
 	map.fly(global_transform.basis * move * h * speed * delta, delta)
+	view()
