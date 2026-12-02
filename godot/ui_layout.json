@@ -1,6 +1,156 @@
 {
- "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user) or for the map (scope map); 'under' puts an option under its feature's switch, greyed while that's off. The app group is Godot's own (its settings are described here).",
+ "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user) or for the map flown (scope map: over the map's own, which Map Defaults goes back to); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off; 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
  "tabs": [
+  {
+   "name": "Flight",
+   "accent": [255, 160, 127],
+   "sections": [
+    {
+     "name": "Throttle",
+     "items": [
+      {"group": "control_settings", "id": "max_thrust", "scope": "map"}
+     ]
+    },
+    {
+     "name": "Scale",
+     "items": [
+      {"group": "control_settings", "id": "scale_factor", "scope": "map"},
+      {"group": "control_settings", "id": "scale_lens_clip", "scope": "map", "text": "Lens Clip Scales Too"}
+     ]
+    },
+    {
+     "name": "Zoom",
+     "items": [
+      {"group": "control_settings", "id": "zoom_factor", "scope": "map"},
+      {"group": "control_settings", "id": "scale_lens_clip_zoom", "scope": "map", "text": "Lens Clip Scales Too"}
+     ]
+    },
+    {
+     "name": "Orbit",
+     "items": [
+      {"group": "control_settings", "id": "orbit_axes", "scope": "map"}
+     ]
+    },
+    {
+     "name": "Lens Clip",
+     "items": [
+      {"group": "control_settings", "id": "lens_clip_factor", "scope": "map"},
+      {"group": "control_settings", "id": "default_clip_start", "scope": "map", "text": "Clip Start"},
+      {"group": "control_settings", "id": "bounded", "scope": "map"}
+     ]
+    },
+    {
+     "name": "Brake",
+     "items": [
+      {"group": "control_settings", "id": "brake_factor", "scope": "map"},
+      {"group": "control_settings", "id": "auto_brake", "scope": "map"}
+     ]
+    },
+    {
+     "name": "Click",
+     "items": [
+      {"group": "control_settings", "id": "auto_deselect", "scope": "map"},
+      {"group": "control_settings", "id": "select_nearest", "scope": "map"}
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Scaling",
+   "accent": [200, 120, 127],
+   "sections": [
+    {
+     "name": "Auto Scale",
+     "items": [
+      {"group": "control_settings", "id": "auto_scale", "scope": "map"},
+      {"group": "control_settings", "id": "auto_scale_mesh", "scope": "map", "text": "To Mesh", "under": "auto_scale"},
+      {"group": "control_settings", "id": "auto_scale_max_distance", "scope": "map", "text": "Max Distance", "under": "auto_scale"},
+      {"group": "control_settings", "id": "auto_scale_split_axes", "scope": "map", "text": "Split Axes", "under": "auto_scale"},
+      {"group": "control_settings", "id": "auto_scale_x", "scope": "map", "text": "X", "under": "auto_scale_split_axes"},
+      {"group": "control_settings", "id": "auto_scale_y", "scope": "map", "text": "Y", "under": "auto_scale_split_axes"},
+      {"group": "control_settings", "id": "auto_scale_z", "scope": "map", "text": "Z", "under": "auto_scale_split_axes"},
+      {"group": "control_settings", "id": "auto_scale_rotation", "scope": "map", "text": "Rotation", "under": "auto_scale_split_axes"}
+     ]
+    },
+    {
+     "name": "Tidal Lock",
+     "items": [
+      {"group": "control_settings", "id": "tidal_lock", "scope": "map"},
+      {"group": "control_settings", "id": "tidal_lock_mesh", "scope": "map", "text": "To Mesh", "under": "tidal_lock"},
+      {"group": "control_settings", "id": "tidal_lock_split_axes", "scope": "map", "text": "Split Axes", "under": "tidal_lock"},
+      {"group": "control_settings", "id": "tidal_lock_x", "scope": "map", "text": "X", "under": "tidal_lock_split_axes"},
+      {"group": "control_settings", "id": "tidal_lock_y", "scope": "map", "text": "Y", "under": "tidal_lock_split_axes"},
+      {"group": "control_settings", "id": "tidal_lock_z", "scope": "map", "text": "Z", "under": "tidal_lock_split_axes"},
+      {"group": "control_settings", "id": "tidal_lock_rotation", "scope": "map", "text": "Rotation", "under": "tidal_lock_split_axes"}
+     ]
+    },
+    {
+     "name": "Gravity",
+     "items": [
+      {"group": "drone_physics", "id": "gravity", "scope": "map"},
+      {"group": "control_settings", "id": "gravity_mesh", "scope": "map", "text": "To Mesh", "under": "drone_physics.gravity"}
+     ]
+    },
+    {
+     "name": "Loop",
+     "items": [
+      {"group": "control_settings", "id": "loop", "scope": "map"},
+      {"group": "control_settings", "id": "loop_factor", "scope": "map", "text": "Factor", "under": "loop"}
+     ]
+    },
+    {
+     "name": "Wrap",
+     "items": [
+      {"group": "control_settings", "id": "wrap", "scope": "map"},
+      {"group": "control_settings", "id": "wrap_range", "scope": "map", "text": "Range", "under": "wrap"},
+      {"group": "control_settings", "id": "wrap_split_axes", "scope": "map", "text": "Split Axes", "under": "wrap"},
+      {"group": "control_settings", "id": "wrap_split_axes_x", "scope": "map", "text": "X", "under": "wrap_split_axes"},
+      {"group": "control_settings", "id": "wrap_range_x", "scope": "map", "text": "X Range", "under": "wrap_split_axes_x"},
+      {"group": "control_settings", "id": "wrap_split_axes_y", "scope": "map", "text": "Y", "under": "wrap_split_axes"},
+      {"group": "control_settings", "id": "wrap_range_y", "scope": "map", "text": "Y Range", "under": "wrap_split_axes_y"},
+      {"group": "control_settings", "id": "wrap_split_axes_z", "scope": "map", "text": "Z", "under": "wrap_split_axes"},
+      {"group": "control_settings", "id": "wrap_range_z", "scope": "map", "text": "Z Range", "under": "wrap_split_axes_z"},
+      {"group": "control_settings", "id": "wrap_rotation", "scope": "map", "text": "Rotation", "under": "wrap"},
+      {"group": "control_settings", "id": "wrap_custom_pivot", "scope": "map", "text": "Custom Pivot", "under": "wrap"},
+      {"group": "control_settings", "id": "wrap_pivot", "scope": "map", "text": "Pivot", "under": "wrap_custom_pivot"}
+     ]
+    },
+    {
+     "name": "Scale Limits",
+     "items": [
+      {"group": "control_settings", "id": "min_scale", "scope": "map", "log": true},
+      {"group": "control_settings", "id": "max_scale", "scope": "map", "log": true}
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Drone",
+   "accent": [80, 190, 127],
+   "sections": [
+    {
+     "name": "Physics",
+     "items": [
+      {"group": "drone_physics", "id": "mass", "scope": "map"},
+      {"group": "drone_physics", "id": "gravity", "scope": "map"}
+     ]
+    },
+    {
+     "name": "Drag",
+     "items": [
+      {"group": "drone_physics", "id": "drag_coefficient", "scope": "map"},
+      {"group": "drone_physics", "id": "reference_area", "scope": "map"},
+      {"group": "drone_physics", "id": "air_density", "scope": "map"}
+     ]
+    },
+    {
+     "name": "Camera",
+     "items": [
+      {"group": "drone_physics", "id": "camera_tilt", "scope": "map"}
+     ]
+    }
+   ]
+  },
   {
    "name": "HUD",
    "accent": [230, 94, 127],

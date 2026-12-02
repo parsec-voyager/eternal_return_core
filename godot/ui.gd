@@ -6,8 +6,9 @@ extends CanvasLayer
 ## ui_layout.json (tabs, sections, which settings, an option under its feature's switch), and built by kind: a switch,
 ## a slider with its number, a choice, a vector's numbers. A change goes straight to the map (set_setting(): its flight
 ## is worked out again from the settings), and flying goes on meanwhile (or pauses, with Pause). What's saved, in
-## user://profile.json: your own settings, applied on every map (scope user), and Godot's own (the app group:
-## app_changed tells main.gd).
+## user://profile.json: your own settings, applied on every map (scope user); your changes to a map's own settings, for
+## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own); and Godot's
+## own (the app group: app_changed tells main.gd).
 
 signal app_changed(id: String, value: Variant)
 
@@ -28,12 +29,19 @@ const TEXT := Color(0.92, 0.93, 0.97)
 const DIM := Color(0.62, 0.64, 0.72)
 
 var map
-## The schema (group -> id -> entry), the layout, your saved settings (group -> id -> value; app -> id -> value)
+## The map's name (its file's), which its own saved settings go under
+var map_name := ""
+## The schema (group -> id -> entry), the layout, your saved settings (settings: group -> id -> value, for every map;
+## maps: map -> group -> id -> value; app: id -> value)
 var schema := {}
 var layout := {}
-var profile := {"settings": {}, "app": {}}
-## Each setting's widget and what it was made from ("group.id" -> {control, entry, item, row})
-var widgets := {}
+var profile := {"settings": {}, "maps": {}, "app": {}}
+## Each setting's widget and what it was made from ({entry, item, row, show: shows a value without sending it back,
+## page}); a setting can have more than one (Gravity: the Drone tab's and the Scaling tab's)
+var widgets: Array[Dictionary] = []
+## Each setting's layout item ("group.id"), for where it's saved, and the switch it's under ("group.id" -> "group.id")
+var items := {}
+var unders := {}
 var is_open := false
 ## The mouse's mode before the panel opened (given back when it closes)
 var mouse_before := Input.MOUSE_MODE_VISIBLE
@@ -64,6 +72,7 @@ func _ready() -> void:
 	var saved = read_json(profile_path)
 	if saved is Dictionary:
 		profile["settings"] = saved.get("settings", {})
+		profile["maps"] = saved.get("maps", {})
 		profile["app"] = saved.get("app", {})
 	build()
 	get_viewport().size_changed.connect(place)
@@ -88,18 +97,21 @@ func load_schema() -> Dictionary:
 	return out
 
 
-## The map flown now: your saved settings applied to it, then every widget shown as its settings are
-func attach(new_map) -> void:
+## The map flown now (name: its file's): your saved settings applied to it, those for every map and then those for it,
+## then every widget shown as its settings are
+func attach(new_map, name := "") -> void:
 	map = new_map
+	map_name = name
 	waiting = map != null and map.has_method("settings_json") and map.settings_json() == ""
 	if map == null or not map.has_method("settings_json") or waiting:
 		return
 	# A map exported before a setting existed gets it at the add-on's default, as an old .blend opened with a newer
 	# add-on does (the map's own settings stay)
 	map.fill_settings(JSON.stringify(schema_defaults()))
-	for group in profile["settings"]:
-		for id in profile["settings"][group]:
-			map.set_setting(group, id, JSON.stringify(profile["settings"][group][id]))
+	for saved in [profile["settings"], profile["maps"].get(map_name, {})]:
+		for group in saved:
+			for id in saved[group]:
+				map.set_setting(group, id, JSON.stringify(saved[group][id]))
 	refresh()
 
 
@@ -135,11 +147,22 @@ func value_of(settings: Dictionary, group: String, id: String) -> Variant:
 	return settings.get(group, {}).get(id)
 
 
+## Whether a setting's switches are all on (the one it's under, and that one's, ...): else it's greyed
+func switched_on(settings: Dictionary, key: String) -> bool:
+	var parent: String = unders.get(key, "")
+	while parent != "":
+		var at := parent.split(".")
+		if not value_of(settings, at[0], at[1]):
+			return false
+		parent = unders.get(parent, "")
+	return true
+
+
 ## A setting changed in the panel: an app setting kept and told; the map's set (its flight worked out again) and, if
 ## it takes it, saved as yours
 func change(group: String, id: String, value: Variant) -> void:
 	# (A setting the layout has no widget for is set, not saved: where it's saved is the layout's to say)
-	var item: Dictionary = widgets.get("%s.%s" % [group, id], {}).get("item", {})
+	var item: Dictionary = items.get("%s.%s" % [group, id], {})
 	if group == "app":
 		profile["app"][id] = value
 		save()
@@ -157,6 +180,32 @@ func change(group: String, id: String, value: Variant) -> void:
 	if item.get("scope", "") == "user":
 		profile["settings"].get_or_add(group, {})[id] = value
 		save()
+	elif item.get("scope", "") == "map" and map_name != "":
+		profile["maps"].get_or_add(map_name, {}).get_or_add(group, {})[id] = value
+		save()
+	refresh()
+
+
+## A tab's settings saved for this map put back to the map's own (as it was exported), and forgotten
+func map_defaults(page: Control) -> void:
+	if map == null:
+		return
+	var text: String = map.defaults_json()
+	var own = JSON.parse_string(text) if text != "" else null
+	var saved: Dictionary = profile["maps"].get(map_name, {})
+	for w in widgets:
+		var item: Dictionary = w["item"]
+		if w["page"] != page or item.get("scope", "") != "map" or not saved.get(item["group"], {}).has(item["id"]):
+			continue
+		saved[item["group"]].erase(item["id"])
+		if saved[item["group"]].is_empty():
+			saved.erase(item["group"])
+		if own is Dictionary and own.get(item["group"], {}).has(item["id"]):
+			map.set_setting(item["group"], item["id"], JSON.stringify(own[item["group"]][item["id"]]))
+	if saved.is_empty():
+		profile["maps"].erase(map_name)
+	message.text = ""
+	save()
 	refresh()
 
 
@@ -183,16 +232,12 @@ func write_profile() -> void:
 ## Every widget shown as the settings are now, and options greyed while their feature's switch is off
 func refresh() -> void:
 	var settings := current()
-	for key in widgets:
-		var w: Dictionary = widgets[key]
+	for w in widgets:
 		var item: Dictionary = w["item"]
 		var value = value_of(settings, item["group"], item["id"])
 		if value != null:
-			show_value(w, value)
-		var parent: String = item.get("under", "")
-		if parent != "":
-			var on = value_of(settings, item["group"], parent)
-			w["row"].modulate.a = 1.0 if on else 0.45
+			w["show"].call(value)
+		w["row"].modulate.a = 1.0 if switched_on(settings, "%s.%s" % [item["group"], item["id"]]) else 0.45
 
 
 # ----- opening and closing -----
@@ -318,6 +363,27 @@ func build() -> void:
 func build_page(tab: Dictionary, accent: Color) -> Control:
 	var page := VBoxContainer.new()
 	page.add_theme_constant_override("separation", 14)
+	# Where its settings are saved: for this map (with the way back to the map's own), or for every map
+	var scopes := {}
+	for section in tab.get("sections", []):
+		for item in section.get("items", []):
+			scopes[item.get("scope", "")] = true
+	var note := HBoxContainer.new()
+	page.add_child(note)
+	var where := Label.new()
+	where.text = "Saved for this map" if scopes.has("map") else "Saved for every map"
+	where.tooltip_text = ("Your changes here are kept for the map you're flying, over its own settings" if scopes.has("map")
+		else "Your changes here are kept, and used on every map")
+	where.mouse_filter = Control.MOUSE_FILTER_PASS
+	where.add_theme_color_override("font_color", DIM)
+	where.add_theme_font_size_override("font_size", 12)
+	where.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	note.add_child(where)
+	if scopes.has("map"):
+		var back := pill("Map Defaults", accent)
+		back.tooltip_text = "Put this tab's settings back to the map's own, as it was made, and forget your changes to them here"
+		back.pressed.connect(func() -> void: map_defaults(page))
+		note.add_child(back)
 	for section in tab.get("sections", []):
 		var box := PanelContainer.new()
 		box.add_theme_stylebox_override("panel", glass(Color(1.0, 1.0, 1.0, 0.04), 12.0, Color(accent, 0.35)))
@@ -334,135 +400,171 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 			var entry: Dictionary = schema.get(item["group"], {}).get(item["id"], {})
 			if entry.is_empty():
 				continue
-			var row := build_row(item, entry, accent)
+			var row := build_row(item, entry, accent, page)
 			rows.add_child(row)
 	return page
 
 
-## A setting's row: indented under its feature's switch if it's an option of one, its widget by kind
-func build_row(item: Dictionary, entry: Dictionary, accent: Color) -> Control:
+## A setting's row: indented under its feature's switch (and that one's) if it's an option of one, its widget by kind
+func build_row(item: Dictionary, entry: Dictionary, accent: Color, page: Control) -> Control:
 	var row := HBoxContainer.new()
 	row.tooltip_text = entry.get("description", "")
-	if item.get("under", "") != "":
-		var indent := Control.new()
-		indent.custom_minimum_size.x = 22
-		row.add_child(indent)
 	var key := "%s.%s" % [item["group"], item["id"]]
-	var control: Control
+	items[key] = item
+	var under: String = item.get("under", "")
+	if under != "":
+		unders[key] = under if "." in under else "%s.%s" % [item["group"], under]
+	var depth := 0
+	var parent: String = unders.get(key, "")
+	while parent != "":
+		depth += 1
+		parent = unders.get(parent, "")
+	if depth > 0:
+		var indent := Control.new()
+		indent.custom_minimum_size.x = 22 * depth
+		row.add_child(indent)
+	var title: String = item.get("text", entry.get("name", item["id"]))
+	var show: Callable
 	match entry.get("kind", ""):
 		"bool":
 			var check := CheckButton.new()
-			check.text = entry.get("name", item["id"])
+			check.text = title
 			check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			check.add_theme_color_override("font_color", TEXT)
 			check.add_theme_color_override("font_pressed_color", TEXT)
 			check.add_theme_color_override("font_hover_color", accent.lightened(0.3))
 			check.toggled.connect(func(on: bool) -> void: change(item["group"], item["id"], on))
-			control = check
+			show = func(v: Variant) -> void: check.set_pressed_no_signal(bool(v))
 			row.add_child(check)
 		"float", "int":
-			control = number_row(row, item, entry, accent)
+			show = number_row(row, item, entry, accent, title)
 		"enum":
-			row.add_child(name_label(entry))
+			row.add_child(name_label(title))
 			var choice := OptionButton.new()
 			for option in entry.get("items", []):
 				choice.add_item(option[1] if option[1] != "" else "None")
 				choice.set_item_metadata(choice.item_count - 1, option[0])
 			choice.item_selected.connect(func(k: int) -> void: change(item["group"], item["id"], choice.get_item_metadata(k)))
-			control = choice
+			show = func(v: Variant) -> void:
+				for k in range(choice.item_count):
+					if choice.get_item_metadata(k) == v:
+						choice.select(k)
 			row.add_child(choice)
 		"vector":
-			row.add_child(name_label(entry))
+			# Its name, then its numbers on a line of their own, sharing the panel's width
+			var column := VBoxContainer.new()
+			column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(column)
+			column.add_child(name_label(title))
 			var boxes := HBoxContainer.new()
-			for k in range(int(entry.get("size", 3))):
+			column.add_child(boxes)
+			var factor := shown_factor(entry)
+			for k in range(int(entry.get("size", entry.get("default", [0, 0, 0]).size()))):
 				var spin := SpinBox.new()
-				spin.step = 0.01
+				spin.step = 1.0 if factor != 1.0 else 0.01
 				spin.allow_greater = true
 				spin.allow_lesser = true
-				spin.custom_minimum_size.x = 70
-				spin.value_changed.connect(func(_v: float) -> void: change(item["group"], item["id"], vector_value(boxes)))
+				spin.suffix = "°" if factor != 1.0 else ""
+				spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				spin.custom_minimum_size.x = 0
+				spin.value_changed.connect(func(_v: float) -> void: change(item["group"], item["id"], vector_value(boxes, factor)))
 				boxes.add_child(spin)
-			control = boxes
-			row.add_child(boxes)
+			show = func(v: Variant) -> void:
+				if v is Array:
+					for k in range(mini(boxes.get_child_count(), v.size())):
+						(boxes.get_child(k) as SpinBox).set_value_no_signal(float(v[k]) * factor)
 		_:
-			row.add_child(name_label(entry))
-	widgets[key] = {"control": control, "entry": entry, "item": item, "row": row}
+			row.add_child(name_label(title))
+			show = func(_v: Variant) -> void: pass
+	widgets.append({"entry": entry, "item": item, "row": row, "show": show, "page": page})
 	return row
 
 
-func name_label(entry: Dictionary) -> Label:
+func name_label(title: String) -> Label:
 	var label := Label.new()
-	label.text = entry.get("name", entry.get("id", ""))
+	label.text = title
 	label.add_theme_color_override("font_color", TEXT)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return label
 
 
-## A number's row: its name, a slider over its soft range (else its limits), and its exact value; an angle shown in
-## degrees and a percentage with its sign, as Blender shows them
-func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent: Color) -> Control:
+## The units a number is shown in, by its unit (as Blender shows them, in meters and kilograms)
+const UNITS := {"LENGTH": " m", "AREA": " m²", "MASS": " kg", "ACCELERATION": " m/s²", "VELOCITY": " m/s"}
+
+
+## A number's row: its name, a slider over its soft range (else its limits; with log, over its powers of ten), and its
+## exact value; an angle shown in degrees and a percentage with its sign, as Blender shows them. Returns what shows a
+## value.
+func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent: Color, title: String) -> Callable:
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(column)
 	var top := HBoxContainer.new()
 	column.add_child(top)
-	top.add_child(name_label(entry))
-	var spin := SpinBox.new()
-	spin.custom_minimum_size.x = 96
+	top.add_child(name_label(title))
 	var factor := shown_factor(entry)
+	var logarithmic: bool = item.get("log", false)
 	var low = entry.get("soft_min", entry.get("min", 0.0))
 	var high = entry.get("soft_max", entry.get("max", maxf(1.0, 4.0 * absf(float(entry.get("default", 1.0))))))
-	spin.min_value = float(entry.get("min", -1e12)) * factor
-	spin.max_value = float(entry.get("max", 1e12)) * factor
-	spin.step = 1.0 if entry.get("kind") == "int" else pow(10.0, -float(entry.get("precision", 2)))
-	spin.suffix = "°" if entry.get("subtype", "") == "ANGLE" else ("%" if entry.get("subtype", "") == "PERCENTAGE" else "")
-	top.add_child(spin)
+	var send := func(value: float) -> void:
+		change(item["group"], item["id"], int(round(value)) if entry.get("kind") == "int" else value)
 	var slider := HSlider.new()
-	slider.min_value = float(low) * factor
-	slider.max_value = float(high) * factor
-	slider.step = spin.step
 	slider.modulate = accent.lightened(0.2)
+	var exact: Control
+	if logarithmic:
+		# Its exact value as text (1e-06 to 3.3e+07 is no range for a spin box's steps), the slider in powers of ten
+		var field := LineEdit.new()
+		field.custom_minimum_size.x = 96
+		field.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		field.text_submitted.connect(func(text: String) -> void:
+			if text.is_valid_float():
+				send.call(text.to_float())
+			else:
+				refresh())
+		field.focus_exited.connect(func() -> void:
+			if field.text.is_valid_float():
+				send.call(field.text.to_float()))
+		exact = field
+		slider.min_value = log(maxf(float(low), 1e-30)) / log(10.0)
+		slider.max_value = log(maxf(float(high), 1e-30)) / log(10.0)
+		slider.step = 0.01
+		slider.value_changed.connect(func(v: float) -> void: send.call(pow(10.0, v)))
+	else:
+		var spin := SpinBox.new()
+		spin.custom_minimum_size.x = 96
+		spin.min_value = float(entry.get("min", -1e12)) * factor
+		spin.max_value = float(entry.get("max", 1e12)) * factor
+		spin.step = 1.0 if entry.get("kind") == "int" else pow(10.0, -float(entry.get("precision", 2)))
+		spin.suffix = ("°" if entry.get("subtype", "") == "ANGLE" else ("%" if entry.get("subtype", "") == "PERCENTAGE"
+			else UNITS.get(entry.get("unit", ""), " m" if entry.get("subtype", "") == "DISTANCE" else ""))).strip_edges()
+		spin.value_changed.connect(func(v: float) -> void: send.call(v / factor))
+		exact = spin
+		slider.min_value = float(low) * factor
+		slider.max_value = float(high) * factor
+		slider.step = spin.step
+		slider.value_changed.connect(func(v: float) -> void: send.call(v / factor))
+	top.add_child(exact)
 	column.add_child(slider)
-	var send := func(v: float) -> void:
-		var value: Variant = v / factor
-		if entry.get("kind") == "int":
-			value = int(round(v))
-		change(item["group"], item["id"], value)
-	spin.value_changed.connect(send)
-	slider.value_changed.connect(send)
-	return column
+	return func(value: Variant) -> void:
+		if logarithmic:
+			if not exact.has_focus():
+				(exact as LineEdit).text = String.num_scientific(float(value)) if float(value) < 1e-3 or float(value) >= 1e5 else String.num(float(value), 6)
+			slider.set_value_no_signal(log(maxf(float(value), 1e-30)) / log(10.0))
+		else:
+			(exact as Range).set_value_no_signal(float(value) * factor)
+			slider.set_value_no_signal(float(value) * factor)
 
 
-## What a number is shown times: degrees for an angle (kept in radians)
+## What a number is shown times: degrees for an angle or a rotation (kept in radians)
 func shown_factor(entry: Dictionary) -> float:
-	return rad_to_deg(1.0) if entry.get("subtype", "") == "ANGLE" else 1.0
+	return rad_to_deg(1.0) if entry.get("subtype", "") in ["ANGLE", "EULER"] else 1.0
 
 
-func vector_value(boxes: HBoxContainer) -> Array:
+func vector_value(boxes: HBoxContainer, factor: float) -> Array:
 	var out := []
 	for spin in boxes.get_children():
-		out.append((spin as SpinBox).value)
+		out.append((spin as SpinBox).value / factor)
 	return out
-
-
-## A widget shown with a value, without it sending a change back
-func show_value(w: Dictionary, value: Variant) -> void:
-	var control: Control = w["control"]
-	var entry: Dictionary = w["entry"]
-	if control is CheckButton:
-		(control as CheckButton).set_pressed_no_signal(bool(value))
-	elif control is OptionButton:
-		var choice := control as OptionButton
-		for k in range(choice.item_count):
-			if choice.get_item_metadata(k) == value:
-				choice.select(k)
-	elif control is VBoxContainer:
-		var factor := shown_factor(entry)
-		for node in [control.get_child(0).get_child(1), control.get_child(1)]:
-			(node as Range).set_value_no_signal(float(value) * factor)
-	elif control is HBoxContainer and value is Array:
-		for k in range(mini(control.get_child_count(), value.size())):
-			(control.get_child(k) as SpinBox).set_value_no_signal(float(value[k]))
 
 
 # ----- the look -----

@@ -79,12 +79,15 @@ func _ready() -> void:
 	# A test flight's --text: the text shown this run, the choice left as it was
 	if OS.get_cmdline_user_args().has("--text"):
 		show_text(true)
-	# A test flight's --ui (and --ui-tab=<n>): the settings panel open from the start
+	# A test flight's --ui (and --ui-tab=<n or name>): the settings panel open from the start
 	for argument in OS.get_cmdline_user_args():
 		if argument == "--ui":
 			ui.set_open(true)
 		elif argument.begins_with("--ui-tab="):
-			ui.tab_buttons[int(argument.trim_prefix("--ui-tab="))].button_pressed = true
+			var tab := argument.trim_prefix("--ui-tab=")
+			for k in range(ui.tab_buttons.size()):
+				if str(k) == tab or ui.tab_buttons[k].text == tab:
+					ui.tab_buttons[k].button_pressed = true
 		elif argument.begins_with("--test="):
 			# --test=<script>: a test of the app (tests/*.gd), a node added here that drives it and quits
 			var test := Node.new()
@@ -175,7 +178,7 @@ func load_map(path: String) -> void:
 		hud.map = map
 	camera.aimed = false
 	camera.basis = Basis()
-	ui.attach(map)
+	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene"))
 
 
 ## The settings panel's keys, before the panel's own widgets see them (Tab moves their focus otherwise) and before
