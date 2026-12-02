@@ -28,7 +28,8 @@
     {
      "name": "Quest controllers",
      "items": [
-      {"group": "app", "id": "quest_deadzone", "scope": "user"}
+      {"group": "app", "id": "quest_deadzone", "scope": "user"},
+      {"group": "app", "id": "quest_expo", "scope": "user"}
      ]
     },
     {
@@ -363,6 +364,7 @@
   {"id": "text", "kind": "bool", "name": "Text", "description": "The text over the view: the map's name, the controller, the floor's numbers, and the HUD's readouts (F1)", "default": true},
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
   {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},
-  {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0}
+  {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0},
+  {"id": "quest_expo", "kind": "float", "name": "Quest Stick Expo", "description": "How much each Quest controller stick's response is softened round its middle, the same at full deflection (RC expo: a short stick is touchier than a radio's long gimbal)", "default": 50.0, "min": 0.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0}
  ]
 }

@@ -31,6 +31,9 @@ const THUMBNAIL_AFTER := 2.0
 var taking := false
 ## The headset (xr.gd), when OpenXR started (the Quest)
 var xr: Node
+## The fog's extinction distance (fog distances: the green channel's) for the headset's fog, Godot's own (fog.gdshader
+## reads one screen's depth: no good for two eyes)
+var fog_extinction := 0.0
 
 
 func _ready() -> void:
@@ -95,6 +98,7 @@ func _ready() -> void:
 		xr.start(self)
 		if fog != null:
 			fog.visible = false
+		headset_fog()
 	# A test flight's --text: the text shown this run, the choice left as it was
 	if OS.get_cmdline_user_args().has("--text"):
 		show_text(true)
@@ -137,6 +141,7 @@ func app_changed(id: String, value: Variant) -> void:
 		"fog":
 			if fog != null:
 				fog.visible = map_fog and value and xr == null
+			headset_fog()
 
 
 ## The map at path flown from its start, in place of the one before
@@ -180,6 +185,8 @@ func load_map(path: String) -> void:
 		camera.add_child(fog)
 	map_fog = sky.has("fog_extinction")
 	fog.visible = map_fog and ui.app("fog") and xr == null
+	fog_extinction = sky["fog_extinction"].y if map_fog else 0.0
+	headset_fog()
 	if map_fog:
 		var color: Color = sky["color"]
 		fog.material_override.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
@@ -199,6 +206,24 @@ func load_map(path: String) -> void:
 	camera.basis = Basis()
 	since_load = 0.0
 	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene"), map_path)
+
+
+## The headset's fog: Godot's own, its density set each frame from the map's fog distance (_process()), as the desktop's
+## fades a thing's light as exp(-d / (extinction distance)) (one channel, the green's: far things fade to the sky's
+## color, nearly all gone by the clip end, without the desktop's blueing on the way or the sun's glow in it)
+func headset_fog() -> void:
+	if environment == null:
+		return
+	var on: bool = xr != null and map_fog and ui.app("fog") and fog_extinction > 0.0
+	environment.fog_enabled = on
+	if on:
+		environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		environment.fog_sky_affect = 0.0
+		environment.fog_light_energy = 1.0
+		environment.fog_sun_scatter = 0.0
+		environment.fog_height_density = 0.0
+		var color: Color = map.sky().get("color", SKY)
+		environment.fog_light_color = color.linear_to_srgb()
 
 
 ## The view as the map's picture in the panel's Maps: drawn once without the panel, the HUD and the text
@@ -244,6 +269,8 @@ func _process(delta: float) -> void:
 		xr.place()
 	if fog != null and fog.visible:
 		fog.material_override.set_shader_parameter("distance", map.fog_distance())
+	if environment.fog_enabled and map.fog_distance() > 0.0:
+		environment.fog_density = 1.0 / (fog_extinction * map.fog_distance())
 	if not text_shown:
 		return
 	var pads := Input.get_connected_joypads()

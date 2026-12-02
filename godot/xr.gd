@@ -3,41 +3,47 @@ extends Node
 ## the screen) carries an XROrigin3D, so the head looks about from where the drone is, its eyes the drone's size apart
 ## (the world scale is the drone's: a real meter is a meter of the drone's); the controllers fly it as the user wants
 ## it: the left stick throttle (up: forward thrust) and roll, the right stick pitch (pulled back: nose up) and yaw, each
-## axis with its own deadzone (the panel's Quest Stick Deadzone: a short stick is touchy round its middle), the
-## triggers scale (right up, left down), the grips zoom (right in, left out), A clicks (selects what the view points at;
-## let go, as the click lets go), B flies the next map. The head is tracked in OpenXR's local space (project.godot): its origin
-## where the head was when the app started, so the eyes start on the drone's camera and only leaning moves them (in the
-## room's space they sat a standing height above it, scaled by the drone's size: scaling the drone moved the view).
+## axis with its own deadzone and an expo curve (the panel's Quest Stick Deadzone and Expo: a short stick is touchy, the
+## radio's long one isn't), the triggers scale (right up, left down), the grips zoom (right in, left out), A clicks
+## (selects what the view points at; let go, as the click lets go), B flies the next map. The head is tracked in
+## OpenXR's local space (project.godot): its origin where the head was when the app started, so the eyes start on the
+## drone's camera and only leaning moves them (in the room's space they sat a standing height above it, scaled by the
+## drone's size: scaling the drone moved the view).
 ##
-## The HUD as a HUD at infinity: centered on the eyes wherever the head goes, so nothing of it shifts against the world
-## as the head moves, and turned as the drone is, so turning the head looks about it. The horizon (its line, the circles
-## 45 degrees either side, the dots on down and up) and the velocity marker are drawn all round, on a sphere
-## SKY_DISTANCE drone meters about the eyes, as thin bands their sizes the screen's HUD's angles; the rest (the ring,
-## the gimbals, the readouts) and the text drawn as on the screen into a viewport of their own, on a screen on that
-## sphere ahead of the drone's camera, as wide as its view.
-## The settings panel, in a viewport of its own, on a panel in front of the head where the left controller's menu
-## button opened it: the right controller points at it (a beam), its trigger clicks, its stick scrolls; while it's
-## open, the right trigger and stick, A and B are the panel's. Not drawn in the headset: the fog (it reads one eye's
-## depth).
+## The HUD is a HUD at infinity, all of it 3D: centered on the eyes wherever the head goes, so nothing of it shifts
+## against the world as the head moves, and turned as the drone is, so turning the head looks about it. On a sphere
+## SKY_DISTANCE drone meters about the eyes: the horizon (its line, the circles 45 degrees either side, the dots on down
+## and up) all round, the velocity marker where the drone flies, the ring, crosshairs and gimbals where the screen's HUD
+## has them, as bands and fills their sizes the screen HUD's angles; its text (the gimbals' values, the readouts, the
+## screen's text) as labels on the sphere facing the eyes, sharp at any size. The settings panel, in a viewport of its
+## own, on a panel in front of the head where the left controller's menu button opened it: the right controller points
+## at it (a beam), its trigger clicks, its stick scrolls; while it's open, the right trigger and stick, A and B are the
+## panel's. The fog is Godot's own in the headset (main.gd's headset_fog()).
 
-## The HUD's sphere about the eyes (drone meters: far, so the eyes' parallax on it is nothing), the screen's pixels
+const HUD := preload("res://hud.gd")
+## The HUD's sphere about the eyes (drone meters: far, so the eyes' parallax on it is nothing)
 const SKY_DISTANCE := 100.0
-const HUD_SIZE := Vector2i(1920, 1080)
-## The sky HUD's sizes (radians: the screen HUD's sizes over their depths, hud.gd): the horizon line's and the circles'
-## half widths, the dots' radius, the velocity marker's radius, half width and ticks; how many points a circle
+## The sky HUD's sizes in radians (the screen HUD's sizes over their depths, hud.gd): the horizon line's and the
+## circles' half widths, the dots' radius, the velocity marker's radius, half width and ticks; points a circle
 const HORIZON_HALF := 0.0006 / 0.104
 const LATITUDE_HALF := 0.00025 / 0.104
 const DOT_ANGLE := 0.0025 / 0.1035
 const VELOCITY_ANGLE := 0.0035 / 0.1032
 const VELOCITY_HALF := 0.00045 / 0.1032
 const TICK_ANGLE := 0.0035 / 0.1032
-const CIRCLE_POINTS := 192
-const SKY_COLOR := Color(0.72, 0.72, 0.72)
+const CIRCLE_POINTS := 128
+## The labels' font size (pixels: sharp up close) and outline
+const FONT_PX := 64
+const OUTLINE_PX := 10
+## The screen's text (top left of the view) as the screen has it: its height (HUD units) and where it starts
+const TEXT_HEIGHT := 0.0042
+const TEXT_AT := Vector3(-0.165, 0.075, 0.101)
+const TEXT_WIDTH_PX := 2400
 ## The settings panel's panel: how far in front of the head (m), how tall (m), its pixels (the panel's own width at a
-## window 1000 tall: ui.gd's WIDTH and MARGIN)
+## window 1500 tall: ui.gd's WIDTH and MARGIN at 1.5 units, about the headset's own pixels at that size and distance)
 const PANEL_DISTANCE := 0.7
 const PANEL_HEIGHT := 0.6
-const PANEL_SIZE := Vector2i(448, 1000)
+const PANEL_SIZE := Vector2i(672, 1500)
 ## The right trigger clicks past this; the right stick scrolls a notch every SCROLL_EVERY s held past half
 const CLICK_AT := 0.6
 const SCROLL_EVERY := 0.08
@@ -50,12 +56,10 @@ var right: XRController3D
 var clicked := false
 var next_pressed := false
 var menu_pressed := false
-var hud_view: SubViewport
-var hud_screen: MeshInstance3D
-## The HUD's frame: at the eyes, turned as the drone is (the screen on it); the sky HUD's mesh, at the eyes
-var hud_frame: Node3D
+## The sky HUD's mesh (at the eyes), its labels (the gimbals' values, the readouts' lines, the screen's text)
 var sky: MeshInstance3D
 var sky_mesh: ImmediateMesh
+var labels: Array[Label3D] = []
 var panel_view: SubViewport
 var panel_screen: MeshInstance3D
 ## The panel's place in the origin's space in meters (scaled by the drone's size each frame)
@@ -66,6 +70,9 @@ var beam_mesh: ImmediateMesh
 var pointed := Vector2(-1.0, -1.0)
 var pressing := false
 var scroll_wait := 0.0
+## The sticks as the HUD shows them (the radio's axes 0 to 3) and their deadzone, this frame
+var sticks := [0.0, 0.0, 0.0, 0.0]
+var dead := 0.2
 
 
 func start(owner_main) -> void:
@@ -88,33 +95,29 @@ func start(owner_main) -> void:
 	origin.add_child(right)
 	# The drone flown by the controllers, as with a controller connected
 	main.camera.drone = true
-	# The HUD and the text: their layer moved into a viewport of their own, its screen ahead of the drone's camera
-	hud_view = view(HUD_SIZE)
-	var layer: Node = main.hud.get_parent()
-	layer.get_parent().remove_child(layer)
-	hud_view.add_child(layer)
-	hud_screen = screen(hud_view, 10)
-	hud_frame = Node3D.new()
-	hud_frame.top_level = true
-	main.add_child(hud_frame)
-	hud_frame.add_child(hud_screen)
-	main.hud.sky_drawn = true
+	# The screen's HUD and text aren't drawn in the headset: the sky HUD is (their layer hidden)
+	main.hud.get_parent().visible = false
 	sky_mesh = ImmediateMesh.new()
 	sky = MeshInstance3D.new()
 	sky.mesh = sky_mesh
 	sky.top_level = true
 	sky.extra_cull_margin = 16384.0
-	var grey := StandardMaterial3D.new()
-	grey.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	grey.albedo_color = SKY_COLOR
-	grey.no_depth_test = true
-	grey.render_priority = 9
-	grey.cull_mode = BaseMaterial3D.CULL_DISABLED
-	sky.material_override = grey
+	var colored := StandardMaterial3D.new()
+	colored.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	colored.vertex_color_use_as_albedo = true
+	colored.vertex_color_is_srgb = true
+	colored.no_depth_test = true
+	colored.render_priority = 9
+	colored.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sky.material_override = colored
 	main.add_child(sky)
 	# The settings panel: moved into a viewport of its own, its panel hidden till the menu button opens it
-	panel_view = view(PANEL_SIZE)
+	panel_view = SubViewport.new()
+	panel_view.size = PANEL_SIZE
+	panel_view.transparent_bg = true
+	panel_view.disable_3d = true
 	panel_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	add_child(panel_view)
 	main.ui.get_parent().remove_child(main.ui)
 	panel_view.add_child(main.ui)
 	main.ui.place()
@@ -136,17 +139,6 @@ func start(owner_main) -> void:
 	print("xr: started (%s, %d Hz)" % [XRServer.primary_interface.get_name(), int(XRServer.primary_interface.display_refresh_rate)])
 
 
-## A viewport of its own for 2D (transparent, no 3D), drawn every frame
-func view(pixels: Vector2i) -> SubViewport:
-	var v := SubViewport.new()
-	v.size = pixels
-	v.transparent_bg = true
-	v.disable_3d = true
-	v.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	add_child(v)
-	return v
-
-
 ## A screen showing a viewport: a quad 1 unit square (sized by its transform), drawn over everything (priority among
 ## the screens)
 func screen(v: SubViewport, priority: int) -> MeshInstance3D:
@@ -156,6 +148,7 @@ func screen(v: SubViewport, priority: int) -> MeshInstance3D:
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_texture = v.get_texture()
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	material.no_depth_test = true
 	material.render_priority = priority
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -167,21 +160,24 @@ func screen(v: SubViewport, priority: int) -> MeshInstance3D:
 	return node
 
 
-## A stick's axis with its deadzone taken off (0 inside it, full at the end of its throw)
-func axis(x: float, dead: float) -> float:
+## A stick's axis with its deadzone taken off (0 inside it, full at the end of its throw), then softened round the
+## middle by expo (Betaflight's RC expo: (1 - e) x + e x^3, the same full deflection)
+func axis(x: float, expo: float) -> float:
 	var a := absf(x)
 	if a <= dead:
 		return 0.0
-	return signf(x) * minf((a - dead) / (1.0 - dead), 1.0)
+	var y := signf(x) * minf((a - dead) / (1.0 - dead), 1.0)
+	return (1.0 - expo) * y + expo * y * y * y
 
 
 func _process(delta: float) -> void:
-	var dead: float = clampf(float(main.ui.app("quest_deadzone")) / 100.0, 0.0, 0.9)
+	dead = clampf(float(main.ui.app("quest_deadzone")) / 100.0, 0.0, 0.9)
+	var expo: float = clampf(float(main.ui.app("quest_expo")) / 100.0, 0.0, 1.0)
 	var lv: Vector2 = left.get_vector2("primary")
 	var rv: Vector2 = right.get_vector2("primary")
 	var open: bool = main.ui.is_open
 	var effects := {
-		"throttle": axis(lv.y, dead), "roll": axis(lv.x, dead), "pitch": -axis(rv.y, dead), "yaw": axis(rv.x, dead),
+		"throttle": axis(lv.y, expo), "roll": axis(lv.x, expo), "pitch": -axis(rv.y, expo), "yaw": axis(rv.x, expo),
 		"scale": (0.0 if open else right.get_float("trigger")) - left.get_float("trigger"),
 		"zoom": right.get_float("grip") - left.get_float("grip"),
 	}
@@ -193,10 +189,8 @@ func _process(delta: float) -> void:
 		if absf(effects[key]) < 0.01:
 			effects.erase(key)
 	main.camera.extra = effects
-	# The HUD's gimbals: the sticks as they are, the deadzone on every axis (the left gimbal's x, y, the right's: the
-	# radio's axes 3, 2 and 0, 1)
-	main.hud.sticks_override = [rv.x, rv.y, lv.y, lv.x]
-	main.hud.band_override = dead
+	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
+	sticks = [rv.x, rv.y, lv.y, lv.x]
 	# The left menu button opens and closes the panel, in front of the head
 	var menu: bool = left.is_button_pressed("menu_button")
 	if menu and not menu_pressed:
@@ -298,7 +292,7 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 
 ## The head placed where the drone's camera is, after the frame's flight and the map's tick (main.gd, once it's set the
 ## camera's clip planes): the origin turned as the drone is, the world scaled to the drone's size, the clip planes its;
-## the HUD's screen ahead of the drone's camera as wide as its view, the panel where it opened, both at the drone's size
+## the sky HUD about the eyes, the panel where it opened, both at the drone's size
 func place() -> void:
 	origin.global_transform = main.camera.global_transform
 	head.near = main.camera.near
@@ -309,33 +303,55 @@ func place() -> void:
 		if drone > 0.0:
 			size = drone
 			XRServer.world_scale = drone
-	var camera: Camera3D = main.camera
-	var eyes := head.global_transform.origin
-	hud_frame.global_transform = Transform3D(camera.global_transform.basis, eyes)
-	draw_sky(eyes, size)
-	var d := SKY_DISTANCE * size
-	var half := tan(deg_to_rad(camera.fov) / 2.0) * d
-	var aspect := float(HUD_SIZE.x) / HUD_SIZE.y
-	var w := 2.0 * half if camera.keep_aspect == Camera3D.KEEP_WIDTH else 2.0 * half * aspect
-	var h := w / aspect
-	hud_screen.transform = Transform3D(Basis.from_scale(Vector3(w, h, 1.0)), Vector3(0.0, 0.0, -d))
+	draw_sky(head.global_transform.origin, size)
 	if panel_screen.visible:
 		var tall := PANEL_HEIGHT * size
 		var wide := tall * PANEL_SIZE.x / PANEL_SIZE.y
 		panel_screen.transform = Transform3D(panel_place.basis * Basis.from_scale(Vector3(wide, tall, 1.0)), panel_place.origin * size)
 
 
-## The horizon and the velocity marker all round the eyes (on the sphere SKY_DISTANCE drone meters about them, in the
-## world's directions): the horizon's line square to down and its circles 45 degrees either side, dots on down and up;
-## the velocity marker (a ring, ticks right, left and up of the drone's camera) where the drone flies
+# ----- the sky HUD -----
+
+## A direction of the world from a point of the HUD's space (hud.gd's: x right, y up, z ahead of the drone's camera)
+func toward(p: Vector3) -> Vector3:
+	return (main.camera.global_transform.basis * Vector3(p.x, p.y, -p.z)).normalized()
+
+
+## The HUD all round the eyes (on the sphere SKY_DISTANCE drone meters about them): the horizon's line square to down
+## and its circles 45 degrees either side, dots on down and up; the velocity marker (a ring, ticks right, left and up of
+## the drone's camera) where the drone flies; the ring and crosshairs on the camera's middle; the gimbals (their
+## squares, deadzones, marks and dots) and the text where the screen's HUD has them
 func draw_sky(eyes: Vector3, size: float) -> void:
 	sky.global_transform = Transform3D(Basis(), eyes)
 	sky_mesh.clear_surfaces()
 	var settings: Dictionary = main.map.hud() if main.map.has_method("hud") else {}
-	if settings.is_empty():
-		return
 	var r := SKY_DISTANCE * size
-	var triangles := PackedVector3Array()
+	var shown := 0
+	if settings.is_empty():
+		show_labels(0)
+		return
+	var tris := PackedVector3Array()
+	var colors := PackedColorArray()
+	var z: float = HUD.SHAPE_DEPTH
+	# Fills: the crosshairs' spikes, the gimbals' squares, their deadzones
+	if settings.get("crosshairs", false):
+		var half: float = HUD.CROSSHAIR_TIP_WIDTH / 2.0
+		for turn in range(4):
+			var c := cos(turn * PI / 2.0)
+			var s := sin(turn * PI / 2.0)
+			var spike := []
+			for p in [Vector2(0.0, 0.0), Vector2(-half, HUD.CROSSHAIR_LENGTH), Vector2(half, HUD.CROSSHAIR_LENGTH)]:
+				spike.append(toward(Vector3(c * p.x - s * p.y, s * p.x + c * p.y, z)))
+			fill(tris, colors, spike, r, HUD.COLOR)
+	var travel: float = HUD.GIMBAL_HALF - HUD.GIMBAL_DOT_HALF
+	var gimbals := [[-1.0, 3, 2], [1.0, 0, 1]] if settings.get("gimbals", false) else []
+	for g in gimbals:
+		var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
+		fill(tris, colors, flat_square(middle, HUD.GIMBAL_HALF, HUD.GIMBAL_HALF, z), r, HUD.COLOR)
+		if settings.get("deadzones", false) and dead > 0.0:
+			fill(tris, colors, flat_square(middle, travel * dead, HUD.GIMBAL_HALF, z), r, HUD.BANDS)
+			fill(tris, colors, flat_square(middle, HUD.GIMBAL_HALF, travel * dead, z), r, HUD.BANDS)
+	# Lines: the horizon, the velocity marker, the ring, then the gimbals' marks and dots
 	var down: Vector3 = main.map.horizon_down()
 	if down != Vector3.ZERO:
 		down = down.normalized()
@@ -343,43 +359,101 @@ func draw_sky(eyes: Vector3, size: float) -> void:
 		var across_too := down.cross(across)
 		for step in [1, 2, 3]:
 			var latitude := deg_to_rad(45.0 * step)
-			var ring := PackedVector3Array()
+			var circle := PackedVector3Array()
 			for i in range(CIRCLE_POINTS):
 				var angle := TAU * i / CIRCLE_POINTS
-				ring.append(cos(latitude) * down + sin(latitude) * (cos(angle) * across + sin(angle) * across_too))
-			band(triangles, ring, HORIZON_HALF if step == 2 else LATITUDE_HALF, r, true)
+				circle.append(cos(latitude) * down + sin(latitude) * (cos(angle) * across + sin(angle) * across_too))
+			band(tris, colors, circle, HORIZON_HALF if step == 2 else LATITUDE_HALF, r, true, HUD.COLOR)
 		for direction in [down, -down]:
-			disk(triangles, direction, DOT_ANGLE, r)
+			disk(tris, colors, direction, DOT_ANGLE, r, HUD.COLOR)
 	var velocity: Vector3 = main.map.velocity()
-	if settings.get("velocity", false) and velocity.length() > 0.05:
+	if settings.get("velocity", false) and velocity.length() > HUD.MIN_SPEED:
 		var ahead := velocity.normalized()
 		var basis: Basis = main.camera.global_transform.basis
-		var right := (basis.x - ahead * ahead.dot(basis.x))
-		if right.length() < 1e-6:
-			right = basis.y - ahead * ahead.dot(basis.y)
-		right = right.normalized()
-		var up := ahead.cross(right)
+		var right_way := basis.x - ahead * ahead.dot(basis.x)
+		if right_way.length() < 1e-6:
+			right_way = basis.y - ahead * ahead.dot(basis.y)
+		right_way = right_way.normalized()
+		var up := ahead.cross(right_way)
 		var ring := PackedVector3Array()
 		for i in range(64):
 			var angle := TAU * i / 64.0
-			ring.append((ahead + tan(VELOCITY_ANGLE) * (cos(angle) * right + sin(angle) * up)).normalized())
-		band(triangles, ring, VELOCITY_HALF, r, true)
-		for side in [right, -right, up]:
+			ring.append((ahead + tan(VELOCITY_ANGLE) * (cos(angle) * right_way + sin(angle) * up)).normalized())
+		band(tris, colors, ring, VELOCITY_HALF, r, true, HUD.COLOR)
+		for side in [right_way, -right_way, up]:
 			var tick := PackedVector3Array()
 			for k in [0.0, 1.0]:
 				tick.append((ahead + tan(VELOCITY_ANGLE + k * TICK_ANGLE) * side).normalized())
-			band(triangles, tick, VELOCITY_HALF, r, false)
-	if triangles.is_empty():
-		return
-	sky_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for p in triangles:
-		sky_mesh.surface_add_vertex(p)
-	sky_mesh.surface_end()
+			band(tris, colors, tick, VELOCITY_HALF, r, false, HUD.COLOR)
+	if settings.get("ring", false):
+		var ring := PackedVector3Array()
+		for i in range(HUD.RING_SEGMENTS):
+			var angle := TAU * i / HUD.RING_SEGMENTS
+			ring.append(toward(Vector3(HUD.RING_RADIUS * cos(angle), HUD.RING_RADIUS * sin(angle), z)))
+		band(tris, colors, ring, HUD.RING_TUBE / z, r, true, HUD.COLOR)
+	for g in gimbals:
+		var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
+		var line: float = HUD.GIMBAL_LINE / z
+		band(tris, colors, PackedVector3Array([toward(Vector3(middle.x, middle.y - HUD.GIMBAL_HALF, z)),
+			toward(Vector3(middle.x, middle.y + HUD.GIMBAL_HALF, z))]), line, r, false, HUD.MARKS)
+		band(tris, colors, PackedVector3Array([toward(Vector3(middle.x - HUD.GIMBAL_HALF, middle.y, z)),
+			toward(Vector3(middle.x + HUD.GIMBAL_HALF, middle.y, z))]), line, r, false, HUD.MARKS)
+		var dot := middle + Vector2(travel * sticks[g[1]], travel * sticks[g[2]])
+		var rim := PackedVector3Array()
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			rim.append(toward(Vector3(dot.x + corner.x * HUD.GIMBAL_DOT_HALF, dot.y + corner.y * HUD.GIMBAL_DOT_HALF, z)))
+		band(tris, colors, rim, line, r, true, HUD.MARKS)
+	if not tris.is_empty():
+		sky_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(tris.size()):
+			sky_mesh.surface_set_color(colors[i])
+			sky_mesh.surface_add_vertex(tris[i])
+		sky_mesh.surface_end()
+	# The text: the gimbals' values, the readouts (the frame rate first), the screen's text
+	if main.text_shown:
+		for g in gimbals:
+			if not settings.get("gimbal_values", false):
+				break
+			var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
+			shown = label(shown, str(int(round(100.0 * sticks[g[2]]))),
+				Vector3(middle.x, middle.y + HUD.GIMBAL_HALF + HUD.VALUE_GAP, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
+				HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
+			shown = label(shown, str(int(round(100.0 * sticks[g[1]]))),
+				Vector3(middle.x + g[0] * (HUD.GIMBAL_HALF + HUD.VALUE_GAP), middle.y, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
+				HORIZONTAL_ALIGNMENT_LEFT if g[0] > 0.0 else HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_CENTER, eyes, r)
+		var lines := ["FPS: %d" % Engine.get_frames_per_second()] if main.hud.show_fps else []
+		var readouts: String = main.map.readouts() if main.map.has_method("readouts") else ""
+		if readouts != "":
+			lines.append_array(readouts.split("\n"))
+		for row in range(lines.size()):
+			shown = label(shown, lines[row],
+				Vector3(HUD.READOUTS_RIGHT, HUD.READOUTS_TOP + row * HUD.READOUTS_LINE, HUD.TEXT_DEPTH), HUD.READOUTS_SIZE,
+				HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
+		shown = label(shown, main.readout.text, TEXT_AT, TEXT_HEIGHT, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP,
+			eyes, r, TEXT_WIDTH_PX)
+	show_labels(shown)
+
+
+## The HUD's rectangle half_x by half_y about middle at depth z, as directions (counterclockwise from bottom left)
+func flat_square(middle: Vector2, half_x: float, half_y: float, z: float) -> Array:
+	var out := []
+	for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		out.append(toward(Vector3(middle.x + corner.x * half_x, middle.y + corner.y * half_y, z)))
+	return out
+
+
+## A convex polygon of directions filled (a fan) on the sphere of radius r
+func fill(out: PackedVector3Array, colors: PackedColorArray, corners: Array, r: float, color: Color) -> void:
+	for i in range(1, corners.size() - 1):
+		out.append_array(PackedVector3Array([corners[0] * r, corners[i] * r, corners[i + 1] * r]))
+		for k in range(3):
+			colors.append(color)
 
 
 ## A band along directions (unit vectors; closed: back to the first) on the sphere of radius r, half wide radians either
 ## side of its line, lying on the sphere: two triangles a step
-func band(out: PackedVector3Array, line: PackedVector3Array, half: float, r: float, closed: bool) -> void:
+func band(out: PackedVector3Array, colors: PackedColorArray, line: PackedVector3Array, half: float, r: float,
+		closed: bool, color: Color) -> void:
 	var n := line.size()
 	var steps := n if closed else n - 1
 	var sides := PackedVector3Array()
@@ -391,15 +465,14 @@ func band(out: PackedVector3Array, line: PackedVector3Array, half: float, r: flo
 		sides.append((line[i] - across * half) * r)
 	for i in range(steps):
 		var j := (i + 1) % n
-		var a := sides[2 * i]
-		var b := sides[2 * i + 1]
-		var c := sides[2 * j]
-		var d := sides[2 * j + 1]
-		out.append_array(PackedVector3Array([a, b, c, b, d, c]))
+		out.append_array(PackedVector3Array([sides[2 * i], sides[2 * i + 1], sides[2 * j],
+			sides[2 * i + 1], sides[2 * j + 1], sides[2 * j]]))
+		for k in range(6):
+			colors.append(color)
 
 
 ## A filled disk about a direction (unit) on the sphere of radius r, radius radians
-func disk(out: PackedVector3Array, direction: Vector3, radius: float, r: float) -> void:
+func disk(out: PackedVector3Array, colors: PackedColorArray, direction: Vector3, radius: float, r: float, color: Color) -> void:
 	var u := direction.cross(Vector3.RIGHT if absf(direction.x) < 0.9 else Vector3.UP).normalized()
 	var v := direction.cross(u)
 	var center := direction * r
@@ -409,3 +482,51 @@ func disk(out: PackedVector3Array, direction: Vector3, radius: float, r: float) 
 		var a1 := TAU * (i + 1) / 32.0
 		out.append_array(PackedVector3Array([center, center + rim * (cos(a0) * u + sin(a0) * v),
 			center + rim * (cos(a1) * u + sin(a1) * v)]))
+		for k in range(3):
+			colors.append(color)
+
+
+## The next label (made the first time it's wanted) showing words at a point of the HUD's space, height its letters'
+## height (HUD units), aligned there: on the sphere about the eyes, facing them, upright as the drone's camera is
+func label(index: int, words: String, at: Vector3, height: float, align: HorizontalAlignment,
+		valign: VerticalAlignment, eyes: Vector3, r: float, width_px := 0) -> int:
+	if index >= labels.size():
+		var made := Label3D.new()
+		made.font_size = FONT_PX
+		made.outline_size = OUTLINE_PX
+		made.outline_modulate = Color(0.0, 0.0, 0.0, 0.6)
+		made.modulate = HUD.COLOR
+		made.pixel_size = 1.0 / FONT_PX
+		made.no_depth_test = true
+		made.render_priority = 13
+		made.outline_render_priority = 12
+		made.double_sided = true
+		made.shaded = false
+		made.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		made.top_level = true
+		made.extra_cull_margin = 16384.0
+		main.add_child(made)
+		labels.append(made)
+	var it := labels[index]
+	if it.text != words:
+		it.text = words
+	it.horizontal_alignment = align
+	it.vertical_alignment = valign
+	it.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if width_px > 0 else TextServer.AUTOWRAP_OFF
+	it.width = width_px if width_px > 0 else 500.0
+	var direction := toward(at)
+	var up: Vector3 = main.camera.global_transform.basis.y
+	up = (up - direction * direction.dot(up)).normalized()
+	var face := -direction
+	var basis := Basis(up.cross(face).normalized(), up, face)
+	# A letter's height on the sphere: the height's angle at its depth, times the sphere's radius
+	var scale := height / at.z * r
+	it.global_transform = Transform3D(basis * Basis.from_scale(Vector3(scale, scale, scale)), eyes + direction * r)
+	it.visible = true
+	return index + 1
+
+
+## The labels from shown on hidden (fewer wanted this frame)
+func show_labels(shown: int) -> void:
+	for i in range(shown, labels.size()):
+		labels[i].visible = false

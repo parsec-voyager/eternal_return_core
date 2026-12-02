@@ -11,6 +11,8 @@ config/icon="res://icons/icon_512.png"
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="mobile"
 textures/vram_compression/import_etc2_astc=true
+; The headset's HUD is thin lines: 4x MSAA there (cheap on the Quest's tiled GPU)
+anti_aliasing/quality/msaa_3d.android=2
 
 [xr]
 ; The headset (the Quest): OpenXR on Android only, the desktop as it was (xr.gd)
