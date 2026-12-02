@@ -12,6 +12,10 @@ var failures := 0
 
 func _ready() -> void:
 	main = get_parent()
+	# Stuck (a step that errs stops the test before it quits): FAIL, not a run that never ends
+	get_tree().create_timer(30.0).timeout.connect(func() -> void:
+		print("UI MAPS FAIL (stuck)")
+		get_tree().quit(1))
 	run.call_deferred()
 
 
@@ -43,7 +47,7 @@ func run() -> void:
 	await get_tree().create_timer(0.5).timeout
 	var ui = main.ui
 	# Start over: nothing saved yet
-	ui.profile = {"settings": {}, "maps": {}, "app": {}}
+	ui.profile = {"settings": {}, "maps": {}, "devices": {}, "app": {}}
 	var name: String = ui.map_name
 	check("the map's name is known (%s)" % name, name != "")
 	var own_factor = setting(ui, "control_settings", "loop_factor")
@@ -96,7 +100,7 @@ func run() -> void:
 	ui.map_defaults(page_named(ui, "Scaling"))
 
 	# Nothing of this test left in its profile
-	ui.profile = {"settings": {}, "maps": {}, "app": {}}
+	ui.profile = {"settings": {}, "maps": {}, "devices": {}, "app": {}}
 	ui.write_profile()
 	print("UI MAPS %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	get_tree().quit()

@@ -7,8 +7,10 @@ extends CanvasLayer
 ## a slider with its number, a choice, a vector's numbers. A change goes straight to the map (set_setting(): its flight
 ## is worked out again from the settings), and flying goes on meanwhile (or pauses, with Pause). What's saved, in
 ## user://profile.json: your own settings, applied on every map (scope user); your changes to a map's own settings, for
-## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own); and Godot's
-## own (the app group: app_changed tells main.gd).
+## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own); a controller's
+## axes and how they're read, for that controller (scope device: under "devices", by its name, applied whenever it's
+## the one connected); and Godot's own (the app group: app_changed tells main.gd). The Controller tab's instruments:
+## the axes live, Assign (move the stick to give a control its axis), each rate's curve with the stick on it.
 
 signal app_changed(id: String, value: Variant)
 
@@ -32,16 +34,41 @@ var map
 ## The map's name (its file's), which its own saved settings go under
 var map_name := ""
 ## The schema (group -> id -> entry), the layout, your saved settings (settings: group -> id -> value, for every map;
-## maps: map -> group -> id -> value; app: id -> value)
+## maps: map -> group -> id -> value; devices: controller -> group -> id -> value; app: id -> value)
 var schema := {}
 var layout := {}
-var profile := {"settings": {}, "maps": {}, "app": {}}
+var profile := {"settings": {}, "maps": {}, "devices": {}, "app": {}}
 ## Each setting's widget and what it was made from ({entry, item, row, show: shows a value without sending it back,
 ## page}); a setting can have more than one (Gravity: the Drone tab's and the Scaling tab's)
 var widgets: Array[Dictionary] = []
 ## Each setting's layout item ("group.id"), for where it's saved, and the switch it's under ("group.id" -> "group.id")
 var items := {}
 var unders := {}
+## The values of its switch a setting is shown for, if not just on ("group.id" -> [values]: Angle Limit's flight modes)
+var whens := {}
+## The settings as they were last shown (for the instruments, drawn every frame)
+var shown := {}
+## The controller connected (its name: "" for none), and the line saying so
+var device_name := ""
+var device_label: Label
+## Assign: the control being given an axis ("" for none), the axes' positions when it began, its button, its time, and
+## whether the flight was paused before it (it pauses while you move the stick)
+var learning := ""
+var learn_from: Array[float] = []
+var learn_button: Button
+var learn_time := 0.0
+var paused_before := false
+## How far a stick has to move from where it was to be the one Assign takes, and how long Assign waits
+const LEARN_TRAVEL := 0.5
+const LEARN_WAIT := 10.0
+## The instruments redrawn every frame while the panel is open (the axes' bars, the rate curves, the axis rows' bars)
+var instruments: Array[Control] = []
+## How many of the controller's axes can be mapped (the add-on's NUM_AXES)
+const AXES := 8
+## A test's controller (tests/ui_controller.gd: Godot can't connect a pretend one), its name and axes in place of a real
+## one's while the name is set
+var test_device := ""
+var test_axes: Array[float] = []
 var is_open := false
 ## The mouse's mode before the panel opened (given back when it closes)
 var mouse_before := Input.MOUSE_MODE_VISIBLE
@@ -73,6 +100,7 @@ func _ready() -> void:
 	if saved is Dictionary:
 		profile["settings"] = saved.get("settings", {})
 		profile["maps"] = saved.get("maps", {})
+		profile["devices"] = saved.get("devices", {})
 		profile["app"] = saved.get("app", {})
 	build()
 	get_viewport().size_changed.connect(place)
@@ -112,6 +140,8 @@ func attach(new_map, name := "") -> void:
 		for group in saved:
 			for id in saved[group]:
 				map.set_setting(group, id, JSON.stringify(saved[group][id]))
+	device_name = connected()
+	apply_device()
 	refresh()
 
 
@@ -149,12 +179,15 @@ func value_of(settings: Dictionary, group: String, id: String) -> Variant:
 
 ## Whether a setting's switches are all on (the one it's under, and that one's, ...): else it's greyed
 func switched_on(settings: Dictionary, key: String) -> bool:
-	var parent: String = unders.get(key, "")
+	var child := key
+	var parent: String = unders.get(child, "")
 	while parent != "":
 		var at := parent.split(".")
-		if not value_of(settings, at[0], at[1]):
+		var value = value_of(settings, at[0], at[1])
+		if not (value in whens[child] if whens.has(child) else bool(value)):
 			return false
-		parent = unders.get(parent, "")
+		child = parent
+		parent = unders.get(child, "")
 	return true
 
 
@@ -182,6 +215,9 @@ func change(group: String, id: String, value: Variant) -> void:
 		save()
 	elif item.get("scope", "") == "map" and map_name != "":
 		profile["maps"].get_or_add(map_name, {}).get_or_add(group, {})[id] = value
+		save()
+	elif item.get("scope", "") == "device" and device_name != "":
+		profile["devices"].get_or_add(device_name, {}).get_or_add(group, {})[id] = value
 		save()
 	refresh()
 
@@ -216,7 +252,19 @@ func save() -> void:
 
 func _process(delta: float) -> void:
 	if waiting and is_instance_valid(map) and map.settings_json() != "":
-		attach(map)
+		attach(map, map_name)
+	# Another controller connected (or the first, found a few frames in): its own settings, else the map's
+	var now := connected()
+	if now != device_name and map != null and not waiting:
+		device_name = now
+		apply_device()
+		refresh()
+	if learning != "":
+		learn(delta)
+	if is_open:
+		for instrument in instruments:
+			if instrument.is_visible_in_tree():
+				instrument.queue_redraw()
 	since_change += delta
 	if dirty and since_change >= SAVE_AFTER:
 		write_profile()
@@ -232,6 +280,10 @@ func write_profile() -> void:
 ## Every widget shown as the settings are now, and options greyed while their feature's switch is off
 func refresh() -> void:
 	var settings := current()
+	shown = settings
+	if device_label != null:
+		device_label.text = (device_name if device_name != "" else "No controller connected") + ("" if device_name == ""
+			else ("   (its own settings)" if profile["devices"].has(device_name) else "   (the map's settings)"))
 	for w in widgets:
 		var item: Dictionary = w["item"]
 		var value = value_of(settings, item["group"], item["id"])
@@ -264,7 +316,9 @@ func set_open(open: bool, by_controller := false) -> void:
 			if first != null:
 				first.grab_focus()
 	else:
-		# Hidden once it's slid out, and no widget of it left with the keyboard's focus
+		# Hidden once it's slid out, and no widget of it left with the keyboard's focus; an Assign under way given up
+		if learning != "":
+			stop_learn("")
 		get_viewport().gui_release_focus()
 		tween.tween_property(panel, "position:x", view.x + MARGIN, SLIDE_TIME)
 		tween.tween_callback(func() -> void: panel.visible = is_open)
@@ -371,9 +425,16 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 	var note := HBoxContainer.new()
 	page.add_child(note)
 	var where := Label.new()
-	where.text = "Saved for this map" if scopes.has("map") else "Saved for every map"
-	where.tooltip_text = ("Your changes here are kept for the map you're flying, over its own settings" if scopes.has("map")
-		else "Your changes here are kept, and used on every map")
+	if scopes.has("map"):
+		where.text = "Saved for this map"
+		where.tooltip_text = "Your changes here are kept for the map you're flying, over its own settings"
+	elif scopes.has("device"):
+		where.text = "Axes saved for this controller, the rest for every map"
+		where.tooltip_text = ("A controller's axes, inverts, deadzones and centered switches are kept for it, and used "
+			+ "whenever it's connected; the flight mode and rates are yours on every map")
+	else:
+		where.text = "Saved for every map"
+		where.tooltip_text = "Your changes here are kept, and used on every map"
 	where.mouse_filter = Control.MOUSE_FILTER_PASS
 	where.add_theme_color_override("font_color", DIM)
 	where.add_theme_font_size_override("font_size", 12)
@@ -397,6 +458,9 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 		header.add_theme_font_size_override("font_size", 12)
 		rows.add_child(header)
 		for item in section.get("items", []):
+			if item.has("custom"):
+				rows.add_child(build_custom(item, accent))
+				continue
 			var entry: Dictionary = schema.get(item["group"], {}).get(item["id"], {})
 			if entry.is_empty():
 				continue
@@ -414,6 +478,8 @@ func build_row(item: Dictionary, entry: Dictionary, accent: Color, page: Control
 	var under: String = item.get("under", "")
 	if under != "":
 		unders[key] = under if "." in under else "%s.%s" % [item["group"], under]
+		if item.has("when"):
+			whens[key] = item["when"]
 	var depth := 0
 	var parent: String = unders.get(key, "")
 	while parent != "":
@@ -438,6 +504,8 @@ func build_row(item: Dictionary, entry: Dictionary, accent: Color, page: Control
 			row.add_child(check)
 		"float", "int":
 			show = number_row(row, item, entry, accent, title)
+		"enum" when item.get("widget", "") == "axis":
+			show = axis_row(row, item, entry, accent, title)
 		"enum":
 			row.add_child(name_label(title))
 			var choice := OptionButton.new()
@@ -535,7 +603,7 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent:
 		spin.min_value = float(entry.get("min", -1e12)) * factor
 		spin.max_value = float(entry.get("max", 1e12)) * factor
 		spin.step = 1.0 if entry.get("kind") == "int" else pow(10.0, -float(entry.get("precision", 2)))
-		spin.suffix = ("°" if entry.get("subtype", "") == "ANGLE" else ("%" if entry.get("subtype", "") == "PERCENTAGE"
+		spin.suffix = item.get("suffix", "°" if entry.get("subtype", "") == "ANGLE" else ("%" if entry.get("subtype", "") == "PERCENTAGE"
 			else UNITS.get(entry.get("unit", ""), " m" if entry.get("subtype", "") == "DISTANCE" else ""))).strip_edges()
 		spin.value_changed.connect(func(v: float) -> void: send.call(v / factor))
 		exact = spin
@@ -565,6 +633,216 @@ func vector_value(boxes: HBoxContainer, factor: float) -> Array:
 	for spin in boxes.get_children():
 		out.append((spin as SpinBox).value / factor)
 	return out
+
+
+# ----- the controller -----
+
+## The controller connected's name, as Godot knows it ("" for none): the first one, the one fly.gd flies with
+func connected() -> String:
+	if test_device != "":
+		return test_device
+	var pads := Input.get_connected_joypads()
+	return Input.get_joy_name(pads[0]) if not pads.is_empty() else ""
+
+
+## An axis's raw position on the controller connected (0 with none)
+func raw_axis(a: int) -> float:
+	if test_device != "":
+		return test_axes[a] if a >= 0 and a < test_axes.size() else 0.0
+	var pads := Input.get_connected_joypads()
+	return Input.get_joy_axis(pads[0], a) if not pads.is_empty() and a >= 0 else 0.0
+
+
+## The controller's own settings applied (scope device): those kept for it, the map's own for the rest (a controller
+## with nothing kept flies as the map was made)
+func apply_device() -> void:
+	if map == null:
+		return
+	var text: String = map.defaults_json()
+	var own = JSON.parse_string(text) if text != "" else null
+	var kept: Dictionary = profile["devices"].get(device_name, {})
+	for key in items:
+		var item: Dictionary = items[key]
+		if item.get("scope", "") != "device":
+			continue
+		var group: String = item["group"]
+		var id: String = item["id"]
+		if kept.get(group, {}).has(id):
+			map.set_setting(group, id, JSON.stringify(kept[group][id]))
+		elif own is Dictionary and own.get(group, {}).has(id):
+			map.set_setting(group, id, JSON.stringify(own[group][id]))
+
+
+## This controller's settings forgotten: it flies with the map's own again
+func forget_device() -> void:
+	profile["devices"].erase(device_name)
+	apply_device()
+	message.text = ""
+	save()
+	refresh()
+
+
+## Assign pressed on a control's axis row: the flight paused, and the next stick moved far enough is its axis (pressed
+## again: not)
+func start_learn(control: String, button: Button) -> void:
+	if learning != "":
+		stop_learn("")
+		return
+	if device_name == "":
+		message.text = "No controller connected: plug one in to give its axes"
+		return
+	learning = control
+	learn_button = button
+	learn_time = 0.0
+	learn_from = []
+	for a in range(AXES):
+		learn_from.append(raw_axis(a))
+	paused_before = get_tree().paused
+	get_tree().paused = true
+	button.text = "Move it"
+	message.text = "Move the stick or switch for %s all the way (Assign again: leave it as it is)" % control.capitalize()
+
+
+func learn(delta: float) -> void:
+	learn_time += delta
+	var best := -1
+	var most := LEARN_TRAVEL
+	for a in range(AXES):
+		var moved := absf(raw_axis(a) - learn_from[a])
+		if moved > most:
+			best = a
+			most = moved
+	if best >= 0:
+		var control := learning
+		stop_learn("%s: axis %d" % [control.capitalize(), best])
+		change("control_axes", control, str(best))
+	elif learn_time > LEARN_WAIT:
+		stop_learn("Nothing moved: %s left as it was" % learning.capitalize())
+
+
+func stop_learn(said: String) -> void:
+	learning = ""
+	if learn_button != null:
+		learn_button.text = "Assign"
+	get_tree().paused = paused_before
+	message.text = said
+
+
+## A control's axis row: which axis (none, 0-7), Assign, and a bar showing that axis live
+func axis_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent: Color, title: String) -> Callable:
+	row.add_child(name_label(title))
+	var choice := OptionButton.new()
+	for option in entry.get("items", []):
+		choice.add_item(option[1] if option[1] != "" else "None")
+		choice.set_item_metadata(choice.item_count - 1, option[0])
+	choice.item_selected.connect(func(k: int) -> void: change(item["group"], item["id"], choice.get_item_metadata(k)))
+	row.add_child(choice)
+	var assign := pill("Assign", accent)
+	assign.tooltip_text = "Press, then move this control's stick or switch on the controller: that axis is taken (the flight waits meanwhile)"
+	assign.pressed.connect(func() -> void: start_learn(item["id"], assign))
+	row.add_child(assign)
+	var bar := Control.new()
+	bar.custom_minimum_size = Vector2(54, 22)
+	bar.draw.connect(func() -> void:
+		var axis_id = shown.get("control_axes", {}).get(item["id"], "none")
+		draw_bar(bar, Rect2(Vector2(4, 8), Vector2(bar.size.x - 4, 6)), raw_axis(int(axis_id)) if axis_id != "none" else 0.0,
+			accent, axis_id != "none"))
+	row.add_child(bar)
+	instruments.append(bar)
+	return func(v: Variant) -> void:
+		for k in range(choice.item_count):
+			if choice.get_item_metadata(k) == v:
+				choice.select(k)
+
+
+## A bar for a position from -1 to 1: a track, its center, and the position filled from the center
+func draw_bar(on: Control, at: Rect2, x: float, accent: Color, live := true) -> void:
+	on.draw_rect(at, Color(1.0, 1.0, 1.0, 0.08))
+	var middle := at.position.x + at.size.x * 0.5
+	on.draw_line(Vector2(middle, at.position.y - 2), Vector2(middle, at.end.y + 2), Color(1.0, 1.0, 1.0, 0.25))
+	if live:
+		var end := middle + clampf(x, -1.0, 1.0) * at.size.x * 0.5
+		on.draw_rect(Rect2(Vector2(minf(middle, end), at.position.y), Vector2(absf(end - middle), at.size.y)), accent)
+
+
+## The panel's own instruments (layout "custom"): the controller connected, its axes live, a rate's curve
+func build_custom(item: Dictionary, accent: Color) -> Control:
+	match item["custom"]:
+		"device":
+			var line := HBoxContainer.new()
+			device_label = name_label("")
+			device_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			line.add_child(device_label)
+			var forget := pill("Forget", accent)
+			forget.tooltip_text = "Forget this controller's own axes and settings: it flies as the map was made"
+			forget.pressed.connect(forget_device)
+			line.add_child(forget)
+			return line
+		"axes":
+			var bars := Control.new()
+			bars.custom_minimum_size = Vector2(0, AXES * 20)
+			bars.tooltip_text = "Every axis the controller reports, live, and the controls each one flies"
+			bars.draw.connect(func() -> void: draw_axes(bars, accent))
+			instruments.append(bars)
+			return bars
+		"curve":
+			var curve := Control.new()
+			curve.custom_minimum_size = Vector2(0, 110)
+			curve.tooltip_text = "The turn rate (degrees a second) across the stick, as the drone flies it; the dot is the stick now"
+			curve.draw.connect(func() -> void: draw_curve(curve, item["axis"], accent))
+			instruments.append(curve)
+			return curve
+	return Control.new()
+
+
+## Each axis: its number, the controls it flies, and its position live
+func draw_axes(on: Control, accent: Color) -> void:
+	var font := ThemeDB.fallback_font
+	var names := {}
+	for control in shown.get("control_axes", {}):
+		var a = shown["control_axes"][control]
+		if a != "none":
+			names.get_or_add(int(a), []).append(String(control).capitalize())
+	for a in range(AXES):
+		var y := a * 20.0
+		var label := "%d  %s" % [a, ", ".join(names.get(a, []))]
+		on.draw_string(font, Vector2(0, y + 14), label, HORIZONTAL_ALIGNMENT_LEFT, 170, 13, TEXT if names.has(a) else DIM)
+		draw_bar(on, Rect2(Vector2(180, y + 7), Vector2(on.size.x - 184, 6)), raw_axis(a), accent, device_name != "")
+
+
+## A rotation axis's rate curve (spec/rates.md: rate = C x + (M - C) |x|^E (E x^5 + (1 - E) x)) over the stick from -1
+## to 1, in degrees a second, and the stick now on it (inverted and past the deadzone, as the drone takes it)
+func draw_curve(on: Control, axis: String, accent: Color) -> void:
+	var rates: Dictionary = shown.get("stick_rates", {})
+	var c := float(rates.get(axis + "_center_sensitivity", 0.0))
+	var m := float(rates.get(axis + "_max_rate", 0.0))
+	var e := float(rates.get(axis + "_expo", 0.0))
+	var rate := func(x: float) -> float:
+		return c * x + (m - c) * pow(absf(x), e) * (e * pow(x, 5) + (1.0 - e) * x)
+	var size := on.size
+	var top := maxf(absf(m), 1e-6) * 1.08
+	var at := func(x: float, r: float) -> Vector2:
+		return Vector2((x + 1.0) * 0.5 * size.x, size.y * 0.5 - r / top * size.y * 0.5)
+	on.draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 1.0, 1.0, 0.03))
+	on.draw_line(Vector2(0, size.y * 0.5), Vector2(size.x, size.y * 0.5), Color(1.0, 1.0, 1.0, 0.15))
+	on.draw_line(Vector2(size.x * 0.5, 0), Vector2(size.x * 0.5, size.y), Color(1.0, 1.0, 1.0, 0.15))
+	var points := PackedVector2Array()
+	for k in range(101):
+		var x := -1.0 + k * 0.02
+		points.append(at.call(x, rate.call(x)))
+	on.draw_polyline(points, accent, 2.0, true)
+	var font := ThemeDB.fallback_font
+	on.draw_string(font, Vector2(6, 14), "%d°/s" % roundi(rad_to_deg(m)), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, DIM)
+	on.draw_string(font, Vector2(6, size.y - 6), "center %d°/s, expo %.2f" % [roundi(rad_to_deg(c)), e],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, DIM)
+	var axis_id = shown.get("control_axes", {}).get(axis, "none")
+	if axis_id != "none" and device_name != "":
+		var cs: Dictionary = shown.get("control_settings", {})
+		var x := raw_axis(int(axis_id)) * (-1.0 if cs.get(axis + "_invert", false) else 1.0)
+		var z := float(cs.get(axis + "_deadzone", 10.0)) / 100.0
+		if z > 0.0:
+			x = signf(x) * clampf((absf(x) - z) / (1.0 - z), 0.0, 1.0)
+		on.draw_circle(at.call(x, rate.call(x)), 5.0, Color.WHITE)
 
 
 # ----- the look -----

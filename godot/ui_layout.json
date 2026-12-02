@@ -1,6 +1,136 @@
 {
- "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user) or for the map flown (scope map: over the map's own, which Map Defaults goes back to); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off; 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
+ "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user), for the map flown (scope map: over the map's own, which Map Defaults goes back to) or for the controller connected (scope device: its axes and how they're read, over the map's own); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off (with 'when', unless it's one of those values); 'widget' axis gives an axis its Assign (learn) button and live bar; 'custom' items are the panel's own instruments (device, axes, a rate curve); 'suffix' shows a number's unit in place of the schema's (a rate's °/s); 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
  "tabs": [
+  {
+   "name": "Controller",
+   "accent": [240, 225, 127],
+   "sections": [
+    {
+     "name": "Controller",
+     "items": [
+      {"custom": "device"}
+     ]
+    },
+    {
+     "name": "Axes",
+     "items": [
+      {"custom": "axes"}
+     ]
+    },
+    {
+     "name": "Flight Mode",
+     "items": [
+      {"group": "control_settings", "id": "flight_mode", "scope": "user"},
+      {"group": "control_settings", "id": "level_strength", "scope": "user", "text": "Auto-Level Strength", "under": "flight_mode", "when": [ "HORIZON", "ANGLE" ]},
+      {"group": "control_settings", "id": "angle_limit", "scope": "user", "under": "flight_mode", "when": [ "ANGLE" ]}
+     ]
+    },
+    {
+     "name": "Throttle",
+     "items": [
+      {"group": "control_axes", "id": "throttle", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "throttle_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "throttle_deadzone", "scope": "device", "text": "Deadzone"},
+      {"group": "control_settings", "id": "throttle_centered", "scope": "device", "text": "Centered"}
+     ]
+    },
+    {
+     "name": "Yaw",
+     "items": [
+      {"group": "control_axes", "id": "yaw", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "yaw_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "yaw_deadzone", "scope": "device", "text": "Deadzone"},
+      {"group": "stick_rates", "id": "yaw_center_sensitivity", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "yaw_max_rate", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "yaw_expo", "scope": "user"},
+      {"custom": "curve", "axis": "yaw"}
+     ]
+    },
+    {
+     "name": "Pitch",
+     "items": [
+      {"group": "control_axes", "id": "pitch", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "pitch_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "pitch_deadzone", "scope": "device", "text": "Deadzone"},
+      {"group": "stick_rates", "id": "pitch_center_sensitivity", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "pitch_max_rate", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "pitch_expo", "scope": "user"},
+      {"custom": "curve", "axis": "pitch"}
+     ]
+    },
+    {
+     "name": "Roll",
+     "items": [
+      {"group": "control_axes", "id": "roll", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "roll_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "roll_deadzone", "scope": "device", "text": "Deadzone"},
+      {"group": "stick_rates", "id": "roll_center_sensitivity", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "roll_max_rate", "scope": "user", "suffix": "°/s"},
+      {"group": "stick_rates", "id": "roll_expo", "scope": "user"},
+      {"custom": "curve", "axis": "roll"}
+     ]
+    },
+    {
+     "name": "Scale",
+     "items": [
+      {"group": "control_axes", "id": "scale", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "scale_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "scale_deadzone", "scope": "device", "text": "Deadzone"}
+     ]
+    },
+    {
+     "name": "Zoom",
+     "items": [
+      {"group": "control_axes", "id": "zoom", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "zoom_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "zoom_deadzone", "scope": "device", "text": "Deadzone"}
+     ]
+    },
+    {
+     "name": "Camera",
+     "items": [
+      {"group": "control_axes", "id": "camera", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "camera_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "camera_deadzone", "scope": "device", "text": "Deadzone"}
+     ]
+    },
+    {
+     "name": "Lens Clip",
+     "items": [
+      {"group": "control_axes", "id": "lens_clip", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "lens_clip_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "lens_clip_deadzone", "scope": "device", "text": "Deadzone"}
+     ]
+    },
+    {
+     "name": "Brake",
+     "items": [
+      {"group": "control_axes", "id": "brake", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "brake_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "brake_deadzone", "scope": "device", "text": "Deadzone"},
+      {"group": "control_settings", "id": "brake_centered", "scope": "device", "text": "Centered"}
+     ]
+    },
+    {
+     "name": "Orbit",
+     "items": [
+      {"group": "control_axes", "id": "orbit", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "orbit_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "orbit_deadzone", "scope": "device", "text": "Deadzone"},
+      {"group": "control_settings", "id": "orbit_centered", "scope": "device", "text": "Centered"}
+     ]
+    },
+    {
+     "name": "Click",
+     "items": [
+      {"group": "control_axes", "id": "click", "scope": "device", "text": "Axis", "widget": "axis"},
+      {"group": "control_settings", "id": "click_invert", "scope": "device", "text": "Invert"},
+      {"group": "control_settings", "id": "click_deadzone", "scope": "device", "text": "Deadzone"},
+      {"group": "control_settings", "id": "click_centered", "scope": "device", "text": "Centered"}
+     ]
+    }
+   ]
+  },
   {
    "name": "Flight",
    "accent": [255, 160, 127],
