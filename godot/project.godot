@@ -8,3 +8,7 @@ config/features=PackedStringArray("4.7")
 
 [rendering]
 renderer/rendering_method="forward_plus"
+
+[display]
+; Opened maximized, filling the screen as Blender does
+window/size/mode=2

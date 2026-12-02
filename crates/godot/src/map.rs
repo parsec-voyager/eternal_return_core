@@ -303,7 +303,6 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
 pub struct Map {
     pub name: String,
     pub corners: Vec<Vec<usize>>,
-    pub positions: Vec<V3>,
     pub mesh: Mesh,
     pub chart: Bilinear,
     pub search: Search,
@@ -504,7 +503,6 @@ impl Map {
         Ok(Map {
             name: field(&data, "name")?.as_str().unwrap_or("map").to_string(),
             corners,
-            positions,
             mesh,
             chart,
             search,

@@ -54,6 +54,11 @@ unsafe impl ExtensionLibrary for EternalReturn {
 
 /// Worker threads for the builds
 const WORKERS: usize = 4;
+
+/// The map's own surface is built about a base point out to this many clip ends each way (World::face_about()), and
+/// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
+/// floats are never more than a few clip ends, however big the map is or how deep the drone flies
+const SURFACE_REACH: f64 = 4.0;
 /// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
 /// numbers stay near 1 however deep it flies
 const LOW: f64 = 4.0;
@@ -97,6 +102,8 @@ pub struct ErSurfaceMap {
     ready: BTreeMap<i64, Floor>,
     nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
     surface: Option<Gd<MeshInstance3D>>,
+    /// What it was last built for: the world's text, the base point (map units) and the reach
+    surface_base: Option<(String, V3, f64)>,
     shader: Option<Gd<Shader>>,
     clock: Instant,
     /// The last tick's levels placed, and where it stopped short ("" if it didn't): trace()
@@ -129,6 +136,7 @@ impl INode3D for ErSurfaceMap {
             ready: BTreeMap::new(),
             nodes: BTreeMap::new(),
             surface: None,
+            surface_base: None,
             shader: None,
             clock: Instant::now(),
             placed: 0,
@@ -158,7 +166,7 @@ impl INode3D for ErSurfaceMap {
         shader.set_code(SHADER);
         self.shader = Some(shader);
         self.drone = Drone::new(map.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
-        self.surface = Some(self.surface_mesh(&map));
+        self.surface = Some(self.surface_node(&map));
         self.workers = Some(Workers::new(map.clone(), WORKERS));
         let Some((levels, world)) = World::from_text(&map.text, map.rho, map.k, &map.mesh) else { return };
         (self.world, self.text, self.levels) = (Some(Arc::new(world)), map.text.clone(), levels);
@@ -310,25 +318,10 @@ impl ErSurfaceMap {
         material
     }
 
-    /// The map's own surface, under every level: the floor's color (or the tint)
-    fn surface_mesh(&mut self, map: &Map) -> Gd<MeshInstance3D> {
-        let (mut vertices, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
-        for face in &map.corners {
-            let p: Vec<V3> = face.iter().map(|&v| map.positions[v]).collect();
-            let normal = polygon_normal(&p);
-            let first = vertices.len() as i32;
-            for q in &p {
-                vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
-                normals.push(normal);
-            }
-            for i in 1..p.len() as i32 - 1 {
-                indices.extend([first, first + i, first + i + 1]);
-            }
-        }
-        let colors = vec![Color::from_rgba(1.0, 1.0, 1.0, 1.0); vertices.len()];
-        let mesh = array_mesh(vertices, normals, colors, indices);
+    /// The map's own surface's node, under every level: the floor's color (or the tint); its mesh is built about the
+    /// camera as it flies (surface_about())
+    fn surface_node(&mut self, map: &Map) -> Gd<MeshInstance3D> {
         let mut node = MeshInstance3D::new_alloc();
-        node.set_mesh(&mesh);
         node.set_material_override(&self.material(0.0, map.colors.floor));
         self.base_mut().add_child(&node);
         node
@@ -569,9 +562,29 @@ impl ErSurfaceMap {
             }
             None => map.colors.floor,
         };
-        if let Some(surface) = self.surface.as_mut() {
+        // The map's own surface, built about the camera (again once it's left where it was built), pushed under every
+        // level
+        let clip_end = self.drone.features.clip_end;
+        let stale = self.surface_base.as_ref().is_none_or(|(text, base, reach)| {
+            let moved =
+                ((base[0] - camera[0]).powi(2) + (base[1] - camera[1]).powi(2) + (base[2] - camera[2]).powi(2)).sqrt();
+            *text != self.text
+                || moved > clip_end
+                || moved.is_nan()
+                || 2.0 * clip_end > *reach
+                || *reach > 10.0 * SURFACE_REACH * clip_end
+        });
+        if stale {
+            let reach = SURFACE_REACH * clip_end;
+            let mesh = surface_about(&map, &chart, &world, camera, reach);
+            if let Some(surface) = self.surface.as_mut() {
+                surface.set_mesh(&mesh.unwrap_or_else(ArrayMesh::new_gd));
+            }
+            self.surface_base = Some((self.text.clone(), camera, reach));
+        }
+        if let (Some(surface), Some((_, base, _))) = (self.surface.as_mut(), self.surface_base.as_ref()) {
             let p = 1.0 + deepest;
-            let place = [-camera[0] * p, -camera[1] * p, -camera[2] * p];
+            let place = [(base[0] - camera[0]) * p, (base[1] - camera[1]) * p, (base[2] - camera[2]) * p];
             surface.set_position(Vector3::new(place[0] as f32, place[1] as f32, place[2] as f32));
             surface.set_scale(Vector3::splat(p as f32));
             if let Some(material) = surface.get_material_override() {
@@ -598,13 +611,11 @@ impl ErSurfaceMap {
         }
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
         let chart = Chart::Flat(&map.chart);
-        if self.center.as_ref().is_none_or(|(text, _)| *text != self.text) {
-            self.center = Some((self.text.clone(), world.origin(&chart).unwrap_or([f64::INFINITY; 3])));
-        }
+        let origin = self.mesh_origin(&chart, &world);
         // Past float32's range (a map over 2^128 units deep: the endless planes start 1,000 levels down), the point
         // below: the add-on's get_pivot_vector() falls back to it past a float's range, and Blender's float32 drone
         // can't be turned about a point further out (pivoting about one 10^301 away flung the drone out of range)
-        let center = self.center.as_ref().map(|(_, c)| *c).filter(|c| c.iter().all(|x| x.abs() <= f32::MAX as f64));
+        let center = Some(origin).filter(|c| c.iter().all(|x| x.abs() <= f32::MAX as f64));
         let mut around = MapAround { map: &map, chart, world: &world, start, center };
         self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
@@ -659,6 +670,18 @@ impl Surroundings for MapAround<'_> {
 }
 
 impl ErSurfaceMap {
+    /// The mesh's origin in map units, for the world now (worked out once a world)
+    fn mesh_origin(&mut self, chart: &Chart, world: &World) -> V3 {
+        if let Some((text, origin)) = &self.center
+            && *text == self.text
+        {
+            return *origin;
+        }
+        let origin = world.origin(chart).unwrap_or([f64::INFINITY; 3]);
+        self.center = Some((self.text.clone(), origin));
+        origin
+    }
+
     /// A loop or a recenter if the drone has left the world's comfort (the add-on's surface.loop() and recenter()):
     /// lower than LOW, a dive (the anchor's own point on the next finer lattice: everything in map units k times
     /// bigger); higher than LOW k^2, a climb (onto the coarser lattice point under the drone first); further from the
@@ -728,6 +751,32 @@ fn world_text(levels: i64, key: &Key) -> String {
         Key::Edge(e, t) => format!("{levels} 1 {e:x} {t:x} 0"),
         Key::Face(f, i, j) => format!("{levels} 2 {f:x} {i:x} {j:x}"),
     }
+}
+
+/// The map's own surface about base: each face within the cube reach map units each way (World::face_about(): its
+/// corners exactly, however deep), in map units from base; None if none of it is there
+fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> Option<Gd<ArrayMesh>> {
+    let (mut vertices, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for f in 0..map.corners.len() {
+        let Ok(p) = world.face_about(chart, f, map.mesh.sides(f), base, reach) else { continue };
+        if p.len() < 3 {
+            continue;
+        }
+        let normal = polygon_normal(&p);
+        let first = vertices.len() as i32;
+        for q in &p {
+            vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
+            normals.push(normal);
+        }
+        for i in 1..p.len() as i32 - 1 {
+            indices.extend([first, first + i, first + i + 1]);
+        }
+    }
+    if indices.is_empty() {
+        return None;
+    }
+    let colors = vec![Color::from_rgba(1.0, 1.0, 1.0, 1.0); vertices.len()];
+    Some(array_mesh(vertices, normals, colors, indices))
 }
 
 fn polygon_normal(p: &[V3]) -> Vector3 {

@@ -12,7 +12,7 @@
 use crate::chart::{Chart, Nearest, V3};
 use crate::hash::Map;
 use crate::mesh::{Key, Mesh};
-use crate::numbers::{ExactPoint, int_float, quotient};
+use crate::numbers::{ExactPoint, float_rational, int_float, quotient};
 use crate::patch;
 use crate::smooth::Stop;
 use dashu::integer::IBig;
@@ -31,6 +31,10 @@ pub const GLOBAL_BITS: usize = 40;
 const SEARCH_STEPS: usize = 4;
 /// How many bases' offsets a world keeps before it lets them all go
 const OFFSETS_KEPT: usize = 4096;
+
+/// A face whose corners are all within this many reaches of the base is clipped in floats (World::face_about()): their
+/// rounding is then a ten-millionth of the reach, a hundredth of a clip start or less when the reach is a few clip ends
+const FLOAT_CLIP: f64 = 1e6;
 
 /// What the search for the face below a far point needs of a mesh: a ball round each face (middle, radius) and each
 /// face's polynomial for the search (a smooth chart's: a regular face's own, an irregular one's fitted to it, order x
@@ -94,6 +98,44 @@ struct Looked {
     d: [f64; 2],
     base_offset: V3,
     place: V3,
+}
+
+/// The part of a polygon (corners in turn) on the inner side of the plane x[axis] = reach (sign 1) or -reach (sign
+/// -1): Sutherland-Hodgman, in floats
+fn clip_float(polygon: &[V3], axis: usize, sign: f64, reach: f64) -> Vec<V3> {
+    let inside = |p: &V3| reach - sign * p[axis];
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    for (k, a) in polygon.iter().enumerate() {
+        let b = &polygon[(k + 1) % polygon.len()];
+        let (da, db) = (inside(a), inside(b));
+        if da >= 0.0 {
+            out.push(*a);
+        }
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            out.push([0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t));
+        }
+    }
+    out
+}
+
+/// clip_float() exactly, the polygon's corners rationals (positive: the plane x[axis] = reach, else -reach)
+fn clip_exact(polygon: &[[RBig; 3]], axis: usize, positive: bool, reach: &RBig) -> Vec<[RBig; 3]> {
+    let inside = |p: &[RBig; 3]| if positive { reach - &p[axis] } else { reach + &p[axis] };
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    for (k, a) in polygon.iter().enumerate() {
+        let b = &polygon[(k + 1) % polygon.len()];
+        let (da, db) = (inside(a), inside(b));
+        let (a_in, b_in) = (da >= RBig::ZERO, db >= RBig::ZERO);
+        if a_in {
+            out.push(a.clone());
+        }
+        if a_in != b_in {
+            let t = &da / (&da - &db);
+            out.push([0, 1, 2].map(|i| &a[i] + (&b[i] - &a[i]) * &t));
+        }
+    }
+    out
 }
 
 /// A float rounded as Python's round() does: halves to even
@@ -177,6 +219,55 @@ impl World {
             let x = &a[k] * &n;
             -self.rho * quotient(x.numerator(), &IBig::from(x.denominator().clone()))
         }))
+    }
+
+    /// Face f (of so many sides) within the cube reach map units each way about base (map units from the anchor's
+    /// point), in map units from base: its corners in turn round it (a quad's parameters (0, 0), (1, 0), (1, 1),
+    /// (0, 1), a triangle's first three) clipped to the cube, empty if none of it is there. The mesh's own surface drawn
+    /// about the camera however deep: a face's corners can be past a float's range (a map 3^1000 units deep), or so
+    /// far that a float of them is no use near the camera, and such a face is clipped exactly.
+    pub fn face_about(&self, chart: &Chart, f: usize, sides: usize, base: V3, reach: f64) -> Result<Vec<V3>, Stop> {
+        let params: &[(u8, u8)] =
+            if sides == 3 { &[(0, 0), (1, 0), (0, 1)] } else { &[(0, 0), (1, 0), (1, 1), (0, 1)] };
+        // In floats first (each corner rounded once, infinite past a float's range): most faces are wholly past one
+        // side of the cube, and one whose corners are within a float's good reach of it is clipped in floats
+        let mut corners = Vec::with_capacity(params.len());
+        for &(i, j) in params {
+            let u = self.offset_at(chart, f, &IBig::from(i), &IBig::from(j), &IBig::ONE)?;
+            corners.push([0, 1, 2].map(|k| self.rho * u[k] - base[k]));
+        }
+        for axis in 0..3 {
+            if corners.iter().all(|c| c[axis] > reach) || corners.iter().all(|c| c[axis] < -reach) {
+                return Ok(Vec::new());
+            }
+        }
+        if corners.iter().all(|c| c.iter().all(|x| x.abs() <= FLOAT_CLIP * reach)) {
+            let mut polygon = corners;
+            for axis in 0..3 {
+                for sign in [1.0, -1.0] {
+                    polygon = clip_float(&polygon, axis, sign, reach);
+                }
+            }
+            return Ok(polygon);
+        }
+        let exact = |x: f64| float_rational(x).ok_or_else(|| Stop::Bad("a base or reach not a number".into()));
+        let (rho, r) = (exact(self.rho)?, exact(reach)?);
+        let at = [exact(base[0])?, exact(base[1])?, exact(base[2])?];
+        let (anchor, n) = (self.anchor_rational(chart)?, RBig::from(self.n.clone()));
+        let mut polygon = Vec::with_capacity(params.len());
+        for &(i, j) in params {
+            let p = Self::point_rational(chart, f, &IBig::from(i), &IBig::from(j), &IBig::ONE)?;
+            polygon.push([0, 1, 2].map(|k| (&p[k] - &anchor[k]) * &n * &rho - &at[k]));
+        }
+        for axis in 0..3 {
+            for sign in [true, false] {
+                polygon = clip_exact(&polygon, axis, sign, &r);
+            }
+        }
+        Ok(polygon
+            .iter()
+            .map(|c| c.clone().map(|x| quotient(x.numerator(), &IBig::from(x.denominator().clone()))))
+            .collect())
     }
 
     /// The anchor's point in the mesh's own units, exactly (three rationals)

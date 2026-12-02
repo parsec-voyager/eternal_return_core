@@ -178,3 +178,36 @@ fn records_placed_in_todays_map() {
     records.set_drawn(5, false, "nonsense", built([0.0; 3], None));
     assert!(records.placed(&mut places, &mesh, &flat, 2, b, &there).is_err());
 }
+
+#[test]
+fn a_face_about_the_camera() {
+    // World A (anchor the bottom face's middle, 1024 units a face, rho 1.5): face 0 whole within a big cube, its corners
+    // 768 map units from the anchor along x and y; within a cube of 10 about (1, 2, 0), clipped to the 20 x 20 square
+    let (positions, faces) = cube();
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let flat = Chart::Flat(&chart);
+    let a = World::new(IBig::from(1024), 1.5, 0, IBig::from(512), IBig::from(512));
+    let whole = a.face_about(&flat, 0, 4, [0.0; 3], 1e4).unwrap();
+    let mut sorted: Vec<[i64; 3]> = whole.iter().map(|c| c.map(|x| x as i64)).collect();
+    sorted.sort();
+    assert_eq!(sorted, [[-768, -768, 0], [-768, 768, 0], [768, -768, 0], [768, 768, 0]]);
+    let clipped = a.face_about(&flat, 0, 4, [1.0, 2.0, 0.0], 10.0).unwrap();
+    assert!(
+        clipped.len() == 4 && clipped.iter().all(|c| c[0].abs() == 10.0 && c[1].abs() == 10.0 && c[2] == 0.0),
+        "{clipped:?}"
+    );
+    // A side face (x = 1, 768 map units off along x) is wholly past the small cube: nothing
+    assert!(a.face_about(&flat, 5, 4, [0.0; 3], 10.0).unwrap().is_empty());
+    // 3^700 units a face (its corners past a float's range): clipped exactly, the same square
+    let n = IBig::from(3).pow(700);
+    let half = &n / IBig::from(2);
+    let deep = World::new(n, 1.0, 0, half.clone(), half);
+    let clipped = deep.face_about(&flat, 0, 4, [0.0; 3], 10.0).unwrap();
+    assert!(
+        clipped.len() == 4
+            && clipped
+                .iter()
+                .all(|c| (c[0].abs() - 10.0).abs() < 1e-9 && (c[1].abs() - 10.0).abs() < 1e-9 && c[2].abs() < 1e-9),
+        "{clipped:?}"
+    );
+}
