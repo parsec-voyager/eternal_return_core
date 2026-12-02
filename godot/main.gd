@@ -19,7 +19,10 @@ var hud: Control
 var fog: MeshInstance3D
 ## Whether the text is shown (F1), and where that's remembered
 var text_shown := true
-const SETTINGS := "user://settings.cfg"
+## The settings panel (ui.gd): the map's settings and Godot's own, saved for you
+var ui: CanvasLayer
+## Whether the map has a fog to draw (the panel's Fog setting shows or hides it)
+var map_fog := false
 var maps: Array[String] = []
 
 
@@ -53,6 +56,10 @@ func _ready() -> void:
 	camera.set_script(load("res://fly.gd"))
 	add_child(camera)
 	camera.make_current()
+	ui = CanvasLayer.new()
+	ui.set_script(load("res://ui.gd"))
+	add_child(ui)
+	ui.app_changed.connect(app_changed)
 	load_map(map_path)
 	var layer := CanvasLayer.new()
 	readout = Label.new()
@@ -67,26 +74,42 @@ func _ready() -> void:
 	hud.camera = camera
 	layer.add_child(hud)
 	add_child(layer)
-	var settings := ConfigFile.new()
-	if settings.load(SETTINGS) == OK:
-		text_shown = settings.get_value("view", "text", true)
-	show_text(text_shown)
+	show_text(ui.app("text"))
+	hud.show_fps = ui.app("fps")
 	# A test flight's --text: the text shown this run, the choice left as it was
 	if OS.get_cmdline_user_args().has("--text"):
-		show_text(true, false)
+		show_text(true)
+	# A test flight's --ui (and --ui-tab=<n>): the settings panel open from the start
+	for argument in OS.get_cmdline_user_args():
+		if argument == "--ui":
+			ui.set_open(true)
+		elif argument.begins_with("--ui-tab="):
+			ui.tab_buttons[int(argument.trim_prefix("--ui-tab="))].button_pressed = true
+		elif argument.begins_with("--set="):
+			# --set=<group>.<id>=<JSON>: a change made as the panel makes it (with --profile=<path>, saved there)
+			var parts := argument.trim_prefix("--set=").split("=", true, 1)
+			var key := parts[0].split(".")
+			ui.change(key[0], key[1], JSON.parse_string(parts[1]))
+			print("set %s: %s" % [parts[0], ui.message.text if ui.message.text != "" else "taken"])
 
 
-## All the text shown or hidden (F1), and the choice remembered (unless not)
-func show_text(shown: bool, remember := true) -> void:
+## All the text shown or hidden (the panel's Text, F1)
+func show_text(shown: bool) -> void:
 	text_shown = shown
 	readout.visible = shown
 	hud.text_shown = shown
-	if not remember:
-		return
-	var settings := ConfigFile.new()
-	settings.load(SETTINGS)
-	settings.set_value("view", "text", shown)
-	settings.save(SETTINGS)
+
+
+## One of Godot's own settings changed in the panel
+func app_changed(id: String, value: Variant) -> void:
+	match id:
+		"text":
+			show_text(value)
+		"fps":
+			hud.show_fps = value
+		"fog":
+			if fog != null:
+				fog.visible = map_fog and value
 
 
 ## The map at path flown from its start, in place of the one before
@@ -128,8 +151,9 @@ func load_map(path: String) -> void:
 		fog.material_override = ShaderMaterial.new()
 		fog.material_override.shader = load("res://fog.gdshader")
 		camera.add_child(fog)
-	fog.visible = sky.has("fog_extinction")
-	if fog.visible:
+	map_fog = sky.has("fog_extinction")
+	fog.visible = map_fog and ui.app("fog")
+	if map_fog:
 		var color: Color = sky["color"]
 		fog.material_override.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
 		fog.material_override.set_shader_parameter("extinction", sky["fog_extinction"])
@@ -146,11 +170,19 @@ func load_map(path: String) -> void:
 		hud.map = map
 	camera.aimed = false
 	camera.basis = Basis()
+	ui.attach(map)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and event.keycode == KEY_F1:
-		show_text(not text_shown)
+	if event is InputEventKey and event.pressed and event.keycode == KEY_TAB:
+		ui.toggle()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and ui.is_open:
+		ui.set_open(false)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
+		ui.toggle(true)
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_F1:
+		ui.change("app", "text", not text_shown)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_N and not maps.is_empty():
 		load_map(maps[(maps.find(map_path) + 1) % maps.size()])
 

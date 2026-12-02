@@ -319,6 +319,8 @@ pub fn apply_config(scene: &mut Value, config: &Value) {
 pub struct Live {
     pub settings: Value,
     pub flight: Result<Flight, String>,
+    /// The settings as the map came with them (its defaults)
+    defaults: Value,
     rig: Value,
     frame: Configs,
     surface: bool,
@@ -326,10 +328,15 @@ pub struct Live {
 
 impl Live {
     pub fn new(settings: Option<Value>, rig: Value, frame: Configs, surface: bool) -> Live {
-        let mut live =
-            Live { settings: settings.unwrap_or(Value::Null), flight: Err(String::new()), rig, frame, surface };
+        let settings = settings.unwrap_or(Value::Null);
+        let mut live = Live { defaults: settings.clone(), settings, flight: Err(String::new()), rig, frame, surface };
         live.derive();
         live
+    }
+
+    /// The map's own settings, as it came with them (None: it has none)
+    pub fn defaults(&self) -> Option<&Value> {
+        (!self.defaults.is_null()).then_some(&self.defaults)
     }
 
     /// No flight (before a map's loaded)
@@ -341,6 +348,29 @@ impl Live {
     pub fn apply_config(&mut self, config: &Value) {
         apply_config(&mut self.settings, config);
         self.derive();
+    }
+
+    /// One setting changed (the settings panel's): group's property prop to value, by the add-on's names; a value the
+    /// flight can't take (a property it hasn't, or settings it can't fly by) leaves everything as it was: Err(why)
+    pub fn set(&mut self, group: &str, prop: &str, value: Value) -> Result<(), String> {
+        let Some(table) = self.settings.get_mut(group).and_then(|g| g.as_object_mut()) else {
+            return Err(format!("no settings group {group}"));
+        };
+        let Some(old) = table.get(prop).cloned() else { return Err(format!("{group} has no {prop}")) };
+        if std::mem::discriminant(&old) != std::mem::discriminant(&value) {
+            return Err(format!("{group}.{prop}: {value} isn't a {}", kind_of(&old)));
+        }
+        table.insert(prop.to_string(), value);
+        self.derive();
+        if let Err(why) = &self.flight {
+            let why = why.clone();
+            if let Some(table) = self.settings.get_mut(group).and_then(|g| g.as_object_mut()) {
+                table.insert(prop.to_string(), old);
+            }
+            self.derive();
+            return Err(why);
+        }
+        Ok(())
     }
 
     fn derive(&mut self) {
@@ -490,7 +520,7 @@ pub fn flight_of(scene: &Value, rig: &Value, frame: &Configs) -> Result<Flight, 
             .map(|(name, _)| name.to_string())
             .collect(),
     };
-    let quat = |k: &str| -> Option<Quat> { rig.get(k).and_then(|q| quaternion_of(q)) };
+    let quat = |k: &str| -> Option<Quat> { rig.get(k).and_then(quaternion_of) };
     Ok(Flight {
         settings,
         axes: [axis("throttle"), axis("yaw"), axis("pitch"), axis("roll")],
@@ -520,6 +550,18 @@ pub fn flight_of(scene: &Value, rig: &Value, frame: &Configs) -> Result<Flight, 
         features,
         clip: rig.get("clip").and_then(|c| Some([c.get(0)?.as_f64()?, c.get(1)?.as_f64()?])).unwrap_or([0.1, 10000.0]),
     })
+}
+
+/// A JSON value's kind, for a message
+fn kind_of(value: &Value) -> &'static str {
+    match value {
+        Value::Bool(_) => "true or false",
+        Value::Number(_) => "number",
+        Value::String(_) => "text",
+        Value::Array(_) => "list",
+        Value::Object(_) => "table",
+        Value::Null => "null",
+    }
 }
 
 /// Four numbers (w, x, y, z) as a quaternion

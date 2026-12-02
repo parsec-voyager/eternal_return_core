@@ -10,6 +10,8 @@ extends Control
 var map
 var camera: Camera3D
 var text_shown := true
+## The frame rate first among the readouts (the panel's Frame Rate)
+var show_fps := true
 
 # The add-on's sizes, in HUD units (hud.py, horizon.py, velocity.py)
 const SHAPE_DEPTH := 0.1008
@@ -261,7 +263,7 @@ func _draw() -> void:
 		text(str(int(round(100.0 * axes[g[2]]))), Vector3(middle.x, middle.y + GIMBAL_HALF + VALUE_GAP, TEXT_DEPTH), VALUE_SIZE, "CENTER", false)
 		text(str(int(round(100.0 * axes[g[1]]))), Vector3(middle.x + g[0] * (GIMBAL_HALF + VALUE_GAP), middle.y, TEXT_DEPTH), VALUE_SIZE,
 			"LEFT" if g[0] > 0.0 else "RIGHT", true)
-	var lines := ["FPS: %d" % Engine.get_frames_per_second()]
+	var lines := ["FPS: %d" % Engine.get_frames_per_second()] if show_fps else []
 	var readouts: String = map.readouts() if map.has_method("readouts") else ""
 	if readouts != "":
 		lines.append_array(readouts.split("\n"))

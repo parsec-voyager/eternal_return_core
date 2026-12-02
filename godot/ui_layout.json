@@ -1,0 +1,62 @@
+{
+ "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user) or for the map (scope map); 'under' puts an option under its feature's switch, greyed while that's off. The app group is Godot's own (its settings are described here).",
+ "tabs": [
+  {
+   "name": "HUD",
+   "accent": [230, 94, 127],
+   "sections": [
+    {
+     "name": "Ring and gimbals",
+     "items": [
+      {"group": "drone_hud", "id": "ring", "scope": "user"},
+      {"group": "drone_hud", "id": "crosshairs", "scope": "user"},
+      {"group": "drone_hud", "id": "gimbals", "scope": "user"},
+      {"group": "drone_hud", "id": "gimbal_values", "scope": "user", "under": "gimbals"},
+      {"group": "drone_hud", "id": "deadzones", "scope": "user", "under": "gimbals"}
+     ]
+    },
+    {
+     "name": "Horizon and velocity",
+     "items": [
+      {"group": "control_settings", "id": "horizon", "scope": "user"},
+      {"group": "control_settings", "id": "horizon_mesh", "scope": "user", "under": "horizon"},
+      {"group": "control_settings", "id": "velocity", "scope": "user"}
+     ]
+    },
+    {
+     "name": "Readouts",
+     "items": [
+      {"group": "drone_hud", "id": "altitude", "scope": "user"},
+      {"group": "drone_hud", "id": "speed", "scope": "user"},
+      {"group": "drone_hud", "id": "scale", "scope": "user"},
+      {"group": "drone_hud", "id": "scale_speed", "scope": "user"}
+     ]
+    }
+   ]
+  },
+  {
+   "name": "View",
+   "accent": [94, 230, 127],
+   "sections": [
+    {
+     "name": "On screen",
+     "items": [
+      {"group": "app", "id": "text", "scope": "user"},
+      {"group": "app", "id": "fps", "scope": "user"}
+     ]
+    },
+    {
+     "name": "Air",
+     "items": [
+      {"group": "app", "id": "fog", "scope": "user"}
+     ]
+    }
+   ]
+  }
+ ],
+ "app": [
+  {"id": "text", "kind": "bool", "name": "Text", "description": "The text over the view: the map's name, the controller, the floor's numbers, and the HUD's readouts (F1)", "default": true},
+  {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
+  {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true}
+ ]
+}

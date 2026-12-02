@@ -303,6 +303,29 @@ impl ErSurfaceMap {
         self.map.as_ref().and_then(|m| m.sky.as_ref()).map(sky_dictionary).unwrap_or_default()
     }
 
+    /// The flight's settings as they are now (JSON: the scene's settings groups, by the add-on's names; "" for none)
+    #[func]
+    fn settings_json(&self) -> GString {
+        GString::from(
+            if self.live.settings.is_null() { String::new() } else { self.live.settings.to_string() }.as_str(),
+        )
+    }
+
+    /// The map's own settings, as exported (JSON, as settings_json()): what "reset to the map's defaults" goes back to
+    #[func]
+    fn defaults_json(&self) -> GString {
+        GString::from(self.live.defaults().map(|d| d.to_string()).unwrap_or_default().as_str())
+    }
+
+    /// One setting changed (the settings panel's): group's property prop to value (JSON); "" if it's taken, else why not
+    #[func]
+    fn set_setting(&mut self, group: GString, prop: GString, value: GString) -> GString {
+        let result = serde_json::from_str(&value.to_string())
+            .map_err(|e| e.to_string())
+            .and_then(|v| self.live.set(&group.to_string(), &prop.to_string(), v));
+        GString::from(result.err().unwrap_or_default().as_str())
+    }
+
     /// The HUD's settings (drone::hud_dictionary())
     #[func]
     fn hud(&self) -> VarDictionary {
