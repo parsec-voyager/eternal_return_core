@@ -227,9 +227,11 @@ fn in_frame(frame: [f64; 4], v: [f64; 3]) -> [f64; 3] {
 #[test]
 fn orbit_turns_the_drone_about_the_selected_object() {
     // The orbit switch on, yawing at 1 rad/s for a second about the world's axes, the camera looking ahead: the drone
-    // goes a radian round the object, the same distance away, its frame turned with it
+    // goes a radian round the object, the same distance away, its frame turned with it, and the drone turned by the
+    // orbit alone (the sticks don't turn it in place as well)
     let s = vacuum();
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
     let c = Controls { orbit: 1.0, commands: Commands { yaw_rate: 1.0, ..Commands::default() }, ..controls() };
     for _ in 0..100 {
         f.frame(&mut p, &mut d, &c, &s, STEP, &mut sel(0.0, 1));
@@ -238,6 +240,8 @@ fn orbit_turns_the_drone_about_the_selected_object() {
     assert!(near(p.position[0], 10.0 * cos) && near(p.position[1], 10.0 * sin), "{:?}", p.position);
     let x = turned(p.frame, [1.0, 0.0, 0.0]);
     assert!(near(x[0], cos) && near(x[1], sin), "the frame turned with it: {x:?}");
+    let ahead = turned(p.orientation, [1.0, 0.0, 0.0]);
+    assert!(near(ahead[0], cos) && near(ahead[1], sin), "turned by the orbit alone: {ahead:?}");
 }
 
 #[test]

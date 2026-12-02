@@ -476,7 +476,8 @@ impl Features {
         }
         self.physics(pose, drone, controls, settings);
         let Some(mut target) = world.measure(pose.position) else {
-            (self.pull, self.reference, self.surface_start, self.tidal) = (None, None, None, None);
+            (self.pull, self.reference, self.selection, self.surface_start, self.tidal) =
+                (None, None, None, None, None);
             // The scale control works with nothing selected (unbounded); zoom and Bounded need something
             if controls.scale != 1.0 {
                 self.scale_about(
@@ -590,6 +591,12 @@ impl Features {
     /// The brake, then one STEP of the physics in its frame (the add-on's Drone object's space): the drone's velocity
     /// and orientation into the frame's axes and back, its move scaled into world units
     fn physics(&mut self, pose: &mut Pose, drone: &mut DroneState, controls: &Controls, settings: &Settings) {
+        // Orbiting (the switch on, with something selected as of the last step), orbit turns the drone itself: the
+        // sticks don't turn it as well, only the throttle flies it (the add-on's fly_frame())
+        let mut commands = controls.commands;
+        if controls.orbit > 0.0 && self.selection.is_some() {
+            (commands.pitch_rate, commands.roll_rate, commands.yaw_rate) = (0.0, 0.0, 0.0);
+        }
         let mut params = settings.physics;
         params.air_density = self.brake(controls, settings);
         let into = conj(pose.frame);
@@ -601,7 +608,7 @@ impl Features {
             velocity: rotate(into, drone.velocity),
             orientation: quat_multiply(into, pose.orientation),
         };
-        let next = step(&local, &controls.commands, &params, STEP);
+        let next = step(&local, &commands, &params, STEP);
         pose.position = add(pose.position, times(rotate(pose.frame, next.position), pose.scale));
         drone.velocity = rotate(pose.frame, next.velocity);
         pose.orientation = unit(quat_multiply(pose.frame, next.orientation));
