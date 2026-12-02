@@ -102,8 +102,9 @@ func keys() -> Dictionary:
 	return out
 
 
-## The camera's clip planes and lens as the map has them, after this frame's flight: set before it, a loop's frame
-## drew with the clip end 64 times short of the drone's new size, black where things lay past it
+## The camera's clip planes and lens as the map has them, set by main.gd each frame after this frame's flight and the
+## map's tick: set before a loop (a scene's in the flight, a surface map's in its tick), the frame drew with the clip end
+## the loop's factor short of the drone's new size, black where things lay past it
 func view() -> void:
 	near = map.clip_start()
 	far = map.clip_end()
@@ -141,7 +142,6 @@ func _process(delta: float) -> void:
 			for a in range(8):
 				axes.append(axis(pads[0], a))
 		map.fly_controls(axes, keys(), delta)
-		view()
 		global_transform.basis = map.camera_basis()
 		if autopilot > 0.0:
 			flown += delta
@@ -149,7 +149,7 @@ func _process(delta: float) -> void:
 				print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
 			if flown - printed >= 1.0:
 				printed = flown
-				print("t %.1f s, %d fps: %s | %s" % [flown, Engine.get_frames_per_second(), map.stats(), map.readouts().replace("\n", ", ")])
+				print("t %.1f s, %d fps, clip end %s, fog %s: %s | %s" % [flown, Engine.get_frames_per_second(), String.num_scientific(map.clip_end()), String.num_scientific(map.fog_distance()), map.stats(), map.readouts().replace("\n", ", ")])
 			if flown >= autopilot:
 				get_tree().quit()
 		return
@@ -183,4 +183,3 @@ func _process(delta: float) -> void:
 		rotate(Vector3.UP, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_X) * 2.0 * delta)
 		rotate_object_local(Vector3.RIGHT, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y) * 2.0 * delta)
 	map.fly(global_transform.basis * move * h * speed * delta, delta)
-	view()

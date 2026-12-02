@@ -24,6 +24,8 @@ var maps: Array[String] = []
 
 
 func _ready() -> void:
+	# After the camera's flight and the map's tick, every frame (_process)
+	process_priority = 10
 	# Maximized, filling the screen as Blender does; a recording (--write-movie: the "movie" feature) keeps its size, as
 	# does a test flight given --window (the frame rate at a size of its own)
 	if not OS.has_feature("movie") and not OS.get_cmdline_user_args().has("--window"):
@@ -132,6 +134,13 @@ func load_map(path: String) -> void:
 		fog.material_override.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
 		fog.material_override.set_shader_parameter("extinction", sky["fog_extinction"])
 		fog.material_override.set_shader_parameter("airlight", sky["fog_airlight"])
+		# The sky's sun too: the fog builds up to the sky's own light, its glow toward the sun
+		var sun: Color = sky.get("sun_color", Color.WHITE)
+		fog.material_override.set_shader_parameter("sun_direction", sky.get("sun_direction", Vector3.ZERO))
+		fog.material_override.set_shader_parameter("sun_color", Vector3(sun.r, sun.g, sun.b))
+		for name in ["whole", "starts", "brightness", "glow_strength", "glow_width"]:
+			if sky.has(name):
+				fog.material_override.set_shader_parameter(name, sky[name])
 	camera.map = map
 	if hud != null:
 		hud.map = map
@@ -150,6 +159,10 @@ func _process(_delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
 	if map == null or hud == null:
 		return
+	# The view's clip planes and lens, and the fog's distance, as the frame's flight and the map's tick left the drone
+	# (this runs after both: process_priority): a surface map's loop or recenter rescales the world in its tick, and set
+	# before it, both were a loop's factor off for that frame
+	camera.view()
 	if fog != null and fog.visible:
 		fog.material_override.set_shader_parameter("distance", map.fog_distance())
 	if not text_shown:
