@@ -1,7 +1,7 @@
 extends Node3D
 ## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor), a camera flown about it (fly.gd), a sun,
-## a plain sky, and a readout (F1 hides it): the map, the controller and its axes as Godot reads them, and the floor's
-## stats. The maps are those the add-on's tools/export_map.py wrote into maps/, and the scenes its
+## a plain sky, a readout (F1 hides it): the map, the controller and its axes as Godot reads them, and the floor's
+## stats; and the HUD's readouts, bottom right (Altitude, Speed, Scale, Scale Speed: those the scene shows). The maps are those the add-on's tools/export_map.py wrote into maps/, and the scenes its
 ## tools/export_scene.py did (.scene.json: ErScene, a Blender scene of objects); N: the next one; --map=<path> starts
 ## with another.
 
@@ -11,6 +11,7 @@ var camera: Camera3D
 var environment: Environment
 const SKY := Color(0.55, 0.62, 0.72)
 var readout: Label
+var readings: Label
 var maps: Array[String] = []
 
 
@@ -46,6 +47,15 @@ func _ready() -> void:
 	readout.add_theme_color_override("font_outline_color", Color.BLACK)
 	readout.add_theme_constant_override("outline_size", 4)
 	layer.add_child(readout)
+	readings = Label.new()
+	readings.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_KEEP_SIZE, 12)
+	readings.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	readings.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	readings.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	readings.add_theme_color_override("font_color", Color.WHITE)
+	readings.add_theme_color_override("font_outline_color", Color.BLACK)
+	readings.add_theme_constant_override("outline_size", 4)
+	layer.add_child(readings)
 	add_child(layer)
 
 
@@ -71,6 +81,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
+	readings.text = map.readouts() if map.has_method("readouts") else ""
 	if not readout.visible:
 		return
 	var pads := Input.get_connected_joypads()

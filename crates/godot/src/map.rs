@@ -2,6 +2,7 @@
 //! needs and never changes in flight. A flat-faced cells map for now (its chart the mesh's own).
 
 use eternal_return_core::Quat;
+use eternal_return_core::features::{OrbitAxes, SplitAxes, Wrap};
 use eternal_return_core::rates::{FlightMode, RotationAxes, StickAxes, StickSettings};
 use eternal_return_engine::bars::Bars;
 use eternal_return_engine::below::{Search, World};
@@ -102,7 +103,9 @@ pub struct Control {
     pub factor: f64,
 }
 
-/// The scene's settings for the scaling features (eternal_return_core::features::Settings without the physics)
+/// The scene's settings for the flight features (eternal_return_core::features::Settings without the physics): the
+/// scale's limits and the loop's factor (Some: the scene loops at them), Split Axes, tidal lock, gravity's Mesh
+/// setting, orbit's axes and the camera's tilt, wrap, the meters a unit is (log2), and the HUD's readouts shown
 #[derive(Clone, Debug)]
 pub struct Features {
     pub auto_scale: bool,
@@ -112,6 +115,45 @@ pub struct Features {
     pub scale_lens_clip_zoom: bool,
     pub auto_brake: bool,
     pub brake_factor: f64,
+    pub min_scale: f64,
+    pub max_scale: f64,
+    pub loop_factor: Option<f64>,
+    pub auto_scale_axes: Option<SplitAxes>,
+    pub tidal_lock: bool,
+    pub tidal_lock_mesh: bool,
+    pub tidal_lock_axes: Option<SplitAxes>,
+    pub gravity_mesh: bool,
+    pub orbit_axes: OrbitAxes,
+    pub camera_tilt: f64,
+    pub wrap: Option<Wrap>,
+    pub unit_log2: f64,
+    pub readouts: Vec<String>,
+}
+
+/// A quaternion (w, x, y, z) from JSON, the identity if it isn't one
+fn quaternion(value: Option<&Value>) -> Quat {
+    let q: Vec<f64> =
+        value.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
+    q.try_into().unwrap_or([1.0, 0.0, 0.0, 0.0])
+}
+
+/// Split Axes from the export (None: off)
+fn split_axes(value: Option<&Value>) -> Option<SplitAxes> {
+    let v = value.filter(|v| !v.is_null())?;
+    let on: Vec<bool> = v.get("axes")?.as_array()?.iter().map(|b| b.as_bool().unwrap_or(false)).collect();
+    Some(SplitAxes { axes: on.try_into().ok()?, rotation: quaternion(v.get("rotation")) })
+}
+
+/// Wrap from the export (None: off)
+fn wrap(value: Option<&Value>) -> Option<Wrap> {
+    let v = value.filter(|v| !v.is_null())?;
+    let range = |r: &Value| Some((r.get(0)?.as_f64()?, r.get(1)?.as_f64()?));
+    let ranges: Vec<Option<(f64, f64)>> = v.get("ranges")?.as_array()?.iter().map(range).collect();
+    let pivot = v
+        .get("pivot")
+        .and_then(|p| p.as_array())
+        .and_then(|p| Some([p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?]));
+    Some(Wrap { ranges: ranges.try_into().ok()?, rotation: quaternion(v.get("rotation")), pivot })
 }
 
 /// A camera's horizontal field of view (degrees) from its lens (mm), sensor (mm), its fit and the picture's aspect,
@@ -216,8 +258,10 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
             .unwrap_or_default(),
         features: {
             let f = value.get("features");
-            let flag = |k: &str, default: bool| f.and_then(|f| f.get(k)).and_then(|b| b.as_bool()).unwrap_or(default);
-            let number = |k: &str, default: f64| f.and_then(|f| f.get(k)).and_then(|x| x.as_f64()).unwrap_or(default);
+            let get = |k: &str| f.and_then(|f| f.get(k));
+            let flag = |k: &str, default: bool| get(k).and_then(|b| b.as_bool()).unwrap_or(default);
+            let number = |k: &str, default: f64| get(k).and_then(|x| x.as_f64()).unwrap_or(default);
+            let unit = number("unit_scale", 1.0);
             Features {
                 auto_scale: flag("auto_scale", true),
                 bounded: flag("bounded", false),
@@ -226,6 +270,26 @@ pub fn flight(value: &Value) -> Result<Flight, String> {
                 scale_lens_clip_zoom: flag("scale_lens_clip_zoom", true),
                 auto_brake: flag("auto_brake", false),
                 brake_factor: number("brake_factor", 10.0),
+                min_scale: number("min_scale", 0.0),
+                max_scale: number("max_scale", f64::INFINITY),
+                loop_factor: flag("loop", false).then(|| number("loop_factor", 1.0)),
+                auto_scale_axes: split_axes(get("auto_scale_axes")),
+                tidal_lock: flag("tidal_lock", false),
+                tidal_lock_mesh: flag("tidal_lock_mesh", false),
+                tidal_lock_axes: split_axes(get("tidal_lock_axes")),
+                gravity_mesh: flag("gravity_mesh", false),
+                orbit_axes: match get("orbit_axes").and_then(|a| a.as_str()) {
+                    Some("selected_obj_axes") => OrbitAxes::Selected,
+                    Some("world_axes") => OrbitAxes::World,
+                    _ => OrbitAxes::Drone,
+                },
+                camera_tilt: number("camera_tilt", std::f64::consts::FRAC_PI_2),
+                wrap: wrap(get("wrap")),
+                unit_log2: if unit > 0.0 { unit.log2() } else { 0.0 },
+                readouts: get("readouts")
+                    .and_then(|r| r.as_array())
+                    .map(|r| r.iter().filter_map(|n| n.as_str().map(String::from)).collect())
+                    .unwrap_or_else(|| ["Altitude", "Speed", "Scale", "Scale Speed"].map(String::from).to_vec()),
             }
         },
         clip: value
@@ -468,9 +532,14 @@ impl Map {
             recenter_heights: number(k_, "recenter_heights")?,
             constants,
             camera: if camera.is_null() { None } else { triples(&floats(&data, "camera")?).first().copied() },
+            // A surface map's loops are its world's (the host's keep_world()): the scene's loop, set for a float32
+            // host's scale limits, would jump the drone again on top of them
             flight: match data.get("flight") {
                 None | Some(Value::Null) => Err("none exported".to_string()),
-                Some(f) => flight(f),
+                Some(f) => flight(f).map(|mut f| {
+                    f.features.loop_factor = None;
+                    f
+                }),
             },
         })
     }

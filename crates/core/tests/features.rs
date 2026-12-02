@@ -1,11 +1,18 @@
-//! The drone's scaling features ([`eternal_return_core::features`]), each on its own, by hand.
+//! The drone's flight features ([`eternal_return_core::features`]), each on its own, by hand.
 
-use eternal_return_core::features::{Controls, Features, Pose, STEP, Settings, Target, convert_control};
+use eternal_return_core::features::{
+    Controls, Features, OrbitAxes, Pose, READ_STEPS, STEP, Settings, SplitAxes, Target, Wrap, control_position,
+    convert_control,
+};
 use eternal_return_core::{Commands, DroneParams, DroneState};
+
+const NO_TURN: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
 
 fn settings() -> Settings {
     Settings {
         auto_scale: false,
+        auto_scale_mesh: false,
+        auto_scale_axes: None,
         bounded: false,
         default_clip_start: 0.5,
         scale_lens_clip: true,
@@ -14,25 +21,57 @@ fn settings() -> Settings {
         brake_factor: 10.0,
         min_scale: 0.0,
         max_scale: f64::INFINITY,
+        loop_factor: None,
+        loops_go_deeper: false,
+        tidal_lock: false,
+        tidal_lock_mesh: false,
+        tidal_lock_axes: None,
+        gravity_mesh: false,
+        orbit_axes: OrbitAxes::World,
+        camera: NO_TURN,
+        camera_tilt: std::f64::consts::FRAC_PI_2,
+        wrap: None,
+        unit_log2: 0.0,
         physics: DroneParams { gravity: [0.0; 3], ..DroneParams::default() },
         gravity: 0.0,
     }
 }
 
+/// The physics with no air: a drone coasts at its speed
+fn vacuum() -> Settings {
+    let mut s = settings();
+    s.physics.air_density = 0.0;
+    s
+}
+
 fn controls() -> Controls {
-    Controls { commands: Commands::default(), scale: 1.0, zoom: 1.0, lens_clip: 1.0, brake: 1.0 }
+    Controls { commands: Commands::default(), scale: 1.0, zoom: 1.0, lens_clip: 1.0, brake: 1.0, orbit: 0.0 }
 }
 
 fn pose() -> Pose {
-    Pose { position: [10.0, 0.0, 0.0], orientation: [1.0, 0.0, 0.0, 0.0], scale: 1.0 }
+    Pose { position: [10.0, 0.0, 0.0], orientation: NO_TURN, frame: NO_TURN, scale: 1.0 }
 }
 
-fn at(x: f64, selection: u64) -> Option<Target> {
-    Some(Target { point: [x, 0.0, 0.0], fixed: true, pivot: [x, 0.0, 0.0], surface: None, selection })
+fn target(x: f64, selection: u64) -> Target {
+    Target { origin: [x, 0.0, 0.0], nearest: None, floor: 0.0, surface_only: false, rotation: NO_TURN, selection }
+}
+
+/// The selected object's origin at (x, 0, 0)
+fn sel(x: f64, selection: u64) -> impl FnMut([f64; 3]) -> Option<Target> {
+    move |_| Some(target(x, selection))
+}
+
+/// Nothing selected
+fn nothing() -> impl FnMut([f64; 3]) -> Option<Target> {
+    |_| None
 }
 
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 #[test]
@@ -46,12 +85,15 @@ fn controls_converted_as_the_add_on_converts_them() {
     // A one-way control (brake) rests at the bottom of its stick: 1 there, its factor at the top
     assert_eq!(convert_control(-1.0, false, true, false, 0.1, 10.0), 1.0);
     assert_eq!(convert_control(1.0, false, true, false, 0.1, 10.0), 10.0);
+    // The orbit switch: its position, 0 at rest, 1 at the top
+    assert_eq!(control_position(-1.0, false, true, false, 0.1), 0.0);
+    assert_eq!(control_position(1.0, false, true, false, 0.1), 1.0);
 }
 
 #[test]
 fn a_frame_flies_whole_steps_and_keeps_the_rest() {
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
-    let mut none = |_| None;
+    let mut none = nothing();
     assert_eq!(f.frame(&mut p, &mut d, &controls(), &settings(), 2.5 * STEP, &mut none).steps, 2);
     assert_eq!(f.frame(&mut p, &mut d, &controls(), &settings(), 0.5 * STEP, &mut none).steps, 1, "the half step kept");
     assert_eq!(
@@ -67,7 +109,7 @@ fn zoom_scales_the_drone_about_the_pivot() {
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
     let c = Controls { zoom: 2.0, ..controls() };
     for _ in 0..100 {
-        f.frame(&mut p, &mut d, &c, &settings(), STEP, &mut |_| at(0.0, 1));
+        f.frame(&mut p, &mut d, &c, &settings(), STEP, &mut sel(0.0, 1));
     }
     assert!(near(p.position[0], 20.0) && near(p.scale, 2.0), "{p:?}");
     assert!(near(f.clip_start, 0.2) && near(f.clip_end, 2e4));
@@ -78,11 +120,11 @@ fn auto_scale_keeps_the_drone_in_step_with_its_distance() {
     // The drone still, what it measures to brought from 10 to 5 away: half its size
     let s = Settings { auto_scale: true, ..settings() };
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
-    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut |_| at(0.0, 1));
-    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut |_| at(5.0, 1));
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(5.0, 1));
     assert!(near(p.scale, 0.5), "{}", p.scale);
     // Another selection starts over: the drone keeps its size
-    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut |_| at(9.0, 2));
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(9.0, 2));
     assert!(near(p.scale, 0.5));
 }
 
@@ -93,7 +135,7 @@ fn scale_limits_hold_back() {
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
     let c = Controls { scale: 4.0, ..controls() };
     for _ in 0..100 {
-        f.frame(&mut p, &mut d, &c, &s, STEP, &mut |_| at(0.0, 1));
+        f.frame(&mut p, &mut d, &c, &s, STEP, &mut sel(0.0, 1));
     }
     assert!(near(p.scale, 1.5), "{}", p.scale);
 }
@@ -106,12 +148,12 @@ fn the_brake_thickens_the_air_while_the_throttle_is_at_zero() {
     let (mut f, mut p) = (Features::new(0.1, 1e4), pose());
     let mut braked = DroneState { velocity: [10.0, 0.0, 0.0], ..DroneState::default() };
     for _ in 0..50 {
-        f.frame(&mut p, &mut braked, &controls(), &s, STEP, &mut |_| None);
+        f.frame(&mut p, &mut braked, &controls(), &s, STEP, &mut nothing());
     }
     let (mut g, mut q) = (Features::new(0.1, 1e4), pose());
     let mut coasting = DroneState { velocity: [10.0, 0.0, 0.0], ..DroneState::default() };
     for _ in 0..50 {
-        g.frame(&mut q, &mut coasting, &controls(), &settings(), STEP, &mut |_| None);
+        g.frame(&mut q, &mut coasting, &controls(), &settings(), STEP, &mut nothing());
     }
     assert!(braked.velocity[0] < 0.5 * coasting.velocity[0], "{} against {}", braked.velocity[0], coasting.velocity[0]);
 }
@@ -122,26 +164,26 @@ fn lens_clip_moves_the_clip_planes() {
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
     let c = Controls { lens_clip: 8.0, ..controls() };
     for _ in 0..100 {
-        f.frame(&mut p, &mut d, &c, &settings(), STEP, &mut |_| at(0.0, 1));
+        f.frame(&mut p, &mut d, &c, &settings(), STEP, &mut sel(0.0, 1));
     }
     assert!(near(f.clip_start, 0.8) && near(f.clip_end, 8e4), "{} {}", f.clip_start, f.clip_end);
     // Bounded: the clip start pushed out only to a little short of what auto scale measures to (10 away)
     let s = Settings { bounded: true, ..settings() };
     let (mut f, mut p, mut d) = (Features::new(1.0, 1e4), pose(), DroneState::default());
     for _ in 0..100 {
-        f.frame(&mut p, &mut d, &c, &s, STEP, &mut |_| at(0.0, 1));
+        f.frame(&mut p, &mut d, &c, &s, STEP, &mut sel(0.0, 1));
     }
     assert!(f.clip_start > 1.0 && f.clip_start <= 9.9 + 1e-9, "{}", f.clip_start);
 }
 
 #[test]
-fn stop_at_surface_keeps_the_drone_off_it() {
-    // Flying at a surface 1 away, at 50 m/s: held 0.1 off it, its speed into it gone
+fn the_hosts_floor_keeps_the_drone_off_the_surface() {
+    // Flying at a surface 1 away, at 50 m/s, the host's floor 0.1: held 0.1 off it, its speed into it gone
     let (mut f, mut p) = (Features::new(0.1, 1e4), Pose { position: [1.0, 0.0, 0.0], ..pose() });
     let mut d = DroneState { velocity: [-50.0, 0.0, 0.0], ..DroneState::default() };
     for _ in 0..10 {
-        f.frame(&mut p, &mut d, &controls(), &settings(), STEP, &mut |_| {
-            Some(Target { point: [0.0; 3], fixed: true, pivot: [0.0; 3], surface: Some(([0.0; 3], 0.1)), selection: 1 })
+        f.frame(&mut p, &mut d, &controls(), &settings(), STEP, &mut |_: [f64; 3]| {
+            Some(Target { nearest: Some([0.0; 3]), floor: 0.1, ..target(0.0, 1) })
         });
     }
     assert!(near(p.position[0], 0.1) && d.velocity[0] >= 0.0, "{p:?} {d:?}");
@@ -152,7 +194,7 @@ fn the_pose_shown_is_between_the_last_two_steps() {
     // Zooming in 2x a second about the origin: a step and a half flown, the pose shown is halfway through the step
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
     let zooming = Controls { zoom: 2.0, ..controls() };
-    let mut origin = |_| at(0.0, 1);
+    let mut origin = sel(0.0, 1);
     assert_eq!(f.frame(&mut p, &mut d, &zooming, &settings(), 1.5 * STEP, &mut origin).steps, 1);
     let shown = f.shown(&p);
     assert!(near(p.scale, 2f64.powf(STEP)));
@@ -169,4 +211,141 @@ fn the_pose_shown_is_between_the_last_two_steps() {
     // Moved by the host itself: shown where it is
     f.hold();
     assert_eq!(f.shown(&p).position, p.position);
+}
+
+/// A vector turned by a quaternion (the core's rotation matrix)
+fn turned(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let m = eternal_return_core::physics::rotation_matrix(q);
+    [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
+}
+
+/// A world vector in the frame's own axes
+fn in_frame(frame: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    turned([frame[0], -frame[1], -frame[2], -frame[3]], v)
+}
+
+#[test]
+fn orbit_turns_the_drone_about_the_selected_object() {
+    // The orbit switch on, yawing at 1 rad/s for a second about the world's axes, the camera looking ahead: the drone
+    // goes a radian round the object, the same distance away, its frame turned with it
+    let s = vacuum();
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    let c = Controls { orbit: 1.0, commands: Commands { yaw_rate: 1.0, ..Commands::default() }, ..controls() };
+    for _ in 0..100 {
+        f.frame(&mut p, &mut d, &c, &s, STEP, &mut sel(0.0, 1));
+    }
+    let (sin, cos) = (-1f64).sin_cos();
+    assert!(near(p.position[0], 10.0 * cos) && near(p.position[1], 10.0 * sin), "{:?}", p.position);
+    let x = turned(p.frame, [1.0, 0.0, 0.0]);
+    assert!(near(x[0], cos) && near(x[1], sin), "the frame turned with it: {x:?}");
+}
+
+#[test]
+fn tidal_lock_keeps_the_object_at_the_same_angle() {
+    // Flying past the object at 10 m/s: from the first step on, the way to it and the drone's velocity stay the same
+    // in the drone's frame (it turns with its flight around the object)
+    let s = Settings { tidal_lock: true, ..vacuum() };
+    let (mut f, mut p) = (Features::new(0.1, 1e4), pose());
+    let mut d = DroneState { velocity: [0.0, 10.0, 0.0], ..DroneState::default() };
+    let way = |p: &Pose| {
+        let v = in_frame(p.frame, [-p.position[0], -p.position[1], -p.position[2]]);
+        let n = distance(v, [0.0; 3]);
+        v.map(|x| x / n)
+    };
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    let (first, velocity) = (way(&p), in_frame(p.frame, d.velocity));
+    for _ in 0..50 {
+        f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    }
+    let (now, v) = (way(&p), in_frame(p.frame, d.velocity));
+    assert!(distance(first, now) < 1e-9, "the way to it: {first:?} then {now:?}");
+    assert!(distance(velocity, v) < 1e-9, "the velocity: {velocity:?} then {v:?}");
+}
+
+#[test]
+fn gravity_pulls_toward_the_selected_object() {
+    // Gravity -9.81 with the object 10 away along -x: after a second the drone falls toward it at about 9.81 m/s (the
+    // first step, before anything was measured, pulled down the frame's Z)
+    let s = Settings { gravity: -9.81, ..vacuum() };
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    for _ in 0..100 {
+        f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    }
+    assert!(d.velocity[0] < -9.5 && d.velocity[0] > -9.9, "{:?}", d.velocity);
+    assert!(
+        d.velocity[2] < 0.0 && d.velocity[2] > -9.81 * STEP - 1e-12,
+        "the first step's fall, then pulled back up toward the object: {:?}",
+        d.velocity
+    );
+}
+
+#[test]
+fn wrap_jumps_by_whole_ranges_and_the_readouts_leave_it_out() {
+    // 10 m/s along x, wrapping at +-10 about the origin: a step past 10 comes back in at -10, and what's shown jumps
+    // with it; the speed reads 10 m/s, the jump of 20 m left out
+    let wrap = Wrap { ranges: [Some((-10.0, 10.0)); 3], rotation: NO_TURN, pivot: Some([0.0; 3]) };
+    let s = Settings { wrap: Some(wrap), ..vacuum() };
+    let (mut f, mut p) = (Features::new(0.1, 1e4), Pose { position: [9.95, 0.0, 0.0], ..pose() });
+    let mut d = DroneState { velocity: [10.0, 0.0, 0.0], ..DroneState::default() };
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    assert!((p.position[0] + 9.95).abs() < 1e-9, "{:?}", p.position);
+    assert!((f.shown(&p).position[0] + 10.05).abs() < 1e-9, "shown a step back, jumped too: {:?}", f.shown(&p));
+    for _ in 1..READ_STEPS {
+        f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    }
+    let r = f.readings.expect("read after READ_STEPS steps");
+    assert!((r.speed.unwrap() - 1.0).abs() < 1e-9, "log10 of 10 m/s: {r:?}");
+    assert!((r.altitude.unwrap() - p.position[0].abs().log10()).abs() < 1e-9 && r.scale == 0.0, "{r:?}");
+}
+
+#[test]
+fn a_loop_keeps_the_scale_within_its_limits() {
+    // Zooming in at 4 a second for two seconds, looping by 4 at scales 0.5 and 2: the drone stays within them, as far
+    // from the object for its size as it was
+    let s = Settings { min_scale: 0.5, max_scale: 2.0, loop_factor: Some(4.0), ..vacuum() };
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    let c = Controls { zoom: 0.25, ..controls() };
+    for _ in 0..200 {
+        f.frame(&mut p, &mut d, &c, &s, STEP, &mut sel(0.0, 1));
+        assert!((0.5..=2.0).contains(&p.scale), "{}", p.scale);
+    }
+    assert!(near(p.position[0] / p.scale, 10.0), "{p:?}");
+    assert!(near(f.clip_start / p.scale, 0.1), "the clip planes loop with it: {}", f.clip_start);
+}
+
+#[test]
+fn stop_at_surface_takes_back_a_step_through_a_plane() {
+    // Auto scale on Z alone measures to the plane z = 0; a step at 500 m/s from 1 above it would end 4 below: it's
+    // taken back to halfway to the plane instead
+    let z_only = SplitAxes { axes: [false, false, true], rotation: NO_TURN };
+    let s = Settings { auto_scale: true, auto_scale_axes: Some(z_only), ..vacuum() };
+    let (mut f, mut p) = (Features::new(0.1, 1e4), Pose { position: [0.0, 0.0, 1.0], ..pose() });
+    let mut d = DroneState::default();
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    d.velocity = [0.0, 0.0, -500.0];
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    assert!(near(p.position[2], 0.5), "{:?}", p.position);
+}
+
+#[test]
+fn a_long_orbit_stays_a_rotation() {
+    // Orbiting about the camera's axes for 30 s with the zoom scene's camera on its drone (a quaternion a hair off unit
+    // length): the drone's quaternions stay unit, its distance from the object kept
+    let c = [4.371138828673793e-08, -1.0, 6.716431288222727e-17, -6.716431288222727e-17];
+    let view = [0.5209147930145264, 0.38184893131256104, -0.45135077834129333, -0.6157284379005432];
+    let orientation = eternal_return_core::physics::quat_multiply(view, [c[0], -c[1], -c[2], -c[3]]);
+    let s = Settings { orbit_axes: OrbitAxes::Drone, camera: c, ..vacuum() };
+    let (mut f, mut d) = (Features::new(1.0, 1e5), DroneState::default());
+    let mut p = Pose { position: [27.5, 0.0, 0.0], orientation, frame: NO_TURN, scale: 10.0 };
+    let k = Controls {
+        orbit: 1.0,
+        commands: Commands { yaw_rate: 3.0, pitch_rate: 1.0, ..Commands::default() },
+        ..controls()
+    };
+    for _ in 0..3000 {
+        f.frame(&mut p, &mut d, &k, &s, STEP, &mut sel(0.0, 1));
+    }
+    let norm = |q: [f64; 4]| (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    assert!((norm(p.orientation) - 1.0).abs() < 1e-12 && (norm(p.frame) - 1.0).abs() < 1e-12, "{p:?}");
+    assert!((distance(p.position, [0.0; 3]) - 27.5).abs() < 1e-9, "{p:?}");
 }

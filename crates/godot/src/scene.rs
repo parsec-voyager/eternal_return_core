@@ -1,22 +1,24 @@
 //! A Blender scene of objects flown in Godot: the node ErScene loads what the add-on's tools/export_scene.py wrote
 //! (the meshes as glTF, each object's place and color, the triangles, the scene's flight) and flies the engine's drone
-//! through it (drone::Drone: the core's physics and scaling features) as ErSurfaceMap flies a map's, the same calls for
+//! through it (drone::Drone: the core's physics and flight features) as ErSurfaceMap flies a map's, the same calls for
 //! the fly script.
 //!
 //! The objects hang under one stage node, each placed about a base point in f64; the stage moves about the camera every
 //! frame, and the base moves to the camera only when it's gone REBASE clip starts from it (the objects placed again
 //! then), so a frame writes one transform however many objects there are, and a tiny object stays steady beside one
-//! 10^15 times its size. The nearest geometry (stop at surface, and auto scale's with the Mesh setting) is the
-//! triangles' nearest point (closest::Triangles). Auto scale measures to the selected object: its origin, or with the
-//! scene's Mesh setting its surface (here, the nearest geometry); the click selects what the view points at (the first
-//! triangle a ray from the camera hits). Each object takes its color (the palette's for its size's power of two) with
+//! 10^15 times its size. The nearest geometry (auto scale's, tidal lock's and gravity's with their Mesh settings) is
+//! the triangles' nearest point (closest::Triangles), and a step through a surface is the first triangle a ray along it
+//! hits (stop at surface). Auto scale measures to the selected object: its origin, or with the scene's Mesh setting
+//! its surface (here, the nearest geometry); orbit and zoom turn and scale about its origin; the click selects what the
+//! view points at (the first triangle a ray from the camera hits). Each object takes its color (the palette's for its size's power of two) with
 //! dark outlines. The drone stops SURFACE_FLOOR of an object's size off its surface: a mesh's corners are float32 in
 //! its own units, so a face of an object 10^15 across can't be drawn a hair from the camera (nearer, the screen went
 //! black).
 
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
 use crate::map::{Flight, color, field, flight, floats};
-use eternal_return_core::features::Target;
+use eternal_return_core::Quat;
+use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::closest::Triangles;
 use godot::classes::base_material_3d::Feature;
@@ -73,6 +75,7 @@ pub struct ErScene {
     owners: Vec<usize>,
     sizes: Vec<f64>,
     origins: Vec<V3>,
+    rotations: Vec<Quat>,
     names: Vec<String>,
     /// The selected object, and which selection it is (another starts auto scale over)
     selected: Option<usize>,
@@ -100,6 +103,7 @@ impl INode3D for ErScene {
             owners: Vec::new(),
             sizes: Vec::new(),
             origins: Vec::new(),
+            rotations: Vec::new(),
             names: Vec::new(),
             selected: None,
             selection: 0,
@@ -128,7 +132,8 @@ impl INode3D for ErScene {
         }
         let reach = REBASE * self.drone.features.clip_start;
         let far = |a: V3, b: V3| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
-        if self.origin.is_none_or(|o| !(far(o, shown.position) <= reach)) {
+        // Placed again when far, or when the distance isn't a number at all
+        if self.origin.is_none_or(|o| far(o, shown.position) > reach || far(o, shown.position).is_nan()) {
             let origin = shown.position;
             for (node, at) in self.objects.iter_mut() {
                 node.set_position(godot_axes([at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]]));
@@ -153,28 +158,60 @@ fn node_name(name: &str) -> String {
     name.chars().map(|c| if matches!(c, '.' | ':' | '@' | '/' | '"' | '%') { '_' } else { c }).collect()
 }
 
-/// The selected object to the drone at p, as the core's features take it: auto scale's point (the selected object's
-/// origin; with the Mesh setting or nothing selected, the nearest geometry's point), the pivot (its origin), the
-/// nearest surface and how near the drone may come to it
-#[allow(clippy::too_many_arguments)]
-fn measure(
-    triangles: &Triangles,
-    owners: &[usize],
-    sizes: &[f64],
-    origins: &[V3],
+/// What the drone flies through, for the core's features: the triangles (each one's object), the objects' sizes,
+/// origins and rotations, and the selected object
+struct Around<'a> {
+    triangles: &'a Triangles,
+    owners: &'a [usize],
+    sizes: &'a [f64],
+    origins: &'a [V3],
+    rotations: &'a [Quat],
     selected: Option<usize>,
     selection: u64,
-    mesh: bool,
-    p: V3,
-) -> Option<Target> {
-    let (point, _, t) = triangles.nearest_triangle(p)?;
-    let size = owners.get(t).and_then(|&o| sizes.get(o)).copied().unwrap_or(0.0);
-    let surface = Some((point, size * SURFACE_FLOOR));
-    Some(match (selected, mesh) {
-        (Some(o), false) => Target { point: origins[o], fixed: true, pivot: origins[o], surface, selection },
-        (Some(o), true) => Target { point, fixed: false, pivot: origins[o], surface, selection },
-        (None, _) => Target { point, fixed: false, pivot: point, surface, selection: 0 },
-    })
+}
+
+impl Surroundings for Around<'_> {
+    /// The selected object from p: its origin and rotation, the nearest geometry (the scene's triangles: the selected
+    /// object's surface wherever it's near, as in the add-on's mesh mode) and SURFACE_FLOOR of its object's size; with
+    /// nothing selected, the nearest geometry's point (selection 0)
+    fn measure(&mut self, p: V3) -> Option<Target> {
+        let (point, _, t) = self.triangles.nearest_triangle(p)?;
+        let size = self.owners.get(t).and_then(|&o| self.sizes.get(o)).copied().unwrap_or(0.0);
+        let near = Target {
+            origin: point,
+            nearest: Some(point),
+            floor: size * SURFACE_FLOOR,
+            surface_only: false,
+            rotation: [1.0, 0.0, 0.0, 0.0],
+            selection: 0,
+        };
+        Some(match self.selected {
+            Some(o) => {
+                Target { origin: self.origins[o], rotation: self.rotations[o], selection: self.selection, ..near }
+            }
+            None => near,
+        })
+    }
+
+    /// The first triangle the move from a to b passes through: the signed distances of a and b from its plane, if they
+    /// lie on its two sides
+    fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let (along, t) = self.triangles.ray(a, d)?;
+        if along > 1.0 {
+            return None;
+        }
+        let [p, q, r] = self.triangles.triangle(t);
+        let (u, v) = ([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [r[0] - p[0], r[1] - p[1], r[2] - p[2]]);
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if length == 0.0 {
+            return None;
+        }
+        let side = |x: V3| ((x[0] - p[0]) * n[0] + (x[1] - p[1]) * n[1] + (x[2] - p[2]) * n[2]) / length;
+        let (s, e) = (side(a), side(b));
+        ((s > 0.0 && e <= 0.0) || (s < 0.0 && e >= 0.0)).then_some((s, e))
+    }
 }
 
 impl ErScene {
@@ -212,6 +249,9 @@ impl ErScene {
                 entry.get("triangles").and_then(|c| c.as_u64()).ok_or("an object's count of triangles")? as usize;
             self.sizes.push(entry.get("size").and_then(|s| s.as_f64()).unwrap_or(0.0));
             self.origins.push(floats(entry, "location")?.try_into().map_err(|_| "an object's location")?);
+            let rotation: Vec<f64> =
+                entry.get("rotation").map(|_| floats(entry, "rotation")).transpose()?.unwrap_or_default();
+            self.rotations.push(rotation.try_into().unwrap_or([1.0, 0.0, 0.0, 0.0]));
             self.names.push(name.as_str().unwrap_or("").to_string());
             self.owners.extend(std::iter::repeat_n(k, count));
         }
@@ -307,11 +347,16 @@ impl ErScene {
     /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame())
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
         let (Ok(flight), Some(triangles)) = (self.flight.as_ref(), self.triangles.as_ref()) else { return };
-        let (owners, sizes, origins, selected, selection) =
-            (&self.owners, &self.sizes, &self.origins, self.selected, self.selection);
-        let mesh = flight.auto_scale_mesh;
-        let mut measured = |p: V3| measure(triangles, owners, sizes, origins, selected, selection, mesh, p);
-        self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut measured);
+        let mut around = Around {
+            triangles,
+            owners: &self.owners,
+            sizes: &self.sizes,
+            origins: &self.origins,
+            rotations: &self.rotations,
+            selected: self.selected,
+            selection: self.selection,
+        };
+        self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 }
 
@@ -367,14 +412,8 @@ impl ErScene {
     #[func]
     fn click_pressed(&self, raw: f64) -> bool {
         let Ok(f) = self.flight.as_ref() else { return false };
-        eternal_return_core::features::convert_control(
-            raw,
-            f.click_invert,
-            true,
-            f.click_centered,
-            f.click_deadzone,
-            2.0,
-        ) > 2f64.sqrt()
+        eternal_return_core::features::control_position(raw, f.click_invert, true, f.click_centered, f.click_deadzone)
+            > 0.5
     }
 
     /// How far the camera is from the nearest geometry (world units)
@@ -429,6 +468,12 @@ impl ErScene {
     #[func]
     fn background(&self) -> Color {
         self.background
+    }
+
+    /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each
+    #[func]
+    fn readouts(&self) -> GString {
+        GString::from(self.flight.as_ref().map(|f| self.drone.readouts(f)).unwrap_or_default().as_str())
     }
 
     #[func]

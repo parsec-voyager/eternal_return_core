@@ -1,17 +1,22 @@
-//! The drone's scaling features (the add-on's flight.py FlightFeatures, their scaling part): what the brake, auto
-//! scale, the scale and zoom controls and lens clip do to the drone, in the add-on's order, applied to the drone's pose
-//! (where its camera is, which way it's turned, how big it is) in f64. Each feature reads what the one before left and
-//! the host writes the pose once a frame: one rounding into a float32 host, the camera read off the pose, not worked
-//! out again.
+//! The drone's flight features (the add-on's flight.py FlightFeatures): what the brake, auto scale, the scale and zoom
+//! controls, lens clip, stop at surface, tidal lock, gravity, orbit, wrap and loop do to the drone, in the add-on's
+//! order, applied to the drone's pose (where its camera is, which way it and its physics' frame are turned, how big it
+//! is) in f64; and the HUD's readouts (the add-on's odometer.py: Altitude, Speed, Scale and Scale Speed in the world's
+//! meters, jumps left out). Each feature reads what the one before left and the host writes the pose once a frame: one
+//! rounding into a float32 host, the camera read off the pose, not worked out again.
 //!
 //! The physics steps in fixed STEPs (the add-on's 0.01 s tick) whatever the host's frame rate, so the drone flies the
 //! same on a 60 Hz screen and a 120 Hz headset; the host shows the pose between the last two steps (shown()). Each step
-//! measures the selected object once (the host's measure, after the physics moved the drone) and carries that through
-//! its own moves, which scale about the camera or the pivot and so change the distance by a known factor; only a zoom
-//! toward a surface (the Mesh setting) measures again. The features have no scale limit or loop of their own: a float64
-//! host needs neither (min_scale and max_scale are settings, a float32 host's).
+//! measures the selected object once (Surroundings::measure(), after the physics moved the drone) and carries that
+//! through its own moves, which scale about the camera or the pivot or turn about the pivot, and so change it in known
+//! ways; only a zoom toward a surface (the Mesh setting), a wrap or a loop measures again. The physics flies in its own
+//! frame, as the add-on's flies in the Drone object's space: tidal lock and orbit turn the frame, so the drone's
+//! velocity and the way auto leveling levels turn with it. The scale limits are settings: a float64 host needs none,
+//! except where a self-similar scene loops at them.
 
-use crate::physics::{Commands, DroneParams, DroneState, Quat, Vec3, step};
+use crate::physics::{
+    Commands, DroneParams, DroneState, Quat, Vec3, quat_from_euler_xyz, quat_multiply, rotation_matrix, step,
+};
 
 /// The fixed step (s): the add-on's tick
 pub const STEP: f64 = 0.01;
@@ -24,18 +29,26 @@ pub const GROWTH_BUFFER: f64 = 0.01;
 const BOUNDED_BUFFER: f64 = 0.01;
 /// The brake thickens the air up to this density (kg/m^3)
 pub const MAX_DRAG: f64 = 33_000_000.0;
+/// Tidal lock turns the drone by at most this much a step (rad): a bigger change of direction is a jump (the drone
+/// flew through the object's center), not flight around it
+pub const TIDAL_LOCK_MOST: f64 = std::f64::consts::FRAC_PI_2;
+/// The readouts are measured over this many steps (0.1 s: the add-on's 6 frames at 60 fps)
+pub const READ_STEPS: u32 = 10;
 
-/// The drone's pose: where its camera is (world or map units), its orientation (the physics'), and its scale (world
-/// units a drone meter)
+/// The drone's pose: where its camera is (world or map units), the drone's orientation (the physics', in the world's
+/// axes), the physics' frame (the add-on's Drone object's rotation: auto leveling levels to its Z, gravity pulls along
+/// it with nothing selected; tidal lock and orbit turn it), and its scale (world units a drone meter)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
     pub position: Vec3,
     pub orientation: Quat,
+    pub frame: Quat,
     pub scale: f64,
 }
 
-/// A frame's controls: the flight's commands (the rates' sticks_to_commands()), and the scale, zoom and lens clip
-/// controls' factors a second and the brake's (each 1 at rest: convert_control())
+/// A frame's controls: the flight's commands (the rates' sticks_to_commands()), the scale, zoom and lens clip
+/// controls' factors a second and the brake's (each 1 at rest: convert_control()), and the orbit switch (0 to 1:
+/// control_position(); past 0, the sticks' turns turn the drone about the selected object too)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Controls {
     pub commands: Commands,
@@ -43,16 +56,52 @@ pub struct Controls {
     pub zoom: f64,
     pub lens_clip: f64,
     pub brake: f64,
+    pub orbit: f64,
 }
 
-/// The scene's settings for the features: auto scale on; Bounded (the scale control grows the drone, and lens clip
-/// pushes the clip start, only as far as what auto scale measures to allows); the default clip start (drone meters:
-/// the lower bound); whether scaling and zooming scale the clip planes too; Auto Brake and its factor; the drone's
-/// scale's limits (a float32 host's; 0 and infinity for none); and the physics (gravity: its strength toward what
-/// auto scale measures to)
+/// Split Axes: measured along the chosen axes only (of the world's, turned by rotation): to the line (two axes) or
+/// plane (one axis) through the point measured to
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplitAxes {
+    pub axes: [bool; 3],
+    pub rotation: Quat,
+}
+
+/// The axes orbit turns about: the drone camera's, the selected object's, or the world's
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrbitAxes {
+    Drone,
+    Selected,
+    World,
+}
+
+/// Wrap: the camera kept within each range (None: that axis doesn't wrap) along the world's axes turned by rotation,
+/// measured from pivot (None: the selected object's origin, or with nothing selected the world's), by jumps of whole
+/// ranges
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wrap {
+    pub ranges: [Option<(f64, f64)>; 3],
+    pub rotation: Quat,
+    pub pivot: Option<Vec3>,
+}
+
+/// The scene's settings for the features:
+/// - auto scale on, with its Mesh setting (to the selected object's surface, not its origin) and Split Axes; Bounded
+///   (the scale control grows the drone, and lens clip pushes the clip start, only as far as what auto scale measures
+///   to allows); the default clip start (drone meters: the lower bound); whether scaling and zooming scale the clip
+///   planes too; Auto Brake and its factor
+/// - the drone's scale's limits (0 and infinity for none: a float64 host's, unless the scene loops) and the loop's
+///   factor (None: no loop, held at the limits), and whether a loop goes deeper into the world (a self-similar map's:
+///   relabels its meters) or only jumps the drone (a plain mesh's)
+/// - tidal lock, with its own Mesh setting and Split Axes; gravity's Mesh setting; the axes orbit turns about, the
+///   camera's rotation on the drone and its tilt (past 45 degrees, orbit's yaw turns about the view)
+/// - wrap; the meters a world unit is (log2: the scene's unit scale)
+/// - the physics, and gravity: its strength (negative pulls toward the selected object, or down the frame's Z)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     pub auto_scale: bool,
+    pub auto_scale_mesh: bool,
+    pub auto_scale_axes: Option<SplitAxes>,
     pub bounded: bool,
     pub default_clip_start: f64,
     pub scale_lens_clip: bool,
@@ -61,21 +110,53 @@ pub struct Settings {
     pub brake_factor: f64,
     pub min_scale: f64,
     pub max_scale: f64,
+    pub loop_factor: Option<f64>,
+    pub loops_go_deeper: bool,
+    pub tidal_lock: bool,
+    pub tidal_lock_mesh: bool,
+    pub tidal_lock_axes: Option<SplitAxes>,
+    pub gravity_mesh: bool,
+    pub orbit_axes: OrbitAxes,
+    pub camera: Quat,
+    pub camera_tilt: f64,
+    pub wrap: Option<Wrap>,
+    pub unit_log2: f64,
     pub physics: DroneParams,
     pub gravity: f64,
 }
 
-/// The selected object to the drone, as the host measures it: the point auto scale measures to and gravity pulls
-/// toward (its origin; with the Mesh setting, the nearest point of its surface), whether that point stays put when the
-/// drone moves (an origin does), the pivot zoom scales about (its origin), the nearest surface with how near the drone
-/// may come to it (stop at surface), and which selection it is (another starts auto scale over)
+/// The selected object to the drone, as the host measures it: its origin (the pivot zoom and orbit scale and turn
+/// about, and what auto scale, tidal lock and gravity measure to without their Mesh settings), the nearest point of its
+/// surface (with their Mesh settings) if the host has one, how near the drone may come to that (a float32 host's
+/// precision floor, 0 for none), whether it's always measured to its surface (a surface map: its origin is its center),
+/// its rotation (orbit about its axes) and which selection it is (another starts auto scale over)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Target {
-    pub point: Vec3,
-    pub fixed: bool,
-    pub pivot: Vec3,
-    pub surface: Option<(Vec3, f64)>,
+    pub origin: Vec3,
+    pub nearest: Option<Vec3>,
+    pub floor: f64,
+    pub surface_only: bool,
+    pub rotation: Quat,
     pub selection: u64,
+}
+
+/// What the drone flies through, as the host knows it
+pub trait Surroundings {
+    /// The selected object measured from p (None: nothing selected)
+    fn measure(&mut self, p: Vec3) -> Option<Target>;
+
+    /// Whether the straight move from a to b crosses the selected object's surface (stop at surface, with the Mesh
+    /// setting or on a surface map): the signed distances of a and b from it if so
+    fn crossing(&mut self, _a: Vec3, _b: Vec3) -> Option<(f64, f64)> {
+        None
+    }
+}
+
+/// A measure alone (no surface to cross)
+impl<F: FnMut(Vec3) -> Option<Target>> Surroundings for F {
+    fn measure(&mut self, p: Vec3) -> Option<Target> {
+        self(p)
+    }
 }
 
 /// What a frame did: how many steps it flew, and the last step's distance to what auto scale measures to
@@ -85,17 +166,93 @@ pub struct Frame {
     pub distance: Option<f64>,
 }
 
-/// The features' state from step to step: the clip planes (world units), auto scale's reference distance and what it
-/// still owes, the selection it's for, the brake's density, the time not yet stepped and the pose a step ago
+/// The HUD's readouts (the add-on's hud.set_readings()), as log10s: the altitude in meters (None at 0; below: under
+/// the world's Z = 0, with nothing selected), the speed in meters a second (None standing still), the drone's true
+/// scale and its change a second
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Readings {
+    pub altitude: Option<f64>,
+    pub below: bool,
+    pub speed: Option<f64>,
+    pub scale: f64,
+    pub scale_speed: f64,
+}
+
+/// The path the drone flies, jumps left out (the add-on's odometer.Odometer), read every READ_STEPS steps
+#[derive(Debug, Clone, Default)]
+struct Odometer {
+    /// Where the path was last added up to
+    last: Option<Vec3>,
+    /// The path since the window started, in meters times 2^-reference (the units of a window are a few loops apart at
+    /// most, so it stays in range at any depth), and the unit the last stretch was in
+    path: f64,
+    reference: f64,
+    unit: f64,
+    /// The true scale (log2) when the window started, jumps' changes left out, and the steps since
+    start_scale: f64,
+    steps: u32,
+}
+
+impl Odometer {
+    /// The first window, from p, a unit 2^unit meters, the true scale (log2) scale
+    fn start(&mut self, p: Vec3, unit: f64, scale: f64) {
+        (self.last, self.reference, self.unit, self.start_scale) = (Some(p), unit, unit, scale);
+    }
+
+    fn add(&mut self, p: Vec3) {
+        if let Some(last) = self.last {
+            self.path += length(sub(p, last)) * (self.unit - self.reference).exp2();
+        }
+        self.last = Some(p);
+    }
+
+    /// A jump from before to after (a wrap, a loop): the flight up to it counts, the move doesn't, nor the true
+    /// scale's change (scale_change, log2)
+    fn jump(&mut self, before: Vec3, after: Vec3, unit: f64, scale_change: f64) {
+        self.add(before);
+        self.last = Some(after);
+        self.unit = unit;
+        self.start_scale += scale_change;
+    }
+
+    /// The end of a step at p: once READ_STEPS have gone by, (log10 of the speed in meters a second, or None; the true
+    /// scale's change a second as a log10)
+    fn read(&mut self, p: Vec3, unit: f64, scale: f64) -> Option<(Option<f64>, f64)> {
+        self.add(p);
+        self.unit = unit;
+        self.steps += 1;
+        if self.steps < READ_STEPS {
+            return None;
+        }
+        let seconds = self.steps as f64 * STEP;
+        let log2 = std::f64::consts::LOG10_2;
+        let speed = (self.path > 0.0).then(|| self.path.log10() + self.reference * log2 - seconds.log10());
+        let scale_speed = (scale - self.start_scale) * log2 / seconds;
+        (self.path, self.reference, self.start_scale, self.steps) = (0.0, unit, scale, 0);
+        Some((speed, scale_speed))
+    }
+}
+
+/// The features' state from step to step: the clip planes (world units), the readouts, auto scale's reference distance
+/// and what it still owes, the selection it's for, the brake's density, gravity's pull (world axes, m/s^2), where the
+/// last step ended (stop at surface) and the way to what tidal lock keeps at its angle then, the meters a unit is past
+/// the scene's (log2: loops of a world that goes deeper, the host's rescales), the odometer, the time not yet stepped
+/// and the pose a step ago
 #[derive(Debug, Clone)]
 pub struct Features {
     pub clip_start: f64,
     pub clip_end: f64,
+    pub readings: Option<Readings>,
     reference: Option<f64>,
     remainder: f64,
     selection: Option<u64>,
     brake_density: Option<f64>,
-    gravity_toward: Option<Vec3>,
+    pull: Option<Vec3>,
+    surface_start: Option<(u64, Vec3)>,
+    tidal: Option<(u64, Vec3)>,
+    relabel: f64,
+    looped: bool,
+    odometer: Odometer,
     left: f64,
     before: Option<Pose>,
 }
@@ -104,14 +261,70 @@ fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn length(a: Vec3) -> f64 {
-    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+fn add(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-/// A control's factor from its raw position (-1 to 1) as the add-on converts it (controls.convert_control()):
-/// inverted, a one-way control's stick mapped to 0..1 (unless it's centered, whose lower half does nothing), the
-/// deadzone cut out (the rest of the stick stretched over the whole range), and the factor raised to it
-pub fn convert_control(raw: f64, invert: bool, one_way: bool, centered: bool, deadzone: f64, factor: f64) -> f64 {
+fn times(a: Vec3, s: f64) -> Vec3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn length(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+/// q at unit length: the features compose turns every step, and a turn's rounding, fed through the frame and the
+/// camera into the next turn, grew without bound (an orbit's quaternions overflowed in under half a second)
+fn unit(q: Quat) -> Quat {
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
+}
+
+fn conj(q: Quat) -> Quat {
+    [q[0], -q[1], -q[2], -q[3]]
+}
+
+/// v turned by q
+fn rotate(q: Quat, v: Vec3) -> Vec3 {
+    let m = rotation_matrix(q);
+    [dot(m[0], v), dot(m[1], v), dot(m[2], v)]
+}
+
+/// The turn by angle about a unit axis
+fn turn_by(axis: Vec3, angle: f64) -> Quat {
+    let (s, c) = (0.5 * angle).sin_cos();
+    [c, axis[0] * s, axis[1] * s, axis[2] * s]
+}
+
+impl SplitAxes {
+    /// v's part along the chosen axes (world axes)
+    pub fn project(&self, v: Vec3) -> Vec3 {
+        let mut local = rotate(conj(self.rotation), v);
+        for (x, on) in local.iter_mut().zip(self.axes) {
+            if !on {
+                *x = 0.0;
+            }
+        }
+        rotate(self.rotation, local)
+    }
+}
+
+fn split(v: Vec3, axes: Option<SplitAxes>) -> Vec3 {
+    axes.map_or(v, |a| a.project(v))
+}
+
+/// A control's position from its raw one (-1 to 1) as the add-on reads it (controls.convert_control()): inverted, a
+/// one-way control's stick mapped to 0..1 (unless it's centered, whose lower half does nothing), the deadzone cut out
+/// (the rest of the stick stretched over the whole range)
+pub fn control_position(raw: f64, invert: bool, one_way: bool, centered: bool, deadzone: f64) -> f64 {
     let mut x = if invert { -raw } else { raw };
     if one_way {
         if !centered {
@@ -126,7 +339,27 @@ pub fn convert_control(raw: f64, invert: bool, one_way: bool, centered: bool, de
             ((x.abs() - deadzone) / (1.0 - deadzone)).clamp(0.0, 1.0).copysign(x)
         };
     }
-    factor.powf(x)
+    x
+}
+
+/// A factor control's factor a second from its raw position: its factor raised to its position (control_position())
+pub fn convert_control(raw: f64, invert: bool, one_way: bool, centered: bool, deadzone: f64, factor: f64) -> f64 {
+    factor.powf(control_position(raw, invert, one_way, centered, deadzone))
+}
+
+impl Target {
+    /// What auto scale and gravity (mesh: their Mesh setting) measure to: the nearest surface point, or the origin
+    fn point(&self, mesh: bool) -> Vec3 {
+        match self.nearest {
+            Some(p) if mesh || self.surface_only => p,
+            _ => self.origin,
+        }
+    }
+
+    /// Whether that point stays put as the drone moves (an origin does)
+    fn fixed(&self, mesh: bool) -> bool {
+        self.nearest.is_none() || !(mesh || self.surface_only)
+    }
 }
 
 impl Features {
@@ -135,28 +368,39 @@ impl Features {
         Features {
             clip_start,
             clip_end,
+            readings: None,
             reference: None,
             remainder: 1.0,
             selection: None,
             brake_density: None,
-            gravity_toward: None,
+            pull: None,
+            surface_start: None,
+            tidal: None,
+            relabel: 0.0,
+            looped: false,
+            odometer: Odometer::default(),
             left: 0.0,
             before: None,
         }
     }
 
-    /// The host's units made s times bigger (a surface map's loop): the clip planes, the distances and the pose a step
-    /// ago with them (the host moves the pose itself)
+    /// The host's world relabeled: its units made s times bigger and its origin moved to offset (a map's loop: a unit
+    /// is s times fewer meters; its recenter, s = 1). The pose is the host's to move; what the features keep in its
+    /// units moves with it.
     pub fn rescale(&mut self, s: f64, offset: Vec3) {
         self.clip_start *= s;
         self.clip_end *= s;
         self.reference = self.reference.map(|r| r * s);
-        let moved = |p: Vec3| [offset[0] + s * p[0], offset[1] + s * p[1], offset[2] + s * p[2]];
-        self.gravity_toward = self.gravity_toward.map(moved);
+        let moved = |p: Vec3| add(offset, times(p, s));
+        if let Some((_, p)) = self.surface_start.as_mut() {
+            *p = moved(*p);
+        }
         if let Some(before) = self.before.as_mut() {
             before.position = moved(before.position);
             before.scale *= s;
         }
+        self.odometer.last = self.odometer.last.map(moved);
+        self.relabel -= s.log2();
     }
 
     /// The pose moved by the host itself (not stepped: free flight, a jump): nothing to show between
@@ -170,22 +414,28 @@ impl Features {
         let Some(before) = self.before else { return *pose };
         let t = (self.left / STEP).clamp(0.0, 1.0);
         let p = |k: usize| before.position[k] + (pose.position[k] - before.position[k]) * t;
-        let (a, mut b) = (before.orientation, pose.orientation);
-        if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0 {
-            b = [-b[0], -b[1], -b[2], -b[3]];
-        }
-        let q: Vec<f64> = (0..4).map(|k| a[k] + (b[k] - a[k]) * t).collect();
-        let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+        let between = |a: Quat, mut b: Quat| {
+            if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0 {
+                b = [-b[0], -b[1], -b[2], -b[3]];
+            }
+            let q = [0, 1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t);
+            let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+            q.map(|x| x / n)
+        };
         let scale = if before.scale > 0.0 && pose.scale > 0.0 {
             before.scale * (pose.scale / before.scale).powf(t)
         } else {
             pose.scale
         };
-        Pose { position: [p(0), p(1), p(2)], orientation: [q[0] / n, q[1] / n, q[2] / n, q[3] / n], scale }
+        Pose {
+            position: [p(0), p(1), p(2)],
+            orientation: between(before.orientation, pose.orientation),
+            frame: between(before.frame, pose.frame),
+            scale,
+        }
     }
 
-    /// A frame of dt (s): as many STEPs as it has time for, each the physics then the features (step()); measure(the
-    /// camera's position) is the host's measure of the selected object (None: nothing selected)
+    /// A frame of dt (s): as many STEPs as it has time for, each the physics then the features (step())
     pub fn frame(
         &mut self,
         pose: &mut Pose,
@@ -193,91 +443,75 @@ impl Features {
         controls: &Controls,
         settings: &Settings,
         dt: f64,
-        measure: &mut dyn FnMut(Vec3) -> Option<Target>,
+        world: &mut dyn Surroundings,
     ) -> Frame {
         self.left += dt.clamp(0.0, MOST_FRAME);
         let mut frame = Frame { steps: 0, distance: None };
         while self.left >= STEP {
             self.left -= STEP;
             self.before = Some(*pose);
-            frame.distance = self.step(pose, drone, controls, settings, measure);
+            frame.distance = self.step(pose, drone, controls, settings, world);
             frame.steps += 1;
         }
         frame
     }
 
-    /// One STEP, in the add-on's order: the brake, the physics (gravity toward what auto scale measured last), the
-    /// measure, stop at surface, auto scale, the scale control, zoom, lens clip. The distance to what auto scale
-    /// measures to, if anything's selected.
+    /// One STEP, in the add-on's order: the brake; the physics (in its frame, gravity's pull as the last step left
+    /// it); the measure; stop at surface; tidal lock; wrap; auto scale, the scale control and zoom (each looping at the
+    /// scale's limits if the scene loops); orbit; lens clip; wrap again; then what the next step reads (where it ended,
+    /// the way tidal lock keeps, gravity's pull) and the readouts. The distance to what auto scale measures to, if
+    /// anything's selected.
     fn step(
         &mut self,
         pose: &mut Pose,
         drone: &mut DroneState,
         controls: &Controls,
         settings: &Settings,
-        measure: &mut dyn FnMut(Vec3) -> Option<Target>,
+        world: &mut dyn Surroundings,
     ) -> Option<f64> {
-        let density = self.brake(controls, settings);
-        let mut params = settings.physics;
-        params.air_density = density;
-        params.gravity = match self.gravity_toward {
-            Some(toward) if settings.gravity != 0.0 => {
-                let d = sub(toward, pose.position);
-                let n = length(d);
-                if n > 0.0 {
-                    [
-                        d[0] / n * settings.gravity.abs(),
-                        d[1] / n * settings.gravity.abs(),
-                        d[2] / n * settings.gravity.abs(),
-                    ]
-                } else {
-                    [0.0; 3]
-                }
-            }
-            _ => [0.0; 3],
-        };
-        let next = step(
-            &DroneState { position: [0.0; 3], velocity: drone.velocity, orientation: pose.orientation },
-            &controls.commands,
-            &params,
-            STEP,
-        );
-        for k in 0..3 {
-            pose.position[k] += next.position[k] * pose.scale;
+        self.looped = false;
+        if self.odometer.last.is_none() {
+            let unit = settings.unit_log2 + self.relabel;
+            self.odometer.start(pose.position, unit, self.true_scale(pose, unit));
         }
-        (drone.velocity, pose.orientation) = (next.velocity, next.orientation);
-        let Some(mut target) = measure(pose.position) else {
-            self.gravity_toward = None;
-            self.reference = None;
+        self.physics(pose, drone, controls, settings);
+        let Some(mut target) = world.measure(pose.position) else {
+            (self.pull, self.reference, self.surface_start, self.tidal) = (None, None, None, None);
             // The scale control works with nothing selected (unbounded); zoom and Bounded need something
             if controls.scale != 1.0 {
-                self.scale_about(pose, controls.scale.powf(STEP), None, settings.scale_lens_clip, false, settings);
+                self.scale_about(
+                    pose,
+                    controls.scale.powf(STEP),
+                    None,
+                    settings.scale_lens_clip,
+                    false,
+                    None,
+                    settings,
+                );
             }
             self.lens_clip(None, controls, settings, pose);
+            self.wrap(pose, None, settings);
+            self.read(pose, None, settings);
             return None;
         };
-        // Stop at surface: no nearer the nearest surface than it allows
-        if let Some((point, floor)) = target.surface {
-            let away = sub(pose.position, point);
-            let d = length(away);
-            if d < floor {
-                let out = if d > 0.0 { [away[0] / d, away[1] / d, away[2] / d] } else { [0.0, 0.0, 1.0] };
-                pose.position = [point[0] + out[0] * floor, point[1] + out[1] * floor, point[2] + out[2] * floor];
-                let v = drone.velocity;
-                let into = v[0] * out[0] + v[1] * out[1] + v[2] * out[2];
-                if into < 0.0 {
-                    drone.velocity = [v[0] - into * out[0], v[1] - into * out[1], v[2] - into * out[2]];
-                }
-            }
+        self.stop_at_surface(pose, drone, &target, settings, world);
+        if settings.tidal_lock {
+            self.tidal_lock(pose, drone, &target, settings);
         }
         if self.selection != Some(target.selection) {
             self.selection = Some(target.selection);
             self.reference = None;
             self.remainder = 1.0;
         }
-        let mut distance = length(sub(pose.position, target.point));
+        // Wrapped before measuring too: a fast drone can leave the repeating part of the world in a step, and measured
+        // from out there, auto scale would grow it for being far away. The distance after the jump is the real one.
+        if self.wrap(pose, Some(&target), settings) {
+            target = world.measure(pose.position)?;
+        }
+        let mut distance = self.distance(pose, &target, settings);
+        let looping = Some(target.point(settings.auto_scale_mesh));
         if settings.auto_scale {
-            self.auto_scale(pose, distance, controls, settings);
+            self.auto_scale(pose, distance, controls, settings, looping);
         } else {
             // Turned back on, auto scale starts over from the distance then
             self.reference = None;
@@ -290,27 +524,277 @@ impl Features {
                 factor = factor.min(self.growth_room(distance, pose, settings));
             }
             // Scaling by hand changes the drone's scale for its distance: it applies to what auto scale still owes
-            let held =
-                self.scale_about(pose, factor * self.remainder, None, settings.scale_lens_clip, bounded, settings);
+            let held = self.scale_about(
+                pose,
+                factor * self.remainder,
+                None,
+                settings.scale_lens_clip,
+                bounded,
+                looping,
+                settings,
+            );
             self.remainder = self.owed(held, settings);
         }
         if controls.zoom != 1.0 {
             let factor = controls.zoom.powf(STEP);
-            let applied = factor
-                / self.scale_about(pose, factor, Some(target.pivot), settings.scale_lens_clip_zoom, false, settings);
-            if target.fixed {
+            let held = self.scale_about(
+                pose,
+                factor,
+                Some(target.origin),
+                settings.scale_lens_clip_zoom,
+                false,
+                looping,
+                settings,
+            );
+            let applied = factor / held;
+            if target.fixed(settings.auto_scale_mesh) {
                 distance *= applied;
-            } else if let Some(again) = measure(pose.position) {
+            } else if !self.looped
+                && let Some(again) = world.measure(pose.position)
+            {
                 // A surface moves relative to the camera as it zooms: measured again
                 target = again;
-                distance = length(sub(pose.position, target.point));
+                distance = self.distance(pose, &target, settings);
             }
             // Zooming moves the drone and its size alike: auto scale's reference goes with it
             self.reference = self.reference.map(|r| r * applied);
         }
+        if self.looped {
+            // A loop jumped the drone: measured again, and auto scale's reference scaled by the jump, which isn't
+            // flight
+            let again = world.measure(pose.position)?;
+            let old = distance;
+            target = again;
+            distance = self.distance(pose, &target, settings);
+            if old > 0.0 {
+                self.reference = self.reference.map(|r| r * distance / old);
+            }
+        }
+        if controls.orbit > 0.0 {
+            self.orbit(pose, drone, &mut target, controls, settings);
+        }
         self.lens_clip(Some(distance), controls, settings, pose);
-        self.gravity_toward = Some(target.point);
+        if self.wrap(pose, Some(&target), settings)
+            && let Some(again) = world.measure(pose.position)
+        {
+            target = again;
+            distance = self.distance(pose, &target, settings);
+        }
+        self.surface_start = settings.auto_scale.then_some((target.selection, pose.position));
+        self.tidal = settings.tidal_lock.then(|| (target.selection, self.tidal_direction(pose, &target, settings)));
+        self.pull = Some(self.gravity_pull(pose, &target, settings));
+        self.read(pose, Some(distance), settings);
         Some(distance)
+    }
+
+    /// The brake, then one STEP of the physics in its frame (the add-on's Drone object's space): the drone's velocity
+    /// and orientation into the frame's axes and back, its move scaled into world units
+    fn physics(&mut self, pose: &mut Pose, drone: &mut DroneState, controls: &Controls, settings: &Settings) {
+        let mut params = settings.physics;
+        params.air_density = self.brake(controls, settings);
+        let into = conj(pose.frame);
+        // Gravity: the last step's pull toward the selected object, or with nothing selected, down the frame's Z
+        let pull = self.pull.unwrap_or_else(|| rotate(pose.frame, [0.0, 0.0, settings.gravity]));
+        params.gravity = rotate(into, pull);
+        let local = DroneState {
+            position: [0.0; 3],
+            velocity: rotate(into, drone.velocity),
+            orientation: quat_multiply(into, pose.orientation),
+        };
+        let next = step(&local, &controls.commands, &params, STEP);
+        pose.position = add(pose.position, times(rotate(pose.frame, next.position), pose.scale));
+        drone.velocity = rotate(pose.frame, next.velocity);
+        pose.orientation = unit(quat_multiply(pose.frame, next.orientation));
+    }
+
+    /// The distance auto scale keeps the drone's scale in step with: to what it measures to, along its Split Axes
+    fn distance(&self, pose: &Pose, target: &Target, settings: &Settings) -> f64 {
+        length(split(sub(target.point(settings.auto_scale_mesh), pose.position), settings.auto_scale_axes))
+    }
+
+    /// The way to what tidal lock keeps at its angle: the selected object's origin, or with its Mesh setting its
+    /// nearest surface point, along its Split Axes
+    fn tidal_direction(&self, pose: &Pose, target: &Target, settings: &Settings) -> Vec3 {
+        let point = if settings.tidal_lock_mesh { target.nearest.unwrap_or(target.origin) } else { target.origin };
+        split(sub(point, pose.position), settings.tidal_lock_axes)
+    }
+
+    /// Gravity's pull (world axes, m/s^2): its strength toward what it measures to (its origin, or with its Mesh
+    /// setting its surface), along auto scale's Split Axes; negative strengths pull in
+    fn gravity_pull(&self, pose: &Pose, target: &Target, settings: &Settings) -> Vec3 {
+        let down = split(sub(target.point(settings.gravity_mesh), pose.position), settings.auto_scale_axes);
+        let n = length(down);
+        if n > 0.0 && settings.gravity != 0.0 { times(down, -settings.gravity / n) } else { [0.0; 3] }
+    }
+
+    /// The drone turned by turn about pivot: its camera, its orientation and frame, and its velocity with them
+    fn turn_about(pose: &mut Pose, drone: &mut DroneState, turn: Quat, pivot: Vec3) {
+        pose.position = add(pivot, rotate(turn, sub(pose.position, pivot)));
+        let turn = unit(turn);
+        pose.orientation = unit(quat_multiply(turn, pose.orientation));
+        pose.frame = unit(quat_multiply(turn, pose.frame));
+        drone.velocity = rotate(turn, drone.velocity);
+    }
+
+    /// Stop at surface (with auto scale): a step that carried the drone through the surface auto scale measures to
+    /// (the selected object's, with the Mesh setting or on a surface map: the host's crossing(); a plane with Split Axes
+    /// on one axis) is taken back to halfway to it, no nearer than half the lower bound, as auto scale keeping up would
+    /// have it. Then the host's floor: no nearer the nearest surface than it allows.
+    fn stop_at_surface(
+        &mut self,
+        pose: &mut Pose,
+        drone: &mut DroneState,
+        target: &Target,
+        settings: &Settings,
+        world: &mut dyn Surroundings,
+    ) {
+        if settings.auto_scale
+            && let Some((selection, start)) = self.surface_start
+            && selection == target.selection
+            && start != pose.position
+        {
+            let end = pose.position;
+            let crossing = if settings.auto_scale_mesh || target.surface_only {
+                world.crossing(start, end)
+            } else {
+                // Only one axis measures to a plane; two to a line and three to a point, which flight can't cross
+                settings.auto_scale_axes.filter(|a| a.axes.iter().filter(|&&on| on).count() == 1).and_then(|a| {
+                    let k = a.axes.iter().position(|&on| on)?;
+                    let mut unit = [0.0; 3];
+                    unit[k] = 1.0;
+                    let normal = rotate(a.rotation, unit);
+                    let (s, e) = (dot(normal, sub(start, target.origin)), dot(normal, sub(end, target.origin)));
+                    ((s > 0.0 && e <= 0.0) || (s < 0.0 && e >= 0.0)).then_some((s, e))
+                })
+            };
+            if let Some((s, e)) = crossing {
+                let (s, e) = (s.abs(), e.abs());
+                if s + e > 0.0 {
+                    let halfway = s / (s + e) / 2.0;
+                    let standoff = (s - self.lower_bound(pose, settings) / 2.0) / (s + e);
+                    pose.position = add(start, times(sub(end, start), halfway.min(standoff).max(0.0)));
+                }
+            }
+        }
+        if target.floor > 0.0
+            && let Some(point) = target.nearest
+        {
+            let away = sub(pose.position, point);
+            let d = length(away);
+            if d < target.floor {
+                let out = if d > 0.0 { times(away, 1.0 / d) } else { [0.0, 0.0, 1.0] };
+                pose.position = add(point, times(out, target.floor));
+                let into = dot(drone.velocity, out);
+                if into < 0.0 {
+                    drone.velocity = sub(drone.velocity, times(out, into));
+                }
+            }
+        }
+    }
+
+    /// Tidal lock: the drone turned about its camera with its flight around the selected object, so the object stays
+    /// at the same angle in its view (a tidally locked moon), by how much the way to it changed since the last step;
+    /// a change of more than TIDAL_LOCK_MOST, or of selection, is a jump, not flight
+    fn tidal_lock(&mut self, pose: &mut Pose, drone: &mut DroneState, target: &Target, settings: &Settings) {
+        let Some((selection, old)) = self.tidal else { return };
+        if selection != target.selection {
+            return;
+        }
+        let new = self.tidal_direction(pose, target, settings);
+        let axis = cross(old, new);
+        let sin = length(axis);
+        if sin == 0.0 {
+            return;
+        }
+        let angle = sin.atan2(dot(old, new));
+        if angle > TIDAL_LOCK_MOST {
+            return;
+        }
+        let camera = pose.position;
+        Self::turn_about(pose, drone, turn_by(times(axis, 1.0 / sin), angle), camera);
+    }
+
+    /// Orbit (its switch past 0): the sticks' turns this step turn the drone about the selected object's origin too, in
+    /// the camera's, the object's or the world's axes; with the camera tilted past 45 degrees (looking ahead, not down),
+    /// yaw turns about the view and roll about the camera's up. The nearest surface point turns with the drone.
+    fn orbit(
+        &mut self,
+        pose: &mut Pose,
+        drone: &mut DroneState,
+        target: &mut Target,
+        controls: &Controls,
+        settings: &Settings,
+    ) {
+        let c = controls.commands;
+        if c.yaw_rate == 0.0 && c.pitch_rate == 0.0 && c.roll_rate == 0.0 {
+            return;
+        }
+        let (yaw, pitch, roll) = (c.yaw_rate * STEP, c.pitch_rate * STEP, c.roll_rate * STEP);
+        let euler =
+            if settings.camera_tilt > std::f64::consts::FRAC_PI_4 { [pitch, -roll, -yaw] } else { [pitch, yaw, -roll] };
+        let mut turn = quat_from_euler_xyz(euler);
+        let axes = match settings.orbit_axes {
+            OrbitAxes::Drone => Some(quat_multiply(pose.orientation, settings.camera)),
+            OrbitAxes::Selected => Some(target.rotation),
+            OrbitAxes::World => None,
+        };
+        if let Some(l) = axes.map(unit) {
+            turn = quat_multiply(quat_multiply(l, turn), conj(l));
+        }
+        Self::turn_about(pose, drone, turn, target.origin);
+        if let Some(n) = target.nearest.as_mut() {
+            *n = add(target.origin, rotate(turn, sub(*n, target.origin)));
+        }
+    }
+
+    /// Wrap: the camera brought back within the ranges by whole ranges, a jump (the drone's view the same in the
+    /// repeating world: what's shown jumps with it). Whether it wrapped.
+    fn wrap(&mut self, pose: &mut Pose, target: Option<&Target>, settings: &Settings) -> bool {
+        let Some(w) = settings.wrap else { return false };
+        let pivot = w.pivot.or(target.map(|t| t.origin)).unwrap_or([0.0; 3]);
+        let local = rotate(conj(w.rotation), sub(pose.position, pivot));
+        let mut offset = [0.0; 3];
+        for k in 0..3 {
+            if let Some((low, high)) = w.ranges[k] {
+                let range = high - low;
+                if range > 0.0 && !(low <= local[k] && local[k] <= high) {
+                    offset[k] = -((local[k] - low) / range).floor() * range;
+                }
+            }
+        }
+        if offset == [0.0; 3] {
+            return false;
+        }
+        let jump = rotate(w.rotation, offset);
+        let before = pose.position;
+        pose.position = add(pose.position, jump);
+        if let Some(b) = self.before.as_mut() {
+            b.position = add(b.position, jump);
+        }
+        let unit = settings.unit_log2 + self.relabel;
+        self.odometer.jump(before, pose.position, unit, 0.0);
+        true
+    }
+
+    /// The readouts, every READ_STEPS steps: the altitude over what auto scale measures to (distance; with nothing
+    /// selected the height over the world's Z = 0), the speed, the true scale (the drone's in the world's meters) and
+    /// its change
+    fn read(&mut self, pose: &Pose, distance: Option<f64>, settings: &Settings) {
+        let unit = settings.unit_log2 + self.relabel;
+        let scale = self.true_scale(pose, unit);
+        let Some((speed, scale_speed)) = self.odometer.read(pose.position, unit, scale) else { return };
+        let log2 = std::f64::consts::LOG10_2;
+        let (height, below) = match distance {
+            Some(d) => (d, false),
+            None => (pose.position[2].abs(), pose.position[2] < 0.0),
+        };
+        let altitude = (height > 0.0).then(|| height.log10() + unit * log2);
+        self.readings = Some(Readings { altitude, below, speed, scale: scale * log2, scale_speed });
+    }
+
+    /// The drone's true scale (log2): its scale in the world's meters, a unit 2^unit of them
+    fn true_scale(&self, pose: &Pose, unit: f64) -> f64 {
+        if pose.scale > 0.0 { pose.scale.log2() + unit } else { unit }
     }
 
     /// The air the drone flies in: thickened while it brakes (Auto Brake with the throttle at zero, or the brake
@@ -357,9 +841,11 @@ impl Features {
         held.clamp(1.0 / most, most)
     }
 
-    /// The drone scaled by factor about pivot (None: its camera), within its scale's limits, the clip planes with it if
-    /// asked (Bounded: the clip start no nearer than the lower bound, else scaled too). The share of factor the limits
-    /// held back (1 if none).
+    /// The drone scaled by factor about pivot (None: its camera), the clip planes with it if asked (Bounded: the clip
+    /// start no nearer than the lower bound, else scaled too). Past the scale's limits it loops about looping (the
+    /// point the world repeats around: what auto scale measures to) if the scene loops and there's a selection, else
+    /// is held at them. The share of factor the limits held back (1 if none).
+    #[allow(clippy::too_many_arguments)]
     fn scale_about(
         &mut self,
         pose: &mut Pose,
@@ -367,20 +853,34 @@ impl Features {
         pivot: Option<Vec3>,
         lens_clip: bool,
         bounded: bool,
+        looping: Option<Vec3>,
         settings: &Settings,
     ) -> f64 {
+        let below = pose.scale * factor < settings.min_scale;
+        let above = pose.scale * factor > settings.max_scale;
+        if (below || above)
+            && let (Some(origin), Some(loop_factor)) = (looping, settings.loop_factor)
+            && loop_factor > 1.0
+            && factor.is_finite()
+            && factor > 0.0
+        {
+            // As many loops as it takes to get within the limits, then the scaling that was about to happen
+            let loops = if below {
+                (settings.min_scale / (pose.scale * factor)).log(loop_factor).ceil()
+            } else {
+                -(pose.scale * factor / settings.max_scale).log(loop_factor).ceil()
+            };
+            self.loop_by(pose, loop_factor.powf(loops), origin, settings);
+            return self.scale_about(pose, factor, pivot, lens_clip, bounded, None, settings);
+        }
         let mut applied = factor;
-        if pose.scale * factor < settings.min_scale {
+        if below {
             applied = settings.min_scale / pose.scale;
-        } else if pose.scale * factor > settings.max_scale {
+        } else if above {
             applied = settings.max_scale / pose.scale;
         }
         if let Some(p) = pivot {
-            pose.position = [
-                p[0] + (pose.position[0] - p[0]) * applied,
-                p[1] + (pose.position[1] - p[1]) * applied,
-                p[2] + (pose.position[2] - p[2]) * applied,
-            ];
+            pose.position = add(p, times(sub(pose.position, p), applied));
         }
         pose.scale *= applied;
         if lens_clip {
@@ -394,9 +894,40 @@ impl Features {
         factor / applied
     }
 
+    /// A loop: the drone scaled by factor about origin, the clip planes with it, a jump (what's shown jumps with it,
+    /// the odometer leaves it out); in a world that goes deeper, a unit is factor times fewer meters
+    fn loop_by(&mut self, pose: &mut Pose, factor: f64, origin: Vec3, settings: &Settings) {
+        let moved = |p: Vec3| add(origin, times(sub(p, origin), factor));
+        let before = pose.position;
+        pose.position = moved(pose.position);
+        pose.scale *= factor;
+        self.clip_start *= factor;
+        self.clip_end *= factor;
+        if let Some(b) = self.before.as_mut() {
+            b.position = moved(b.position);
+            b.scale *= factor;
+        }
+        let scale_change = if settings.loops_go_deeper {
+            self.relabel -= factor.log2();
+            0.0
+        } else {
+            factor.log2()
+        };
+        let unit = settings.unit_log2 + self.relabel;
+        self.odometer.jump(before, pose.position, unit, scale_change);
+        self.looped = true;
+    }
+
     /// Auto scale: the drone's scale kept in step with its distance from what it measures to, since the selection
     /// (the reference); within a clip start of it, shrunk until it's that far; nothing while the zoom control is held
-    fn auto_scale(&mut self, pose: &mut Pose, distance: f64, controls: &Controls, settings: &Settings) {
+    fn auto_scale(
+        &mut self,
+        pose: &mut Pose,
+        distance: f64,
+        controls: &Controls,
+        settings: &Settings,
+        looping: Option<Vec3>,
+    ) {
         let Some(reference) = self.reference else {
             self.reference = Some(distance);
             self.remainder = 1.0;
@@ -412,7 +943,7 @@ impl Features {
                 if reference > 0.0 {
                     factor = factor.min(distance / reference);
                 }
-                self.scale_about(pose, factor, None, true, false, settings);
+                self.scale_about(pose, factor, None, true, false, looping, settings);
                 self.reference = Some(distance);
             }
             return;
@@ -424,7 +955,7 @@ impl Features {
             self.reference = Some(distance);
             return;
         }
-        let held = self.scale_about(pose, distance / reference * self.remainder, None, true, false, settings);
+        let held = self.scale_about(pose, distance / reference * self.remainder, None, true, false, looping, settings);
         self.remainder = self.owed(held, settings);
         self.reference = Some(distance);
     }

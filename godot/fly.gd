@@ -3,7 +3,8 @@ extends Camera3D
 ## however deep it flies.
 ## - The drone (a controller connected, or --drone): the scene's sticks fly the engine's drone (ErSurfaceMap
 ##   .fly_controls(): the core's rates, physics and scaling features), its axes mapped as the scene maps them; without
-##   a controller the keys: W/S throttle, A/D yaw, the arrows pitch and roll, Z/X scale, C/V zoom, [ and ] lens clip, B brake.
+##   a controller the keys: W/S throttle, A/D yaw, the arrows pitch and roll, Z/X scale, C/V zoom, [ and ] lens clip, B brake,
+##   O orbit (held: the turns turn the drone about the selected object).
 ## - The click (the scene's click axis on the controller, or Space) selects what the view points at: a scene's auto
 ##   scale measures to it from then.
 ## - Free flight otherwise: WASD move along the view, Q/E down and up, the mouse turns it while it's locked to the
@@ -11,7 +12,7 @@ extends Camera3D
 ##   (times speed), so it flies the same at every scale.
 ## --autopilot=<s>: a test flight of that long, the floor's stats printed every second, then quit: a dive toward the
 ## surface, or with --sticks=<throttle>,<yaw>,<pitch>,<roll> (effects: forward thrust is positive) and
-## --controls=<control>:<effect>,... (scale, zoom, lens_clip, brake) the drone flown by those held. --trace prints every
+## --controls=<control>:<effect>,... (scale, zoom, lens_clip, brake, orbit) the drone flown by those held. --trace prints every
 ## frame.
 
 var map
@@ -22,7 +23,7 @@ var sticks := []
 var held := {}
 ## The keyboard's controls: each control's keys (more, less)
 const KEYS := {"throttle": [KEY_W, KEY_S], "yaw": [KEY_D, KEY_A], "pitch": [KEY_UP, KEY_DOWN], "roll": [KEY_RIGHT, KEY_LEFT],
-	"scale": [KEY_X, KEY_Z], "zoom": [KEY_V, KEY_C], "lens_clip": [KEY_BRACKETRIGHT, KEY_BRACKETLEFT], "brake": [KEY_B, KEY_NONE]}
+	"scale": [KEY_X, KEY_Z], "zoom": [KEY_V, KEY_C], "lens_clip": [KEY_BRACKETRIGHT, KEY_BRACKETLEFT], "brake": [KEY_B, KEY_NONE], "orbit": [KEY_O, KEY_NONE]}
 var drone := false
 var flown := 0.0
 var printed := 0.0
@@ -98,7 +99,7 @@ func _process(delta: float) -> void:
 				print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
 			if flown - printed >= 1.0:
 				printed = flown
-				print("t %.1f s: %s" % [flown, map.stats()])
+				print("t %.1f s: %s | %s" % [flown, map.stats(), map.readouts().replace("\n", ", ")])
 			if flown >= autopilot:
 				get_tree().quit()
 		return

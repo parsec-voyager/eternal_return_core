@@ -14,7 +14,7 @@ mod workers;
 
 use dashu::integer::IBig;
 use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
-use eternal_return_core::features::Target;
+use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
 use eternal_return_engine::cells::Floor;
@@ -215,6 +215,13 @@ impl ErSurfaceMap {
     #[func]
     fn has_flight(&self) -> bool {
         self.map.as_ref().is_some_and(|m| m.flight.is_ok())
+    }
+
+    /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each
+    #[func]
+    fn readouts(&self) -> GString {
+        let text = self.map.as_ref().and_then(|m| m.flight.as_ref().ok()).map(|f| self.drone.readouts(f));
+        GString::from(text.unwrap_or_default().as_str())
     }
 
     /// The camera's rotation (Godot's axes): the drone's, then the camera's own on it
@@ -586,15 +593,48 @@ impl ErSurfaceMap {
         if !self.started {
             return;
         }
-        let chart = Chart::Flat(&map.chart);
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
-        let rho = map.rho;
-        let mut measured = |p: V3| -> Option<Target> {
-            let found = below(&map.mesh, &chart, &map.search, &world, p, start.clone()).ok()?;
-            let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
-            Some(Target { point, fixed: false, pivot: point, surface: None, selection: 1 })
-        };
-        self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut measured);
+        let mut around = MapAround { map: &map, chart: Chart::Flat(&map.chart), world: &world, start };
+        self.drone.frame(flight, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
+    }
+}
+
+/// What the drone flies over on a surface map, for the core's features: the point below, from near where the last was
+/// found (start)
+struct MapAround<'a> {
+    map: &'a Map,
+    chart: Chart<'a>,
+    world: &'a World,
+    start: Option<(usize, IBig, IBig)>,
+}
+
+impl MapAround<'_> {
+    fn below(&self, p: V3) -> Option<Below> {
+        below(&self.map.mesh, &self.chart, &self.map.search, self.world, p, self.start.clone()).ok()
+    }
+}
+
+impl Surroundings for MapAround<'_> {
+    /// The point below p: the map's surface, which everything measures to (its origin is no place to: surface_only),
+    /// zoom and orbit about it too
+    fn measure(&mut self, p: V3) -> Option<Target> {
+        let found = self.below(p)?;
+        let rho = self.map.rho;
+        let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
+        Some(Target {
+            origin: point,
+            nearest: Some(point),
+            floor: 0.0,
+            surface_only: true,
+            rotation: [1.0, 0.0, 0.0, 0.0],
+            selection: 1,
+        })
+    }
+
+    /// A step through the surface: the point below's height on the two sides of it (map units)
+    fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
+        let (s, e) = (self.below(a)?.height * self.map.rho, self.below(b)?.height * self.map.rho);
+        ((s > 0.0 && e <= 0.0) || (s < 0.0 && e >= 0.0)).then_some((s, e))
     }
 }
 

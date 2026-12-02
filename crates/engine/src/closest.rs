@@ -141,6 +141,11 @@ impl Triangles {
         self.triangles.is_empty()
     }
 
+    /// Triangle i's corners
+    pub fn triangle(&self, i: usize) -> [V3; 3] {
+        self.triangles[i]
+    }
+
     fn bounds(&self, start: usize, count: usize) -> (V3, V3) {
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for &t in &self.order[start..start + count] {

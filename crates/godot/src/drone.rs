@@ -1,13 +1,16 @@
 //! The drone as the core flies it, for any of the host's nodes (a surface map's, a scene's): its pose (where its
-//! camera is, which way it's turned, how big it is: world or map units, f64) and the core's scaling features
-//! (eternal_return_core::features: the physics in fixed 0.01 s steps, the brake, auto scale, the scale and zoom
-//! controls, lens clip, stop at surface), flown by the controller's raw axes as the scene maps and converts them (the
-//! flight sticks through its rates, the feature controls through convert_control()), with no scale limit of its own:
-//! the host draws everything about the camera in f64. The camera sits on the drone as the scene's rig has it; the host
-//! shows the pose between the last two steps (shown()).
+//! camera is, which way it and its physics' frame are turned, how big it is: world or map units, f64) and the core's
+//! flight features (eternal_return_core::features: the physics in fixed 0.01 s steps, the brake, auto scale, the scale
+//! and zoom controls, lens clip, stop at surface, tidal lock, gravity, orbit, wrap, loop and the readouts), flown by
+//! the controller's raw axes as the scene maps and converts them (the flight sticks through its rates, the feature
+//! controls through convert_control()). The scale's limits apply only where the scene loops at them: the host draws
+//! everything about the camera in f64. The camera sits on the drone as the scene's rig has it; the host shows the pose
+//! between the last two steps (shown()).
 
 use crate::map::Flight;
-use eternal_return_core::features::{Controls, Features, Frame, Pose, Settings, Target, convert_control};
+use eternal_return_core::features::{
+    Controls, Features, Frame, Pose, Readings, Settings, Surroundings, control_position, convert_control,
+};
 use eternal_return_core::physics::{quat_multiply, rotation_matrix};
 use eternal_return_core::rates::{FlightMode, Sticks, flight_mode_params, sticks_to_commands};
 use eternal_return_core::{Commands, DroneParams, DroneState};
@@ -42,7 +45,7 @@ impl Drone {
         }
         let clip = flight.map(|f| f.clip).unwrap_or([0.1, 1e4]);
         Drone {
-            pose: Pose { position, orientation, scale },
+            pose: Pose { position, orientation, frame: [1.0, 0.0, 0.0, 0.0], scale },
             state: DroneState::default(),
             features: Features::new(clip[0] * scale, clip[1] * scale),
         }
@@ -50,15 +53,15 @@ impl Drone {
 
     /// A frame of dt flown by the controller's raw axes (as many as it has) and the keyboard's overrides (a control's
     /// effect by name, -1 to 1, one-way ones 0 to 1, as if its stick were moved that way: the scene's inverts don't
-    /// apply to it), with the scene's settings; measure(the camera's position) is the host's measure of the selected
-    /// object
+    /// apply to it), with the scene's settings, through what the host knows of its surroundings (world: the selected
+    /// object measured, a surface crossed)
     pub fn frame(
         &mut self,
         flight: &Flight,
         axes: &[f64],
         overrides: &dyn Fn(&str) -> Option<f64>,
         dt: f64,
-        measure: &mut dyn FnMut(V3) -> Option<Target>,
+        world: &mut dyn Surroundings,
     ) -> Frame {
         let s = &flight.settings;
         let three_d = s.mode == FlightMode::ThreeD;
@@ -79,6 +82,10 @@ impl Drone {
             roll: raw("roll", ra, s.invert.roll, false),
         };
         let commands: Commands = sticks_to_commands(&sticks, s);
+        let position = |name: &str| -> Option<f64> {
+            let (_, c) = flight.controls.iter().find(|(n, _)| n == name)?;
+            Some(control_position(raw(name, c.axis, c.invert, c.one_way), c.invert, c.one_way, c.centered, c.deadzone))
+        };
         let control = |name: &str| -> f64 {
             let Some((_, c)) = flight.controls.iter().find(|(n, _)| n == name) else { return 1.0 };
             convert_control(
@@ -96,19 +103,36 @@ impl Drone {
             zoom: control("zoom"),
             lens_clip: control("lens_clip"),
             brake: control("brake"),
+            orbit: position("orbit").unwrap_or(0.0),
         };
         let (level, limit) = flight_mode_params(s);
         let f = &flight.features;
+        // The scale's limits only where the scene loops at them: a float64 host needs none of its own
+        let (min_scale, max_scale) =
+            if f.loop_factor.is_some() { (f.min_scale, f.max_scale) } else { (0.0, f64::INFINITY) };
         let settings = Settings {
             auto_scale: f.auto_scale,
+            auto_scale_mesh: flight.auto_scale_mesh,
+            auto_scale_axes: f.auto_scale_axes,
             bounded: f.bounded,
             default_clip_start: f.default_clip_start,
             scale_lens_clip: f.scale_lens_clip,
             scale_lens_clip_zoom: f.scale_lens_clip_zoom,
             auto_brake: f.auto_brake,
             brake_factor: f.brake_factor,
-            min_scale: 0.0,
-            max_scale: f64::INFINITY,
+            min_scale,
+            max_scale,
+            loop_factor: f.loop_factor,
+            loops_go_deeper: false,
+            tidal_lock: f.tidal_lock,
+            tidal_lock_mesh: f.tidal_lock_mesh,
+            tidal_lock_axes: f.tidal_lock_axes,
+            gravity_mesh: f.gravity_mesh,
+            orbit_axes: f.orbit_axes,
+            camera: flight.camera,
+            camera_tilt: f.camera_tilt,
+            wrap: f.wrap,
+            unit_log2: f.unit_log2,
             physics: DroneParams {
                 mass: flight.mass,
                 gravity: [0.0; 3],
@@ -121,7 +145,28 @@ impl Drone {
             },
             gravity: flight.gravity,
         };
-        self.features.frame(&mut self.pose, &mut self.state, &controls, &settings, dt, measure)
+        self.features.frame(&mut self.pose, &mut self.state, &controls, &settings, dt, world)
+    }
+
+    /// The HUD's readouts as the add-on writes them (its readouts.py), those the scene shows, a line each
+    pub fn readouts(&self, flight: &Flight) -> String {
+        let Some(r) = self.features.readings else { return String::new() };
+        let Readings { altitude, below, speed, scale, scale_speed } = r;
+        flight
+            .features
+            .readouts
+            .iter()
+            .filter_map(|name| {
+                Some(match name.as_str() {
+                    "Altitude" => format!("Altitude: {}", length(altitude, "m", below)),
+                    "Speed" => format!("Speed: {}", length(speed, "m/s", false)),
+                    "Scale" => format!("Scale: {}", factor(scale, "x")),
+                    "Scale Speed" => format!("Scale Speed: {}", factor(scale_speed, "x/s")),
+                    _ => return None,
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The pose to show now (between the last two steps)
@@ -181,4 +226,47 @@ pub fn overrides(keys: &godot::prelude::VarDictionary) -> std::collections::BTre
     keys.iter_shared()
         .filter_map(|(k, v)| Some((k.try_to::<GString>().ok()?.to_string(), v.try_to::<f64>().ok()?)))
         .collect()
+}
+
+/// SI prefixes by thousands from yocto to yotta (the add-on's readouts.PREFIXES: ronto, quecto, ronna and quetta left
+/// out, as "320 rm" reads as nothing)
+const PREFIXES: [&str; 17] = ["y", "z", "a", "f", "p", "n", "µ", "m", "", "k", "M", "G", "T", "P", "E", "Z", "Y"];
+
+/// A positive number given as its log10, to three significant figures: (its digits, the power of ten of the first)
+fn figures(log10: f64) -> (f64, i32) {
+    let mut power = log10.floor();
+    let mut mantissa = 10f64.powf(log10 - power);
+    // Rounded up to 10.0 (9.996), it's the next power's 1.00
+    if (mantissa * 100.0).round() / 100.0 >= 10.0 {
+        (power, mantissa) = (power + 1.0, 1.0);
+    }
+    (mantissa, power as i32)
+}
+
+/// mantissa x 10^power written out to three significant figures
+fn plain(mantissa: f64, power: i32) -> String {
+    format!("{:.*}", (2 - power).max(0) as usize, mantissa * 10f64.powi(power))
+}
+
+/// A length (or a speed, unit "m/s") from its log10 in meters with an SI prefix, to three figures (12.3 km); past the
+/// prefixes in powers of ten (1.23e45 m); None is 0
+fn length(log10: Option<f64>, unit: &str, negative: bool) -> String {
+    let Some(log10) = log10 else { return format!("0 {unit}") };
+    let (mantissa, power) = figures(log10);
+    let thousands = power.div_euclid(3);
+    let minus = if negative { "-" } else { "" };
+    if (-8..=8).contains(&thousands) {
+        let prefix = PREFIXES[(thousands + 8) as usize];
+        return format!("{minus}{} {prefix}{unit}", plain(mantissa, power - 3 * thousands));
+    }
+    format!("{minus}{mantissa:.2}e{power} {unit}")
+}
+
+/// A factor (a scale, a scale's change a second) from its log10, to three figures: 0.0123x, 456x, 1.23e-15x
+fn factor(log10: f64, unit: &str) -> String {
+    let (mantissa, power) = figures(log10);
+    if (-3..=4).contains(&power) {
+        return format!("{}{unit}", plain(mantissa, power));
+    }
+    format!("{mantissa:.2}e{power}{unit}")
 }
