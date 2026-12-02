@@ -24,8 +24,9 @@ var maps: Array[String] = []
 
 
 func _ready() -> void:
-	# Maximized, filling the screen as Blender does; a recording (--write-movie: the "movie" feature) keeps its size
-	if not OS.has_feature("movie"):
+	# Maximized, filling the screen as Blender does; a recording (--write-movie: the "movie" feature) keeps its size, as
+	# does a test flight given --window (the frame rate at a size of its own)
+	if not OS.has_feature("movie") and not OS.get_cmdline_user_args().has("--window"):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--map="):

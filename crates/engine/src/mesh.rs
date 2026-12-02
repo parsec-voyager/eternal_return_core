@@ -909,3 +909,173 @@ impl Mesh {
         Ok(Near { points, origins, places, normals, slopes, inner, neighbors, width, edges, center_row })
     }
 }
+
+/// A coarse level's whole lattice (the add-on's surface.LevelLattice, kept whole while it's at most GLOBAL_POINTS
+/// points): every face's grid of points, each key once in the order the faces first have it (face by face, I then J),
+/// its place (the mesh's units), normal (its faces' normals summed, as key_normal() has it where they cancel), slope,
+/// neighbors (rows, -1 for none: inside a face along its steps, a shared point's as [`Mesh::neighbors`] lists them) and
+/// rank among the keys in order. Unlike a walk from a point ([`Mesh::near`]), it has every island of a mesh (Suzanne's
+/// eyes) and every point however far round the surface it is.
+#[derive(Debug, Clone)]
+pub struct Whole {
+    keys: Vec<Key>,
+    index: Map<Key, usize>,
+    places: Vec<V3>,
+    normals: Vec<V3>,
+    slopes: Vec<f64>,
+    neighbors: Vec<i64>,
+    width: usize,
+    rank: Vec<usize>,
+}
+
+impl Mesh {
+    /// The whole lattice of a level of m cells across ([`Whole`])
+    pub fn whole(&self, chart: &Chart, m: &IBig) -> Result<Whole, Stop> {
+        let size = small(m).filter(|&s| s > 0 && s <= 1 << 20).ok_or_else(|| Stop::Bad("a whole level too fine to keep".into()))?;
+        let mf = size as f64;
+        let mut keys: Vec<Key> = Vec::new();
+        let mut index: Map<Key, usize> = Map::default();
+        let (mut faces, mut us, mut vs, mut first) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut rows_of: Vec<Vec<i64>> = Vec::with_capacity(self.len());
+        // Each face's grid (I, J) to its rows, and every occurrence's row (for the normals' sums)
+        let mut occurrences: Vec<usize> = Vec::new();
+        for f in 0..self.len() {
+            let triangle = self.sides[f] == 3;
+            let mut rows = vec![-1i64; ((size + 1) * (size + 1)) as usize];
+            for i in 0..=size {
+                for j in 0..=size {
+                    if triangle && i + j > size {
+                        continue;
+                    }
+                    let key = self.key(f, &whole(i), &whole(j), m);
+                    let row = match index.get(&key) {
+                        Some(&row) => row,
+                        None => {
+                            let row = keys.len();
+                            index.insert(key.clone(), row);
+                            keys.push(key);
+                            first.push(faces.len());
+                            row
+                        }
+                    };
+                    rows[(i * (size + 1) + j) as usize] = row as i64;
+                    faces.push(f as i64);
+                    us.push(i as f64 / mf);
+                    vs.push(j as f64 / mf);
+                    occurrences.push(row);
+                }
+            }
+            rows_of.push(rows);
+        }
+        let count = keys.len();
+        let points = chart.points(&first.iter().map(|&o| faces[o]).collect::<Vec<_>>(), &first.iter().map(|&o| us[o]).collect::<Vec<_>>(), &first.iter().map(|&o| vs[o]).collect::<Vec<_>>())?;
+        let mut total = vec![[0.0; 3]; count];
+        let mut counts = vec![0usize; count];
+        for (o, (ju, jv)) in Self::jacobians(chart, &faces, &us, &vs)?.into_iter().enumerate() {
+            let n = cross(ju, jv);
+            let length = norm(n).max(1e-300);
+            let r = occurrences[o];
+            for x in 0..3 {
+                total[r][x] += n[x] / length;
+            }
+            counts[r] += 1;
+        }
+        let mut normals: Vec<V3> = total.iter().map(|t| { let l = norm(*t).max(1e-300); [t[0] / l, t[1] / l, t[2] / l] }).collect();
+        // (Not "<=": a NaN sum cancels too)
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        let cancelled: Vec<usize> = (0..count).filter(|&r| !(norm(total[r]) > NORMALS_CANCEL * counts[r] as f64)).collect();
+        if !cancelled.is_empty() {
+            let found = self.key_normals(chart, &cancelled.iter().map(|&r| &keys[r]).collect::<Vec<_>>(), m)?;
+            for (&r, n) in cancelled.iter().zip(found) {
+                normals[r] = n;
+            }
+        }
+        let as_points: Vec<Point> = keys.iter().map(|key| Point::Shared(key.clone())).collect();
+        let slopes = self.slopes(chart, &as_points, m)?;
+        // Neighbors: a point inside a face along its face's steps, the rest by key
+        let around: Vec<(usize, Vec<Key>)> = keys
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| !matches!(key, Key::Face(..)))
+            .map(|(row, key)| (row, self.neighbors(key, m).into_iter().map(|(nb, ..)| nb).collect()))
+            .collect();
+        let inside_sides: Vec<usize> = keys.iter().filter_map(|key| if let Key::Face(f, ..) = key { Some(self.sides[*f]) } else { None }).collect();
+        let width = around.iter().map(|(_, nbs)| nbs.len()).chain(inside_sides.iter().map(|&k| steps(k).len())).max().unwrap_or(4);
+        let mut neighbors = vec![-1i64; count * width];
+        for (row, nbs) in &around {
+            for (slot, nb) in nbs.iter().enumerate() {
+                neighbors[row * width + slot] = index.get(nb).map_or(-1, |&r| r as i64);
+            }
+        }
+        for (row, key) in keys.iter().enumerate() {
+            let Key::Face(f, i, j) = key else { continue };
+            let (Some(i), Some(j)) = (small(i), small(j)) else { continue };
+            for (slot, &(di, dj)) in steps(self.sides[*f]).iter().enumerate() {
+                let (ti, tj) = (i + di, j + dj);
+                if ti < 0 || tj < 0 || ti > size || tj > size {
+                    continue;
+                }
+                neighbors[row * width + slot] = rows_of[*f][(ti * (size + 1) + tj) as usize];
+            }
+        }
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+        let mut rank = vec![0usize; count];
+        for (r, &row) in order.iter().enumerate() {
+            rank[row] = r;
+        }
+        Ok(Whole { keys, index, places: points, normals, slopes, neighbors, width, rank })
+    }
+}
+
+impl Whole {
+    /// Its points within radius cells of center and a ring more, as [`Mesh::near`] gives a level's (the add-on's
+    /// LocalLattice.from_level()): every point within reach in a straight line, in the whole lattice's order, places
+    /// in the level's own units from center
+    pub fn near(&self, mesh: &Mesh, chart: &Chart, m: &IBig, center: &Key, radius: f64) -> Result<Near, Stop> {
+        let (r_in, r_out) = mesh.reach(chart, m, center, radius)?;
+        let c = *self.index.get(center).ok_or_else(|| Stop::Bad("the center isn't a point of the level".into()))?;
+        let mf = crate::numbers::int_float(m);
+        let from = self.places[c];
+        let all: Vec<V3> = self.places.iter().map(|p| [(p[0] - from[0]) * mf, (p[1] - from[1]) * mf, (p[2] - from[2]) * mf]).collect();
+        let rows: Vec<usize> = (0..all.len()).filter(|&r| norm(all[r]) <= r_out).collect();
+        let mut new = vec![-1i64; all.len()];
+        for (n, &r) in rows.iter().enumerate() {
+            new[r] = n as i64;
+        }
+        let width = self.width;
+        let mut neighbors = vec![-1i64; rows.len() * width];
+        for (n, &r) in rows.iter().enumerate() {
+            for slot in 0..width {
+                let nb = self.neighbors[r * width + slot];
+                neighbors[n * width + slot] = if nb >= 0 { new[nb as usize] } else { -1 };
+            }
+        }
+        let places: Vec<V3> = rows.iter().map(|&r| all[r]).collect();
+        let inner: Vec<bool> = places.iter().map(|&p| norm(p) <= r_in).collect();
+        let rank: Vec<usize> = rows.iter().map(|&r| self.rank[r]).collect();
+        let inner_rows: Vec<usize> = (0..rows.len()).filter(|&r| inner[r]).collect();
+        let mut edges = Vec::new();
+        for slot in 0..width {
+            for &i in &inner_rows {
+                let j = neighbors[i * width + slot];
+                if j >= 0 && (j as usize) > i && inner[j as usize] {
+                    let j = j as usize;
+                    edges.push(if rank[i] > rank[j] { [j as i64, i as i64] } else { [i as i64, j as i64] });
+                }
+            }
+        }
+        Ok(Near {
+            points: rows.iter().map(|&r| Point::Shared(self.keys[r].clone())).collect(),
+            origins: vec![None; mesh.len()],
+            places,
+            normals: rows.iter().map(|&r| self.normals[r]).collect(),
+            slopes: rows.iter().map(|&r| self.slopes[r]).collect(),
+            inner,
+            neighbors,
+            width,
+            edges,
+            center_row: new[c].max(0) as usize,
+        })
+    }
+}

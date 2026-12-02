@@ -610,6 +610,8 @@ pub struct Map {
     /// The map's scaling config (applied again when a click selects it) and the scene's configs
     pub config: Option<Value>,
     pub configs: Configs,
+    /// The map's 3D frames (None: it has none)
+    pub frames: Option<crate::frames::FramesMap>,
 }
 
 pub fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
@@ -809,6 +811,7 @@ impl Map {
             sky: data.get("sky").and_then(sky),
             config: data.get("config").filter(|c| c.is_object()).cloned(),
             configs: configs(data.get("configs")),
+            frames: crate::frames::load(&data)?,
             // A surface map's loops are its world's (the host's keep_world()): the scene's loop, set for a float32
             // host's scale limits, would jump the drone again on top of them
             flight: match data.get("flight") {

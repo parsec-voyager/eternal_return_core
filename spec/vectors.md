@@ -94,6 +94,13 @@ smaller reach, the corners, edges and neighbors found; on rhomb meshes also with
 at a time (`slow`). Whole numbers to the last, floats to a few last bits.
 `level.json`: `cases` is a list of levels' tiles (face, kind, rot, mirror, and coef: four whole numbers a tile) and
 the next level's made from them, in order. Whole numbers: exactly.
+`mesh_pieces.json`: `maps` is a list of flat-faced surface maps (their mesh, world, the solids the lay-out needs, and
+whether they have posts and beams), each with frames levels the add-on's `surface.MeshPieces` built at points over
+it (`mesh_pieces::lattice_point` then `mesh_pieces::build`; a level kept whole from `Mesh::whole`): the point below
+(face, base, offset), the level and radius, and what was built (the lattice point's key, its place in the map and the
+level's scale, the posts and beams counted, the point's own frame, every 97th piece whole and every piece in the sums).
+Keys and counts exactly, places and scales to their last bits, the pieces to a billionth of a cell: the Python walks
+and lays out with numpy.
 `numbers.json`: `cases` maps each function of `numbers` to its calls. `power` and `log_k` are the platform's own
 `pow` and `log2` (as they are in Python), so those two are held to the recording give or take the last place.
 

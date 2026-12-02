@@ -149,7 +149,7 @@ func _process(delta: float) -> void:
 				print("frame %d: %s" % [Engine.get_frames_drawn(), map.trace()])
 			if flown - printed >= 1.0:
 				printed = flown
-				print("t %.1f s: %s | %s" % [flown, map.stats(), map.readouts().replace("\n", ", ")])
+				print("t %.1f s, %d fps: %s | %s" % [flown, Engine.get_frames_per_second(), map.stats(), map.readouts().replace("\n", ", ")])
 			if flown >= autopilot:
 				get_tree().quit()
 		return

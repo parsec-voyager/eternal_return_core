@@ -8,6 +8,7 @@
 //! the giant level the drone is in. A script flies the camera (fly(), height()).
 
 mod drone;
+mod frames;
 mod map;
 mod scene;
 mod workers;
@@ -106,6 +107,8 @@ pub struct ErSurfaceMap {
     ready: BTreeMap<i64, Floor>,
     nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
     surface: Option<Gd<MeshInstance3D>>,
+    /// The map's 3D frames (frames.rs), if it has them
+    frames: Option<frames::Frames>,
     /// What it was last built for: the world's text, the base point (map units) and the reach
     surface_base: Option<(String, V3, f64)>,
     shader: Option<Gd<Shader>>,
@@ -142,6 +145,7 @@ impl INode3D for ErSurfaceMap {
             ready: BTreeMap::new(),
             nodes: BTreeMap::new(),
             surface: None,
+            frames: None,
             surface_base: None,
             shader: None,
             clock: Instant::now(),
@@ -174,6 +178,10 @@ impl INode3D for ErSurfaceMap {
         self.drone = Drone::new(map.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
         self.features = map.flight.as_ref().ok().map(|f| f.features.clone());
         self.surface = Some(self.surface_node(&map));
+        if let Some(frames) = map.frames.as_ref() {
+            let made = frames::Frames::new(frames, &mut self.base_mut());
+            self.frames = Some(made);
+        }
         self.workers = Some(Workers::new(map.clone(), WORKERS));
         let Some((levels, world)) = World::from_text(&map.text, map.rho, map.k, &map.mesh) else { return };
         (self.world, self.text, self.levels) = (Some(Arc::new(world)), map.text.clone(), levels);
@@ -400,8 +408,15 @@ impl ErSurfaceMap {
         let (drawn, ready) = self.floor.records.summary();
         let (waiting, running) = self.workers.as_ref().map(|w| w.load()).unwrap_or((0, 0));
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
+        let frames = self.frames.as_ref().map_or(String::new(), |f| {
+            let mean = if f.ticks > 0 { f.total_ms / f.ticks as f64 } else { 0.0 };
+            format!(
+                ", frames {} levels {} pieces, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms",
+                f.shown, f.pieces, f.most_ms, f.most_build_ms
+            )
+        });
         GString::from(format!(
-            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms",
+            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms{frames}",
             self.levels,
             self.loops,
             self.recenters,
@@ -705,6 +720,22 @@ impl ErSurfaceMap {
                 );
             }
         }
+        // The 3D frames, standing on the floor's surface (not pushed)
+        if let (Some(frames_map), Some(frames)) = (map.frames.as_ref(), self.frames.as_mut()) {
+            let here = frames::Here {
+                mesh: &map.mesh,
+                chart: &map.chart,
+                world: &world,
+                text: &text,
+                levels: self.levels,
+                k: map.k,
+                below: &found,
+                camera,
+                h: self.height,
+                clip_end,
+            };
+            frames.tick(frames_map, &here, &mut self.motion, &map.tunables);
+        }
         self.below = Some(found);
         self.stopped = "";
     }
@@ -938,7 +969,12 @@ fn polygon_normal(p: &[V3]) -> Vector3 {
     }
 }
 
-fn array_mesh(vertices: Vec<Vector3>, normals: Vec<Vector3>, colors: Vec<Color>, indices: Vec<i32>) -> Gd<ArrayMesh> {
+pub(crate) fn array_mesh(
+    vertices: Vec<Vector3>,
+    normals: Vec<Vector3>,
+    colors: Vec<Color>,
+    indices: Vec<i32>,
+) -> Gd<ArrayMesh> {
     let mut arrays = VarArray::new();
     arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
     arrays.set(ArrayType::VERTEX.ord() as usize, &PackedVector3Array::from(vertices.as_slice()).to_variant());

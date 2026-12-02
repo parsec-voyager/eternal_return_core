@@ -14,6 +14,7 @@
 //! - [`layout`]: the 3D frames' pieces laid out on a level's lattice points: posts and beams, their frames and sizes.
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`mesh`]: a mesh's lattice near a point, face by face: what a surface map's frames stand on.
+//! - [`mesh_pieces`]: a surface map's frames level built round a lattice point: its lattice, pieces and place.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
 //! - [`pieces`]: the 3D parts' giant pieces, each worked out for the camera (in floats or exactly) and cut to a window
@@ -48,6 +49,7 @@ pub mod keep;
 pub mod layout;
 pub mod level;
 pub mod mesh;
+pub mod mesh_pieces;
 pub mod motion;
 pub mod near;
 pub mod numbers;
