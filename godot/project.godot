@@ -16,3 +16,6 @@ textures/vram_compression/import_etc2_astc=true
 ; The headset (the Quest): OpenXR on Android only, the desktop as it was (xr.gd)
 openxr/enabled.android=true
 shaders/enabled.android=true
+; The head tracked from where it was when the app started (Local), not from the floor of the room (Stage): its offset
+; from the drone's camera is scaled by the drone's size, so the eyes must start on it (xr.gd)
+openxr/reference_space=0

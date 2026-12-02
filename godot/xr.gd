@@ -5,7 +5,9 @@ extends Node
 ## it: the left stick throttle (up: forward thrust) and roll, the right stick pitch (pulled back: nose up) and yaw, each
 ## axis with its own deadzone (the panel's Quest Stick Deadzone: a short stick is touchy round its middle), the
 ## triggers scale (right up, left down), the grips zoom (right in, left out), A clicks (selects what the view points at;
-## let go, as the click lets go), B flies the next map.
+## let go, as the click lets go), B flies the next map. The head is tracked in OpenXR's local space (project.godot): its origin
+## where the head was when the app started, so the eyes start on the drone's camera and only leaning moves them (in the
+## room's space they sat a standing height above it, scaled by the drone's size: scaling the drone moved the view).
 ##
 ## The screen's 2D shows as screens in the world. The HUD and the text, drawn as on the screen into a viewport of their
 ## own, on a screen HUD_DISTANCE drone meters ahead of the drone's camera and as wide as its view, so what the HUD draws
