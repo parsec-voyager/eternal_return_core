@@ -6,8 +6,9 @@ extends Camera3D
 ##   a controller the keys read as the radio's sticks would: W/S throttle, A/D yaw, the arrows pitch and roll.
 ## - The click (the scene's click axis on the controller, or Space) selects what the view points at: a scene's auto
 ##   scale measures to it from then.
-## - Free flight otherwise: WASD move along the view, Q/E down and up, the mouse turns it; its speed is its height
-##   over the surface a second (times speed), so it flies the same at every scale.
+## - Free flight otherwise: WASD move along the view, Q/E down and up, the mouse turns it while it's locked to the
+##   window (Esc locks it, and frees it again: free at the start); its speed is its height over the surface a second
+##   (times speed), so it flies the same at every scale.
 ## --autopilot=<s>: a test flight of that long, the floor's stats printed every second, then quit: a dive toward the
 ## surface, or with --sticks=<throttle>,<yaw>,<pitch>,<roll> the drone flown by those raw sticks. --trace prints
 ## every frame.
@@ -31,8 +32,6 @@ func _ready() -> void:
 		elif argument.begins_with("--sticks="):
 			sticks = Array(argument.trim_prefix("--sticks=").split(",")).map(func(x): return float(x))
 	drone = "--drone" in OS.get_cmdline_user_args() or not sticks.is_empty()
-	if autopilot == 0.0:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _unhandled_input(event: InputEvent) -> void:
