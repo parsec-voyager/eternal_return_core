@@ -9,17 +9,30 @@ extends Node
 ## where the head was when the app started, so the eyes start on the drone's camera and only leaning moves them (in the
 ## room's space they sat a standing height above it, scaled by the drone's size: scaling the drone moved the view).
 ##
-## The screen's 2D shows as screens in the world. The HUD and the text, drawn as on the screen into a viewport of their
-## own, on a screen HUD_DISTANCE drone meters ahead of the drone's camera and as wide as its view, so what the HUD draws
-## through the camera's lens (the horizon, the velocity marker) lies where it points, the head free to look about it.
+## The HUD as a HUD at infinity: centered on the eyes wherever the head goes, so nothing of it shifts against the world
+## as the head moves, and turned as the drone is, so turning the head looks about it. The horizon (its line, the circles
+## 45 degrees either side, the dots on down and up) and the velocity marker are drawn all round, on a sphere
+## SKY_DISTANCE drone meters about the eyes, as thin bands their sizes the screen's HUD's angles; the rest (the ring,
+## the gimbals, the readouts) and the text drawn as on the screen into a viewport of their own, on a screen on that
+## sphere ahead of the drone's camera, as wide as its view.
 ## The settings panel, in a viewport of its own, on a panel in front of the head where the left controller's menu
 ## button opened it: the right controller points at it (a beam), its trigger clicks, its stick scrolls; while it's
 ## open, the right trigger and stick, A and B are the panel's. Not drawn in the headset: the fog (it reads one eye's
 ## depth).
 
-## The HUD's screen: how far ahead of the drone's camera (drone meters), its pixels
-const HUD_DISTANCE := 2.0
+## The HUD's sphere about the eyes (drone meters: far, so the eyes' parallax on it is nothing), the screen's pixels
+const SKY_DISTANCE := 100.0
 const HUD_SIZE := Vector2i(1920, 1080)
+## The sky HUD's sizes (radians: the screen HUD's sizes over their depths, hud.gd): the horizon line's and the circles'
+## half widths, the dots' radius, the velocity marker's radius, half width and ticks; how many points a circle
+const HORIZON_HALF := 0.0006 / 0.104
+const LATITUDE_HALF := 0.00025 / 0.104
+const DOT_ANGLE := 0.0025 / 0.1035
+const VELOCITY_ANGLE := 0.0035 / 0.1032
+const VELOCITY_HALF := 0.00045 / 0.1032
+const TICK_ANGLE := 0.0035 / 0.1032
+const CIRCLE_POINTS := 192
+const SKY_COLOR := Color(0.72, 0.72, 0.72)
 ## The settings panel's panel: how far in front of the head (m), how tall (m), its pixels (the panel's own width at a
 ## window 1000 tall: ui.gd's WIDTH and MARGIN)
 const PANEL_DISTANCE := 0.7
@@ -39,6 +52,10 @@ var next_pressed := false
 var menu_pressed := false
 var hud_view: SubViewport
 var hud_screen: MeshInstance3D
+## The HUD's frame: at the eyes, turned as the drone is (the screen on it); the sky HUD's mesh, at the eyes
+var hud_frame: Node3D
+var sky: MeshInstance3D
+var sky_mesh: ImmediateMesh
 var panel_view: SubViewport
 var panel_screen: MeshInstance3D
 ## The panel's place in the origin's space in meters (scaled by the drone's size each frame)
@@ -77,7 +94,24 @@ func start(owner_main) -> void:
 	layer.get_parent().remove_child(layer)
 	hud_view.add_child(layer)
 	hud_screen = screen(hud_view, 10)
-	main.camera.add_child(hud_screen)
+	hud_frame = Node3D.new()
+	hud_frame.top_level = true
+	main.add_child(hud_frame)
+	hud_frame.add_child(hud_screen)
+	main.hud.sky_drawn = true
+	sky_mesh = ImmediateMesh.new()
+	sky = MeshInstance3D.new()
+	sky.mesh = sky_mesh
+	sky.top_level = true
+	sky.extra_cull_margin = 16384.0
+	var grey := StandardMaterial3D.new()
+	grey.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	grey.albedo_color = SKY_COLOR
+	grey.no_depth_test = true
+	grey.render_priority = 9
+	grey.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sky.material_override = grey
+	main.add_child(sky)
 	# The settings panel: moved into a viewport of its own, its panel hidden till the menu button opens it
 	panel_view = view(PANEL_SIZE)
 	panel_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
@@ -276,7 +310,10 @@ func place() -> void:
 			size = drone
 			XRServer.world_scale = drone
 	var camera: Camera3D = main.camera
-	var d := HUD_DISTANCE * size
+	var eyes := head.global_transform.origin
+	hud_frame.global_transform = Transform3D(camera.global_transform.basis, eyes)
+	draw_sky(eyes, size)
+	var d := SKY_DISTANCE * size
 	var half := tan(deg_to_rad(camera.fov) / 2.0) * d
 	var aspect := float(HUD_SIZE.x) / HUD_SIZE.y
 	var w := 2.0 * half if camera.keep_aspect == Camera3D.KEEP_WIDTH else 2.0 * half * aspect
@@ -286,3 +323,89 @@ func place() -> void:
 		var tall := PANEL_HEIGHT * size
 		var wide := tall * PANEL_SIZE.x / PANEL_SIZE.y
 		panel_screen.transform = Transform3D(panel_place.basis * Basis.from_scale(Vector3(wide, tall, 1.0)), panel_place.origin * size)
+
+
+## The horizon and the velocity marker all round the eyes (on the sphere SKY_DISTANCE drone meters about them, in the
+## world's directions): the horizon's line square to down and its circles 45 degrees either side, dots on down and up;
+## the velocity marker (a ring, ticks right, left and up of the drone's camera) where the drone flies
+func draw_sky(eyes: Vector3, size: float) -> void:
+	sky.global_transform = Transform3D(Basis(), eyes)
+	sky_mesh.clear_surfaces()
+	var settings: Dictionary = main.map.hud() if main.map.has_method("hud") else {}
+	if settings.is_empty():
+		return
+	var r := SKY_DISTANCE * size
+	var triangles := PackedVector3Array()
+	var down: Vector3 = main.map.horizon_down()
+	if down != Vector3.ZERO:
+		down = down.normalized()
+		var across := down.cross(Vector3.RIGHT if absf(down.x) < 0.9 else Vector3.UP).normalized()
+		var across_too := down.cross(across)
+		for step in [1, 2, 3]:
+			var latitude := deg_to_rad(45.0 * step)
+			var ring := PackedVector3Array()
+			for i in range(CIRCLE_POINTS):
+				var angle := TAU * i / CIRCLE_POINTS
+				ring.append(cos(latitude) * down + sin(latitude) * (cos(angle) * across + sin(angle) * across_too))
+			band(triangles, ring, HORIZON_HALF if step == 2 else LATITUDE_HALF, r, true)
+		for direction in [down, -down]:
+			disk(triangles, direction, DOT_ANGLE, r)
+	var velocity: Vector3 = main.map.velocity()
+	if settings.get("velocity", false) and velocity.length() > 0.05:
+		var ahead := velocity.normalized()
+		var basis: Basis = main.camera.global_transform.basis
+		var right := (basis.x - ahead * ahead.dot(basis.x))
+		if right.length() < 1e-6:
+			right = basis.y - ahead * ahead.dot(basis.y)
+		right = right.normalized()
+		var up := ahead.cross(right)
+		var ring := PackedVector3Array()
+		for i in range(64):
+			var angle := TAU * i / 64.0
+			ring.append((ahead + tan(VELOCITY_ANGLE) * (cos(angle) * right + sin(angle) * up)).normalized())
+		band(triangles, ring, VELOCITY_HALF, r, true)
+		for side in [right, -right, up]:
+			var tick := PackedVector3Array()
+			for k in [0.0, 1.0]:
+				tick.append((ahead + tan(VELOCITY_ANGLE + k * TICK_ANGLE) * side).normalized())
+			band(triangles, tick, VELOCITY_HALF, r, false)
+	if triangles.is_empty():
+		return
+	sky_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for p in triangles:
+		sky_mesh.surface_add_vertex(p)
+	sky_mesh.surface_end()
+
+
+## A band along directions (unit vectors; closed: back to the first) on the sphere of radius r, half wide radians either
+## side of its line, lying on the sphere: two triangles a step
+func band(out: PackedVector3Array, line: PackedVector3Array, half: float, r: float, closed: bool) -> void:
+	var n := line.size()
+	var steps := n if closed else n - 1
+	var sides := PackedVector3Array()
+	for i in range(n):
+		var before: Vector3 = line[(i - 1 + n) % n] if closed or i > 0 else line[i]
+		var after: Vector3 = line[(i + 1) % n] if closed or i < n - 1 else line[i]
+		var across := line[i].cross(after - before).normalized()
+		sides.append((line[i] + across * half) * r)
+		sides.append((line[i] - across * half) * r)
+	for i in range(steps):
+		var j := (i + 1) % n
+		var a := sides[2 * i]
+		var b := sides[2 * i + 1]
+		var c := sides[2 * j]
+		var d := sides[2 * j + 1]
+		out.append_array(PackedVector3Array([a, b, c, b, d, c]))
+
+
+## A filled disk about a direction (unit) on the sphere of radius r, radius radians
+func disk(out: PackedVector3Array, direction: Vector3, radius: float, r: float) -> void:
+	var u := direction.cross(Vector3.RIGHT if absf(direction.x) < 0.9 else Vector3.UP).normalized()
+	var v := direction.cross(u)
+	var center := direction * r
+	var rim := tan(radius) * r
+	for i in range(32):
+		var a0 := TAU * i / 32.0
+		var a1 := TAU * (i + 1) / 32.0
+		out.append_array(PackedVector3Array([center, center + rim * (cos(a0) * u + sin(a0) * v),
+			center + rim * (cos(a1) * u + sin(a1) * v)]))

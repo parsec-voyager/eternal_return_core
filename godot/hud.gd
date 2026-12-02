@@ -16,6 +16,8 @@ var show_fps := true
 ## the deadzone on each axis (a share of its throw), in place of the controller's and the scene's
 var sticks_override: Array = []
 var band_override := NAN
+## The horizon and the velocity marker drawn elsewhere (the headset's, xr.gd: all round the head, at infinity): not here
+var sky_drawn := false
 
 # The add-on's sizes, in HUD units (hud.py, horizon.py, velocity.py)
 const SHAPE_DEPTH := 0.1008
@@ -226,14 +228,14 @@ func _draw() -> void:
 				fill(corners, BANDS)
 	# The horizon and velocity marker, the ring, then the gimbals' marks
 	var dots := []
-	var down: Vector3 = map.horizon_down()
+	var down: Vector3 = Vector3.ZERO if sky_drawn else map.horizon_down()
 	if down != Vector3.ZERO:
 		var drawn := horizon(in_hud(down))
 		for curve in drawn[0]:
 			polyline(curve[0], curve[1], COLOR)
 		dots = drawn[1]
 	var velocity: Vector3 = map.velocity()
-	if settings["velocity"] and velocity.length() > MIN_SPEED:
+	if settings["velocity"] and velocity.length() > MIN_SPEED and not sky_drawn:
 		for shape in velocity_marker(in_hud(velocity)):
 			polyline(shape, VELOCITY_LINE, COLOR)
 	if settings["ring"]:
