@@ -23,6 +23,7 @@
   "wrap": false,
   "keep_drone_at_origin": false,
   "auto_scale_max_distance": 63.0,
+  "auto_scale_max_at_start": false,
   "camera_tilt": 1.5707963705062866,
   "gravity": 0.0
  },

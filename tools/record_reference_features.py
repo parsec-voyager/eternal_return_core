@@ -71,8 +71,13 @@ SCENARIOS = {
                   {}, HOLD + [{"t": 0.0, "orbit": 1.0, "yaw": 0.0}, {"t": 0.05, "yaw": 0.5}], 1.0, {}),
     "auto_scale_capped": ("Auto scale on with Max Distance 63 and the throttle held for two seconds: the drone flies away "
                           "from the target's origin (60 away), auto scale growing it in step until 63, then holding it",
-                          {"auto_scale": True, "auto_scale_max_distance": 63.0},
+                          {"auto_scale": True, "auto_scale_max_distance": 63.0, "auto_scale_max_at_start": False},
                           HOLD + [{"t": 0.0, "throttle": 0.0}, {"t": 0.05, "throttle": -0.8}], 2.0, {}),
+    "auto_scale_from_start": ("Auto scale on with Max Distance From the Start and the throttle held for two seconds: the "
+                              "drone flies away from the target's origin (60 away at the start), auto scale holding it "
+                              "at its starting size",
+                              {"auto_scale": True, "auto_scale_max_at_start": True},
+                              HOLD + [{"t": 0.0, "throttle": 0.0}, {"t": 0.05, "throttle": -0.8}], 2.0, {}),
     "orbit_pitch": ("The orbit switch on and the pitch stick at half for a second: the drone swings round the target's "
                     "origin", {}, HOLD + [{"t": 0.0, "orbit": 1.0, "pitch": 0.0}, {"t": 0.05, "pitch": 0.5}], 1.0, {}),
 }

@@ -194,7 +194,8 @@
      "items": [
       {"group": "control_settings", "id": "auto_scale", "scope": "map"},
       {"group": "control_settings", "id": "auto_scale_mesh", "scope": "map", "text": "To Mesh", "under": "auto_scale"},
-      {"group": "control_settings", "id": "auto_scale_max_distance", "scope": "map", "text": "Max Distance", "under": "auto_scale"},
+      {"group": "control_settings", "id": "auto_scale_max_at_start", "scope": "map", "text": "Max Distance From the Start", "under": "auto_scale"},
+      {"group": "control_settings", "id": "auto_scale_max_distance", "scope": "map", "text": "Max Distance", "under": "auto_scale_max_at_start", "when": [false]},
       {"group": "control_settings", "id": "auto_scale_split_axes", "scope": "map", "text": "Split Axes", "under": "auto_scale"},
       {"group": "control_settings", "id": "auto_scale_x", "scope": "map", "text": "X", "under": "auto_scale_split_axes"},
       {"group": "control_settings", "id": "auto_scale_y", "scope": "map", "text": "Y", "under": "auto_scale_split_axes"},

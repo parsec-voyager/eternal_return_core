@@ -120,6 +120,7 @@ impl Drone {
             auto_scale: f.auto_scale,
             auto_scale_mesh: f.auto_scale_mesh,
             auto_scale_max_distance: f.auto_scale_max_distance,
+            auto_scale_max_at_start: f.auto_scale_max_at_start,
             auto_scale_axes: f.auto_scale_axes.get(),
             bounded: f.bounded,
             default_clip_start: f.default_clip_start,

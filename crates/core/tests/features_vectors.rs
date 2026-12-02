@@ -43,6 +43,8 @@ fn settings(s: &Value, camera: [f64; 4]) -> Settings {
         auto_scale: flag(s, "auto_scale"),
         auto_scale_mesh: flag(s, "auto_scale_mesh"),
         auto_scale_max_distance: s.get("auto_scale_max_distance").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        // (Recorded before it was a setting: off, as they were flown)
+        auto_scale_max_at_start: s.get("auto_scale_max_at_start").and_then(|x| x.as_bool()).unwrap_or(false),
         auto_scale_axes: None,
         bounded: flag(s, "bounded"),
         default_clip_start: number(s, "default_clip_start"),

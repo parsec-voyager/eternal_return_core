@@ -57,7 +57,9 @@ A jump (a wrap, a loop, the host's own rescale) moves the pose a step ago with i
    nothing while zoom is held. With **Max Distance** (`auto_scale_max_distance`, 0 for none) both distances of a step
    are taken at most that far: past it the scale holds, back within it auto scale goes on from there. It's measured
    where the object was selected: loops, the scale limits' fit and the host's rescales carry it, as they carry the
-   reference distance (zoom, which moves the drone, doesn't).
+   reference distance (zoom, which moves the drone, doesn't). With **From the Start** (`auto_scale_max_at_start`, the add-on's default) the cap is
+   instead the distance auto scale first measured in the flight, carried the same way and kept when another object is
+   selected: the drone grows no bigger than it started.
 10. **Scale control**: about the camera; Bounded with auto scale, grown only until the distance is a lower bound away;
     what auto scale still owes scales with it.
 11. **Zoom**: about the selected object's origin; the distance and auto scale's reference scale with it (measured

@@ -104,6 +104,9 @@ pub struct Settings {
     /// Auto scale's Max Distance (world units where the object was selected: loops and the host's rescales carry it;
     /// 0 for none): past it, the distance auto scale keeps the drone in step with is held at it
     pub auto_scale_max_distance: f64,
+    /// Max Distance From the Start: the cap is the distance auto scale first measured in the flight (where the drone
+    /// started), carried as the world is relabeled and kept when another object is selected, in place of the number
+    pub auto_scale_max_at_start: bool,
     pub auto_scale_axes: Option<SplitAxes>,
     pub bounded: bool,
     pub default_clip_start: f64,
@@ -256,6 +259,9 @@ pub struct Features {
     /// How much loops and the host's rescales have relabeled the world since auto scale's reference was taken: Max
     /// Distance is measured there
     carry: f64,
+    /// Max Distance From the Start's cap: the flight's first measured distance, carried as the world is relabeled
+    /// (never reset by a selection)
+    start: Option<f64>,
     selection: Option<u64>,
     brake_density: Option<f64>,
     pull: Option<Vec3>,
@@ -383,6 +389,7 @@ impl Features {
             reference: None,
             remainder: 1.0,
             carry: 1.0,
+            start: None,
             selection: None,
             brake_density: None,
             pull: None,
@@ -404,6 +411,7 @@ impl Features {
         self.clip_end *= s;
         self.reference = self.reference.map(|r| r * s);
         self.carry *= s;
+        self.start = self.start.map(|d| d * s);
         let moved = |p: Vec3| add(offset, times(p, s));
         if let Some((_, p)) = self.surface_start.as_mut() {
             *p = moved(*p);
@@ -534,6 +542,7 @@ impl Features {
                 if before > 0.0 {
                     self.reference = self.reference.map(|r| r * after / before);
                     self.carry *= after / before;
+                    self.start = self.start.map(|d| d * after / before);
                 }
                 self.looped = false;
             }
@@ -605,6 +614,7 @@ impl Features {
             if old > 0.0 {
                 self.reference = self.reference.map(|r| r * distance / old);
                 self.carry *= distance / old;
+                self.start = self.start.map(|d| d * distance / old);
             }
         }
         if controls.orbit > 0.0 {
@@ -965,6 +975,10 @@ impl Features {
         looping: Option<Vec3>,
     ) {
         let Some(reference) = self.reference else {
+            // The flight's first distance: Max Distance From the Start's
+            if self.start.is_none() && distance > 0.0 {
+                self.start = Some(distance);
+            }
             self.reference = Some(distance);
             self.remainder = 1.0;
             self.carry = 1.0;
@@ -995,7 +1009,11 @@ impl Features {
         // Max Distance: past it, the distance the drone is kept in step with is held at it, so its scale holds out there
         // and goes on from it once back within (flown out of an object, its scale and speed grew without end)
         let (mut old, mut new) = (reference, distance);
-        let most = settings.auto_scale_max_distance * self.carry;
+        let most = if settings.auto_scale_max_at_start {
+            self.start.unwrap_or(0.0)
+        } else {
+            settings.auto_scale_max_distance * self.carry
+        };
         if most > 0.0 {
             (old, new) = (old.min(most), new.min(most));
             if old == new {

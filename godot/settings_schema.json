@@ -181,6 +181,13 @@
     "subtype": "DISTANCE"
    },
    {
+    "id": "auto_scale_max_at_start",
+    "kind": "bool",
+    "name": "From the Start",
+    "description": "Max Distance is the distance auto scale first measures in the flight (where the drone starts), not the number: flying away, the drone grows no bigger than it started (its scale control still can). It moves with loops as the world does, and stays when another object is selected",
+    "default": true
+   },
+   {
     "id": "auto_scale_split_axes",
     "kind": "bool",
     "name": "Auto Scale Split Axes",

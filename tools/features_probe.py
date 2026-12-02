@@ -28,7 +28,8 @@ def settings(scene, m):
     c = scene.control_settings
     keys = ("auto_scale", "auto_scale_mesh", "bounded", "default_clip_start", "scale_lens_clip", "scale_lens_clip_zoom",
             "scale_camera", "scale_camera_zoom", "auto_brake", "brake_factor", "min_scale", "max_scale", "loop",
-            "loop_factor", "orbit_axes", "tidal_lock", "wrap", "keep_drone_at_origin", "auto_scale_max_distance")
+            "loop_factor", "orbit_axes", "tidal_lock", "wrap", "keep_drone_at_origin", "auto_scale_max_distance",
+            "auto_scale_max_at_start")
     out = {k: getattr(c, k) for k in keys}
     out["camera_tilt"] = scene.drone_physics.camera_tilt
     out["gravity"] = scene.drone_physics.gravity

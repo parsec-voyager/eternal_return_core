@@ -13,6 +13,7 @@ fn settings() -> Settings {
         auto_scale: false,
         auto_scale_mesh: false,
         auto_scale_max_distance: 0.0,
+        auto_scale_max_at_start: false,
         auto_scale_axes: None,
         bounded: false,
         default_clip_start: 0.5,
@@ -151,6 +152,27 @@ fn max_distance_holds_auto_scale_and_the_worlds_rescales_carry_it() {
     assert!(near(p.scale, 8.0), "carried to 80: {}", p.scale);
     f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-80.0, 1));
     assert!(near(p.scale, 8.0), "held past it: {}", p.scale);
+}
+
+#[test]
+fn max_distance_from_the_start_holds_the_drone_at_its_starting_size() {
+    // From the Start, the drone 10 from what it measures to at the start: out to 40, it holds its size (1); another
+    // object selected 5 away, out to 30, it grows only as far as the start's 10 (twice)
+    let s = Settings { auto_scale: true, auto_scale_max_at_start: true, auto_scale_max_distance: 1000.0, ..settings() };
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-30.0, 1));
+    assert!(near(p.scale, 1.0), "held at its starting size: {}", p.scale);
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(5.0, 2));
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-20.0, 2));
+    assert!(near(p.scale, 2.0), "another selection: capped at the start's 10, from 5: {}", p.scale);
+    // The world relabeled 4 times bigger (a loop): the start's distance goes with it, 40 of these units. A third object
+    // selected 20 away, out to 100: grown as far as 40 (twice, to 16); an uncarried 10 would have held it at 8
+    f.rescale(4.0, [0.0; 3]);
+    (p.position, p.scale) = ([p.position[0] * 4.0, 0.0, 0.0], p.scale * 4.0);
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(20.0, 3));
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(-60.0, 3));
+    assert!(near(p.scale, 16.0), "the start's distance, carried: {}", p.scale);
 }
 
 #[test]
