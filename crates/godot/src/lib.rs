@@ -64,14 +64,18 @@ const SURFACE_REACH: f64 = 4.0;
 /// numbers stay near 1 however deep it flies
 const LOW: f64 = 4.0;
 
-/// A level's material: its colors (the vertices') shown by `shown` over the floor's, lit from both sides
+/// A level's material: its colors (the vertices') shown by `shown` over the floor's, lit from both sides; the headset's
+/// fog in it (the Godot project's fog.gdshaderinc)
 const SHADER: &str = "shader_type spatial;
 render_mode cull_disabled;
+#include \"res://fog.gdshaderinc\"
 uniform float shown = 1.0;
 uniform vec4 floor_color : source_color;
 void fragment() {
-    ALBEDO = mix(floor_color.rgb, COLOR.rgb, shown);
+    ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
+    ALBEDO = mix(floor_color.rgb, COLOR.rgb, shown) * fog.tint;
     if (!FRONT_FACING) { NORMAL = -NORMAL; }
+    FOG = fog.fog;
 }
 ";
 

@@ -21,10 +21,7 @@ use eternal_return_core::Quat;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::closest::Triangles;
-use godot::classes::base_material_3d::{CullMode, Feature};
-use godot::classes::{
-    GltfDocument, GltfState, INode3D, MeshInstance3D, Node, Node3D, Shader, ShaderMaterial, StandardMaterial3D,
-};
+use godot::classes::{GltfDocument, GltfState, INode3D, MeshInstance3D, Node, Node3D, Shader, ShaderMaterial};
 use godot::prelude::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -43,9 +40,30 @@ const SURFACE_FLOOR: f64 = 1e-5;
 /// the stage's offset (float32, good to 6e-8 of itself) is then never more than a ten-thousandth of a clip start off
 const REBASE: f64 = 1e3;
 
-/// The outlines: each object's back faces drawn again a few pixels wider, unlit, a hair behind the object's own faces
+/// The objects' material: the object's color (Blender's Solid mode's, as the export has it), a little metallic and
+/// glossy, a little of its own light, both sides (flown inside an object, its inside shows, shaded: Blender's Solid mode,
+/// no backface culling); the headset's fog in it (the Godot project's fog.gdshaderinc). The render modes as a
+/// StandardMaterial3D's (Godot's defaults for a shader differ: up to 14 levels darker or lighter on some faces)
+const OBJECT: &str = "shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
+#include \"res://fog.gdshaderinc\"
+uniform vec4 object_color : source_color;
+uniform float glow = 0.18;
+void fragment() {
+    ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
+    ALBEDO = object_color.rgb * fog.tint;
+    METALLIC = 0.25;
+    ROUGHNESS = 0.45;
+    EMISSION = object_color.rgb * glow * fog.tint;
+    FOG = fog.fog;
+}
+";
+
+/// The outlines: each object's back faces drawn again a few pixels wider, unlit, a hair behind the object's own faces;
+/// the headset's fog in them
 const OUTLINE: &str = "shader_type spatial;
 render_mode unshaded, cull_front;
+#include \"res://fog.gdshaderinc\"
 uniform vec4 color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float width = 1.5;
 void vertex() {
@@ -62,7 +80,9 @@ void vertex() {
     POSITION = clip;
 }
 void fragment() {
-    ALBEDO = color.rgb;
+    ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
+    ALBEDO = color.rgb * fog.tint;
+    FOG = fog.fog;
 }
 ";
 
@@ -337,6 +357,8 @@ impl ErScene {
             "color",
             &Color::from_rgba(outline[0], outline[1], outline[2], outline[3]).to_variant(),
         );
+        let mut object_shader = Shader::new_gd();
+        object_shader.set_code(OBJECT);
         let mut found = 0;
         let mut stack: Vec<Gd<Node>> = vec![root];
         while let Some(node) = stack.pop() {
@@ -356,15 +378,9 @@ impl ErScene {
                 _ => continue,
             };
             let (at, c) = entry;
-            let mut material = StandardMaterial3D::new_gd();
-            material.set_albedo(Color::from_rgba(c[0], c[1], c[2], c[3]));
-            material.set_metallic(0.25);
-            material.set_roughness(0.45);
-            material.set_feature(Feature::EMISSION, true);
-            // Both sides: flown inside an object, its inside shows, shaded (Blender's Solid mode, no backface culling)
-            material.set_cull_mode(CullMode::DISABLED);
-            material.set_emission(Color::from_rgba(c[0], c[1], c[2], 1.0));
-            material.set_emission_energy_multiplier(0.18);
+            let mut material = ShaderMaterial::new_gd();
+            material.set_shader(&object_shader);
+            material.set_shader_parameter("object_color", &Color::from_rgba(c[0], c[1], c[2], c[3]).to_variant());
             material.set_next_pass(&outline_material);
             mesh.set_material_override(&material);
             self.objects.push((placed, at));

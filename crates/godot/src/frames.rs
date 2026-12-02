@@ -37,12 +37,16 @@ use std::time::Instant;
 /// A level's instances in GRID x GRID chunks of each kind across the surface (write())
 const GRID: usize = 3;
 
-/// The pieces' material: their colors (linear, as the add-on's), lit, both sides (a solid's open caps)
+/// The pieces' material: their colors (linear, as the add-on's), lit, both sides (a solid's open caps); the headset's
+/// fog in it (the Godot project's fog.gdshaderinc)
 const SHADER: &str = "shader_type spatial;
 render_mode cull_disabled;
+#include \"res://fog.gdshaderinc\"
 void fragment() {
-    ALBEDO = COLOR.rgb;
+    ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
+    ALBEDO = COLOR.rgb * fog.tint;
     if (!FRONT_FACING) { NORMAL = -NORMAL; }
+    FOG = fog.fog;
 }
 ";
 

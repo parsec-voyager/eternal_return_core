@@ -9,7 +9,8 @@ extends Control
 
 var map
 var camera: Camera3D
-var text_shown := true
+## The readouts shown (the panel's Readouts: the bottom right's text, apart from the top left's)
+var readouts_shown := true
 ## The frame rate first among the readouts (the panel's Frame Rate)
 var show_fps := true
 
@@ -254,8 +255,6 @@ func _draw() -> void:
 			rim.append(at(center + Vector3(DOT_RADIUS * cos(angle), DOT_RADIUS * sin(angle), 0.0)))
 		draw_colored_polygon(rim, COLOR)
 		draw_polyline(rim, COLOR, DOT_EDGE, true)
-	if not text_shown:
-		return
 	for g in gimbals:
 		if not settings["gimbal_values"]:
 			break
@@ -263,6 +262,8 @@ func _draw() -> void:
 		text(str(int(round(100.0 * axes[g[2]]))), Vector3(middle.x, middle.y + GIMBAL_HALF + VALUE_GAP, TEXT_DEPTH), VALUE_SIZE, "CENTER", false)
 		text(str(int(round(100.0 * axes[g[1]]))), Vector3(middle.x + g[0] * (GIMBAL_HALF + VALUE_GAP), middle.y, TEXT_DEPTH), VALUE_SIZE,
 			"LEFT" if g[0] > 0.0 else "RIGHT", true)
+	if not readouts_shown:
+		return
 	var lines := ["FPS: %d" % Engine.get_frames_per_second()] if show_fps else []
 	var readouts: String = map.readouts() if map.has_method("readouts") else ""
 	if readouts != "":

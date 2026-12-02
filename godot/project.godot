@@ -11,8 +11,6 @@ config/icon="res://icons/icon_512.png"
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="mobile"
 textures/vram_compression/import_etc2_astc=true
-; The headset's HUD is thin lines: 4x MSAA there (cheap on the Quest's tiled GPU)
-anti_aliasing/quality/msaa_3d.android=2
 
 [xr]
 ; The headset (the Quest): OpenXR on Android only, the desktop as it was (xr.gd)
@@ -21,3 +19,59 @@ shaders/enabled.android=true
 ; The head tracked from where it was when the app started (Local), not from the floor of the room (Stage): its offset
 ; from the drone's camera is scaled by the drone's size, so the eyes must start on it (xr.gd)
 openxr/reference_space=0
+; The Quest's fixed foveated rendering: the edges of each eye's view (blurred by its lenses anyway) drawn coarser,
+; more of it as the GPU's load needs (dynamic): the dense maps held it at its top clock, dropping frames
+openxr/foveation_level=2
+openxr/foveation_dynamic=true
+
+[shader_globals]
+
+; The scene's fog (fog.gdshaderinc), set by main.gd
+er_fog_in_materials={
+"type": "bool",
+"value": false
+}
+er_fog_color={
+"type": "vec3",
+"value": Vector3(0.114, 0.352, 0.913)
+}
+er_fog_distance={
+"type": "float",
+"value": 1.0
+}
+er_fog_extinction={
+"type": "vec3",
+"value": Vector3(0.18, 0.35, 1.8)
+}
+er_fog_airlight={
+"type": "vec3",
+"value": Vector3(2.6, 2.6, 2.6)
+}
+er_sun_direction={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+er_sun_color={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+er_sun_whole={
+"type": "float",
+"value": 1.0
+}
+er_sun_starts={
+"type": "float",
+"value": 1.0
+}
+er_sun_brightness={
+"type": "float",
+"value": 0.0
+}
+er_glow_strength={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+er_glow_width={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}

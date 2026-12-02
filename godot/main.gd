@@ -31,9 +31,10 @@ const THUMBNAIL_AFTER := 2.0
 var taking := false
 ## The headset (xr.gd), when OpenXR started (the Quest)
 var xr: Node
-## The fog's extinction distance (fog distances: the green channel's) for the headset's fog, Godot's own (fog.gdshader
-## reads one screen's depth: no good for two eyes)
-var fog_extinction := 0.0
+## The headset's fog on the screen too (a test's --headset-fog: tests/fog_match.gd compares the two), and the fog's
+## distance times fog_scale (that test's: things deep in the fog from where the map starts)
+var headset_fog_shown := false
+var fog_scale := 1.0
 
 
 func _ready() -> void:
@@ -89,6 +90,7 @@ func _ready() -> void:
 	add_child(layer)
 	show_text(ui.app("text"))
 	hud.show_fps = ui.app("fps")
+	hud.readouts_shown = ui.app("readouts")
 	# The headset, if OpenXR started (project setting xr/openxr/enabled, on for Android: the Quest)
 	var openxr := XRServer.find_interface("OpenXR")
 	if openxr != null and openxr.is_initialized():
@@ -96,9 +98,7 @@ func _ready() -> void:
 		xr.set_script(load("res://xr.gd"))
 		add_child(xr)
 		xr.start(self)
-		if fog != null:
-			fog.visible = false
-		headset_fog()
+		show_fog()
 	# A test flight's --text: the text shown this run, the choice left as it was
 	if OS.get_cmdline_user_args().has("--text"):
 		show_text(true)
@@ -111,6 +111,9 @@ func _ready() -> void:
 			for k in range(ui.tab_buttons.size()):
 				if str(k) == tab or ui.tab_buttons[k].text == tab:
 					ui.tab_buttons[k].button_pressed = true
+		elif argument == "--headset-fog":
+			headset_fog_shown = true
+			show_fog()
 		elif argument.begins_with("--test="):
 			# --test=<script>: a test of the app (tests/*.gd), a node added here that drives it and quits
 			var test := Node.new()
@@ -124,11 +127,11 @@ func _ready() -> void:
 			print("set %s: %s" % [parts[0], ui.message.text if ui.message.text != "" else "taken"])
 
 
-## All the text shown or hidden (the panel's Text, F1)
+## The top left's text shown or hidden (the panel's Text, F1: the map, the controller, the stats; the readouts at the
+## bottom right are the panel's Readouts)
 func show_text(shown: bool) -> void:
 	text_shown = shown
 	readout.visible = shown
-	hud.text_shown = shown
 
 
 ## One of Godot's own settings changed in the panel
@@ -136,12 +139,12 @@ func app_changed(id: String, value: Variant) -> void:
 	match id:
 		"text":
 			show_text(value)
+		"readouts":
+			hud.readouts_shown = value
 		"fps":
 			hud.show_fps = value
 		"fog":
-			if fog != null:
-				fog.visible = map_fog and value and xr == null
-			headset_fog()
+			show_fog()
 
 
 ## The map at path flown from its start, in place of the one before
@@ -184,21 +187,21 @@ func load_map(path: String) -> void:
 		fog.material_override.shader = load("res://fog.gdshader")
 		camera.add_child(fog)
 	map_fog = sky.has("fog_extinction")
-	fog.visible = map_fog and ui.app("fog") and xr == null
-	fog_extinction = sky["fog_extinction"].y if map_fog else 0.0
-	headset_fog()
 	if map_fog:
+		# The fog's global uniforms (fog.gdshaderinc's: the screen's fog and the headset's materials read them), the sky's
+		# sun in them too: the fog builds up to the sky's own light, its glow toward the sun
 		var color: Color = sky["color"]
-		fog.material_override.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
-		fog.material_override.set_shader_parameter("extinction", sky["fog_extinction"])
-		fog.material_override.set_shader_parameter("airlight", sky["fog_airlight"])
-		# The sky's sun too: the fog builds up to the sky's own light, its glow toward the sun
 		var sun: Color = sky.get("sun_color", Color.WHITE)
-		fog.material_override.set_shader_parameter("sun_direction", sky.get("sun_direction", Vector3.ZERO))
-		fog.material_override.set_shader_parameter("sun_color", Vector3(sun.r, sun.g, sun.b))
-		for name in ["whole", "starts", "brightness", "glow_strength", "glow_width"]:
-			if sky.has(name):
-				fog.material_override.set_shader_parameter(name, sky[name])
+		var globals := {
+			"er_fog_color": Vector3(color.r, color.g, color.b), "er_fog_extinction": sky["fog_extinction"],
+			"er_fog_airlight": sky["fog_airlight"], "er_sun_direction": sky.get("sun_direction", Vector3.ZERO),
+			"er_sun_color": Vector3(sun.r, sun.g, sun.b), "er_sun_whole": sky.get("whole", 1.0),
+			"er_sun_starts": sky.get("starts", 1.0), "er_sun_brightness": sky.get("brightness", 0.0),
+			"er_glow_strength": sky.get("glow_strength", Vector3.ZERO), "er_glow_width": sky.get("glow_width", Vector3.ONE),
+		}
+		for name in globals:
+			RenderingServer.global_shader_parameter_set(name, globals[name])
+	show_fog()
 	camera.map = map
 	if hud != null:
 		hud.map = map
@@ -208,22 +211,15 @@ func load_map(path: String) -> void:
 	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene"), map_path)
 
 
-## The headset's fog: Godot's own, its density set each frame from the map's fog distance (_process()), as the desktop's
-## fades a thing's light as exp(-d / (extinction distance)) (one channel, the green's: far things fade to the sky's
-## color, nearly all gone by the clip end, without the desktop's blueing on the way or the sun's glow in it)
-func headset_fog() -> void:
-	if environment == null:
-		return
-	var on: bool = xr != null and map_fog and ui.app("fog") and fog_extinction > 0.0
-	environment.fog_enabled = on
-	if on:
-		environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		environment.fog_sky_affect = 0.0
-		environment.fog_light_energy = 1.0
-		environment.fog_sun_scatter = 0.0
-		environment.fog_height_density = 0.0
-		var color: Color = map.sky().get("color", SKY)
-		environment.fog_light_color = color.linear_to_srgb()
+## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn
+## over the view from its depth; in the headset (or with --headset-fog) each material's own (fog.gdshaderinc's
+## er_material_fog(): two eyes, no one screen's depth to read), the same fog
+func show_fog() -> void:
+	var wanted: bool = map_fog and ui.app("fog")
+	var headset := xr != null or headset_fog_shown
+	if fog != null:
+		fog.visible = wanted and not headset
+	RenderingServer.global_shader_parameter_set("er_fog_in_materials", wanted and headset)
 
 
 ## The view as the map's picture in the panel's Maps: drawn once without the panel, the HUD and the text
@@ -267,10 +263,8 @@ func _process(delta: float) -> void:
 	camera.view()
 	if xr != null:
 		xr.place()
-	if fog != null and fog.visible:
-		fog.material_override.set_shader_parameter("distance", map.fog_distance())
-	if environment.fog_enabled and map.fog_distance() > 0.0:
-		environment.fog_density = 1.0 / (fog_extinction * map.fog_distance())
+	if map_fog:
+		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale)
 	if not text_shown:
 		return
 	var pads := Input.get_connected_joypads()

@@ -18,7 +18,7 @@ extends Node
 ## screen's text) as labels on the sphere facing the eyes, sharp at any size. The settings panel, in a viewport of its
 ## own, on a panel in front of the head where the left controller's menu button opened it: the right controller points
 ## at it (a beam), its trigger clicks, its stick scrolls; while it's open, the right trigger and stick, A and B are the
-## panel's. The fog is Godot's own in the headset (main.gd's headset_fog()).
+## panel's. The fog is Godot's own in the headset (main.gd's show_fog()).
 
 const HUD := preload("res://hud.gd")
 ## The HUD's sphere about the eyes (drone meters: far, so the eyes' parallax on it is nothing)
@@ -32,9 +32,15 @@ const VELOCITY_ANGLE := 0.0035 / 0.1032
 const VELOCITY_HALF := 0.00045 / 0.1032
 const TICK_ANGLE := 0.0035 / 0.1032
 const CIRCLE_POINTS := 128
-## The labels' font size (pixels: sharp up close) and outline
+## The labels' font size (pixels: sharp up close), outline, and the room about letters and lines (shares of the font
+## size): between letters, and between the top left text's lines; the readouts' lines this much further apart than the
+## screen's, the gimbals' values this far from their squares (HUD units)
 const FONT_PX := 64
-const OUTLINE_PX := 10
+const OUTLINE_PX := 6
+const LETTER_SPACING := 0.05
+const TEXT_LINE_SPACING := 0.35
+const READOUTS_SPREAD := 1.5
+const VALUE_GAP := 0.0032
 ## The screen's text (top left of the view) as the screen has it: its height (HUD units) and where it starts
 const TEXT_HEIGHT := 0.0042
 const TEXT_AT := Vector3(-0.165, 0.075, 0.101)
@@ -47,6 +53,15 @@ const PANEL_SIZE := Vector2i(672, 1500)
 ## The right trigger clicks past this; the right stick scrolls a notch every SCROLL_EVERY s held past half
 const CLICK_AT := 0.6
 const SCROLL_EVERY := 0.08
+## The sky HUD's shader: its vertex colors over everything, unlit, unfogged; a band's edges smoothed over their last
+## pixel (its own anti-aliasing: MSAA cost the Quest frames), a fill whole
+const SKY_SHADER := """shader_type spatial;
+render_mode unshaded, depth_test_disabled, cull_disabled, blend_mix, fog_disabled, shadows_disabled;
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ALPHA = COLOR.a * clamp((1.0 - abs(UV.y)) / max(fwidth(UV.y), 1e-6), 0.0, 1.0);
+}
+"""
 
 var main
 var origin: XROrigin3D
@@ -56,10 +71,17 @@ var right: XRController3D
 var clicked := false
 var next_pressed := false
 var menu_pressed := false
-## The sky HUD's mesh (at the eyes), its labels (the gimbals' values, the readouts' lines, the screen's text)
+## The sky HUD's mesh (at the eyes), its labels (the gimbals' values, the readouts' lines, the screen's text) and their
+## font (the default's, its letters spaced)
 var sky: MeshInstance3D
 var sky_mesh: ImmediateMesh
 var labels: Array[Label3D] = []
+var font: FontVariation
+## The sky HUD's triangles this frame: their corners, colors (linear) and where across its band each corner is (-1 one
+## side, 1 the other; 0 for a fill)
+var tris := PackedVector3Array()
+var colors := PackedColorArray()
+var across := PackedFloat32Array()
 var panel_view: SubViewport
 var panel_screen: MeshInstance3D
 ## The panel's place in the origin's space in meters (scaled by the drone's size each frame)
@@ -102,14 +124,14 @@ func start(owner_main) -> void:
 	sky.mesh = sky_mesh
 	sky.top_level = true
 	sky.extra_cull_margin = 16384.0
-	var colored := StandardMaterial3D.new()
-	colored.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	colored.vertex_color_use_as_albedo = true
-	colored.vertex_color_is_srgb = true
-	colored.no_depth_test = true
+	var colored := ShaderMaterial.new()
+	colored.shader = Shader.new()
+	colored.shader.code = SKY_SHADER
 	colored.render_priority = 9
-	colored.cull_mode = BaseMaterial3D.CULL_DISABLED
 	sky.material_override = colored
+	font = FontVariation.new()
+	font.base_font = ThemeDB.fallback_font
+	font.spacing_glyph = int(round(LETTER_SPACING * FONT_PX))
 	main.add_child(sky)
 	# The settings panel: moved into a viewport of its own, its panel hidden till the menu button opens it
 	panel_view = SubViewport.new()
@@ -330,8 +352,9 @@ func draw_sky(eyes: Vector3, size: float) -> void:
 	if settings.is_empty():
 		show_labels(0)
 		return
-	var tris := PackedVector3Array()
-	var colors := PackedColorArray()
+	tris.clear()
+	colors.clear()
+	across.clear()
 	var z: float = HUD.SHAPE_DEPTH
 	# Fills: the crosshairs' spikes, the gimbals' squares, their deadzones
 	if settings.get("crosshairs", false):
@@ -342,30 +365,30 @@ func draw_sky(eyes: Vector3, size: float) -> void:
 			var spike := []
 			for p in [Vector2(0.0, 0.0), Vector2(-half, HUD.CROSSHAIR_LENGTH), Vector2(half, HUD.CROSSHAIR_LENGTH)]:
 				spike.append(toward(Vector3(c * p.x - s * p.y, s * p.x + c * p.y, z)))
-			fill(tris, colors, spike, r, HUD.COLOR)
+			fill(spike, r, HUD.COLOR)
 	var travel: float = HUD.GIMBAL_HALF - HUD.GIMBAL_DOT_HALF
 	var gimbals := [[-1.0, 3, 2], [1.0, 0, 1]] if settings.get("gimbals", false) else []
 	for g in gimbals:
 		var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
-		fill(tris, colors, flat_square(middle, HUD.GIMBAL_HALF, HUD.GIMBAL_HALF, z), r, HUD.COLOR)
+		fill(flat_square(middle, HUD.GIMBAL_HALF, HUD.GIMBAL_HALF, z), r, HUD.COLOR)
 		if settings.get("deadzones", false) and dead > 0.0:
-			fill(tris, colors, flat_square(middle, travel * dead, HUD.GIMBAL_HALF, z), r, HUD.BANDS)
-			fill(tris, colors, flat_square(middle, HUD.GIMBAL_HALF, travel * dead, z), r, HUD.BANDS)
+			fill(flat_square(middle, travel * dead, HUD.GIMBAL_HALF, z), r, HUD.BANDS)
+			fill(flat_square(middle, HUD.GIMBAL_HALF, travel * dead, z), r, HUD.BANDS)
 	# Lines: the horizon, the velocity marker, the ring, then the gimbals' marks and dots
 	var down: Vector3 = main.map.horizon_down()
 	if down != Vector3.ZERO:
 		down = down.normalized()
-		var across := down.cross(Vector3.RIGHT if absf(down.x) < 0.9 else Vector3.UP).normalized()
-		var across_too := down.cross(across)
+		var east := down.cross(Vector3.RIGHT if absf(down.x) < 0.9 else Vector3.UP).normalized()
+		var north := down.cross(east)
 		for step in [1, 2, 3]:
 			var latitude := deg_to_rad(45.0 * step)
 			var circle := PackedVector3Array()
 			for i in range(CIRCLE_POINTS):
 				var angle := TAU * i / CIRCLE_POINTS
-				circle.append(cos(latitude) * down + sin(latitude) * (cos(angle) * across + sin(angle) * across_too))
-			band(tris, colors, circle, HORIZON_HALF if step == 2 else LATITUDE_HALF, r, true, HUD.COLOR)
+				circle.append(cos(latitude) * down + sin(latitude) * (cos(angle) * east + sin(angle) * north))
+			band(circle, HORIZON_HALF if step == 2 else LATITUDE_HALF, r, true, HUD.COLOR)
 		for direction in [down, -down]:
-			disk(tris, colors, direction, DOT_ANGLE, r, HUD.COLOR)
+			disk(direction, DOT_ANGLE, r, HUD.COLOR)
 	var velocity: Vector3 = main.map.velocity()
 	if settings.get("velocity", false) and velocity.length() > HUD.MIN_SPEED:
 		var ahead := velocity.normalized()
@@ -379,56 +402,58 @@ func draw_sky(eyes: Vector3, size: float) -> void:
 		for i in range(64):
 			var angle := TAU * i / 64.0
 			ring.append((ahead + tan(VELOCITY_ANGLE) * (cos(angle) * right_way + sin(angle) * up)).normalized())
-		band(tris, colors, ring, VELOCITY_HALF, r, true, HUD.COLOR)
+		band(ring, VELOCITY_HALF, r, true, HUD.COLOR)
 		for side in [right_way, -right_way, up]:
 			var tick := PackedVector3Array()
 			for k in [0.0, 1.0]:
 				tick.append((ahead + tan(VELOCITY_ANGLE + k * TICK_ANGLE) * side).normalized())
-			band(tris, colors, tick, VELOCITY_HALF, r, false, HUD.COLOR)
+			band(tick, VELOCITY_HALF, r, false, HUD.COLOR)
 	if settings.get("ring", false):
 		var ring := PackedVector3Array()
 		for i in range(HUD.RING_SEGMENTS):
 			var angle := TAU * i / HUD.RING_SEGMENTS
 			ring.append(toward(Vector3(HUD.RING_RADIUS * cos(angle), HUD.RING_RADIUS * sin(angle), z)))
-		band(tris, colors, ring, HUD.RING_TUBE / z, r, true, HUD.COLOR)
+		band(ring, HUD.RING_TUBE / z, r, true, HUD.COLOR)
 	for g in gimbals:
 		var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
 		var line: float = HUD.GIMBAL_LINE / z
-		band(tris, colors, PackedVector3Array([toward(Vector3(middle.x, middle.y - HUD.GIMBAL_HALF, z)),
+		band(PackedVector3Array([toward(Vector3(middle.x, middle.y - HUD.GIMBAL_HALF, z)),
 			toward(Vector3(middle.x, middle.y + HUD.GIMBAL_HALF, z))]), line, r, false, HUD.MARKS)
-		band(tris, colors, PackedVector3Array([toward(Vector3(middle.x - HUD.GIMBAL_HALF, middle.y, z)),
+		band(PackedVector3Array([toward(Vector3(middle.x - HUD.GIMBAL_HALF, middle.y, z)),
 			toward(Vector3(middle.x + HUD.GIMBAL_HALF, middle.y, z))]), line, r, false, HUD.MARKS)
 		var dot := middle + Vector2(travel * sticks[g[1]], travel * sticks[g[2]])
 		var rim := PackedVector3Array()
 		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 			rim.append(toward(Vector3(dot.x + corner.x * HUD.GIMBAL_DOT_HALF, dot.y + corner.y * HUD.GIMBAL_DOT_HALF, z)))
-		band(tris, colors, rim, line, r, true, HUD.MARKS)
+		band(rim, line, r, true, HUD.MARKS)
 	if not tris.is_empty():
 		sky_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 		for i in range(tris.size()):
 			sky_mesh.surface_set_color(colors[i])
+			sky_mesh.surface_set_uv(Vector2(0.0, across[i]))
 			sky_mesh.surface_add_vertex(tris[i])
 		sky_mesh.surface_end()
 	# The text: the gimbals' values, the readouts (the frame rate first), the screen's text
-	if main.text_shown:
-		for g in gimbals:
-			if not settings.get("gimbal_values", false):
-				break
-			var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
-			shown = label(shown, str(int(round(100.0 * sticks[g[2]]))),
-				Vector3(middle.x, middle.y + HUD.GIMBAL_HALF + HUD.VALUE_GAP, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
-				HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
-			shown = label(shown, str(int(round(100.0 * sticks[g[1]]))),
-				Vector3(middle.x + g[0] * (HUD.GIMBAL_HALF + HUD.VALUE_GAP), middle.y, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
-				HORIZONTAL_ALIGNMENT_LEFT if g[0] > 0.0 else HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_CENTER, eyes, r)
+	for g in gimbals:
+		if not settings.get("gimbal_values", false):
+			break
+		var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
+		shown = label(shown, str(int(round(100.0 * sticks[g[2]]))),
+			Vector3(middle.x, middle.y + HUD.GIMBAL_HALF + VALUE_GAP, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
+			HORIZONTAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
+		shown = label(shown, str(int(round(100.0 * sticks[g[1]]))),
+			Vector3(middle.x + g[0] * (HUD.GIMBAL_HALF + VALUE_GAP), middle.y, HUD.TEXT_DEPTH), HUD.VALUE_SIZE,
+			HORIZONTAL_ALIGNMENT_LEFT if g[0] > 0.0 else HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_CENTER, eyes, r)
+	if main.hud.readouts_shown:
 		var lines := ["FPS: %d" % Engine.get_frames_per_second()] if main.hud.show_fps else []
 		var readouts: String = main.map.readouts() if main.map.has_method("readouts") else ""
 		if readouts != "":
 			lines.append_array(readouts.split("\n"))
 		for row in range(lines.size()):
 			shown = label(shown, lines[row],
-				Vector3(HUD.READOUTS_RIGHT, HUD.READOUTS_TOP + row * HUD.READOUTS_LINE, HUD.TEXT_DEPTH), HUD.READOUTS_SIZE,
-				HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
+				Vector3(HUD.READOUTS_RIGHT, HUD.READOUTS_TOP + row * HUD.READOUTS_LINE * READOUTS_SPREAD, HUD.TEXT_DEPTH),
+				HUD.READOUTS_SIZE, HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, eyes, r)
+	if main.text_shown:
 		shown = label(shown, main.readout.text, TEXT_AT, TEXT_HEIGHT, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP,
 			eyes, r, TEXT_WIDTH_PX)
 	show_labels(shown)
@@ -443,36 +468,40 @@ func flat_square(middle: Vector2, half_x: float, half_y: float, z: float) -> Arr
 
 
 ## A convex polygon of directions filled (a fan) on the sphere of radius r
-func fill(out: PackedVector3Array, colors: PackedColorArray, corners: Array, r: float, color: Color) -> void:
+func fill(corners: Array, r: float, color: Color) -> void:
+	var linear := color.srgb_to_linear()
 	for i in range(1, corners.size() - 1):
-		out.append_array(PackedVector3Array([corners[0] * r, corners[i] * r, corners[i + 1] * r]))
+		tris.append_array(PackedVector3Array([corners[0] * r, corners[i] * r, corners[i + 1] * r]))
 		for k in range(3):
-			colors.append(color)
+			colors.append(linear)
+			across.append(0.0)
 
 
 ## A band along directions (unit vectors; closed: back to the first) on the sphere of radius r, half wide radians either
 ## side of its line, lying on the sphere: two triangles a step
-func band(out: PackedVector3Array, colors: PackedColorArray, line: PackedVector3Array, half: float, r: float,
-		closed: bool, color: Color) -> void:
+func band(line: PackedVector3Array, half: float, r: float, closed: bool, color: Color) -> void:
+	var linear := color.srgb_to_linear()
 	var n := line.size()
 	var steps := n if closed else n - 1
 	var sides := PackedVector3Array()
 	for i in range(n):
 		var before: Vector3 = line[(i - 1 + n) % n] if closed or i > 0 else line[i]
 		var after: Vector3 = line[(i + 1) % n] if closed or i < n - 1 else line[i]
-		var across := line[i].cross(after - before).normalized()
-		sides.append((line[i] + across * half) * r)
-		sides.append((line[i] - across * half) * r)
+		var side := line[i].cross(after - before).normalized()
+		sides.append((line[i] + side * half) * r)
+		sides.append((line[i] - side * half) * r)
 	for i in range(steps):
 		var j := (i + 1) % n
-		out.append_array(PackedVector3Array([sides[2 * i], sides[2 * i + 1], sides[2 * j],
+		tris.append_array(PackedVector3Array([sides[2 * i], sides[2 * i + 1], sides[2 * j],
 			sides[2 * i + 1], sides[2 * j + 1], sides[2 * j]]))
+		across.append_array(PackedFloat32Array([1.0, -1.0, 1.0, -1.0, -1.0, 1.0]))
 		for k in range(6):
-			colors.append(color)
+			colors.append(linear)
 
 
 ## A filled disk about a direction (unit) on the sphere of radius r, radius radians
-func disk(out: PackedVector3Array, colors: PackedColorArray, direction: Vector3, radius: float, r: float, color: Color) -> void:
+func disk(direction: Vector3, radius: float, r: float, color: Color) -> void:
+	var linear := color.srgb_to_linear()
 	var u := direction.cross(Vector3.RIGHT if absf(direction.x) < 0.9 else Vector3.UP).normalized()
 	var v := direction.cross(u)
 	var center := direction * r
@@ -480,10 +509,11 @@ func disk(out: PackedVector3Array, colors: PackedColorArray, direction: Vector3,
 	for i in range(32):
 		var a0 := TAU * i / 32.0
 		var a1 := TAU * (i + 1) / 32.0
-		out.append_array(PackedVector3Array([center, center + rim * (cos(a0) * u + sin(a0) * v),
+		tris.append_array(PackedVector3Array([center, center + rim * (cos(a0) * u + sin(a0) * v),
 			center + rim * (cos(a1) * u + sin(a1) * v)]))
 		for k in range(3):
-			colors.append(color)
+			colors.append(linear)
+			across.append(0.0)
 
 
 ## The next label (made the first time it's wanted) showing words at a point of the HUD's space, height its letters'
@@ -492,6 +522,7 @@ func label(index: int, words: String, at: Vector3, height: float, align: Horizon
 		valign: VerticalAlignment, eyes: Vector3, r: float, width_px := 0) -> int:
 	if index >= labels.size():
 		var made := Label3D.new()
+		made.font = font
 		made.font_size = FONT_PX
 		made.outline_size = OUTLINE_PX
 		made.outline_modulate = Color(0.0, 0.0, 0.0, 0.6)
@@ -513,6 +544,7 @@ func label(index: int, words: String, at: Vector3, height: float, align: Horizon
 	it.horizontal_alignment = align
 	it.vertical_alignment = valign
 	it.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if width_px > 0 else TextServer.AUTOWRAP_OFF
+	it.line_spacing = TEXT_LINE_SPACING * FONT_PX
 	it.width = width_px if width_px > 0 else 500.0
 	var direction := toward(at)
 	var up: Vector3 = main.camera.global_transform.basis.y

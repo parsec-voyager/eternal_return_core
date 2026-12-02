@@ -330,6 +330,7 @@
      "name": "On screen",
      "items": [
       {"group": "app", "id": "text", "scope": "user"},
+      {"group": "app", "id": "readouts", "scope": "user"},
       {"group": "app", "id": "fps", "scope": "user"}
      ]
     },
@@ -361,7 +362,8 @@
   }
  ],
  "app": [
-  {"id": "text", "kind": "bool", "name": "Text", "description": "The text over the view: the map's name, the controller, the floor's numbers, and the HUD's readouts (F1)", "default": true},
+  {"id": "text", "kind": "bool", "name": "Text", "description": "The text at the top left: the map's name, the controller, the floor's numbers (F1)", "default": true},
+  {"id": "readouts", "kind": "bool", "name": "Readouts", "description": "The HUD's readouts at the bottom right: the frame rate (Frame Rate), and the Altitude, Speed, Scale and Scale Speed the HUD tab turns on", "default": true},
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
   {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},
   {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0},
