@@ -12,6 +12,8 @@ var effect := 0.0
 
 func _ready() -> void:
 	main = get_parent()
+	# (Its waits go on through the pause it tests)
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	# After xr.gd's controls (-10), before fly.gd reads them (0)
 	process_priority = -5
 	run.call_deferred()
@@ -61,6 +63,14 @@ func run() -> void:
 	await wait(1.5)
 	print("XR SHOT panel_beam_away (dot shown: %s, beam shown: %s, %s m long at %s)" % [xr.cursor.visible, xr.beam.visible, xr.beam.quad_size.y, xr.beam.transform.origin])
 	await wait(6.0)
+	# Paused (the panel's Pause): the pointer goes on (the dot follows the stand-in controller to the panel's middle)
+	get_tree().paused = true
+	await wait(0.5)
+	var was: Vector2 = xr.cursor.position
+	hand.transform = Transform3D(Basis.looking_at(xr.panel_place.origin - at, Vector3.UP), at)
+	await wait(1.0)
+	print("XR PANEL paused: the dot %s (shown: %s, moved %d px)" % ["follows the controller" if xr.cursor.visible and xr.cursor.position != was else "is STUCK", xr.cursor.visible, int(xr.cursor.position.distance_to(was))])
+	get_tree().paused = false
 	xr.right = real
 	hand.queue_free()
 	await wait(1.0)

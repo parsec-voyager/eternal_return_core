@@ -168,6 +168,9 @@ func start(owner_main) -> void:
 	main = owner_main
 	# Before fly.gd reads the controls each frame
 	process_priority = -10
+	# While the flight's paused too (the panel's Pause, an axis's Assign): the pointer, the menu button and the HUD go
+	# on, as the panel does (paused with the rest, nothing could press Pause again: "things freeze")
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_viewport().use_xr = true
 	# The headset sets the pace (vsync off: the compositor waits for its own frame)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
