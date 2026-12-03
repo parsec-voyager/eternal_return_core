@@ -65,5 +65,6 @@ pub mod tick;
 pub mod smooth;
 pub mod solids;
 pub mod subdivide;
+pub mod supply;
 pub mod tiling;
 pub mod view;
