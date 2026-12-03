@@ -4,7 +4,9 @@ extends Node
 ## offscreen every frame (small), each frame against the one before (how much the picture changed, a channel's share on
 ## average, and its light), with the clip planes and the fog's distance in drone meters (constant through a loop: a
 ## jump there is a flash). Whenever the map loops or recenters, or the picture changes SPIKE times its usual (the
-## median of the last frames: flying moves it every frame) and by at least JUMP, the frames about it are printed
+## median of the last frames: flying moves it every frame) and by at least JUMP, the frames about it are printed (a
+## loop: the map's stats count one, or the drone's size changed LOOPED times or more in a frame, as a scene map's
+## loops do)
 ## ("XR LOOPS"); with --out=<folder>, a jump's frame and the one before are saved there. --light: no picture at all
 ## (reading one back each frame costs the headset frames), only each loop and recenter logged with the clip planes and
 ## fog, for the user's own flight beside their marks (X: "XR SHOT mark"). Runs SPAN s (--span=<s>), then
@@ -16,6 +18,7 @@ const SIZE := Vector2i(256, 144)
 const JUMP := 0.02
 const SPIKE := 3.0
 const KEEP := 4
+const LOOPED := 2.0
 
 var main
 var view: SubViewport
@@ -31,6 +34,7 @@ var span := SPAN
 var changes := []
 var out := ""
 var light_only := false
+var last_size := 0.0
 
 
 func _ready() -> void:
@@ -109,6 +113,8 @@ func _process(_delta: float) -> void:
 	var l := int(found.get_string(1)) if found != null else 0
 	var r := int(found.get_string(2)) if found != null else 0
 	var size: float = main.map.drone_scale()
+	var looped := last_size > 0.0 and size > 0.0 and maxf(size / last_size, last_size / size) >= LOOPED
+	last_size = size
 	var line := "frame %d: change %.3f, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
 		Engine.get_frames_drawn(), change, light, l, r, String.num_scientific(size), main.map.clip_start() / size,
 		main.map.clip_end() / size, main.map.fog_distance() / size]
@@ -121,7 +127,7 @@ func _process(_delta: float) -> void:
 	changes.append(change)
 	if changes.size() > 8:
 		changes.pop_front()
-	var event := (loops >= 0 and (l != loops or r != recenters)) or jumped
+	var event := (loops >= 0 and (l != loops or r != recenters)) or looped or jumped
 	loops = l
 	recenters = r
 	if event:
