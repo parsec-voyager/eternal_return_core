@@ -1,0 +1,21 @@
+[package]
+name = "eternal_return_earth"
+description = "Eternal Return's Earth: OGC 3D Tiles (Google's Photorealistic 3D Tiles) streamed, selected and measured, as plain arrays."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version = "1.94"
+publish = false
+
+# Free of any host's types, as the engine crate: the Godot host draws what it selects and flies the drone over the
+# ground it measures. Apart from the engine, since only a host that streams tiles needs its HTTPS and JPEG code.
+#
+# ureq: HTTPS kept alive, a connection a thread, on rustls with its own roots (pure Rust but for ring's assembly, so it
+# builds for the Quest's Android with the NDK's compiler alone).
+# zune-jpeg: the tiles' textures (baseline JPEG), decoded on the loader's threads.
+# libc: the loader's threads' priority (out of the frame's way).
+[dependencies]
+serde_json = "1.0.154"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+zune-jpeg = "0.4"
+libc = "0.2"
