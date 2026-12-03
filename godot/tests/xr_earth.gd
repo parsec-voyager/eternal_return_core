@@ -51,6 +51,11 @@ func hold(name: String, seconds: float) -> void:
 
 
 func run() -> void:
+	# The headset's clocks held at their sustained top, so the frame rate is the map's, not the runtime's saving
+	var openxr = XRServer.find_interface("OpenXR")
+	if openxr != null and openxr.is_initialized():
+		openxr.set_cpu_level(OpenXRInterface.PERF_SETTINGS_LEVEL_SUSTAINED_HIGH)
+		openxr.set_gpu_level(OpenXRInterface.PERF_SETTINGS_LEVEL_SUSTAINED_HIGH)
 	await wait(4.0)
 	if not main.map.has_method("look_from"):
 		print("XR EARTH FAIL: the map isn't the Earth (%s)" % main.map_path)
