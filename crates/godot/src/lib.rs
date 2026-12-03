@@ -8,6 +8,7 @@
 //! apart), the floor tinted by the giant level the drone is in. A script flies the camera (fly(), height()).
 
 mod drone;
+mod earth;
 mod frames;
 mod map;
 mod scene;

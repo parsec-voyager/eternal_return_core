@@ -46,6 +46,10 @@ var fog_scale := 1.0
 ## The map drawn this many times its size about the camera (the headset's: 1 / the drone's scale, so a drone meter is a
 ## drawn unit and OpenXR's world scale stays 1, xr.gd's place(); 1 on the screen), its clip planes and fog with it
 var render_scale := 1.0
+## The Earth's sky's material (its stars' size follows the view's pixels), and the line Google's terms require of a map
+## of its tiles (ErEarth.attribution()), at the bottom left
+var sky_material: ShaderMaterial
+var attribution: Label
 
 
 func _ready() -> void:
@@ -93,6 +97,15 @@ func _ready() -> void:
 	readout.add_theme_color_override("font_outline_color", Color.BLACK)
 	readout.add_theme_constant_override("outline_size", 4)
 	layer.add_child(readout)
+	attribution = Label.new()
+	attribution.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	attribution.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	attribution.add_theme_constant_override("outline_size", 3)
+	attribution.add_theme_font_size_override("font_size", 12)
+	attribution.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	attribution.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	attribution.position += Vector2(10, -8)
+	layer.add_child(attribution)
 	hud = Control.new()
 	hud.set_script(load("res://hud.gd"))
 	hud.map = map
@@ -174,7 +187,7 @@ func load_map(path: String) -> void:
 	if map != null:
 		map.queue_free()
 	map_path = path
-	map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErSurfaceMap")
+	map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErSurfaceMap")
 	map.map_path = path
 	add_child(map)
 	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one
@@ -184,7 +197,8 @@ func load_map(path: String) -> void:
 		environment.background_color = map.background() if map.has_method("background") else SKY
 	else:
 		var material := ShaderMaterial.new()
-		material.shader = load("res://sky.gdshader")
+		# (the Earth's sky is its air's, up into space: earth_sky.gdshader, from the air's own uniforms)
+		material.shader = load("res://earth_sky.gdshader" if sky.has("earth") else "res://sky.gdshader")
 		var color: Color = sky["color"]
 		material.set_shader_parameter("fog_color", Vector3(color.r, color.g, color.b))
 		if sky.has("sun_direction"):
@@ -194,6 +208,13 @@ func load_map(path: String) -> void:
 			for name in ["whole", "starts", "brightness", "glow_strength", "glow_width"]:
 				material.set_shader_parameter(name, sky[name])
 		var whole_sky := Sky.new()
+		if sky.has("earth"):
+			# Drawn as it is every frame (its stars a pixel or two), not through a blurred radiance map
+			whole_sky.process_mode = Sky.PROCESS_MODE_REALTIME
+			whole_sky.radiance_size = Sky.RADIANCE_SIZE_32
+			sky_material = material
+		else:
+			sky_material = null
 		whole_sky.sky_material = material
 		environment.sky = whole_sky
 		environment.background_mode = Environment.BG_SKY
@@ -230,7 +251,7 @@ func load_map(path: String) -> void:
 	camera.aimed = false
 	camera.basis = Basis()
 	since_load = 0.0
-	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene"), map_path)
+	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth"), map_path)
 	# Godot's own clip start on every map (the panel's Clip Start, drone lengths), in place of the scene's
 	if map.has_method("set_clip_start"):
 		map.set_clip_start(float(ui.app("clip_start")))
@@ -293,6 +314,10 @@ func _process(delta: float) -> void:
 	# (this runs after both: process_priority): a surface map's loop or recenter rescales the world in its tick, and set
 	# before it, both were a loop's factor off for that frame
 	camera.view()
+	# A map of Google's tiles says whose they are, always (their terms), text shown or not
+	attribution.text = map.attribution() if map.has_method("attribution") else ""
+	if sky_material != null:
+		sky_material.set_shader_parameter("pixel_angle", deg_to_rad(camera.fov) / maxf(get_viewport().get_visible_rect().size.x, 1.0))
 	# (In the headset xr.gd places the head and the fog just before the frame is drawn)
 	if map_fog and xr == null:
 		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale)
@@ -307,4 +332,4 @@ func _process(delta: float) -> void:
 		line = "%s   %s" % [Input.get_joy_name(pads[0]), "  ".join(axes)]
 		for stick in ["throttle", "yaw", "pitch", "roll"]:
 			line += "\n%s on axis %d" % [stick, map.stick_axis(stick)] if stick == "throttle" else ", %s on %d" % [stick, map.stick_axis(stick)]
-	readout.text = "%s   (N: next map, F1: hide the text)\n%s\n%s" % [map_path.get_file().trim_suffix(".json").trim_suffix(".scene"), line, map.stats()]
+	readout.text = "%s   (N: next map, F1: hide the text)\n%s\n%s" % [map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth"), line, map.stats()]

@@ -177,6 +177,7 @@ version = "0.20.0"
 dependencies = [
  "dashu",
  "eternal_return_core",
+ "eternal_return_earth",
  "eternal_return_engine",
  "godot",
  "serde_json",

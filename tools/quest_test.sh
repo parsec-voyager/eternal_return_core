@@ -28,7 +28,7 @@ while (( $(date +%s) - start < limit )); do
   PID=$($A shell pidof $P | tr -d '\r')
   [[ -z $PID ]] && continue
   $A logcat -d --pid=$PID 2>/dev/null > $out/all.txt
-  grep -E "godot\s*:" $out/all.txt | grep -E "XR |ERROR|SCRIPT|launch args|ErScene|ErSurfaceMap|xr:" | sed 's/^.*godot *: //' > $out/log.txt
+  grep -E "godot\s*:" $out/all.txt | grep -E "XR |ERROR|SCRIPT|launch args|ErScene|ErSurfaceMap|ErEarth|xr:" | sed 's/^.*godot *: //' > $out/log.txt
   grep "VrApi" $out/all.txt | grep "FPS=" > $out/vrapi.txt
   n=$(grep -c "^XR SHOT" $out/log.txt)
   while (( seen < n )); do

@@ -250,6 +250,18 @@ impl Drone {
         self.features.hold();
     }
 
+    /// The drone made k times its size where it is, standing still (the host put it somewhere else: a place to look
+    /// from), its clip planes with it
+    pub fn rescale_about_camera(&mut self, k: f64) {
+        if k.is_finite() && k > 0.0 {
+            self.pose.scale *= k;
+            self.features.clip_start *= k;
+            self.features.clip_end *= k;
+        }
+        self.state = DroneState::default();
+        self.features.hold();
+    }
+
     /// The host's units made s times bigger, its origin moved to offset (a surface map's loop or recenter): the pose
     /// and the features with them
     pub fn rescale(&mut self, s: f64, offset: V3) {

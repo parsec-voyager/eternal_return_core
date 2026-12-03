@@ -1053,7 +1053,7 @@ func thumbnail_path(name: String) -> String:
 
 
 func name_of(path: String) -> String:
-	return path.get_file().trim_suffix(".json").trim_suffix(".scene")
+	return path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth")
 
 
 ## A card for every map: its picture (once one's taken) and its name; the one flown lit
