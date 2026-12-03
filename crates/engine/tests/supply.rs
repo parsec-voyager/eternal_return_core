@@ -49,6 +49,31 @@ fn tetrahedron() -> Mesh {
     )
 }
 
+/// Quads round its side, a fan of triangles on each end
+fn cylinder() -> Mesh {
+    let (around, rings) = (6usize, 3usize);
+    let (mut positions, mut faces) = (Vec::new(), Vec::new());
+    for k in 0..rings {
+        for j in 0..around {
+            let a = std::f64::consts::TAU * j as f64 / around as f64;
+            positions.push(single([a.cos(), a.sin(), k as f64]));
+        }
+    }
+    for k in 0..rings - 1 {
+        for j in 0..around {
+            faces.push(vec![k * around + j, k * around + (j + 1) % around, (k + 1) * around + (j + 1) % around, (k + 1) * around + j]);
+        }
+    }
+    let (bottom, top) = (positions.len(), positions.len() + 1);
+    positions.push(single([0.0, 0.0, -0.6]));
+    positions.push(single([0.0, 0.0, rings as f64 - 0.4]));
+    for j in 0..around {
+        faces.push(vec![bottom, (j + 1) % around, j]);
+        faces.push(vec![top, (rings - 1) * around + j, (rings - 1) * around + (j + 1) % around]);
+    }
+    (positions, faces)
+}
+
 fn whole(v: &Value) -> IBig {
     v.as_str().expect("a whole number in decimal").parse().expect("a whole number")
 }
@@ -82,7 +107,7 @@ fn the_supplier_gives_what_the_add_on_gave() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/smooth.json")).unwrap();
     let data: Value = serde_json::from_str(&text).unwrap();
     let (mut roots, mut matrices, mut nodes, mut patches, mut corners) = (0, 0, 0, 0, 0);
-    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron())] {
+    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron()), ("capped cylinder", cylinder())] {
         let case = data["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).expect("the case");
         let mut supplier = Supplier::new(positions, faces).unwrap();
         assert_eq!(supplier.order, case["order"].as_u64().unwrap() as usize, "{name}: the order");
@@ -170,7 +195,7 @@ fn a_chart_from_the_mesh_alone_answers_as_the_add_on() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/smooth.json")).unwrap();
     let data: Value = serde_json::from_str(&text).unwrap();
     let (mut asks, mut numbers, mut gives) = (0, 0, 0);
-    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron())] {
+    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron()), ("capped cylinder", cylinder())] {
         let case = data["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).expect("the case");
         let mut supplier = Supplier::new(positions, faces).unwrap();
         let chart = supplier.chart().unwrap();
@@ -241,7 +266,7 @@ fn exact_questions_of_a_chart_from_the_mesh_alone() {
         }
     }
     let (mut points, mut q5s, mut steps, mut tiles, mut nearest) = (0, 0, 0, 0, 0);
-    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron())] {
+    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron()), ("capped cylinder", cylinder())] {
         let case = data["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).expect("the case");
         let supplier = RefCell::new(Supplier::new(positions, faces).unwrap());
         let chart = supplier.borrow().chart().unwrap();

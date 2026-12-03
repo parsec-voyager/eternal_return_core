@@ -8,8 +8,8 @@
 //! The mesh's float32 coordinates are whole numbers over 2^E, exactly: every answer in whole numbers and fractions
 //! is to the last digit what the surface is.
 //!
-//! All quads (Catmull-Clark) or all triangles (Loop with Warren's weights), closed or with open edges; quads and
-//! triangles together (Stam and Loop's) aren't here yet.
+//! All quads (Catmull-Clark), all triangles (Loop with Warren's weights) or both together (Stam and Loop's: along
+//! their borders no piece is ever regular, as along open edges), closed or with open edges.
 
 use crate::chart::V3;
 use crate::smooth::{Kind, Need, OffCorners, Patch, Sides, Smooth, Stop};
@@ -24,10 +24,12 @@ type Node = (LocalMesh<IBig>, usize);
 type Split = (LocalMesh<IBig>, Vec<[Option<usize>; 4]>);
 
 pub struct Supplier {
-    /// How many sides the mesh's faces have (4 or 3), and its scheme's regular valence and patch
+    /// How many sides the mesh's faces have (4 or 3; 0: some of each), the chart's order (its schemes' most) and the
+    /// schemes' patches
     pub sides: usize,
     pub order: usize,
-    patch: SchemePatch,
+    quad: Option<SchemePatch>,
+    triangle: Option<SchemePatch>,
     loops: Vec<Vec<usize>>,
     positions: Vec<V3>,
     valence: Vec<usize>,
@@ -66,10 +68,11 @@ impl Supplier {
     /// A mesh's faces (loops of vertex numbers, all of four sides or all of three) and its vertices' positions (their
     /// float32 coordinates)
     pub fn new(positions: Vec<V3>, loops: Vec<Vec<usize>>) -> Result<Supplier, String> {
-        let sides = loops.first().map_or(0, |l| l.len());
-        if !(sides == 3 || sides == 4) || loops.iter().any(|l| l.len() != sides) {
-            return Err("a smooth chart here needs faces all of four sides or all of three".into());
+        if loops.is_empty() || loops.iter().any(|l| l.len() != 3 && l.len() != 4) {
+            return Err("a smooth chart needs faces of three or four sides".into());
         }
+        let (quads, triangles) = (loops.iter().any(|l| l.len() == 4), loops.iter().any(|l| l.len() == 3));
+        let sides = if quads && triangles { 0 } else if quads { 4 } else { 3 };
         let mut faces_of: Vec<Vec<usize>> = vec![Vec::new(); positions.len()];
         let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
         for (f, face) in loops.iter().enumerate() {
@@ -80,7 +83,7 @@ impl Supplier {
                 if faces_of[x].last() != Some(&f) {
                     faces_of[x].push(f);
                 }
-                let y = face[(s + 1) % sides];
+                let y = face[(s + 1) % face.len()];
                 *edges.entry((x.min(y), x.max(y))).or_insert(0) += 1;
             }
         }
@@ -101,12 +104,14 @@ impl Supplier {
         let ratios: Vec<(IBig, usize)> = positions.iter().flat_map(|p| p.iter().map(|x| ratio(*x))).collect();
         let e = ratios.iter().map(|r| r.1).max().unwrap_or(0);
         let ints: Vec<Vec<IBig>> = ratios.chunks(3).map(|p| p.iter().map(|(n, d)| n << (e - d)).collect()).collect();
-        let patch = if sides == 4 { catmull_clark_patch() } else { loop_patch().ok_or("the Loop patch can't be worked out")? };
-        let order = if sides == 4 { 4 } else { 5 };
+        let quad = quads.then(catmull_clark_patch);
+        let triangle = if triangles { Some(loop_patch().ok_or("the Loop patch can't be worked out")?) } else { None };
+        let order = if triangles { 5 } else { 4 };
         let mut supplier = Supplier {
             sides,
             order,
-            patch,
+            quad,
+            triangle,
             loops,
             positions,
             valence,
@@ -127,9 +132,16 @@ impl Supplier {
         Ok(supplier)
     }
 
-    /// Whether any edge is open: then no piece along the boundary is ever regular (the chart's border)
+    /// Whether the surface has pieces no split makes regular: along open edges, and along the borders between quads
+    /// and triangles
     pub fn border(&self) -> bool {
-        !self.boundary.is_empty()
+        !self.boundary.is_empty() || self.sides == 0
+    }
+
+    /// A face's scheme's patch and own order (4: a quad's; 5: a triangle's)
+    fn scheme(&self, sides: usize) -> Result<(&SchemePatch, usize), Stop> {
+        let found = if sides == 4 { self.quad.as_ref().map(|p| (p, 4)) } else { self.triangle.as_ref().map(|p| (p, 5)) };
+        found.ok_or_else(|| Stop::Bad("a face of a kind the mesh hasn't".into()))
     }
 
     /// Faces of the mesh as a local mesh of whole numbers over 2^E
@@ -198,7 +210,8 @@ impl Supplier {
         );
         let (shape, vertices) = Shape::of(&mesh, at).ok_or_else(|| Stop::Bad(format!("face {f}: its faces aren't joined by their edges")))?;
         let unit = shape.unit();
-        let regular = (0..self.sides).map(|corner| unit.kind_regular(corner)).collect();
+        let sides = self.loops[f].len();
+        let regular = (0..sides).map(|corner| unit.corner_regular(corner, sides)).collect();
         let points = vertices.iter().map(|x| self.positions[*x]).collect();
         Ok((self.shape_number(shape.key, chart)?, points, regular))
     }
@@ -220,30 +233,35 @@ impl Supplier {
 
     /// A regular patch's coefficients from its control points (whole numbers over scale): the denominator, and the
     /// coefficients times it (of u^a v^b, each its three coordinates)
-    fn patch_ints(&self, points: &[&Vec<IBig>], scale: &IBig) -> (IBig, Vec<IBig>) {
-        let (m, d, controls) = &self.patch;
+    fn patch_ints(&self, sides: usize, points: &[&Vec<IBig>], scale: &IBig) -> Result<(IBig, Vec<IBig>), Stop> {
+        let ((m, d, controls), own) = self.scheme(sides)?;
         let n = self.order;
         let mut out = Vec::with_capacity(n * n * 3);
-        for cell in 0..n * n {
-            for k in 0..3 {
-                let mut sum = IBig::ZERO;
-                for i in 0..*controls {
-                    let weight = &m[cell * controls + i];
-                    if *weight != IBig::ZERO {
-                        sum += weight * &points[i][k];
+        // (the chart's order may be more than the scheme's own: its coefficients past it are 0)
+        for a in 0..n {
+            for b in 0..n {
+                for k in 0..3 {
+                    let mut sum = IBig::ZERO;
+                    if a < own && b < own {
+                        for i in 0..*controls {
+                            let weight = &m[(a * own + b) * controls + i];
+                            if *weight != IBig::ZERO {
+                                sum += weight * &points[i][k];
+                            }
+                        }
                     }
+                    out.push(sum);
                 }
-                out.push(sum);
             }
         }
-        (d * scale, out)
+        Ok((d * scale, out))
     }
 
     /// Regular face f's patch exactly: whole numbers over D 2^E
     pub fn patch(&self, f: usize) -> Result<(IBig, Vec<IBig>), Stop> {
         let control = self.controls.get(f).and_then(|c| c.as_ref()).ok_or_else(|| Stop::Bad(format!("face {f} isn't regular")))?;
         let points: Vec<&Vec<IBig>> = control.iter().map(|x| &self.ints[*x]).collect();
-        Ok(self.patch_ints(&points, &(IBig::ONE << self.e)))
+        self.patch_ints(self.loops[f].len(), &points, &(IBig::ONE << self.e))
     }
 
     /// The node of irregular face f's exact tree down path: the faces round it as a mesh, and its face there
@@ -281,11 +299,12 @@ impl Supplier {
     #[allow(clippy::type_complexity)]
     pub fn at_node(&mut self, f: usize, path: &[u8]) -> Result<(Option<(IBig, Vec<IBig>)>, Option<(usize, [RBig; 3])>), Stop> {
         let border = self.border();
-        let regular = if self.sides == 4 { 4 } else { 6 };
+        let sides = self.loops[f].len();
+        let regular = if sides == 4 { 4 } else { 6 };
         let (mesh, t) = self.node(f, path)?.clone();
         if let Some(control) = mesh.control(t) {
             let points: Vec<&Vec<IBig>> = control.iter().map(|x| &mesh.points[x]).collect();
-            return Ok((Some(self.patch_ints(&points, &mesh.scale)), None));
+            return Ok((Some(self.patch_ints(sides, &points, &mesh.scale)?), None));
         }
         if border {
             return Ok((None, None));
@@ -366,19 +385,33 @@ impl Supplier {
     /// they ask for given as they ask (give())
     pub fn chart(&self) -> Result<Smooth, Stop> {
         let faces = self.loops.len();
-        let kind = if self.sides == 4 { Kind::Quad } else { Kind::Triangle };
-        let corners = kind.corners();
-        let (m, d, controls) = &self.patch;
         let n = self.order;
-        let weights: Vec<f64> = m.iter().map(|w| w.to_f64().value() / d.to_f64().value()).collect();
+        let kinds: Vec<Kind> = self.loops.iter().map(|l| if l.len() == 4 { Kind::Quad } else { Kind::Triangle }).collect();
+        // Each scheme's patch in floats, grown to the chart's order with zeros
+        let floats = |patch: &SchemePatch, own: usize| -> Patch {
+            let (m, d, controls) = patch;
+            let mut grown = vec![0.0; n * n * controls];
+            for a in 0..own {
+                for b in 0..own {
+                    for i in 0..*controls {
+                        grown[(a * n + b) * controls + i] = m[(a * own + b) * controls + i].to_f64().value();
+                    }
+                }
+            }
+            Patch { m: grown, d: d.to_f64().value(), controls: *controls }
+        };
+        let quad = self.quad.as_ref().map(|p| floats(p, 4));
+        let triangle = self.triangle.as_ref().map(|p| floats(p, 5));
         // A regular face's coefficients of u^a v^b
         let mut patches = vec![0.0; faces * n * n * 3];
         for (f, control) in self.controls.iter().enumerate() {
             let Some(control) = control else { continue };
+            let Some(scheme) = (if kinds[f] == Kind::Quad { quad.as_ref() } else { triangle.as_ref() }) else { continue };
             for cell in 0..n * n {
                 for k in 0..3 {
-                    patches[(f * n * n + cell) * 3 + k] =
-                        (0..*controls).map(|i| weights[cell * controls + i] * self.positions[control[i]][k]).sum();
+                    patches[(f * n * n + cell) * 3 + k] = (0..scheme.controls)
+                        .map(|i| scheme.m[cell * scheme.controls + i] / scheme.d * self.positions[control[i]][k])
+                        .sum();
                 }
             }
         }
@@ -386,8 +419,8 @@ impl Supplier {
         // the map to its parameters
         let mut place: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
         for (f, face) in self.loops.iter().enumerate() {
-            for k in 0..self.sides {
-                place.insert((face[k], face[(k + 1) % self.sides]), (f, k));
+            for k in 0..face.len() {
+                place.insert((face[k], face[(k + 1) % face.len()]), (f, k));
             }
         }
         let mut sides = Sides {
@@ -398,35 +431,36 @@ impl Supplier {
             beyond_side: vec![[-1; 4]; faces],
         };
         for (f, face) in self.loops.iter().enumerate() {
-            for k in 0..self.sides {
-                let (a, b) = (corners[k], corners[(k + 1) % self.sides]);
+            let (corners, m) = (kinds[f].corners(), face.len());
+            for k in 0..m {
+                let (a, b) = (corners[k], corners[(k + 1) % m]);
                 sides.normal[f][k] = [b.1 - a.1, a.0 - b.0];
                 sides.point[f][k] = [a.0, a.1];
-                let Some(&(g, j)) = place.get(&(face[(k + 1) % self.sides], face[k])) else { continue };
-                let (l, t) = side_map(corners, k, corners, j);
+                let Some(&(g, j)) = place.get(&(face[(k + 1) % m], face[k])) else { continue };
+                let (l, t) = side_map(corners, k, kinds[g].corners(), j);
                 (sides.beyond[f][k], sides.beyond_side[f][k]) = (g as i64, j as i64);
                 sides.map[f][k] = [[l[0][0], l[0][1], t[0]], [l[1][0], l[1][1], t[1]]];
             }
         }
-        let scheme = Patch { m: m.iter().map(|w| w.to_f64().value()).collect(), d: d.to_f64().value(), controls: *controls };
-        let (quad, triangle) = if self.sides == 4 { (Some(scheme), None) } else { (None, Some(scheme)) };
         let regular = self.controls.iter().map(|c| c.is_some()).collect();
-        let mut chart = Smooth::new(n, self.border(), vec![kind; faces], regular, patches, sides, quad, triangle)?;
+        let mut chart = Smooth::new(n, self.border(), kinds.clone(), regular, patches, sides, quad, triangle)?;
         // Where normals are taken by extraordinary corners: each face's corners' places (a triangle's last twice),
-        // its middle, and how far off each corner (0: a regular one)
+        // its middle, and how far off each corner (0: a regular one for its kind, among faces of its kind only)
         let rim: BTreeSet<usize> = self.boundary.iter().flat_map(|e| [e.0, e.1]).collect();
-        let regular_valence = if self.sides == 4 { 4 } else { 6 };
-        let middle = kind.middle();
-        let mut off = OffCorners { corner: Vec::new(), middle: vec![[middle.0, middle.1]; faces], nudge: Vec::new() };
-        for face in &self.loops {
+        let mut off = OffCorners { corner: Vec::new(), middle: Vec::new(), nudge: Vec::new() };
+        for (f, face) in self.loops.iter().enumerate() {
+            let (corners, m) = (kinds[f].corners(), face.len());
+            let regular_valence = if m == 4 { 4 } else { 6 };
+            let middle = kinds[f].middle();
             let (mut corner, mut nudge) = ([[0.0; 2]; 4], [0.0; 4]);
             for k in 0..4 {
-                let at = corners[k.min(self.sides - 1)];
+                let at = corners[k.min(m - 1)];
                 corner[k] = [at.0, at.1];
             }
             for (k, x) in face.iter().enumerate() {
                 let on_rim = rim.contains(x);
-                nudge[k] = if self.valence[*x] == regular_valence && !on_rim {
+                let same_kind = self.faces_of[*x].iter().all(|g| self.loops[*g].len() == m);
+                nudge[k] = if self.valence[*x] == regular_valence && !on_rim && same_kind {
                     0.0
                 } else if self.valence[*x] > regular_valence && !on_rim {
                     CROWDED_NUDGE
@@ -435,6 +469,7 @@ impl Supplier {
                 };
             }
             off.corner.push(corner);
+            off.middle.push([middle.0, middle.1]);
             off.nudge.push(nudge);
         }
         chart.off_corners = Some(off);
