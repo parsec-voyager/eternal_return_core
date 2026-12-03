@@ -75,6 +75,10 @@ const READOUTS_PITCH := 1.7
 const TEXT_AT := Vector2(-58.0, 24.0)
 const TEXT_DEG := 2.0
 const TEXT_WIDTH := 44.0
+## A map's attribution line (Google's tiles: ErEarth.attribution()), at the bottom left of the screen
+const ATTRIBUTION_AT := Vector2(-58.0, -38.0)
+const ATTRIBUTION_DEG := 1.5
+const ATTRIBUTION_WIDTH := 70.0
 const VALUE_DEG := 2.4
 const VALUE_GAP := 0.0032
 ## The settings panel's panel: how far in front of the head (m), how tall (m), its pixels (the panel's own width at a
@@ -686,6 +690,9 @@ func draw_hud() -> void:
 				HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, 0.0])
 	if main.text_shown:
 		texts.append([main.readout.text, TEXT_AT, TEXT_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP, TEXT_WIDTH])
+	var credit: String = main.map.attribution() if main.map.has_method("attribution") else ""
+	if credit != "":
+		texts.append([credit, ATTRIBUTION_AT, ATTRIBUTION_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_BOTTOM, ATTRIBUTION_WIDTH])
 
 
 ## The HUD's rectangle half_x by half_y about middle at depth z (counterclockwise from bottom left)

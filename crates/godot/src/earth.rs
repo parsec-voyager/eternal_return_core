@@ -131,6 +131,10 @@ pub struct ErEarth {
     /// The view's pixels per unit of its tangent (the screen-space error's scale)
     pixels: f64,
     attribution: String,
+    /// Which selection the Earth is to the flight's features (look_from() makes it another: a jump)
+    selection: u64,
+    /// The camera's distance to the tiles' nearest ground (meters; None where none's loaded): the Altitude readout
+    altitude: Option<f64>,
     spent: f64,
     ticks: u64,
     made: u64,
@@ -142,6 +146,7 @@ struct Around<'a> {
     tiles: &'a mut Tileset,
     ground: &'a mut Ground,
     clip_reach: f64,
+    selection: u64,
 }
 
 impl Surroundings for Around<'_> {
@@ -154,7 +159,7 @@ impl Surroundings for Around<'_> {
             nearest: Some(sub(p, times(up, self.ground.base_height(p)))),
             surface_only: true,
             rotation: [1.0, 0.0, 0.0, 0.0],
-            selection: 0,
+            selection: self.selection,
         })
     }
 
@@ -205,6 +210,8 @@ impl INode3D for ErEarth {
             corner: 2.3,
             pixels: 800.0,
             attribution: String::new(),
+            selection: 0,
+            altitude: None,
             spent: 0.0,
             ticks: 0,
             made: 0,
@@ -305,7 +312,7 @@ impl ErEarth {
         // The headset's processor is a phone's: fewer connections, and less kept
         let headset = Os::singleton().has_feature("android");
         let limits = if headset {
-            Limits { workers: 24, decoders: 2, in_flight: 32, memory: 300_000_000 }
+            Limits { workers: 24, decoders: 2, in_flight: 32, memory: 400_000_000 }
         } else {
             Limits::default()
         };
@@ -455,12 +462,10 @@ impl ErEarth {
             }
         }
         if let Some(view) = self.view() {
-            // The drone's distance to the ground: the flight's own last measure, else made
-            let around = self
-                .ground
-                .measured()
-                .or_else(|| self.ground.surface_distance(&mut tiles, view.camera))
-                .map_or(0.0, |d| d.max(0.0));
+            // The drone's distance to the ground (searched again only as the drone moves): the Altitude readout's,
+            // and what the tiles select the ground around the drone by
+            self.altitude = self.ground.surface_distance(&mut tiles, view.camera);
+            let around = self.altitude.map_or(0.0, |d| d.max(0.0));
             // How far the view may move before it's selected for again: a share of the drone's distance to the ground
             let nearest = if around > 0.0 { around } else { up_and_height(view.camera).1.abs().max(1.0) };
             if tiles.selection(&view, nearest, around, self.motion) {
@@ -586,7 +591,7 @@ impl ErEarth {
         let (Ok(flight), Some(tiles)) = (self.live.flight.as_ref(), self.tiles.as_mut()) else { return };
         self.ground.follow_base(tiles, self.drone.pose.position);
         let clip_reach = self.drone.features.clip_start * self.corner;
-        let mut around = Around { tiles, ground: &mut self.ground, clip_reach };
+        let mut around = Around { tiles, ground: &mut self.ground, clip_reach, selection: self.selection };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 }
@@ -778,7 +783,15 @@ impl ErEarth {
 
     #[func]
     fn readouts(&self) -> GString {
-        GString::from(self.live.flight.as_ref().map(|f| self.drone.readouts(f)).unwrap_or_default().as_str())
+        GString::from(
+            self.live.flight.as_ref().map(|f| self.drone.readouts_over(f, self.altitude)).unwrap_or_default().as_str(),
+        )
+    }
+
+    /// Radians a pixel of the view spans, about (the sky's stars are a pixel or two)
+    #[func]
+    fn pixel_angle(&self) -> f64 {
+        1.0 / self.pixels.max(1.0)
     }
 
     /// The attribution Google's terms require: Google's name, then the data providers of the tiles shown; or what's
@@ -870,9 +883,10 @@ impl ErEarth {
         // (the valley level there isn't known yet: over the lowest, till the tiles are in)
         self.ground = Ground::new(self.ground.settings);
         let after = self.ground.base_height(at);
-        // (auto scale sizes the drone for its new height itself, at its next step)
-        let auto = self.live.flight.as_ref().is_ok_and(|f| f.features.auto_scale);
-        self.drone.rescale_about_camera(if auto { 1.0 } else { after / before });
+        // Another selection to the flight's features: a jump, not flight (tidal lock and auto scale start over from
+        // here, the drone sized for its height)
+        self.selection += 1;
+        self.drone.rescale_about_camera(after / before);
         self.origin = None;
     }
 

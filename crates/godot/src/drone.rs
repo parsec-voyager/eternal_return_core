@@ -191,6 +191,15 @@ impl Drone {
             .join("\n")
     }
 
+    /// The readouts with the Altitude a host's own measure, meters (an Earth's: to its tiles' nearest ground, where
+    /// auto scale measures the drone's height over the valley), negative under the ground
+    pub fn readouts_over(&self, flight: &Flight, altitude: Option<f64>) -> String {
+        let all = self.readouts(flight);
+        let Some(meters) = altitude.filter(|m| m.is_finite()) else { return all };
+        let line = format!("Altitude: {}", length((meters != 0.0).then(|| meters.abs().log10()), "m", meters < 0.0));
+        all.lines().map(|l| if l.starts_with("Altitude:") { line.as_str() } else { l }).collect::<Vec<_>>().join("\n")
+    }
+
     /// The drone's velocity (world or map axes, drone meters a second)
     pub fn velocity(&self) -> V3 {
         self.state.velocity

@@ -317,7 +317,7 @@ func _process(delta: float) -> void:
 	# A map of Google's tiles says whose they are, always (their terms), text shown or not
 	attribution.text = map.attribution() if map.has_method("attribution") else ""
 	if sky_material != null:
-		sky_material.set_shader_parameter("pixel_angle", deg_to_rad(camera.fov) / maxf(get_viewport().get_visible_rect().size.x, 1.0))
+		sky_material.set_shader_parameter("pixel_angle", map.pixel_angle() if map.has_method("pixel_angle") else 0.001)
 	# (In the headset xr.gd places the head and the fog just before the frame is drawn)
 	if map_fog and xr == null:
 		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale)
