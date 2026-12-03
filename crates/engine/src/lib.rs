@@ -8,6 +8,8 @@
 //! - [`floor`]: a surface map's plain floor near the camera, face by face, its bulging cells split near it.
 //! - [`giant`]: a giant level's 3D pieces on a mesh's lattice, what each stands on worked out exactly, then cut to the
 //!   window round the camera.
+//! - [`kept`]: a substitution map's level as it's kept between builds: its faces' roots, its tiles and their places,
+//!   level 0 from the faces, each level below from its parent, trimmed and re-rooted.
 //! - [`keep`]: which of a level's tiles are near the drone, shallow (by map places) and deep (exactly, a face at a time).
 //! - [`near`]: a level's corners and edges near a point, each corner once however many tiles and faces have it: what the
 //!   frames' pieces stand on.
@@ -50,6 +52,7 @@ pub mod giant;
 pub mod inside;
 pub mod hash;
 pub mod keep;
+pub mod kept;
 pub mod layout;
 pub mod level;
 pub mod mesh;
