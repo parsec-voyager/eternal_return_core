@@ -170,6 +170,14 @@ impl TileMesh {
         })
     }
 
+    /// Where the line meets the triangle it hit last, alone, if it still does (no further ahead than reach): the
+    /// drone's usually still over it the next tick. Nothing else of the tile is looked at: a tile's skirt reaches out
+    /// under its neighbors, and the line straight down from over a neighbor meets it below the neighbor's own ground.
+    pub fn last_hit_again(&self, origin: V3, direction: V3, reach: f64) -> Option<f64> {
+        let [a, b, c] = self.corners(self.last_hit.get()?);
+        triangle_hit(a, b, c, origin, direction).filter(|t| *t <= reach)
+    }
+
     /// Where the line origin + t direction (meters from the tile's center; direction a unit vector) meets the tile's
     /// triangles, no further ahead than reach: the nearest ahead (t >= 0) and the nearest behind (t < 0)
     pub fn ground(&self, origin: V3, direction: V3, reach: f64) -> (Option<f64>, Option<f64>) {

@@ -48,6 +48,9 @@ impl Content {
     }
 }
 
+/// The most elements an accessor may claim (Google's tiles have a few thousand vertices)
+const MOST_ELEMENTS: usize = 1 << 24;
+
 fn u32_at(data: &[u8], at: usize) -> Result<u32, String> {
     data.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or_else(|| "a glTF cut short".to_string())
 }
@@ -114,6 +117,10 @@ fn accessor(gltf: &Value, binary: &[u8], index: usize) -> Result<(Vec<f64>, usiz
         _ => return Err("an accessor of an unknown component type".into()),
     };
     let count = uint(a, "count").ok_or("an accessor without a count")?;
+    // (a count no tile has: a broken file's mustn't be allocated for, nor wrap the sums below)
+    if count > MOST_ELEMENTS {
+        return Err("an accessor of more elements than any tile has".into());
+    }
     let Some(view) = uint(a, "bufferView") else { return Ok((vec![0.0; count * width], width)) };
     let view = gltf.pointer(&format!("/bufferViews/{view}")).ok_or("a missing buffer view")?;
     if uint(view, "buffer").unwrap_or(0) != 0 {
@@ -122,7 +129,11 @@ fn accessor(gltf: &Value, binary: &[u8], index: usize) -> Result<(Vec<f64>, usiz
     let start = uint(view, "byteOffset").unwrap_or(0) + uint(a, "byteOffset").unwrap_or(0);
     let stride = uint(view, "byteStride").filter(|s| *s > 0).unwrap_or(size * width);
     let normalized = a.get("normalized").and_then(|n| n.as_bool()).unwrap_or(false);
-    let last = start + stride * count.saturating_sub(1) + size * width;
+    let last = stride
+        .checked_mul(count.saturating_sub(1))
+        .and_then(|x| x.checked_add(start))
+        .and_then(|x| x.checked_add(size * width))
+        .ok_or("an accessor whose place overflows")?;
     if count > 0 && last > binary.len() {
         return Err("an accessor past its buffer's end".into());
     }
@@ -226,7 +237,7 @@ fn base_color_image<'a>(gltf: &'a Value, binary: &'a [u8], primitive: &Value) ->
     let image = gltf.pointer(&format!("/images/{}", uint(texture, "source")?))?;
     let view = gltf.pointer(&format!("/bufferViews/{}", uint(image, "bufferView")?))?;
     let start = uint(view, "byteOffset").unwrap_or(0);
-    let data = binary.get(start..start + uint(view, "byteLength")?)?;
+    let data = binary.get(start..start.checked_add(uint(view, "byteLength")?)?)?;
     Some((data, uint(info, "texCoord").unwrap_or(0), info.pointer("/extensions/KHR_texture_transform")))
 }
 

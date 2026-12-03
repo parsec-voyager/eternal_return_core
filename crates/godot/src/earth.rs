@@ -170,6 +170,17 @@ impl Surroundings for Around<'_> {
         })
     }
 
+    /// With no floor (the floor setting 0), a step down through the ground stops at it (the add-on's
+    /// sphere.crossing()): the ground under the step's start taken as level across it, the heights of its ends over it
+    fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
+        if self.ground.settings.floor > 0.0 {
+            return None;
+        }
+        let start = self.ground.ground_height(self.tiles, a)?;
+        let end = start + up_and_height(b).1 - up_and_height(a).1;
+        (start > 0.0 && end <= 0.0).then_some((start, end))
+    }
+
     /// The floor over the ground (flight::Ground::floor_move()): given as the point and distance whose keeping off
     /// moves the drone by exactly that move
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
@@ -504,7 +515,12 @@ impl ErEarth {
             self.altitude = self.ground.surface_distance(&mut tiles, view.camera);
             let around = self.altitude.map_or(0.0, |d| d.max(0.0));
             // How far the view may move before it's selected for again: a share of the drone's distance to the ground
-            let nearest = if around > 0.0 { around } else { up_and_height(view.camera).1.abs().max(1.0) };
+            // (under the ground, or with none loaded below: of its distance to the nearest tile selected)
+            let nearest = if around > 0.0 {
+                around
+            } else {
+                tiles.nearest_selected(view.camera).unwrap_or_else(|| up_and_height(view.camera).1.abs().max(1.0))
+            };
             if tiles.selection(&view, nearest, around, self.motion) {
                 self.show(&tiles);
             }
@@ -543,7 +559,7 @@ impl ErEarth {
                 rows[3 * k + 1] = Vector4::new(a[0], a[1], a[2], f.halves[1]);
                 rows[3 * k + 2] = Vector4::new(b[0], b[1], b[2], 0.0);
             }
-            let rows: Array<Vector4> = rows.into_iter().collect();
+            let rows = PackedVector4Array::from(rows.as_slice());
             if let Some(shader) = self.clip_shader.as_ref() {
                 for material in tile.materials.iter_mut() {
                     if tile.holes.is_none() {
@@ -560,6 +576,15 @@ impl ErEarth {
             {
                 tile.node.set_visible(false);
                 tile.visible = false;
+                // (a stand-in hidden is a plain tile again: by the time it's shown, its holes' rows may be other
+                // nodes', and the same numbers would keep the old footprints)
+                if tile.holes.take().is_some()
+                    && let Some(shader) = self.shader.as_ref()
+                {
+                    for material in tile.materials.iter_mut() {
+                        material.set_shader(shader);
+                    }
+                }
             }
         }
         for index in &visible {

@@ -204,9 +204,12 @@ fn decode(shared: Arc<Shared>) {
             }
         };
         let result = if job.kind == JSON {
-            let records = serde_json::from_slice::<serde_json::Value>(&data)
-                .map_err(|e| format!("a tileset's JSON: {e}"))
-                .and_then(|tileset| flatten(&tileset, &job.url, job.transform, job.add, job.error));
+            let records = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                serde_json::from_slice::<serde_json::Value>(&data)
+                    .map_err(|e| format!("a tileset's JSON: {e}"))
+                    .and_then(|tileset| flatten(&tileset, &job.url, job.transform, job.add, job.error))
+            }))
+            .unwrap_or_else(|_| Err("a tileset that can't be read".into()));
             match records {
                 Ok(records) if !records.is_empty() && records.kinds[0] == GLB && records.urls[0].is_some() => {
                     // Its root's tile fetched now, before the jobs waiting, and the two given back as one
@@ -228,7 +231,10 @@ fn decode(shared: Arc<Shared>) {
                 Err(message) => Err(Failed { message, status: None }),
             }
         } else {
-            let content = decode_content(&data, job.transform.as_ref());
+            // (whatever a tile's bytes can do, a panic too, is a failure of that tile, not the end of this thread:
+            // with its two decoders gone nothing would load any more, and nothing would say why)
+            let content = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_content(&data, job.transform.as_ref())))
+                .unwrap_or_else(|_| Err("a tile that can't be read".into()));
             match (job.records, content) {
                 (Some(records), content) => Ok(Loaded::Tileset(records, content.ok())),
                 (None, Ok(content)) => Ok(Loaded::Tile(content)),
@@ -300,9 +306,13 @@ impl Loader {
 impl Drop for Loader {
     /// The threads told to stop; not waited for (one may be in the middle of a request)
     fn drop(&mut self) {
+        // (told under the queues' lock: a thread between its look at the flag and its wait would miss it otherwise,
+        // and wait for good)
+        let queues = self.shared.queues.lock().unwrap_or_else(|e| e.into_inner());
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.shared.jobs_ready.notify_all();
         self.shared.fetched_ready.notify_all();
+        drop(queues);
         self.threads.clear();
     }
 }

@@ -134,7 +134,7 @@ pub fn off_planes(normals: &[V3], bounds: &[f64]) -> V3 {
         }
         let mut singular = false;
         for col in 0..k {
-            let pivot = (col..k).max_by(|a, b| m[*a][col].abs().partial_cmp(&m[*b][col].abs()).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(col);
+            let pivot = (col..k).max_by(|a, b| m[*a][col].abs().total_cmp(&m[*b][col].abs())).unwrap_or(col);
             if m[pivot][col].abs() < 1e-12 {
                 singular = true;
                 break;

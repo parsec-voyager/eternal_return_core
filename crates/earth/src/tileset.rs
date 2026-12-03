@@ -717,7 +717,7 @@ impl Tileset {
                 (missed, *i)
             })
             .collect();
-        old.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        old.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         for (_, index) in old {
             if self.bytes <= self.limits.memory {
                 break;
@@ -1024,7 +1024,8 @@ impl Tileset {
             }
             prefetched = through;
         }
-        wanted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        // (in a total order: a number that isn't one, from a broken tileset, mustn't make the sort panic)
+        wanted.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2)).then(a.3.cmp(&b.3)));
         let wanted: Vec<usize> = wanted.into_iter().map(|w| w.3).collect();
         // Wanted is needed (trim()): a tile that came in between a selection's walk and its trim() was only as needed
         // as when it was last loaded, and past the memory kept it was dropped as it came and asked for again
@@ -1130,7 +1131,7 @@ impl Tileset {
         let node = &self.nodes[hole];
         let up = unit(node.center);
         let mut order = [0usize, 1, 2];
-        order.sort_by(|a, b| dot(node.axes[*a], up).abs().partial_cmp(&dot(node.axes[*b], up).abs()).unwrap_or(std::cmp::Ordering::Equal));
+        order.sort_by(|a, b| dot(node.axes[*a], up).abs().total_cmp(&dot(node.axes[*b], up).abs()));
         let f = |v: V3| [v[0] as f32, v[1] as f32, v[2] as f32];
         Footprint {
             center: f(sub(node.center, tile_center)),
@@ -1166,10 +1167,11 @@ impl Tileset {
         let reach = length(point);
         let selection = self.latest.as_ref()?;
         // The tile the ground was found in last, alone first: drawn tiles don't overlap, so it's usually still the one
+        // (its triangle last hit only: the whole tile searched alone would take its skirt, which reaches under its
+        // neighbors, for the ground once the drone has crossed over to one)
         if let Some(last) = self.ground_tile.filter(|i| selection.ground.contains(i))
             && let Some(tile) = self.tiles.get(&last)
-            && tile.mesh.last_hit.get().is_some()
-            && let (Some(t), _) = tile.mesh.ground(sub(point, tile.mesh.center), direction, reach)
+            && let Some(t) = tile.mesh.last_hit_again(sub(point, tile.mesh.center), direction, reach)
         {
             return Some(t);
         }
@@ -1210,7 +1212,7 @@ impl Tileset {
         let node = &self.nodes[hole];
         let up = unit(node.center);
         let mut order = [0usize, 1, 2];
-        order.sort_by(|a, b| dot(node.axes[*a], up).abs().partial_cmp(&dot(node.axes[*b], up).abs()).unwrap_or(std::cmp::Ordering::Equal));
+        order.sort_by(|a, b| dot(node.axes[*a], up).abs().total_cmp(&dot(node.axes[*b], up).abs()));
         ([node.axes[order[0]], node.axes[order[1]]], [node.halves[order[0]], node.halves[order[1]]])
     }
 
@@ -1292,7 +1294,7 @@ impl Tileset {
             })
             .filter(|g| g.0 < limit)
             .collect();
-        gaps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        gaps.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut best: Option<(f64, V3)> = None;
         let mut limit = limit;
         for (gap, index) in gaps {
@@ -1306,6 +1308,23 @@ impl Tileset {
             }
         }
         best
+    }
+
+    /// The distance from the camera to the nearest tile of the latest selection's ground, outside its bounding sphere
+    /// and box, meters (for selection(), where the drone's distance to the ground isn't known: under it, or with
+    /// nothing loaded below): near the ground the camera is inside the spheres of the tiles under it. None with no
+    /// ground selected.
+    pub fn nearest_selected(&self, camera: V3) -> Option<f64> {
+        let selection = self.latest.as_ref()?;
+        selection
+            .ground
+            .iter()
+            .map(|i| {
+                let node = &self.nodes[*i];
+                (length(sub(node.center, camera)) - node.radius).max(outside_box(camera, node.center, &node.axes, node.halves))
+            })
+            .min_by(|a, b| a.total_cmp(b))
+            .map(|d| d.max(1e-3))
     }
 
     /// Whether any tile is loaded

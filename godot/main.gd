@@ -50,6 +50,7 @@ var render_scale := 1.0
 ## The Earth's sky's material (its stars' size follows the view's pixels), and the line Google's terms require of a map
 ## of its tiles (ErEarth.attribution()), at the bottom left
 var sky_material: ShaderMaterial
+var sky_pixel_angle := 0.0
 var attribution: Label
 
 
@@ -213,6 +214,7 @@ func load_map(path: String) -> void:
 			# (the background is drawn by the shader itself every frame, the air's uniforms as they are then; nothing
 			# of the Earth is lit by the sky, so its radiance map is left as first made)
 			sky_material = material
+			sky_pixel_angle = 0.0
 		else:
 			sky_material = null
 		whole_sky.sky_material = material
@@ -317,7 +319,11 @@ func _process(delta: float) -> void:
 	# A map of Google's tiles says whose they are, always (their terms), text shown or not
 	attribution.text = map.attribution() if map.has_method("attribution") else ""
 	if sky_material != null:
-		sky_material.set_shader_parameter("pixel_angle", map.pixel_angle() if map.has_method("pixel_angle") else 0.001)
+		# (set only when it changes: a sky material's change has its radiance map made again)
+		var angle: float = map.pixel_angle() if map.has_method("pixel_angle") else 0.001
+		if not is_equal_approx(angle, sky_pixel_angle):
+			sky_pixel_angle = angle
+			sky_material.set_shader_parameter("pixel_angle", angle)
 	# (In the headset xr.gd places the head and the fog just before the frame is drawn)
 	if map_fog and xr == null:
 		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale)
