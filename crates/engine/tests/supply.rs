@@ -215,3 +215,91 @@ fn a_chart_from_the_mesh_alone_answers_as_the_add_on() {
     println!("{asks} asks, {numbers} numbers, {gives} gives");
     assert!(asks >= 40 && numbers > 5000 && gives > 20);
 }
+
+/// The exact questions (points in fractions and in Q(sqrt 5), lattices' steps, tiles' steps, a face's nearest point)
+/// of the chart made from the mesh alone, its exact trees given what they ask for by the supplier: the add-on's
+/// answers, fractions to the last digit
+#[test]
+fn exact_questions_of_a_chart_from_the_mesh_alone() {
+    use eternal_return_engine::numbers::Q5;
+    use eternal_return_engine::smooth::{Smooth, Stop};
+    use std::cell::RefCell;
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/smooth.json")).unwrap();
+    let data: Value = serde_json::from_str(&text).unwrap();
+    let fraction = |v: &Value| RBig::from_parts(whole(&v[0]), UBig::try_from(whole(&v[1])).unwrap());
+    let float = |v: &Value| f64::from_bits(v.as_u64().unwrap());
+    let ints = |v: &Value| -> Vec<i64> { v.as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect() };
+    // A question asked until it's answered, what it needs given by the supplier
+    fn asked<T>(chart: &Smooth, supplier: &RefCell<Supplier>, ask: impl Fn() -> Result<T, Stop>) -> Result<T, String> {
+        loop {
+            match ask() {
+                Ok(found) => return Ok(found),
+                Err(Stop::Need(need)) => supplier.borrow_mut().give(chart, &need).map_err(|e| format!("giving {need:?}: {e:?}"))?,
+                Err(Stop::Bad(text)) => return Err(text),
+                Err(Stop::NotHere) => return Err("not worked out here".into()),
+            }
+        }
+    }
+    let (mut points, mut q5s, mut steps, mut tiles, mut nearest) = (0, 0, 0, 0, 0);
+    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron())] {
+        let case = data["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).expect("the case");
+        let supplier = RefCell::new(Supplier::new(positions, faces).unwrap());
+        let chart = supplier.borrow().chart().unwrap();
+        for ask in case["exact"]["asks"].as_array().unwrap() {
+            if ask["kind"] == "step" {
+                let (faces, ur, vr, du, dv) = (ints(&ask["faces"]), floats(&ask["ur"]), floats(&ask["vr"]), floats(&ask["du"]), floats(&ask["dv"]));
+                let (per, small, within) = (ask["per"].as_u64().unwrap() as usize, float(&ask["small"]), float(&ask["within"]));
+                let found = asked(&chart, &supplier, || chart.step(&faces, &ur, &vr, &du, &dv, per, small, None)).unwrap();
+                let wanted = floats(&ask["out"]);
+                let most = wanted.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+                assert!(found.len() == wanted.len() && found.iter().zip(&wanted).all(|(a, b)| (a - b).abs() <= within * most), "{name}: tiles' steps of {small}");
+                tiles += 1;
+                continue;
+            }
+            if ask["kind"] == "nearest" {
+                let face = ask["face"].as_u64().unwrap() as usize;
+                let (i, j, n) = (whole(&ask["I"]), whole(&ask["J"]), whole(&ask["N"]));
+                let r = floats(&ask["r"]);
+                let found = asked(&chart, &supplier, || chart.nearest(face, &i, &j, &n, [r[0], r[1], r[2]])).unwrap();
+                let (within, out) = (float(&ask["within"]), &ask["out"]);
+                let near = |got: &[f64], want: &[f64]| {
+                    let size = want.iter().fold(1.0f64, |m, x| m.max(x.abs()));
+                    got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() <= within * size)
+                };
+                assert_eq!(found.past, ints(&out["order"]).into_iter().map(|s| s as usize).collect::<Vec<_>>(), "{name}: face {face}'s sides past, from ({i}, {j}) of {n}");
+                assert!(near(&found.d, &floats(&out["d"])) && near(&found.free, &floats(&out["free"])) && near(&found.place, &floats(&out["place"])), "{name}: face {face}'s nearest point from ({i}, {j}) of {n}");
+                nearest += 1;
+                continue;
+            }
+            let face = ask["face"].as_u64().unwrap() as usize;
+            match ask["kind"].as_str().unwrap() {
+                "point" => {
+                    let (u, v) = (fraction(&ask["u"]), fraction(&ask["v"]));
+                    let found = asked(&chart, &supplier, || chart.exact_point(face, &u, &v));
+                    let wanted: Vec<RBig> = ask["out"].as_array().unwrap().iter().map(fraction).collect();
+                    assert_eq!(found.unwrap().to_vec(), wanted, "{name}: face {face}'s point at ({u}, {v})");
+                    points += 1;
+                }
+                "q5" => {
+                    let pair = |value: &Value| Q5::new(fraction(&value[0]), fraction(&value[1]));
+                    let (u, v) = (pair(&ask["u"]), pair(&ask["v"]));
+                    let found = asked(&chart, &supplier, || chart.exact_point(face, &u, &v));
+                    let wanted: Vec<Q5> = ask["out"].as_array().unwrap().iter().map(pair).collect();
+                    assert_eq!(found.unwrap().to_vec(), wanted, "{name}: face {face}'s point at {u:?}, {v:?}");
+                    q5s += 1;
+                }
+                _ => {
+                    let (u, v, h) = (fraction(&ask["u"]), fraction(&ask["v"]), fraction(&ask["h"]));
+                    let (gi, gj) = (floats(&ask["gi"]), floats(&ask["gj"]));
+                    let found = asked(&chart, &supplier, || chart.offsets(face, &u, &v, &h, &gi, &gj)).unwrap().concat();
+                    let wanted = floats(&ask["out"]);
+                    let most = wanted.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+                    assert!(found.len() == wanted.len() && found.iter().zip(&wanted).all(|(a, b)| (a - b).abs() <= 1e-9 * most), "{name}: face {face}'s steps from ({u}, {v}) by {h}");
+                    steps += 1;
+                }
+            }
+        }
+    }
+    println!("{points} points, {q5s} in Q(sqrt 5), {steps} lattices' steps, {tiles} tiles' steps, {nearest} nearest points");
+    assert!(points >= 40 && q5s >= 40 && steps >= 12 && tiles >= 6 && nearest >= 25, "{points} points, {q5s} q5, {steps} steps, {tiles} tiles, {nearest} nearest");
+}
