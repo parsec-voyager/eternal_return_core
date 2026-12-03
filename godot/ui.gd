@@ -120,6 +120,8 @@ const AXES := 8
 ## A test's controller (tests/ui_controller.gd: Godot can't connect a pretend one), its name and axes in place of a real
 ## one's while the name is set
 var test_device := ""
+## A test's "no controller connected", whatever is plugged in
+const NO_DEVICE := "-"
 var test_axes: Array[float] = []
 var is_open := false
 ## The mouse's mode before the panel opened (given back when it closes)
@@ -380,6 +382,10 @@ func _input(event: InputEvent) -> void:
 		set_open(false)
 	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
 		toggle(true)
+	elif (event is InputEventJoypadButton or event is InputEventJoypadMotion) and app("fly_with") == "gamepad":
+		# A gamepad that flies doesn't work the panel (its A would press what has the focus, its bumpers change the tab,
+		# as they click and throttle): the event stops here
+		pass
 	elif is_open and event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
 		# A gamepad's shoulder buttons: the tab before or after (its d-pad moves between the settings)
 		var step := -1 if event.button_index == JOY_BUTTON_LEFT_SHOULDER else 1
@@ -752,7 +758,7 @@ func vector_value(boxes: HBoxContainer, factor: float) -> Array:
 ## The controller connected's name, as Godot knows it ("" for none): the first one, the one fly.gd flies with
 func connected() -> String:
 	if test_device != "":
-		return test_device
+		return "" if test_device == NO_DEVICE else test_device
 	var pads := Pads.connected()
 	return Input.get_joy_name(pads[0]) if not pads.is_empty() else ""
 

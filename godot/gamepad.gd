@@ -7,8 +7,10 @@ extends Node
 ## The throttle is a switch: a tap of the forward button (the right bumper) starts it forward at a third, of the back
 ## button (the left bumper) backward (reverse thrust: 3D flight mode's); each trigger adds up to a third more; while
 ## it's on, a tap of either turns it off, and the next tap starts it that button's way.
-## While the panel's open the pad is the panel's (Godot's own focus keys: the D-pad, A; the bumpers its tabs) and
-## flies nothing, the throttle off.
+## The pad flies whether the panel's open or not (its table shows each control and switch live), and doesn't work the
+## panel's own widgets (ui.gd leaves a flying gamepad's events out: the mouse, or in the headset the Quest
+## controller's beam, does); its Menu / Start button opens and shuts the panel.
+## A press is taken from its event as well as the button's state each frame: a tap shorter than a frame still counts.
 ##
 ## Also says what flies (Fly With) to fly.gd: a radio's axes only while a radio does (joypad_flies).
 
@@ -30,6 +32,8 @@ var direction := 0
 var flying := false
 ## A test's controls in place of a pad's (tests/bindings_check.gd)
 var test_inputs := {}
+## The buttons pressed since the last frame (by their events)
+var tapped := {}
 
 
 func start(owner_main) -> void:
@@ -49,6 +53,19 @@ func device() -> int:
 	return pads[0] if not pads.is_empty() else -1
 
 
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed and event.device == device():
+		tapped[event.button_index] = true
+		# In the headset the panel is in a viewport of its own, where ui.gd sees no controller: its button here
+		if event.button_index == JOY_BUTTON_START and main.xr != null and main.ui.app("fly_with") == "gamepad":
+			main.xr.set_panel(not main.ui.is_open)
+
+
+## Whether a button is down, or went down since the last frame
+func down(pad: int, button: JoyButton) -> bool:
+	return Input.is_joy_button_pressed(pad, button) or tapped.has(button)
+
+
 ## The pad's controls this frame: the sticks (up and right positive), the D-pad as two axes, the triggers (0 to 1), the
 ## buttons
 func inputs(pad: int) -> Dictionary:
@@ -57,11 +74,12 @@ func inputs(pad: int) -> Dictionary:
 		"right_x": Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X), "right_y": -Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y),
 		"left_trigger": clampf(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT), 0.0, 1.0),
 		"right_trigger": clampf(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT), 0.0, 1.0),
-		"dpad_x": float(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_RIGHT)) - float(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_LEFT)),
-		"dpad_y": float(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_UP)) - float(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_DOWN)),
+		"dpad_x": float(down(pad, JOY_BUTTON_DPAD_RIGHT)) - float(down(pad, JOY_BUTTON_DPAD_LEFT)),
+		"dpad_y": float(down(pad, JOY_BUTTON_DPAD_UP)) - float(down(pad, JOY_BUTTON_DPAD_DOWN)),
 	}
 	for id in BUTTONS:
-		out[id] = Input.is_joy_button_pressed(pad, BUTTONS[id])
+		out[id] = down(pad, BUTTONS[id])
+	tapped.clear()
 	return out
 
 
@@ -81,12 +99,6 @@ func _process(_delta: float) -> void:
 	var now: Dictionary = inputs(pad) if test_inputs.is_empty() else test_inputs.duplicate()
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
 	main.camera.shown_sticks = [now["right_x"], now["right_y"], now["left_y"], now["left_x"]]
-	if main.ui.is_open:
-		direction = 0
-		main.camera.extra = {}
-		now["throttle"] = 0.0
-		main.ui.pad_state = now
-		return
 	# The throttle's switch, by its two buttons
 	var forward: bool = binds.just_pressed("throttle_forward", now)
 	var back: bool = binds.just_pressed("throttle_back", now)

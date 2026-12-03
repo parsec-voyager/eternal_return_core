@@ -1,7 +1,7 @@
 extends Node
 ## The bindings flown (main.gd --test=res://tests/bindings_check.gd, headless, with --profile=user://test_profile.json):
 ## a gamepad's (gamepad.gd fed a test's controls in place of a pad's: the throttle's switch by the bumpers and what the
-## triggers add, the sticks, the D-pad, the click's and orbit's switches, nothing flown while the panel's open, what
+## triggers add, the sticks, the D-pad, the click's and orbit's switches, the pad flying on while the panel's open, what
 ## flies by Fly With) and the Quest controllers' (bindings.gd by itself, a frame's controls into its effects). Prints
 ## BINDINGS PASS, or what's wrong and BINDINGS FAIL.
 
@@ -97,16 +97,17 @@ func run() -> void:
 	await tap("a")
 	check("A again: the click off", not main.gamepad.binds.clicked, main.gamepad.binds.clicked)
 	check("the HUD's gimbals take the pad's sticks", main.camera.shown_sticks.size() == 4, main.camera.shown_sticks)
-	# The panel open: the pad is the panel's
+	# The panel open: the pad flies on, its switches too (the table shows them live)
 	await tap("rb")
 	main.ui.set_open(true)
 	await frames(3)
-	check("the panel open: nothing flown, the throttle off", main.camera.extra.is_empty() and main.gamepad.direction == 0, [main.camera.extra, main.gamepad.direction])
+	check("the panel open: the throttle stays on", near(main.camera.extra.get("throttle"), 1.0 / 3.0), main.camera.extra)
+	await tap("b")
+	check("the panel open: B turns orbit on, the table's state with it", near(main.camera.extra.get("orbit"), 1.0) and main.ui.pad_state.get("orbit", false), [main.camera.extra, main.ui.pad_state.get("orbit")])
+	await tap("b")
 	main.ui.set_open(false)
 	await frames(3)
-	check("the panel shut again: the throttle stays off", main.camera.extra.is_empty(), main.camera.extra)
 	# A radio flying: the pad's effects taken back, fly.gd reads the radio
-	await tap("rb")
 	main.ui.change("app", "fly_with", "joypad")
 	await frames(3)
 	check("Fly With a radio: the pad flies nothing, fly.gd reads the radio's axes", main.camera.extra.is_empty() and main.camera.joypad_flies and main.camera.shown_sticks.is_empty(), [main.camera.extra, main.camera.joypad_flies])

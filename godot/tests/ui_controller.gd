@@ -46,6 +46,9 @@ func run() -> void:
 	await get_tree().create_timer(0.5).timeout
 	var ui = main.ui
 	ui.profile = {"settings": {}, "maps": {}, "devices": {}, "app": {}}
+	# No controller, whatever is plugged into this machine (a pad connected failed the checks below)
+	ui.test_device = ui.NO_DEVICE
+	await frames(3)
 	var own_zoom = setting(ui, "control_axes", "zoom")
 	var own_invert = setting(ui, "control_settings", "yaw_invert")
 	var button := Button.new()
