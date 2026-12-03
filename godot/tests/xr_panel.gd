@@ -1,7 +1,10 @@
 extends Node
 ## The settings panel in the headset (main.gd --test=res://tests/xr_panel.gd via user://launch_args): opened in front of
 ## the head (a composition layer, in the room's meters), then the drone scaled down a hundredfold and back up while it's
-## open, "XR SHOT panel_<n>" at each for the headset's picture: the panel the same in all three, where it opened.
+## open, "XR SHOT panel_<n>" at each for the headset's picture: the panel the same in all three, where it opened. First,
+## the beam and its dot: a stand-in right controller (no tracker: it stays where it's put) under the head, aimed at the
+## panel's middle (panel_beam: the beam from it to the dot, over the panel, the panel over the HUD) and off to the left
+## of it (panel_beam_away: the whole beam, none of it hidden by the panel).
 
 var main
 var effect := 0.0
@@ -41,6 +44,25 @@ func run() -> void:
 	main.xr.set_panel(true)
 	await wait(1.0)
 	print("XR SHOT panel_open scale %s" % String.num_scientific(main.map.drone_scale()))
+	await wait(3.0)
+	var xr = main.xr
+	var real: XRController3D = xr.right
+	var hand := XRController3D.new()
+	hand.tracker = &"none"
+	xr.origin.add_child(hand)
+	var at: Vector3 = xr.head.transform.origin + xr.head.transform.basis * Vector3(0.15, -0.35, -0.15)
+	hand.transform = Transform3D(Basis.looking_at(xr.panel_place.origin - at, Vector3.UP), at)
+	xr.right = hand
+	await wait(1.5)
+	print("XR SHOT panel_beam (dot shown: %s, beam shown: %s)" % [xr.cursor.visible, xr.beam.visible])
+	await wait(6.0)
+	var aside: Vector3 = xr.panel_place.origin - xr.panel_place.basis.x * 1.2
+	hand.transform = Transform3D(Basis.looking_at(aside - at, Vector3.UP), at)
+	await wait(1.5)
+	print("XR SHOT panel_beam_away (dot shown: %s, beam shown: %s, %s m long at %s)" % [xr.cursor.visible, xr.beam.visible, xr.beam.quad_size.y, xr.beam.transform.origin])
+	await wait(6.0)
+	xr.right = real
+	hand.queue_free()
 	await wait(1.0)
 	# A dropdown's list drawn inside the panel (the first binding's), then shut
 	var choice := find_choice(main.ui)

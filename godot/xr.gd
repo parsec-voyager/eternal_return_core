@@ -90,6 +90,9 @@ const PANEL_HEIGHT := 0.6
 const PANEL_SIZE := Vector2i(672, 1500)
 ## The pointer's dot on the panel: its radius and dark edge (the panel's pixels: big enough to see at arm's length, the
 ## user's: 7 was hard to find)
+## The beam's color and width (meters)
+const BEAM_COLOR := Color(1.0, 0.85, 0.3)
+const BEAM_WIDTH := 0.003
 const CURSOR_PX := 16
 const CURSOR_EDGE := 4
 ## A grip squeezed past this starts the throttle
@@ -135,14 +138,16 @@ var shapes := []
 var texts := []
 var panel_view: SubViewport
 ## The panel as a composition layer (the headset's compositor draws it, at the display's own resolution and pace: the
-## app's dropped frames don't blur it), and the dot where the beam meets it (drawn into the panel: the layer is over the
-## scene, the beam's end under it)
+## app's dropped frames don't blur it), over the scene and the HUD's layers (behind the scene with a hole punched for it,
+## the HUD's ring and gimbals lay over its rows, and map pieces nearer than it would have hidden it), and the dot
+## where the beam meets it (drawn into the panel)
 var panel_layer: OpenXRCompositionLayerQuad
 var cursor: Panel
 ## The panel's place in the origin's space in meters (scaled by the drone's size each frame)
 var panel_place := Transform3D()
-var beam: MeshInstance3D
-var beam_mesh: ImmediateMesh
+## The beam: a layer too, over the panel's (a line in the scene was hidden wherever it crossed the panel: pointed at it,
+## its end; pointed away, its start), a thin strip from the controller facing the head, one plain color
+var beam: OpenXRCompositionLayerQuad
 ## The panel held by the right grip (pointed at it and squeezed: it follows the hand, upright, facing the head, as the
 ## Quest's own windows do), and where it sat in the hand's space when grabbed
 var grabbing := false
@@ -201,7 +206,6 @@ func start(owner_main) -> void:
 	horizon_view.add_child(horizon)
 	horizon_layer = equirect(horizon_view, 180.0, 90.0, 90.0, 1)
 	redraw_horizon()
-	# Drawn once into the layer's image only while the session runs: again each time it's shown (the headset woken)
 	XRServer.find_interface("OpenXR").session_visible.connect(redraw_horizon)
 	var velocity_view := viewport(Vector2i(VELOCITY_PX, VELOCITY_PX))
 	var marker := Control.new()
@@ -229,7 +233,7 @@ func start(owner_main) -> void:
 	main.ui.place()
 	cursor = Panel.new()
 	var dot := StyleBoxFlat.new()
-	dot.bg_color = Color(1.0, 0.85, 0.3)
+	dot.bg_color = BEAM_COLOR
 	dot.set_corner_radius_all(CURSOR_PX)
 	dot.set_border_width_all(CURSOR_EDGE)
 	dot.border_color = Color(0.0, 0.0, 0.0, 0.85)
@@ -237,28 +241,31 @@ func start(owner_main) -> void:
 	cursor.size = Vector2.ONE * CURSOR_PX * 2
 	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cursor.visible = false
-	panel_view.add_child(cursor)
+	# Over the panel's own canvas layer (ui.gd's, 10): in the viewport's layer 0 it lay under the panel's glass, a
+	# sixth of it showing through
+	var over := CanvasLayer.new()
+	over.layer = 20
+	panel_view.add_child(over)
+	over.add_child(cursor)
 	# The layer under the origin: its transform passes to OpenXR as it is, in the room's own meters (no world scale)
 	panel_layer = OpenXRCompositionLayerQuad.new()
 	panel_layer.layer_viewport = panel_view
 	panel_layer.quad_size = Vector2(PANEL_HEIGHT * PANEL_SIZE.x / PANEL_SIZE.y, PANEL_HEIGHT)
 	panel_layer.alpha_blend = true
-	# Behind the scene, a hole punched through it for the panel (a layer over everything hid the beam's end over it, and
-	# its start, pointed away, where it crossed the panel): the beam drawn in the scene shows in front of it, not behind
-	panel_layer.sort_order = -1
-	panel_layer.enable_hole_punch = true
+	panel_layer.sort_order = 4
 	panel_layer.visible = false
 	origin.add_child(panel_layer)
-	beam_mesh = ImmediateMesh.new()
-	beam = MeshInstance3D.new()
-	beam.mesh = beam_mesh
-	beam.top_level = true
-	beam.extra_cull_margin = 16384.0
-	var lit := StandardMaterial3D.new()
-	lit.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lit.albedo_color = Color(1.0, 0.85, 0.3)
-	beam.material_override = lit
-	main.add_child(beam)
+	var beam_view := viewport(Vector2i(4, 4))
+	var plain := ColorRect.new()
+	plain.color = BEAM_COLOR
+	plain.size = Vector2(beam_view.size)
+	beam_view.add_child(plain)
+	XRServer.find_interface("OpenXR").session_visible.connect(draw_once.bind(beam_view))
+	beam = OpenXRCompositionLayerQuad.new()
+	beam.layer_viewport = beam_view
+	beam.sort_order = 5
+	beam.visible = false
+	origin.add_child(beam)
 	XRServer.world_scale = 1.0
 	# Placed last in the frame's processing, after the flight and the map's tick, before Godot hands the frame's
 	# transforms to the renderer (at frame_pre_draw the map's new scale reached the screen a frame late: at a loop, a
@@ -459,12 +466,16 @@ func point(stick_y: float, delta: float) -> void:
 			panel_layer.transform = panel_place
 		to = panel_place.origin
 		hit = Vector2(-1.0, -1.0)
-	beam.visible = true
-	beam_mesh.clear_surfaces()
-	beam_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
-	beam_mesh.surface_add_vertex(origin.global_transform * (from * size))
-	beam_mesh.surface_add_vertex(origin.global_transform * (to * size))
-	beam_mesh.surface_end()
+	# The beam's strip from the controller to where it ends, its face (a quad's +z) toward the head
+	var along_beam := to - from
+	var toward := head.transform.origin / size - (from + to) / 2.0
+	toward -= along_beam.normalized() * toward.dot(along_beam.normalized())
+	show_layer(beam, along_beam.length() > 1e-4 and toward.length() > 1e-6)
+	if beam.visible:
+		var up := along_beam.normalized()
+		var face := toward.normalized()
+		beam.transform = Transform3D(Basis(up.cross(face), up, face), (from + to) / 2.0)
+		beam.quad_size = Vector2(BEAM_WIDTH, along_beam.length())
 	cursor.visible = hit.x >= 0.0
 	cursor.position = hit - cursor.size / 2.0
 	if hit.x < 0.0:
@@ -560,10 +571,23 @@ func viewport(size: Vector2i) -> SubViewport:
 	return v
 
 
-## The horizon's picture drawn into its layer once (the layer keeps showing it: Godot gives a viewport drawn once a
-## static image)
+## A layer's unchanging picture drawn into it once (the layer keeps showing it: Godot gives a viewport drawn once a
+## static image). Only while the session runs: again each time it's shown (session_visible: the headset woken)
+func draw_once(view: SubViewport) -> void:
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## A layer with an unchanging picture shown or hidden: its picture drawn into it as it's shown (a hidden layer takes
+## none: the beam's, drawn while it was hidden, never showed)
+func show_layer(layer: OpenXRCompositionLayer, shown: bool) -> void:
+	if shown and not layer.visible:
+		draw_once(layer.layer_viewport)
+	layer.visible = shown
+
+
+## The horizon's picture drawn into its layer again (a part of it turned off or on)
 func redraw_horizon() -> void:
-	horizon_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	draw_once(horizon_view)
 
 
 ## An equirect layer at infinity under the origin showing v: side degrees either side of its -z, up above, down below,
@@ -645,7 +669,7 @@ func draw_hud() -> void:
 	var down: Vector3 = Vector3.ZERO
 	if not settings.is_empty():
 		down = main.map.horizon_down_from(eyes) if main.map.has_method("horizon_down_from") else main.map.horizon_down()
-	horizon_layer.visible = down != Vector3.ZERO
+	show_layer(horizon_layer, down != Vector3.ZERO)
 	if main.hud.horizon_parts != horizon_drawn:
 		horizon_drawn = main.hud.horizon_parts.duplicate()
 		horizon_texture.update(horizon_picture(horizon_drawn))
