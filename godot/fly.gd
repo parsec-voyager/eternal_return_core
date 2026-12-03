@@ -38,9 +38,11 @@ const KEYS := {"throttle": [KEY_W, KEY_S], "yaw": [KEY_D, KEY_A], "pitch": [KEY_
 var drone := false
 ## Controls' effects from elsewhere (xr.gd: the headset's controllers), on top of the keyboard's
 var extra := {}
-## Whether a radio or gamepad connected flies the drone (and clicks): always on the screen; in the headset, only while
-## it's what flies there (xr.gd sets it from the panel's Fly With)
+## Whether a radio connected flies the drone by its axes (and clicks): while the panel's Fly With says a radio
+## (gamepad.gd sets it); and the sticks for the HUD's gimbals while a gamepad flies (the radio's axes 0 to 3; empty:
+## the controller's own)
 var joypad_flies := true
+var shown_sticks := []
 var flown := 0.0
 var printed := 0.0
 var aimed := false

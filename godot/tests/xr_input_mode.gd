@@ -1,8 +1,8 @@
 extends Node
 ## The panel's Fly With in the headset (main.gd --test=res://tests/xr_input_mode.gd via user://launch_args, with
 ## --profile=user://test_profile.json: the user's own settings untouched): the panel opened on its Controller tab with
-## the Quest controllers flying (XR SHOT input_quest), then a radio or gamepad (XR SHOT input_joypad: its sections in
-## place of the Quest's), and back. Each second meanwhile, the joypads the headset sees ("XR INPUT pad"): each one's
+## the Quest controllers flying (XR SHOT input_quest), then a radio (XR SHOT input_joypad: its sections in place of
+## the Quest's), a gamepad (XR SHOT input_gamepad: its table), and back. Each second meanwhile, the joypads the headset sees ("XR INPUT pad"): each one's
 ## name, Godot's device number and its axes now; and whether fly.gd reads them (joypad_flies). With --watch=<s>, it
 ## then stays with the radio or gamepad flying that long (the user moves its sticks one at a time) and prints each
 ## axis's range and the order the axes first moved in (which stick is which axis there). Then XR INPUT DONE.
@@ -73,14 +73,19 @@ func watch_pads() -> void:
 func run() -> void:
 	await wait(4.0)
 	main.xr.set_panel(true)
-	main.ui.change("app", "quest_input", "quest")
+	main.ui.change("app", "fly_with", "quest")
 	await wait(2.0)
 	print("XR SHOT input_quest")
 	await wait(3.0)
-	main.ui.change("app", "quest_input", "joypad")
+	main.ui.change("app", "fly_with", "joypad")
 	await wait(2.0)
 	print("XR SHOT input_joypad")
 	await wait(3.0)
+	main.ui.change("app", "fly_with", "gamepad")
+	await wait(2.0)
+	print("XR SHOT input_gamepad (the pad that flies: %d, its controls now %s)" % [main.gamepad.device(), main.ui.pad_state])
+	await wait(4.0)
+	main.ui.change("app", "fly_with", "joypad")
 	main.xr.set_panel(false)
 	for argument in Args.user():
 		if argument.begins_with("--watch="):
@@ -92,7 +97,7 @@ func run() -> void:
 			if high[pad][a] - low[pad][a] > 0.05:
 				ranges.append("%d: %.2f..%.2f" % [a, low[pad][a], high[pad][a]])
 		print("XR INPUT pad %d (%s): axes in the order they first moved %s; ranges %s" % [pad, Input.get_joy_name(pad), order[pad], ", ".join(ranges)])
-	main.ui.change("app", "quest_input", "quest")
+	main.ui.change("app", "fly_with", "quest")
 	await wait(1.0)
 	running = false
 	print("XR INPUT DONE")

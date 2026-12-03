@@ -46,14 +46,26 @@ const QUEST_CONTROLS := [
 	["menu", "Menu (left)"],
 ]
 const QUEST_ACTIONS := {
-	"quest_throttle_forward": "Forward throttle: fully, a third",
-	"quest_throttle_back": "Back throttle (3D flight mode): fully, a third",
-	"quest_scale": "Scale", "quest_roll": "Roll", "quest_pitch": "Pitch", "quest_yaw": "Yaw", "quest_zoom": "Zoom",
-	"quest_lens_clip": "Lens clip", "quest_brake": "Brake", "quest_orbit": "Orbit: once on (the turns go round the selection); again off",
-	"quest_click": "Click: once on, selecting what's mid-view; again off",
-	"quest_next_map": "The next map", "quest_mark": "Test: mark the moment", "quest_specks": "Test: the black-speck check",
+	"throttle_forward": "Forward throttle: fully, a third",
+	"throttle_back": "Back throttle (3D flight mode): fully, a third",
+	"scale": "Scale", "roll": "Roll", "pitch": "Pitch", "yaw": "Yaw", "zoom": "Zoom",
+	"lens_clip": "Lens clip", "brake": "Brake", "orbit": "Orbit: once on (the turns go round the selection); again off",
+	"click": "Click: once on, selecting what's mid-view; again off",
+	"next_map": "The next map", "mark": "Test: mark the moment", "specks": "Test: the black-speck check",
 }
 const QUEST_ROW := 40
+## A gamepad's table (gamepad.gd's controls), as the Quest controllers': its throttle a switch, and no test actions
+const PAD_CONTROLS := [
+	["rb", "Right bumper (RB)"], ["lb", "Left bumper (LB)"], ["right_trigger", "Right trigger (RT)"],
+	["left_trigger", "Left trigger (LT)"], ["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"],
+	["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"],
+	["dpad_x", "D-pad left / right"], ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["left_stick", "Left stick click"],
+	["right_stick", "Right stick click"], ["back", "View / Back"], ["menu", "Menu / Start"],
+]
+const PAD_ACTIONS := {
+	"throttle_forward": "Forward throttle on (a third); with it on: off",
+	"throttle_back": "Back throttle on (3D flight mode: a third); with it on: off",
+}
 
 var map
 ## The map's name (its file's), which its own saved settings go under, and its file
@@ -72,7 +84,7 @@ var profile := {"settings": {}, "maps": {}, "devices": {}, "app": {}}
 ## Each setting's widget and what it was made from ({entry, item, row, show: shows a value without sending it back,
 ## page}); a setting can have more than one (Gravity: the Drone tab's and the Scaling tab's)
 var widgets: Array[Dictionary] = []
-## The sections shown by what flies in the headset: each one's box and its "only" ("joypad" or "quest")
+## The sections shown by what flies: each one's box and its "only" ("joypad", "gamepad" or "quest")
 var by_input: Array = []
 ## Each setting's layout item ("group.id"), for where it's saved, and the switch it's under ("group.id" -> "group.id")
 var items := {}
@@ -96,11 +108,13 @@ const LEARN_TRAVEL := 0.5
 const LEARN_WAIT := 10.0
 ## The instruments redrawn every frame while the panel is open (the axes' bars, the rate curves, the axis rows' bars)
 var instruments: Array[Control] = []
-## In the headset (OpenXR running): the layout's sections for the headset built (on the screen they're left out), those
-## for a radio or gamepad ("joypad") and for the Quest controllers ("quest") shown by what flies (app quest_input); and
-## the Quest controllers as xr.gd reads them each frame (grips, triggers, sticks, the click's switch, the throttle)
+## In the headset (OpenXR running): the layout's sections for the Quest controllers ("quest") built (on the screen
+## they're left out); those for a radio ("joypad"), a gamepad ("gamepad") and the Quest controllers are shown by what
+## flies (app fly_with). The Quest controllers as xr.gd reads them each frame (grips, triggers, sticks, the click's
+## switch, the throttle), and a gamepad's as gamepad.gd does
 var headset := false
 var quest_state := {}
+var pad_state := {}
 ## How many of the controller's axes can be mapped (the add-on's NUM_AXES)
 const AXES := 8
 ## A test's controller (tests/ui_controller.gd: Godot can't connect a pretend one), its name and axes in place of a real
@@ -135,6 +149,9 @@ func _ready() -> void:
 		# A setting whose default differs in the headset (each device keeps its own profile)
 		if headset and entry.has("headset_default"):
 			entry["default"] = entry["headset_default"]
+		# A choice only the headset has (Fly With's Quest controllers)
+		if not headset and entry.has("headset_items"):
+			entry["items"] = entry["items"].filter(func(pair: Array) -> bool: return not entry["headset_items"].has(pair[0]))
 		schema.get_or_add("app", {})[entry["id"]] = entry
 	for argument in Args.user():
 		if argument.begins_with("--profile="):
@@ -332,8 +349,8 @@ func write_profile() -> void:
 func refresh() -> void:
 	var settings := current()
 	shown = settings
-	# In the headset, the sections for what flies there (a radio's on the screen, always)
-	var flying := "joypad" if not headset or app("quest_input") == "joypad" else "quest"
+	# The sections for what flies
+	var flying := String(app("fly_with"))
 	for pair in by_input:
 		pair[0].visible = pair[1] == flying
 	for path in map_cards:
@@ -535,14 +552,14 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 		back.pressed.connect(func() -> void: map_defaults(page))
 		note.add_child(back)
 	for section in tab.get("sections", []):
-		# A section for the headset only (what flies there, the Quest controllers'): not on the screen
+		# A section for the headset only (the Quest controllers'): not on the screen
 		var only := String(section.get("only", ""))
-		if not headset and (only == "headset" or only == "quest"):
+		if not headset and only == "quest":
 			continue
 		var box := PanelContainer.new()
 		box.add_theme_stylebox_override("panel", glass(Color(1.0, 1.0, 1.0, 0.04), 12.0, Color(accent, 0.35)))
 		page.add_child(box)
-		if only == "joypad" or only == "quest":
+		if only != "":
 			by_input.append([box, only])
 		var rows := VBoxContainer.new()
 		rows.add_theme_constant_override("separation", 6)
@@ -899,11 +916,12 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 			picture.pressed.connect(func() -> void: thumbnail_wanted.emit())
 			line.add_child(picture)
 			return line
-		"quest":
+		"quest", "pad":
+			var quest: bool = item["custom"] == "quest"
 			var table := Control.new()
-			table.custom_minimum_size = Vector2(0, QUEST_CONTROLS.size() * QUEST_ROW + 24)
-			table.tooltip_text = "What each Quest controller control does, and each one now"
-			table.draw.connect(func() -> void: draw_quest(table, accent))
+			table.custom_minimum_size = Vector2(0, (QUEST_CONTROLS if quest else PAD_CONTROLS).size() * QUEST_ROW + 24)
+			table.tooltip_text = "What each %s control does, and each one now" % ("Quest controller" if quest else "gamepad")
+			table.draw.connect(func() -> void: draw_bound(table, accent, quest))
 			instruments.append(table)
 			return table
 		"curve":
@@ -916,37 +934,42 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 	return Control.new()
 
 
-## The Quest controllers' table (in the headset): each control, what it's bound to (the panel's Quest bindings; the
-## analog controls bound to neither throttle add to it), and where it is now (a bar; the click's control: its switch)
-func draw_quest(on: Control, accent: Color) -> void:
+## The Quest controllers' table (in the headset) or a gamepad's: each control, what it's bound to (the panel's bindings
+## for it; the analog controls bound to no throttle add to it), and where it is now (a bar; the click's and orbit's
+## controls: their switches)
+func draw_bound(on: Control, accent: Color, quest: bool) -> void:
 	var font := ThemeDB.fallback_font
 	var width := on.size.x
+	var prefix := "quest_" if quest else "pad_"
+	var controls: Array = QUEST_CONTROLS if quest else PAD_CONTROLS
+	var state: Dictionary = quest_state if quest else pad_state
 	var actions := {}
 	for action in QUEST_ACTIONS:
-		actions.get_or_add(String(app(action)), []).append(QUEST_ACTIONS[action])
-	var throttles := [String(app("quest_throttle_forward")), String(app("quest_throttle_back"))]
-	for i in range(QUEST_CONTROLS.size()):
-		var id: String = QUEST_CONTROLS[i][0]
+		if schema["app"].has(prefix + action):
+			actions.get_or_add(String(app(prefix + action)), []).append(QUEST_ACTIONS[action] if quest else PAD_ACTIONS.get(action, QUEST_ACTIONS[action]))
+	var taken := [String(app(prefix + "throttle_forward")), String(app(prefix + "throttle_back")), String(app(prefix + "brake"))]
+	for i in range(controls.size()):
+		var id: String = controls[i][0]
 		var doing: Array = actions.get(id, []).duplicate()
-		if id in ["left_grip", "right_grip", "left_trigger", "right_trigger"] and not throttles.has(id):
-			doing.append("With a throttle: another third")
+		if id in ["left_grip", "right_grip", "left_trigger", "right_trigger"] and not taken.has(id):
+			doing.append("With a throttle: another third" if quest else "With the throttle on: another third")
 		if id == "menu":
 			doing.append("This panel, open and shut")
-		if id == "right_trigger":
+		if quest and id == "right_trigger":
 			doing.append("the panel's click")
-		elif id == "right_grip":
+		elif quest and id == "right_grip":
 			doing.append("grabs the panel")
-		elif id == "right_y":
+		elif quest and id == "right_y":
 			doing.append("scrolls the panel")
 		var y := i * QUEST_ROW
-		on.draw_string(font, Vector2(0, y + 15), QUEST_CONTROLS[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent)
+		on.draw_string(font, Vector2(0, y + 15), controls[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent)
 		on.draw_string(font, Vector2(0, y + 32), "; ".join(doing) if not doing.is_empty() else "(nothing)",
 			HORIZONTAL_ALIGNMENT_LEFT, width, 12, DIM)
-		var value = quest_state.get(id, null)
+		var value = state.get(id, null)
 		var at := Rect2(width - 90, y + 6, 90, 10)
-		var switch := "click" if id == String(app("quest_click")) else "orbit" if id == String(app("quest_orbit")) else ""
+		var switch := "click" if id == String(app(prefix + "click")) else "orbit" if id == String(app(prefix + "orbit")) else ""
 		if switch != "":
-			var on_now: bool = quest_state.get(switch, false)
+			var on_now: bool = state.get(switch, false)
 			on.draw_string(font, Vector2(at.position.x, y + 15), "ON" if on_now else "off", HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, accent if on_now else DIM)
 		elif value is float:
 			on.draw_rect(at, Color(1.0, 1.0, 1.0, 0.08))
@@ -956,8 +979,8 @@ func draw_quest(on: Control, accent: Color) -> void:
 			on.draw_rect(Rect2(Vector2(minf(middle, end), at.position.y), Vector2(absf(end - middle), at.size.y)), accent)
 		elif value is bool and value:
 			on.draw_string(font, Vector2(at.position.x, y + 15), "pressed", HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, accent)
-	var throttle: float = quest_state.get("throttle", 0.0)
-	on.draw_string(font, Vector2(0, QUEST_CONTROLS.size() * QUEST_ROW + 16),
+	var throttle: float = state.get("throttle", 0.0)
+	on.draw_string(font, Vector2(0, controls.size() * QUEST_ROW + 16),
 		"Throttle now: %d%% %s" % [roundi(absf(throttle) * 100.0), "back" if throttle < 0.0 else "forward" if throttle > 0.0 else ""],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 13, TEXT)
 

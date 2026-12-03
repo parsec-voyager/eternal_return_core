@@ -7,9 +7,41 @@
    "sections": [
     {
      "name": "Fly with",
-     "only": "headset",
      "items": [
-      {"group": "app", "id": "quest_input", "scope": "user"}
+      {"group": "app", "id": "fly_with", "scope": "user"}
+     ]
+    },
+    {
+     "name": "Gamepad",
+     "only": "gamepad",
+     "items": [
+      {"custom": "pad"},
+      {"group": "app", "id": "pad_deadzone", "scope": "user"},
+      {"group": "app", "id": "pad_expo", "scope": "user"}
+     ]
+    },
+    {
+     "name": "Gamepad bindings",
+     "only": "gamepad",
+     "items": [
+      {"group": "app", "id": "pad_throttle_forward", "scope": "user"},
+      {"group": "app", "id": "pad_throttle_back", "scope": "user"},
+      {"group": "app", "id": "pad_scale", "scope": "user"},
+      {"group": "app", "id": "pad_scale_invert", "scope": "user", "under": "app.pad_scale"},
+      {"group": "app", "id": "pad_roll", "scope": "user"},
+      {"group": "app", "id": "pad_roll_invert", "scope": "user", "under": "app.pad_roll"},
+      {"group": "app", "id": "pad_pitch", "scope": "user"},
+      {"group": "app", "id": "pad_pitch_invert", "scope": "user", "under": "app.pad_pitch"},
+      {"group": "app", "id": "pad_yaw", "scope": "user"},
+      {"group": "app", "id": "pad_yaw_invert", "scope": "user", "under": "app.pad_yaw"},
+      {"group": "app", "id": "pad_zoom", "scope": "user"},
+      {"group": "app", "id": "pad_zoom_invert", "scope": "user", "under": "app.pad_zoom"},
+      {"group": "app", "id": "pad_lens_clip", "scope": "user"},
+      {"group": "app", "id": "pad_lens_clip_invert", "scope": "user", "under": "app.pad_lens_clip"},
+      {"group": "app", "id": "pad_brake", "scope": "user"},
+      {"group": "app", "id": "pad_orbit", "scope": "user"},
+      {"group": "app", "id": "pad_click", "scope": "user"},
+      {"group": "app", "id": "pad_next_map", "scope": "user"}
      ]
     },
     {
@@ -417,7 +449,27 @@
   {"id": "readouts", "kind": "bool", "name": "Readouts", "description": "The HUD's readouts at the bottom right: the frame rate and the Altitude, Speed, Scale and Scale Speed turned on below", "default": true},
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
   {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},
-  {"id": "quest_input", "kind": "enum", "name": "Fly With", "description": "What flies the drone in the headset: the Quest controllers, or a radio or gamepad connected to the headset (a radio by USB, a gamepad by Bluetooth; its settings below, kept for it as on the screen). The left menu button opens this panel either way", "default": "quest", "items": [ [ "quest", "Quest controllers" ], [ "joypad", "A radio or gamepad" ] ]},
+  {"id": "fly_with", "kind": "enum", "name": "Fly With", "description": "What flies the drone: a radio (each control an axis of it: its sections below, kept for that radio), a gamepad (its sticks, triggers and buttons bound as below), or in the headset the Quest controllers. In the headset the left controller's menu button opens this panel whichever flies", "default": "joypad", "headset_default": "quest", "headset_items": ["quest"], "items": [["quest", "Quest controllers"], ["joypad", "A radio"], ["gamepad", "A gamepad"]]},
+  {"id": "pad_deadzone", "kind": "float", "name": "Gamepad Stick Deadzone", "description": "How far each gamepad stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0},
+  {"id": "pad_expo", "kind": "float", "name": "Gamepad Stick Expo", "description": "How much each gamepad stick's response is softened round its middle, the same at full deflection (RC expo)", "default": 50.0, "min": 0.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0},
+  {"id": "pad_throttle_forward", "kind": "enum", "name": "Forward Throttle", "description": "The button that switches the throttle on forward at a third (each trigger adds up to a third more); with the throttle on, a tap of it or of the back button turns it off", "default": "rb", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
+  {"id": "pad_throttle_back", "kind": "enum", "name": "Back Throttle", "description": "The button that switches the throttle on backward at a third (reverse thrust: 3D flight mode's); with the throttle on, a tap of it or of the forward button turns it off", "default": "lb", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
+  {"id": "pad_scale", "kind": "enum", "name": "Scale", "description": "The axis that scales the drone (up: grows it), as the radio's throttle stick does", "default": "left_y", "items": [["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"], ["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"], ["dpad_x", "D-pad left / right"], ["", "None"]]},
+  {"id": "pad_roll", "kind": "enum", "name": "Roll", "description": "The axis that rolls the drone", "default": "left_x", "items": [["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"], ["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"], ["dpad_x", "D-pad left / right"], ["", "None"]]},
+  {"id": "pad_pitch", "kind": "enum", "name": "Pitch", "description": "The axis that pitches the drone", "default": "right_y", "items": [["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"], ["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"], ["dpad_x", "D-pad left / right"], ["", "None"]]},
+  {"id": "pad_yaw", "kind": "enum", "name": "Yaw", "description": "The axis that yaws the drone", "default": "right_x", "items": [["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"], ["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"], ["dpad_x", "D-pad left / right"], ["", "None"]]},
+  {"id": "pad_zoom", "kind": "enum", "name": "Zoom", "description": "The axis that zooms (scales the drone about the selected object: up in)", "default": "", "items": [["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"], ["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"], ["dpad_x", "D-pad left / right"], ["", "None"]]},
+  {"id": "pad_lens_clip", "kind": "enum", "name": "Lens Clip", "description": "The axis that moves the clip start out and in", "default": "dpad_y", "items": [["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"], ["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"], ["dpad_x", "D-pad left / right"], ["", "None"]]},
+  {"id": "pad_scale_invert", "kind": "bool", "name": "Invert", "description": "The scale axis the other way round", "default": false},
+  {"id": "pad_roll_invert", "kind": "bool", "name": "Invert", "description": "The roll axis the other way round", "default": false},
+  {"id": "pad_pitch_invert", "kind": "bool", "name": "Invert", "description": "The pitch axis the other way round (on: pulling the stick back lifts the nose)", "default": true},
+  {"id": "pad_yaw_invert", "kind": "bool", "name": "Invert", "description": "The yaw axis the other way round", "default": false},
+  {"id": "pad_zoom_invert", "kind": "bool", "name": "Invert", "description": "The zoom axis the other way round", "default": false},
+  {"id": "pad_lens_clip_invert", "kind": "bool", "name": "Invert", "description": "The lens clip axis the other way round", "default": false},
+  {"id": "pad_brake", "kind": "enum", "name": "Brake", "description": "The control that brakes: a trigger by how far it's squeezed (it then adds nothing to the throttle), a button all the way", "default": "", "items": [["left_trigger", "Left trigger (LT)"], ["right_trigger", "Right trigger (RT)"], ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
+  {"id": "pad_orbit", "kind": "enum", "name": "Orbit", "description": "The button that orbits, on and off as the click: while it's on, the turns turn the drone about the selected object", "default": "b", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
+  {"id": "pad_click", "kind": "enum", "name": "Click", "description": "The button that clicks, on and off as the radio's switch: once on, selecting what's in the middle of the view (auto scale into it); again off", "default": "a", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
+  {"id": "pad_next_map", "kind": "enum", "name": "Next Map", "description": "The button that flies the next map", "default": "back", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
   {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0},
   {"id": "quest_expo", "kind": "float", "name": "Quest Stick Expo", "description": "How much each Quest controller stick's response is softened round its middle, the same at full deflection (RC expo: a short stick is touchier than a radio's long gimbal)", "default": 50.0, "min": 0.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0},
   {"id": "horizon_line", "kind": "bool", "name": "Horizon Line", "description": "The horizon's line, level with down", "default": true},

@@ -37,6 +37,8 @@ const THUMBNAIL_SIZE := Vector2i(640, 360)
 var taking := false
 ## The headset (xr.gd), when OpenXR started (the Quest)
 var xr: Node
+## A gamepad's flight by the panel's Gamepad bindings, and what flies (gamepad.gd)
+var gamepad: Node
 ## The headset's fog on the screen too (a test's --headset-fog: tests/fog_match.gd compares the two), and the fog's
 ## distance times fog_scale (that test's: things deep in the fog from where the map starts)
 var headset_fog_shown := false
@@ -110,6 +112,10 @@ func _ready() -> void:
 		add_child(xr)
 		xr.start(self)
 		show_fog()
+	gamepad = Node.new()
+	gamepad.set_script(load("res://gamepad.gd"))
+	add_child(gamepad)
+	gamepad.start(self)
 	# A test flight's --text: the text shown this run, the choice left as it was
 	if Args.user().has("--text"):
 		show_text(true)

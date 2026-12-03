@@ -107,16 +107,16 @@ const CLICK_AT := 0.6
 const GRAB_LET_GO := 0.3
 const SCROLL_EVERY := 0.08
 
+const Bindings := preload("res://bindings.gd")
+
 var main
 var origin: XROrigin3D
 var head: XRCamera3D
 var left: XRController3D
 var right: XRController3D
-## The click's switch (its button toggles it), each button action's button as it was last frame, the menu button's
-var clicked := false
-## Orbit's switch (its button toggles it, as the click's)
-var orbiting := false
-var button_was := {}
+## The Quest controllers' bindings flown (bindings.gd: the panel's Quest bindings, the click's and orbit's switches),
+## and the menu button's as it was last frame
+var binds: RefCounted
 var menu_pressed := false
 var marks := 0
 ## The HUD's layers and the viewports drawn into them: the screen's (its canvas drawn each frame), the horizon's, the
@@ -168,6 +168,7 @@ func start(owner_main) -> void:
 	main = owner_main
 	# Before fly.gd reads the controls each frame
 	process_priority = -10
+	binds = Bindings.new(main, "quest_", QUEST_CONTROLS)
 	# While the flight's paused too (the panel's Pause, an axis's Assign): the pointer, the menu button and the HUD go
 	# on, as the panel does (paused with the rest, nothing could press Pause again: "things freeze")
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -280,29 +281,16 @@ func start(owner_main) -> void:
 	print("xr: started (%s, %d Hz)" % [XRServer.primary_interface.get_name(), int(XRServer.primary_interface.display_refresh_rate)])
 
 
-## A stick's axis with its deadzone taken off (0 inside it, full at the end of its throw), then softened round the
-## middle by expo (Betaflight's RC expo: (1 - e) x + e x^3, the same full deflection)
-func axis(x: float, expo: float) -> float:
-	var a := absf(x)
-	if a <= dead:
-		return 0.0
-	var y := signf(x) * minf((a - dead) / (1.0 - dead), 1.0)
-	return (1.0 - expo) * y + expo * y * y * y
-
-
 func _process(delta: float) -> void:
-	quest_flies = main.ui.app("quest_input") != "joypad"
-	main.camera.joypad_flies = not quest_flies
-	dead = clampf(float(main.ui.app("quest_deadzone")) / 100.0, 0.0, 0.9)
-	var expo: float = clampf(float(main.ui.app("quest_expo")) / 100.0, 0.0, 1.0)
+	quest_flies = main.ui.app("fly_with") == "quest"
 	var inputs := quest_inputs()
 	var open: bool = main.ui.is_open
 	# The throttle: only while the forward or back control is squeezed (reverse thrust: 3D flight mode's), the firmer of
 	# them plus the analog controls bound to neither, a third each (the right trigger is the panel's click while it's
 	# open)
 	var analog := func(id: String) -> float: return 0.0 if id == "" or (open and id == "right_trigger") or (grabbing and id == "right_grip") else float(inputs[id])
-	var forward_id := bound("quest_throttle_forward")
-	var back_id := bound("quest_throttle_back")
+	var forward_id: String = binds.bound("throttle_forward")
+	var back_id: String = binds.bound("throttle_back")
 	var forward: float = analog.call(forward_id)
 	var back: float = analog.call(back_id)
 	var grip := maxf(forward, back)
@@ -310,34 +298,19 @@ func _process(delta: float) -> void:
 	if grip > GRIP_STARTS and forward != back:
 		var more := 0.0
 		for id in ANALOG:
-			if id != forward_id and id != back_id:
+			if id != forward_id and id != back_id and id != binds.bound("brake"):
 				more += analog.call(id)
 		throttle = signf(forward - back) * (grip + more) / 3.0
-	var effects := {"throttle": throttle}
-	# The stick axes' actions, each through its deadzone and expo (inverted as the panel has it); the right stick's
-	# scroll the panel while it's open: they don't fly then
-	for action in ["scale", "roll", "pitch", "yaw", "zoom", "lens_clip"]:
-		var id := bound("quest_" + action)
-		if id == "" or (open and id.begins_with("right_")):
-			continue
-		effects[action] = axis(inputs[id], expo) * (-1.0 if main.ui.app("quest_%s_invert" % action) else 1.0)
-	# The brake by how far its control goes (a button: all of it, a stick: its push one way), orbit while its button's held
-	var brake_id := bound("quest_brake")
-	if brake_id != "":
-		var amount = inputs[brake_id]
-		effects["brake"] = (1.0 if amount else 0.0) if amount is bool else clampf(float(amount), 0.0, 1.0)
-	# Orbit on and off by its button, as the click (the turns turn the drone about the selected object while it's on)
-	if just_pressed("quest_orbit", inputs) and quest_flies:
-		orbiting = not orbiting
-	if orbiting:
-		effects["orbit"] = 1.0
-	for key in effects.keys():
-		if absf(effects[key]) < 0.01:
-			effects.erase(key)
-	main.camera.extra = effects if quest_flies else {}
+	# The stick axes' actions, the brake and orbit's switch (bindings.gd); the right stick's axes scroll the panel while
+	# it's open: they don't fly then. With a radio or gamepad flying, the Quest controllers fly nothing
+	var effects := {}
+	if quest_flies:
+		effects = binds.effects(inputs, throttle, func(id: String) -> bool: return open and id.begins_with("right_"))
+	dead = binds.dead
+	main.camera.extra = effects
 	# The panel's Quest controllers table, live
-	inputs["click"] = clicked
-	inputs["orbit"] = orbiting
+	inputs["click"] = binds.clicked
+	inputs["orbit"] = binds.orbiting
 	inputs["throttle"] = throttle
 	main.ui.quest_state = inputs
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x), or the radio's
@@ -348,11 +321,11 @@ func _process(delta: float) -> void:
 		sticks = [main.hud.stick(0), main.hud.stick(1), main.hud.stick(2), main.hud.stick(3)]
 	# Marking the moment in the log ("XR SHOT mark <n>": a test following the log takes the headset's picture then, so
 	# what the user sees can be looked at)
-	if just_pressed("quest_mark", inputs):
+	if binds.just_pressed("mark", inputs):
 		marks += 1
 		print("XR SHOT mark%d %s | %s" % [marks, main.map.stats() if main.map.has_method("stats") else "", main.map.readouts().replace("\n", ", ") if main.map.has_method("readouts") else ""])
 	# The black-speck check where the user is (tests/xr_specks.gd: pictures by parts of the lighting), a debug build's
-	if just_pressed("quest_specks", inputs) and OS.is_debug_build() and not main.has_node("Specks"):
+	if binds.just_pressed("specks", inputs) and OS.is_debug_build() and not main.has_node("Specks"):
 		var specks := Node.new()
 		specks.name = "Specks"
 		specks.set_script(load("res://tests/xr_specks.gd"))
@@ -369,18 +342,8 @@ func _process(delta: float) -> void:
 	beam.visible = false
 	if not quest_flies:
 		return
-	# The click, on and off as the radio's switch (pressed once: on, selecting what the view points at; again: off,
-	# letting go as the scene's Auto Deselect has it: held only while it's on, a sprung button let go at once)
-	if just_pressed("quest_click", inputs):
-		clicked = not clicked
-		if clicked and main.map.has_method("select_center"):
-			main.map.select_center()
-		elif not clicked and main.map.has_method("click_released"):
-			main.map.click_released()
-	if just_pressed("quest_next_map", inputs) and not main.maps.is_empty():
-		main.load_map(main.maps[(main.maps.find(main.map_path) + 1) % main.maps.size()])
-		clicked = false
-		orbiting = false
+	# The click's switch and the next map, by their buttons
+	binds.switches(inputs)
 
 
 ## The Quest controllers this frame, by the names the panel's bindings use: the sticks' axes, the grips and triggers
@@ -396,21 +359,6 @@ func quest_inputs() -> Dictionary:
 		"x": left.is_button_pressed("ax_button"), "y": left.is_button_pressed("by_button"),
 		"left_stick": left.is_button_pressed("primary_click"), "right_stick": right.is_button_pressed("primary_click"),
 	}
-
-
-## The control an action is bound to (the panel's Quest bindings: an app setting each; "" for none)
-func bound(action: String) -> String:
-	var id := String(main.ui.app(action))
-	return id if id == "" or QUEST_CONTROLS.has(id) else ""
-
-
-## Whether an action's button went down this frame
-func just_pressed(action: String, inputs: Dictionary) -> bool:
-	var id := bound(action)
-	var now: bool = id != "" and bool(inputs.get(id, false))
-	var was: bool = button_was.get(action, false)
-	button_was[action] = now
-	return now and not was
 
 
 ## The panel opened in front of the head (level, facing it), or closed

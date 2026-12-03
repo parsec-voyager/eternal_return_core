@@ -126,6 +126,8 @@ func square(center: Vector2, half: float, z: float) -> PackedVector3Array:
 
 ## The controller's axis as the fly script reads it (0 until it has reported a position)
 func stick(a: int) -> float:
+	if a < camera.shown_sticks.size():
+		return clampf(camera.shown_sticks[a], -1.0, 1.0)
 	var pads := Pads.connected()
 	if pads.is_empty() or not camera.has_method("axis"):
 		return 0.0
