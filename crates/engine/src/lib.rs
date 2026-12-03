@@ -35,6 +35,8 @@
 //!   offsets to the sphere and back with no cancellation at any depth, the domain's walls and folds.
 //! - [`sphere_exact`]: the cube's points placed on the sphere with as many digits as a depth needs, in decimal
 //!   arithmetic that is Python's to the last digit: what a giant level's pieces next to the drone stand on.
+//! - [`sphere_sierpinski`]: the sphere maps' Sierpinski motifs (the cube's carpet, the icosahedron's gasket): each
+//!   level's cell at the anchor exactly, its rows for a shader, and the views that are one color whole.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
 //! - [`view`]: which of a frames level's pieces are shown: near the point below the camera, or in its view.
 //!
@@ -77,6 +79,7 @@ pub mod smooth;
 pub mod solids;
 pub mod sphere_chart;
 pub mod sphere_exact;
+pub mod sphere_sierpinski;
 pub mod subdivide;
 pub mod supply;
 pub mod supply_bounds;
