@@ -253,6 +253,8 @@ pub struct Frames {
     wholes: std::collections::BTreeMap<i64, Whole>,
     boundary: Option<i64>,
     giants: Giants,
+    /// A smooth map's instanced levels are built on a thread of their own (made the first time one's asked)
+    builder: Option<LevelBuilder>,
     pub shown: usize,
     pub pieces: usize,
     pub built: usize,
@@ -351,6 +353,7 @@ impl Frames {
             wholes: Default::default(),
             boundary: None,
             giants,
+            builder: None,
             shown: 0,
             pieces: 0,
             built: 0,
@@ -428,6 +431,31 @@ impl Frames {
             if let Some(slot) = self.slots.iter_mut().find(|s| s.level.is_none()) {
                 slot.level = Some(level);
             }
+        }
+        // The level builder's builds finished since the last tick, taken in (a smooth map's): placed in today's map
+        // just below, as any build made in an earlier world
+        if let Some(mut builder) = self.builder.take() {
+            while let Ok(done) = builder.done.try_recv() {
+                builder.asked.remove(&done.level);
+                self.most_build_ms = self.most_build_ms.max(1000.0 * done.ran);
+                let Some(slot) = self.slots.iter_mut().find(|s| s.level == Some(done.level)) else { continue };
+                match done.built {
+                    Ok(pieces) => {
+                        let (kind, units) =
+                            if done.radius.is_infinite() { ("parts whole", 1.0) } else { ("parts", done.radius * done.radius) };
+                        motion.costs.took(kind, Some(done.ran), units);
+                        write(slot, &self.meshes, &pieces, (done.level.rem_euclid(map.phases as i64) as usize) * 2);
+                        slot.built = Some(Built { pieces, world: done.world, levels: done.levels, placed: None });
+                        slot.failed = None;
+                        self.built += 1;
+                    }
+                    Err(error) => {
+                        godot_warn!("ErSurfaceMap: frames level {} failed: {error}", done.level);
+                        slot.failed = Some(done.text);
+                    }
+                }
+            }
+            self.builder = Some(builder);
         }
         // What each level's last build is, placed in today's map
         for slot in &mut self.slots {
@@ -515,6 +543,25 @@ impl Frames {
             let Some(center) = mesh_pieces::lattice_point(here.mesh, here.below, here.levels, k, asked.level) else {
                 continue;
             };
+            if here.map.smooth.is_some() {
+                // On a smooth map, asked of the level builder's thread (one ask a level at a time)
+                let builder = self.builder.get_or_insert_with(LevelBuilder::new);
+                if builder.asked.insert(asked.level) {
+                    let job = LevelJob {
+                        map: here.map.clone(),
+                        world: here.world.clone(),
+                        levels: here.levels,
+                        text: here.text.to_string(),
+                        level: asked.level,
+                        radius: asked.radius,
+                        center,
+                    };
+                    if builder.jobs.send(job).is_err() {
+                        builder.asked.remove(&asked.level);
+                    }
+                }
+                continue;
+            }
             let began = Instant::now();
             if mesh_pieces::is_whole(here.mesh, &center.3, map.global_points) && !self.wholes.contains_key(&asked.level)
             {
@@ -825,6 +872,86 @@ fn giant_worker(jobs: mpsc::Receiver<GiantJob>, done: mpsc::Sender<GiantDone>) {
         if done.send(answer).is_err() {
             return;
         }
+    }
+}
+
+/// An instanced level's build asked of the level builder's thread (a smooth map's: its chart's cost, a few
+/// milliseconds a level and half a second a first whole one, off the frame): the map, the world asked in (its text and
+/// levels), the level, how far out and the lattice point built round
+struct LevelJob {
+    map: Arc<Map>,
+    world: Arc<World>,
+    levels: i64,
+    text: String,
+    level: i64,
+    radius: f64,
+    center: (usize, dashu::integer::IBig, dashu::integer::IBig, dashu::integer::IBig),
+}
+
+/// A level's build come back: the world it was built in, the pieces (or why not), and how long it ran (s)
+struct LevelDone {
+    world: Arc<World>,
+    levels: i64,
+    text: String,
+    level: i64,
+    radius: f64,
+    built: Result<Pieces, String>,
+    ran: f64,
+}
+
+/// The level builder: its thread's jobs and answers, and the levels asked and not yet back
+struct LevelBuilder {
+    jobs: std::sync::mpsc::Sender<LevelJob>,
+    done: std::sync::mpsc::Receiver<LevelDone>,
+    asked: std::collections::BTreeSet<i64>,
+}
+
+impl LevelBuilder {
+    fn new() -> LevelBuilder {
+        let (jobs, taken) = std::sync::mpsc::channel::<LevelJob>();
+        let (answers, done) = std::sync::mpsc::channel::<LevelDone>();
+        std::thread::spawn(move || {
+            // The levels kept whole: their whole lattices, made once
+            let mut wholes: std::collections::BTreeMap<i64, Whole> = std::collections::BTreeMap::new();
+            while let Ok(job) = taken.recv() {
+                let began = Instant::now();
+                let built = (|| {
+                    let frames = job.map.frames.as_ref().ok_or("a map with no frames")?;
+                    let chart = job.map.chart();
+                    if mesh_pieces::is_whole(&job.map.mesh, &job.center.3, frames.global_points) && !wholes.contains_key(&job.level) {
+                        let whole = job
+                            .map
+                            .asked(|| job.map.mesh.whole(&chart, &job.center.3))
+                            .map_err(|e| format!("level {}'s whole lattice: {e:?}", job.level))?;
+                        wholes.insert(job.level, whole);
+                    }
+                    job.map
+                        .asked(|| {
+                            mesh_pieces::build(
+                                &job.map.mesh,
+                                &chart,
+                                &job.world,
+                                job.levels,
+                                job.map.k,
+                                job.level,
+                                &job.center,
+                                job.radius,
+                                &frames.solids,
+                                frames.posts,
+                                frames.beams,
+                                wholes.get(&job.level),
+                            )
+                        })
+                        .map_err(|e| format!("{e:?}"))
+                })();
+                let ran = began.elapsed().as_secs_f64();
+                let answer = LevelDone { world: job.world, levels: job.levels, text: job.text, level: job.level, radius: job.radius, built, ran };
+                if answers.send(answer).is_err() {
+                    return;
+                }
+            }
+        });
+        LevelBuilder { jobs, done, asked: std::collections::BTreeSet::new() }
     }
 }
 
