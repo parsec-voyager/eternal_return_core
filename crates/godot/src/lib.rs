@@ -4,8 +4,8 @@
 //! at the origin: a float32 scene however deep the drone flies), builds levels on worker threads of its own, and each
 //! frame carries out the floor's decisions: a level written as a mesh, its fade a shader parameter (its colors are the
 //! floor's mixed with its own by how much it shows: one uniform, not its colors rewritten), let go, placed, pushed
-//! apart (each scaled about the camera by 1 + its push: the picture unchanged, the depths apart), the floor tinted by
-//! the giant level the drone is in. A script flies the camera (fly(), height()).
+//! apart (in depth alone, by its shader: as if scaled about the eye by 1 + its push, the picture unchanged, the depths
+//! apart), the floor tinted by the giant level the drone is in. A script flies the camera (fly(), height()).
 
 mod drone;
 mod frames;
@@ -65,12 +65,24 @@ const SURFACE_REACH: f64 = 4.0;
 const LOW: f64 = 4.0;
 
 /// A level's material: its colors (the vertices') shown by `shown` over the floor's, lit from both sides; the headset's
-/// fog in it (the Godot project's fog.gdshaderinc)
+/// fog in it (the Godot project's fog.gdshaderinc).
+///
+/// Its push: the levels are ordered in depth (a coarser one behind a finer) as if each were scaled about the eye by
+/// 1 + its push: the same place on the screen, farther in depth. Done here, on the depth alone (Godot's is reversed,
+/// near / distance: a point 1 + push times as far has it divided by that), so it's about EACH eye. Scaled in the
+/// scene about the camera's one point, as it was, the levels kept their places only from that point: a headset's two
+/// eyes sit either side of it, each saw the levels shifted its own way, and they stood at different depths (the user,
+/// on the monkey).
 const SHADER: &str = "shader_type spatial;
 render_mode cull_disabled;
 #include \"res://fog.gdshaderinc\"
 uniform float shown = 1.0;
 uniform vec4 floor_color : source_color;
+uniform float push = 0.0;
+void vertex() {
+    POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+    POSITION.z /= 1.0 + push;
+}
 void fragment() {
     ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
     ALBEDO = mix(floor_color.rgb, COLOR.rgb, shown) * fog.tint;
@@ -724,7 +736,7 @@ impl ErSurfaceMap {
                 return;
             }
         };
-        // Each level placed about the camera and pushed: scaled about it by 1 + its push, finer on top
+        // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
             push.insert(*d, rank as f64 * map.push_step);
@@ -739,11 +751,11 @@ impl ErSurfaceMap {
         self.placed = done.places.len();
         for (d, center, scale) in &done.places {
             if let Some(node) = self.nodes.get_mut(d) {
-                let p = 1.0 + push.get(d).copied().unwrap_or(0.0);
-                let at = [(center[0] - camera[0]) * p, (center[1] - camera[1]) * p, (center[2] - camera[2]) * p];
+                let at = [center[0] - camera[0], center[1] - camera[1], center[2] - camera[2]];
                 node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
-                node.set_scale(Vector3::splat((scale * p) as f32));
+                node.set_scale(Vector3::splat(*scale as f32));
                 node.set_visible(true);
+                set_push(node, push.get(d).copied().unwrap_or(0.0));
             }
         }
         // The map's own surface, under them all: the giant level's color the drone is in, else the floor's
@@ -779,12 +791,11 @@ impl ErSurfaceMap {
             self.surface_base = Some((self.text.clone(), camera, reach));
         }
         if let (Some(surface), Some((_, base, _))) = (self.surface.as_mut(), self.surface_base.as_ref()) {
-            let p = 1.0 + deepest;
-            let place = [(base[0] - camera[0]) * p, (base[1] - camera[1]) * p, (base[2] - camera[2]) * p];
+            let place = [base[0] - camera[0], base[1] - camera[1], base[2] - camera[2]];
             surface.set_position(Vector3::new(place[0] as f32, place[1] as f32, place[2] as f32));
-            surface.set_scale(Vector3::splat(p as f32));
             if let Some(material) = surface.get_material_override() {
                 let mut material = material.cast::<ShaderMaterial>();
+                material.set_shader_parameter("push", &deepest.to_variant());
                 material.set_shader_parameter(
                     "floor_color",
                     &Color::from_rgba(tint[0], tint[1], tint[2], tint[3]).to_variant(),
@@ -959,6 +970,13 @@ impl ErSurfaceMap {
             self.loops += 1;
         }
         (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
+    }
+}
+
+/// A level's push given to its material (its shader moves its depth by it)
+fn set_push(node: &mut Gd<MeshInstance3D>, push: f64) {
+    if let Some(material) = node.get_material_override() {
+        material.cast::<ShaderMaterial>().set_shader_parameter("push", &push.to_variant());
     }
 }
 

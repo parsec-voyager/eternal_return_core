@@ -2,6 +2,8 @@
 # quest_test.sh <out folder> <timeout s> <arg>...: the args written to the app's user://launch_args, the app restarted in the
 # headset (with --follow instead of args: the app left running as it is, the user where they are), its log followed: each "XR SHOT <name>" line a picture (<out>/<name>.png, the left eye's half), every line
 # with XR or godot errors kept in <out>/log.txt, VrApi lines in <out>/vrapi.txt; ends at XR ... DONE/PASS/FAIL or timeout.
+# Each picture three ways: <name>.full.png the headset's whole picture (its two eyes side by side, each turned: the
+# displays are canted), <name>.eye.png its middle (the inner half of each eye) and <name>.png that made small.
 # A test's app is then restarted plain (the log before that is in <out>/all.txt): left running, the user flew on in it
 # with the test's args, a test profile among them, and what they set there went into that, not their own.
 A=~/Library/Android/sdk/platform-tools/adb
@@ -35,7 +37,6 @@ while (( $(date +%s) - start < limit )); do
     $A exec-out screencap -p > $out/$name.full.png 2>/dev/null
     sips -c 2208 2064 --cropOffset 0 0 $out/$name.full.png --out $out/$name.eye.png > /dev/null 2>&1
     sips -Z 800 $out/$name.eye.png --out $out/$name.png > /dev/null 2>&1
-    rm -f $out/$name.full.png
   done
   grep -qE "^XR [A-Z]+ (DONE|PASS|FAIL)" $out/log.txt && break
 done
