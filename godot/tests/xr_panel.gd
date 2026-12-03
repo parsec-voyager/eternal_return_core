@@ -25,12 +25,47 @@ func wait(seconds: float) -> void:
 		await get_tree().process_frame
 
 
+## The panel's first dropdown (an OptionButton: the Quest bindings' first, in the headset)
+func find_choice(node: Node) -> OptionButton:
+	for child in node.get_children():
+		if child is OptionButton and child.is_visible_in_tree():
+			return child
+		var found := find_choice(child)
+		if found != null:
+			return found
+	return null
+
+
 func run() -> void:
 	await wait(6.0)
 	main.xr.set_panel(true)
-	await wait(2.0)
+	await wait(1.0)
 	print("XR SHOT panel_open scale %s" % String.num_scientific(main.map.drone_scale()))
 	await wait(1.0)
+	# A dropdown's list drawn inside the panel (the first binding's), then shut
+	var choice := find_choice(main.ui)
+	if choice != null:
+		# (Placed again where the head looks now, so the picture has it)
+		main.xr.set_panel(true)
+		var scroll := choice.get_parent()
+		while scroll != null and not scroll is ScrollContainer:
+			scroll = scroll.get_parent()
+		if scroll != null:
+			scroll.ensure_control_visible(choice)
+		await wait(0.5)
+		choice.show_popup()
+		await wait(1.0)
+		print("XR SHOT panel_dropdown (list shown: %s)" % choice.get_popup().visible)
+		# (Held: the runner reads the log once a second, then takes the picture)
+		await wait(3.0)
+		choice.get_popup().hide()
+	# A thumbnail drawn offscreen from the drone's camera: not black
+	var picture: Image = await main.xr.picture(Vector2i(320, 180))
+	var light := 0.0
+	for y in range(0, 180, 10):
+		for x in range(0, 320, 10):
+			light += picture.get_pixel(x, y).get_luminance()
+	print("XR PANEL thumbnail's mean light %.3f (black: 0)" % (light / (18 * 32)))
 	var from: float = main.map.drone_scale()
 	effect = -1.0
 	while main.map.drone_scale() > from / 100.0:

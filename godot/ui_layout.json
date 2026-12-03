@@ -15,6 +15,26 @@
      ]
     },
     {
+     "name": "Quest bindings",
+     "only": "headset",
+     "items": [
+      {"group": "app", "id": "quest_throttle_forward", "scope": "user"},
+      {"group": "app", "id": "quest_throttle_back", "scope": "user"},
+      {"group": "app", "id": "quest_scale", "scope": "user"},
+      {"group": "app", "id": "quest_scale_invert", "scope": "user", "under": "app.quest_scale"},
+      {"group": "app", "id": "quest_roll", "scope": "user"},
+      {"group": "app", "id": "quest_roll_invert", "scope": "user", "under": "app.quest_roll"},
+      {"group": "app", "id": "quest_pitch", "scope": "user"},
+      {"group": "app", "id": "quest_pitch_invert", "scope": "user", "under": "app.quest_pitch"},
+      {"group": "app", "id": "quest_yaw", "scope": "user"},
+      {"group": "app", "id": "quest_yaw_invert", "scope": "user", "under": "app.quest_yaw"},
+      {"group": "app", "id": "quest_click", "scope": "user"},
+      {"group": "app", "id": "quest_next_map", "scope": "user"},
+      {"group": "app", "id": "quest_mark", "scope": "user"},
+      {"group": "app", "id": "quest_specks", "scope": "user"}
+     ]
+    },
+    {
      "name": "Controller",
      "only": "screen",
      "items": [
@@ -333,11 +353,11 @@
      "name": "Readouts",
      "items": [
       {"group": "app", "id": "readouts", "scope": "user"},
-      {"group": "app", "id": "fps", "scope": "user"},
-      {"group": "drone_hud", "id": "altitude", "scope": "user"},
-      {"group": "drone_hud", "id": "speed", "scope": "user"},
-      {"group": "drone_hud", "id": "scale", "scope": "user"},
-      {"group": "drone_hud", "id": "scale_speed", "scope": "user"}
+      {"group": "app", "id": "fps", "scope": "user", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "altitude", "scope": "user", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "speed", "scope": "user", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "scale", "scope": "user", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "scale_speed", "scope": "user", "under": "app.readouts"}
      ]
     }
    ]
@@ -389,6 +409,20 @@
   {"id": "horizon_line", "kind": "bool", "name": "Horizon Line", "description": "The horizon's line, level with down", "default": true},
   {"id": "horizon_dots", "kind": "bool", "name": "Up and Down Dots", "description": "The dots straight up and straight down", "default": true},
   {"id": "horizon_rings", "kind": "bool", "name": "45° Rings", "description": "The rings halfway between the horizon and the dots, 45 degrees above and below it", "default": true},
-  {"id": "clip_start", "kind": "float", "name": "Clip Start", "description": "How near the view starts, in drone lengths, on every map; the clip end stays the map's. 0.1 on the screen (its depth buffer tells apart surfaces a millionth of their distance apart), 0.5 in the headset: the Quest's depth buffer is coarser, and at 0.1 it couldn't tell apart surfaces 1% of their distance apart 30 km out (tests/xr_depth.gd)", "default": 0.1, "min": 0.01, "max": 10.0, "precision": 2, "headset_default": 0.5}
+  {"id": "clip_start", "kind": "float", "name": "Clip Start", "description": "How near the view starts, in drone lengths, on every map; the clip end stays the map's. 0.1 on the screen (its depth buffer tells apart surfaces a millionth of their distance apart), 0.5 in the headset: the Quest's depth buffer is coarser, and at 0.1 it couldn't tell apart surfaces 1% of their distance apart 30 km out (tests/xr_depth.gd)", "default": 0.1, "min": 0.01, "max": 10.0, "precision": 2, "headset_default": 0.5},
+  {"id": "quest_throttle_forward", "kind": "enum", "name": "Forward Throttle", "description": "The control that throttles forward: squeezed fully, a third of the throttle; the analog controls bound to neither throttle add a third each", "default": "right_grip", "items": [ [ "right_grip", "Right grip" ], [ "left_grip", "Left grip" ], [ "right_trigger", "Right trigger" ], [ "left_trigger", "Left trigger" ], [ "", "None" ] ]},
+  {"id": "quest_throttle_back", "kind": "enum", "name": "Back Throttle", "description": "The control that throttles back (reverse thrust: 3D flight mode's): squeezed fully, a third", "default": "left_grip", "items": [ [ "right_grip", "Right grip" ], [ "left_grip", "Left grip" ], [ "right_trigger", "Right trigger" ], [ "left_trigger", "Left trigger" ], [ "", "None" ] ]},
+  {"id": "quest_scale", "kind": "enum", "name": "Scale", "description": "The stick axis that scales the drone (up: grows it), as the radio's throttle stick does", "default": "left_y", "items": [ [ "left_y", "Left stick up / down" ], [ "left_x", "Left stick left / right" ], [ "right_y", "Right stick up / down" ], [ "right_x", "Right stick left / right" ], [ "", "None" ] ]},
+  {"id": "quest_roll", "kind": "enum", "name": "Roll", "description": "The stick axis that rolls the drone", "default": "left_x", "items": [ [ "left_y", "Left stick up / down" ], [ "left_x", "Left stick left / right" ], [ "right_y", "Right stick up / down" ], [ "right_x", "Right stick left / right" ], [ "", "None" ] ]},
+  {"id": "quest_pitch", "kind": "enum", "name": "Pitch", "description": "The stick axis that pitches the drone", "default": "right_y", "items": [ [ "left_y", "Left stick up / down" ], [ "left_x", "Left stick left / right" ], [ "right_y", "Right stick up / down" ], [ "right_x", "Right stick left / right" ], [ "", "None" ] ]},
+  {"id": "quest_yaw", "kind": "enum", "name": "Yaw", "description": "The stick axis that yaws the drone", "default": "right_x", "items": [ [ "left_y", "Left stick up / down" ], [ "left_x", "Left stick left / right" ], [ "right_y", "Right stick up / down" ], [ "right_x", "Right stick left / right" ], [ "", "None" ] ]},
+  {"id": "quest_click", "kind": "enum", "name": "Click", "description": "The button that clicks, on and off as the radio's switch: once on, selecting what's in the middle of the view (auto scale into it); again off", "default": "a", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
+  {"id": "quest_next_map", "kind": "enum", "name": "Next Map", "description": "The button that flies the next map", "default": "b", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
+  {"id": "quest_mark", "kind": "enum", "name": "Mark (Test)", "description": "The button that marks the moment in the log, for a test to take the headset's picture", "default": "x", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
+  {"id": "quest_specks", "kind": "enum", "name": "Speck Check (Test)", "description": "The button that runs the black-speck check where you are", "default": "y", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
+  {"id": "quest_scale_invert", "kind": "bool", "name": "Invert", "description": "The scale axis the other way round", "default": false},
+  {"id": "quest_roll_invert", "kind": "bool", "name": "Invert", "description": "The roll axis the other way round", "default": false},
+  {"id": "quest_pitch_invert", "kind": "bool", "name": "Invert", "description": "The pitch axis the other way round (on: pulling the stick back lifts the nose)", "default": true},
+  {"id": "quest_yaw_invert", "kind": "bool", "name": "Invert", "description": "The yaw axis the other way round", "default": false}
  ]
 }

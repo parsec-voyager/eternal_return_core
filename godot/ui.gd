@@ -35,22 +35,22 @@ const GLASS := Color(0.05, 0.06, 0.11, 0.84)
 const EDGE := Color(1.0, 1.0, 1.0, 0.09)
 const TEXT := Color(0.92, 0.93, 0.97)
 const DIM := Color(0.62, 0.64, 0.72)
-## The Quest controllers' table (xr.gd's controls): each control, what it does, and its quest_state key (none: a button
-## with no state to show); a row this tall
-const QUEST_ROWS := [
-	["Right grip", "Forward throttle: squeezed fully, a third", "right_grip"],
-	["Left grip", "Back throttle (3D flight mode): fully, a third", "left_grip"],
-	["Left trigger", "With a grip: another third of throttle", "left_trigger"],
-	["Right trigger", "With a grip: another third (the panel's click)", "right_trigger"],
-	["Left stick up / down", "Scale: up grows the drone, down shrinks it", "left_y"],
-	["Left stick left / right", "Roll", "left_x"],
-	["Right stick up / down", "Pitch: pull back, nose up (the panel: scroll)", "right_y"],
-	["Right stick left / right", "Yaw", "right_x"],
-	["A (right)", "Click: once on, selecting what's mid-view; again off", "click"],
-	["B (right)", "The next map", ""],
-	["Menu (left)", "This panel, open and shut", ""],
-	["X / Y (left)", "Tests: mark the moment / the black-speck check", ""],
+## The Quest controllers' table (xr.gd's controls): each control, its name, and the actions bound to it (the panel's
+## Quest bindings: app settings by action) with what each does; a row this tall
+const QUEST_CONTROLS := [
+	["right_grip", "Right grip"], ["left_grip", "Left grip"], ["right_trigger", "Right trigger"],
+	["left_trigger", "Left trigger"], ["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"],
+	["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["a", "A (right)"], ["b", "B (right)"],
+	["x", "X (left)"], ["y", "Y (left)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"],
+	["menu", "Menu (left)"],
 ]
+const QUEST_ACTIONS := {
+	"quest_throttle_forward": "Forward throttle: fully, a third",
+	"quest_throttle_back": "Back throttle (3D flight mode): fully, a third",
+	"quest_scale": "Scale", "quest_roll": "Roll", "quest_pitch": "Pitch", "quest_yaw": "Yaw",
+	"quest_click": "Click: once on, selecting what's mid-view; again off",
+	"quest_next_map": "The next map", "quest_mark": "Test: mark the moment", "quest_specks": "Test: the black-speck check",
+}
 const QUEST_ROW := 40
 
 var map
@@ -224,7 +224,9 @@ func switched_on(settings: Dictionary, key: String) -> bool:
 	while parent != "":
 		var at := parent.split(".")
 		var value = value_of(settings, at[0], at[1])
-		if not (value in whens[child] if whens.has(child) else bool(value)):
+		# (A choice's switch is on unless it's none: the Quest bindings' inverts under their stick)
+		var on: bool = value != "" if value is String else (value != null and bool(value))
+		if not (value in whens[child] if whens.has(child) else on):
 			return false
 		child = parent
 		parent = unders.get(child, "")
@@ -887,7 +889,7 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 			return line
 		"quest":
 			var table := Control.new()
-			table.custom_minimum_size = Vector2(0, QUEST_ROWS.size() * QUEST_ROW + 24)
+			table.custom_minimum_size = Vector2(0, QUEST_CONTROLS.size() * QUEST_ROW + 24)
 			table.tooltip_text = "What each Quest controller control does, and each one now"
 			table.draw.connect(func() -> void: draw_quest(table, accent))
 			instruments.append(table)
@@ -902,27 +904,45 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 	return Control.new()
 
 
-## The Quest controllers' table (in the headset): each control, what it does, and where it is now (a bar, or on and off)
+## The Quest controllers' table (in the headset): each control, what it's bound to (the panel's Quest bindings; the
+## analog controls bound to neither throttle add to it), and where it is now (a bar; the click's control: its switch)
 func draw_quest(on: Control, accent: Color) -> void:
 	var font := ThemeDB.fallback_font
 	var width := on.size.x
-	for i in range(QUEST_ROWS.size()):
-		var row: Array = QUEST_ROWS[i]
+	var actions := {}
+	for action in QUEST_ACTIONS:
+		actions.get_or_add(String(app(action)), []).append(QUEST_ACTIONS[action])
+	var throttles := [String(app("quest_throttle_forward")), String(app("quest_throttle_back"))]
+	for i in range(QUEST_CONTROLS.size()):
+		var id: String = QUEST_CONTROLS[i][0]
+		var doing: Array = actions.get(id, []).duplicate()
+		if id in ["left_grip", "right_grip", "left_trigger", "right_trigger"] and not throttles.has(id):
+			doing.append("With a throttle: another third")
+		if id == "menu":
+			doing.append("This panel, open and shut")
+		if id == "right_trigger":
+			doing.append("the panel's click")
+		elif id == "right_y":
+			doing.append("scrolls the panel")
 		var y := i * QUEST_ROW
-		on.draw_string(font, Vector2(0, y + 15), row[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent)
-		on.draw_string(font, Vector2(0, y + 32), row[1], HORIZONTAL_ALIGNMENT_LEFT, width, 12, DIM)
-		var value = quest_state.get(row[2], null)
+		on.draw_string(font, Vector2(0, y + 15), QUEST_CONTROLS[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent)
+		on.draw_string(font, Vector2(0, y + 32), "; ".join(doing) if not doing.is_empty() else "(nothing)",
+			HORIZONTAL_ALIGNMENT_LEFT, width, 12, DIM)
+		var value = quest_state.get(id, null)
 		var at := Rect2(width - 90, y + 6, 90, 10)
-		if value is bool:
-			on.draw_string(font, Vector2(at.position.x, y + 15), "ON" if value else "off", HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, accent if value else DIM)
+		if id == String(app("quest_click")):
+			var on_now: bool = quest_state.get("click", false)
+			on.draw_string(font, Vector2(at.position.x, y + 15), "ON" if on_now else "off", HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, accent if on_now else DIM)
 		elif value is float:
 			on.draw_rect(at, Color(1.0, 1.0, 1.0, 0.08))
-			var two_way: bool = row[2] in ["left_y", "left_x", "right_y", "right_x", "throttle"]
+			var two_way := id.ends_with("_x") or id.ends_with("_y")
 			var middle := at.position.x + (at.size.x / 2.0 if two_way else 0.0)
 			var end := middle + clampf(value, -1.0, 1.0) * at.size.x * (0.5 if two_way else 1.0)
 			on.draw_rect(Rect2(Vector2(minf(middle, end), at.position.y), Vector2(absf(end - middle), at.size.y)), accent)
+		elif value is bool and value:
+			on.draw_string(font, Vector2(at.position.x, y + 15), "pressed", HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, accent)
 	var throttle: float = quest_state.get("throttle", 0.0)
-	on.draw_string(font, Vector2(0, QUEST_ROWS.size() * QUEST_ROW + 16),
+	on.draw_string(font, Vector2(0, QUEST_CONTROLS.size() * QUEST_ROW + 16),
 		"Throttle now: %d%% %s" % [roundi(absf(throttle) * 100.0), "back" if throttle < 0.0 else "forward" if throttle > 0.0 else ""],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 13, TEXT)
 

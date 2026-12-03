@@ -1,14 +1,15 @@
 extends Node
 ## The headset (OpenXR: the Meta Quest), started by main.gd when OpenXR is: the drone's camera (fly.gd's, flown as on
 ## the screen) carries an XROrigin3D, so the head looks about from where the drone is, its eyes the drone's size apart
-## (a drone meter is a drawn unit: place()); the controllers fly it as the user wants it: a grip starts the throttle (the
-## right forward, the left back) and the triggers add to it (a grip fully squeezed a third, each trigger fully squeezed
-## another third: the user's, after EarthQuest's), the left stick scale (as the radio's throttle stick does) and roll, the right stick pitch
-## (pulled back: nose up) and yaw, each stick axis with its own deadzone and an expo curve (the panel's Quest Stick
-## Deadzone and Expo: a short stick is touchy, the radio's long one isn't), A the click as the radio's switch is (pressed
-## once: on, selecting what the view points at; again: off, letting go as the scene's Auto Deselect has it), B flies the
-## next map, the left X marks the moment in the log (for a test following it to take the headset's picture), the left Y
-## runs the black-speck check there. The head is tracked in
+## (a drone meter is a drawn unit: place()); the controllers fly it, each action on the control the panel's Quest
+## bindings put it on (saved for this device, changed live), by default as the user wants it: the right grip throttles
+## forward, the left back, and the triggers add to it (a grip fully squeezed a third, each trigger fully squeezed
+## another third: the user's, after EarthQuest's), the left stick scales (as the radio's throttle stick does) and
+## rolls, the right stick pitches (pulled back: nose up) and yaws, each stick axis with its own deadzone and an expo
+## curve (the panel's Quest Stick Deadzone and Expo: a short stick is touchy, the radio's long one isn't), A the click as
+## the radio's switch is (pressed once: on, selecting what the view points at; again: off, letting go as the scene's
+## Auto Deselect has it), B the next map, X marks the moment in the log (for a test following it to take the headset's
+## picture), Y runs the black-speck check there; the left menu button opens the panel (never rebound). The head is tracked in
 ## OpenXR's local space (project.godot): its origin where the head was when the app started, so the eyes start on the
 ## drone's camera and only leaning moves them (in the room's space they sat a standing height above it, scaled by the
 ## drone's size: scaling the drone moved the view).
@@ -29,7 +30,7 @@ const HUD := preload("res://hud.gd")
 ## circles' half widths, the dots' radius, the velocity marker's radius, half width and ticks
 const HORIZON_HALF := 0.0006 / 0.104
 const LATITUDE_HALF := 0.00025 / 0.104
-const DOT_ANGLE := 0.0025 / 0.1035
+const DOT_ANGLE := 0.5 * 0.0025 / 0.1035
 const VELOCITY_ANGLE := 0.0035 / 0.1032
 const VELOCITY_HALF := 0.00045 / 0.1032
 const TICK_ANGLE := 0.0035 / 0.1032
@@ -41,8 +42,9 @@ const TICK_ANGLE := 0.0035 / 0.1032
 ##   as the horizon does, its letters widened by 1 / cos(latitude) to keep their shape;
 ## - the horizon (its line, the circles 45 degrees either side, the dots on down and up): a whole-sphere equirect layer
 ##   turned so its poles are up and down and its azimuth fixed in the world, so its picture never changes: HORIZON_PPD
-##   rows a degree, HORIZON_COLUMNS round; checkered (the user's: so turning shows), each band in CHECKER_SEGMENTS round,
-##   its two halves across offset, each dot in DOT_SECTORS round and two rings, in the HUD's light and dark;
+##   rows a degree, HORIZON_COLUMNS round; striped black and white so turning shows (the user's): each ring in
+##   RING_SEGMENTS of one color, the horizon's line the other way round from the 45-degree rings, each dot (DOT_ANGLE
+##   across) in DOT_SECTORS, their edges on the rings' (every 30 degrees takes in every 90);
 ## - the velocity marker: a quad layer VELOCITY_LAYER_DISTANCE room meters out the way the drone flies, its picture
 ##   (VELOCITY_PX across) drawn once.
 ## The text laid out by angles (degrees): the screen HUD's sizes taken as angles came out huge round the user (a flat
@@ -57,8 +59,10 @@ const SCREEN_UP := 30.0
 const SCREEN_DOWN := 42.0
 const HORIZON_PPD := 20.0
 const HORIZON_COLUMNS := 720
-const CHECKER_SEGMENTS := 24
-const DOT_SECTORS := 8
+const RING_SEGMENTS := 12
+const DOT_SECTORS := 4
+const STRIPE_LIGHT := Color(0.95, 0.95, 0.95)
+const STRIPE_DARK := Color(0.05, 0.05, 0.05)
 ## The layers' vertical angles stay this short of 90 degrees (Godot's setter takes a float32, whose pi / 2 rounds past
 ## the double pi / 2 it checks against: at 90 the setting failed, the whole horizon squeezed into the default range and
 ## the dots gone)
@@ -86,6 +90,10 @@ const PANEL_SIZE := Vector2i(672, 1500)
 const CURSOR_PX := 7
 ## A grip squeezed past this starts the throttle
 const GRIP_STARTS := 0.05
+## The Quest controllers' controls by the names the panel's bindings use (quest_inputs()), and the analog ones
+const QUEST_CONTROLS := ["left_x", "left_y", "right_x", "right_y", "left_grip", "right_grip", "left_trigger",
+	"right_trigger", "a", "b", "x", "y", "left_stick", "right_stick"]
+const ANALOG := ["left_grip", "right_grip", "left_trigger", "right_trigger"]
 ## The right trigger clicks past this; the right stick scrolls a notch every SCROLL_EVERY s held past half
 const CLICK_AT := 0.6
 const SCROLL_EVERY := 0.08
@@ -95,13 +103,10 @@ var origin: XROrigin3D
 var head: XRCamera3D
 var left: XRController3D
 var right: XRController3D
-## The click's switch (A toggles it) and A as it was last frame
+## The click's switch (its button toggles it), each button action's button as it was last frame, the menu button's
 var clicked := false
-var a_pressed := false
-var next_pressed := false
+var button_was := {}
 var menu_pressed := false
-var mark_pressed := false
-var check_pressed := false
 var marks := 0
 ## The HUD's layers and the viewports drawn into them: the screen's (its canvas drawn each frame), the horizon's, the
 ## velocity marker's; the text's font (the default's, its letters spaced)
@@ -196,6 +201,8 @@ func start(owner_main) -> void:
 	panel_view.transparent_bg = true
 	panel_view.disable_3d = true
 	panel_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	# Its dropdowns' lists drawn inside it (a window of their own can't show in the headset)
+	panel_view.gui_embed_subwindows = true
 	add_child(panel_view)
 	main.ui.get_parent().remove_child(main.ui)
 	panel_view.add_child(main.ui)
@@ -247,78 +254,104 @@ func axis(x: float, expo: float) -> float:
 func _process(delta: float) -> void:
 	dead = clampf(float(main.ui.app("quest_deadzone")) / 100.0, 0.0, 0.9)
 	var expo: float = clampf(float(main.ui.app("quest_expo")) / 100.0, 0.0, 1.0)
-	var lv: Vector2 = left.get_vector2("primary")
-	var rv: Vector2 = right.get_vector2("primary")
+	var inputs := quest_inputs()
 	var open: bool = main.ui.is_open
-	# The throttle: only while a grip is squeezed, the right grip forward, the left back (reverse thrust: 3D flight mode's),
-	# the firmer grip plus both triggers, a third each (the right trigger is the panel's click while it's open)
-	var forward: float = right.get_float("grip")
-	var back: float = left.get_float("grip")
+	# The throttle: only while the forward or back control is squeezed (reverse thrust: 3D flight mode's), the firmer of
+	# them plus the analog controls bound to neither, a third each (the right trigger is the panel's click while it's
+	# open)
+	var analog := func(id: String) -> float: return 0.0 if id == "" or (open and id == "right_trigger") else float(inputs[id])
+	var forward_id := bound("quest_throttle_forward")
+	var back_id := bound("quest_throttle_back")
+	var forward: float = analog.call(forward_id)
+	var back: float = analog.call(back_id)
 	var grip := maxf(forward, back)
 	var throttle := 0.0
 	if grip > GRIP_STARTS and forward != back:
-		throttle = signf(forward - back) * (grip + left.get_float("trigger") + (0.0 if open else right.get_float("trigger"))) / 3.0
-	var effects := {
-		"throttle": throttle, "scale": axis(lv.y, expo), "roll": axis(lv.x, expo), "pitch": -axis(rv.y, expo),
-		"yaw": axis(rv.x, expo),
-	}
-	if open:
-		# The right stick scrolls the panel then: it doesn't fly
-		effects.erase("pitch")
-		effects.erase("yaw")
+		var more := 0.0
+		for id in ANALOG:
+			if id != forward_id and id != back_id:
+				more += analog.call(id)
+		throttle = signf(forward - back) * (grip + more) / 3.0
+	var effects := {"throttle": throttle}
+	# The stick axes' actions, each through its deadzone and expo (inverted as the panel has it); the right stick's
+	# scroll the panel while it's open: they don't fly then
+	for action in ["scale", "roll", "pitch", "yaw"]:
+		var id := bound("quest_" + action)
+		if id == "" or (open and id.begins_with("right_")):
+			continue
+		effects[action] = axis(inputs[id], expo) * (-1.0 if main.ui.app("quest_%s_invert" % action) else 1.0)
 	for key in effects.keys():
 		if absf(effects[key]) < 0.01:
 			effects.erase(key)
 	main.camera.extra = effects
 	# The panel's Quest controllers table, live
-	main.ui.quest_state = {
-		"right_grip": forward, "left_grip": back, "left_trigger": left.get_float("trigger"),
-		"right_trigger": right.get_float("trigger"), "left_y": lv.y, "left_x": lv.x, "right_y": rv.y, "right_x": rv.x,
-		"click": clicked, "throttle": throttle,
-	}
+	inputs["click"] = clicked
+	inputs["throttle"] = throttle
+	main.ui.quest_state = inputs
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
-	sticks = [rv.x, rv.y, lv.y, lv.x]
-	# The left X marks the moment in the log ("XR SHOT mark <n>": a test following the log takes the headset's picture
-	# then, so what the user sees can be looked at)
-	var mark: bool = left.is_button_pressed("ax_button")
-	if mark and not mark_pressed:
+	sticks = [inputs["right_x"], inputs["right_y"], inputs["left_y"], inputs["left_x"]]
+	# Marking the moment in the log ("XR SHOT mark <n>": a test following the log takes the headset's picture then, so
+	# what the user sees can be looked at)
+	if just_pressed("quest_mark", inputs):
 		marks += 1
 		print("XR SHOT mark%d %s | %s" % [marks, main.map.stats() if main.map.has_method("stats") else "", main.map.readouts().replace("\n", ", ") if main.map.has_method("readouts") else ""])
-	mark_pressed = mark
-	# The left Y runs the black-speck check where the user is (tests/xr_specks.gd: pictures as it is, NaNs marked,
-	# unlit), in a debug build
-	var check: bool = left.is_button_pressed("by_button")
-	if check and not check_pressed and OS.is_debug_build() and not main.has_node("Specks"):
+	# The black-speck check where the user is (tests/xr_specks.gd: pictures by parts of the lighting), a debug build's
+	if just_pressed("quest_specks", inputs) and OS.is_debug_build() and not main.has_node("Specks"):
 		var specks := Node.new()
 		specks.name = "Specks"
 		specks.set_script(load("res://tests/xr_specks.gd"))
 		main.add_child(specks)
-	check_pressed = check
-	# The left menu button opens and closes the panel, in front of the head
+	# The left menu button opens and closes the panel, in front of the head (the one control not rebound: the way back
+	# to the bindings)
 	var menu: bool = left.is_button_pressed("menu_button")
 	if menu and not menu_pressed:
 		set_panel(not open)
 	menu_pressed = menu
 	if main.ui.is_open:
-		point(rv.y, delta)
+		point(inputs["right_y"], delta)
 		return
 	beam.visible = false
-	# A: the click, on and off as the radio's switch (pressed once: on, selecting what the view points at; again: off,
-	# letting go as the scene's Auto Deselect has it: held only while it's on, a sprung button let go at once); B: the
-	# next map
-	var a: bool = right.is_button_pressed("ax_button")
-	if a and not a_pressed:
+	# The click, on and off as the radio's switch (pressed once: on, selecting what the view points at; again: off,
+	# letting go as the scene's Auto Deselect has it: held only while it's on, a sprung button let go at once)
+	if just_pressed("quest_click", inputs):
 		clicked = not clicked
 		if clicked and main.map.has_method("select_center"):
 			main.map.select_center()
 		elif not clicked and main.map.has_method("click_released"):
 			main.map.click_released()
-	a_pressed = a
-	var next: bool = right.is_button_pressed("by_button")
-	if next and not next_pressed and not main.maps.is_empty():
+	if just_pressed("quest_next_map", inputs) and not main.maps.is_empty():
 		main.load_map(main.maps[(main.maps.find(main.map_path) + 1) % main.maps.size()])
 		clicked = false
-	next_pressed = next
+
+
+## The Quest controllers this frame, by the names the panel's bindings use: the sticks' axes, the grips and triggers
+## (0 to 1), the buttons and the sticks' clicks
+func quest_inputs() -> Dictionary:
+	var lv: Vector2 = left.get_vector2("primary")
+	var rv: Vector2 = right.get_vector2("primary")
+	return {
+		"left_x": lv.x, "left_y": lv.y, "right_x": rv.x, "right_y": rv.y,
+		"left_grip": left.get_float("grip"), "right_grip": right.get_float("grip"),
+		"left_trigger": left.get_float("trigger"), "right_trigger": right.get_float("trigger"),
+		"a": right.is_button_pressed("ax_button"), "b": right.is_button_pressed("by_button"),
+		"x": left.is_button_pressed("ax_button"), "y": left.is_button_pressed("by_button"),
+		"left_stick": left.is_button_pressed("primary_click"), "right_stick": right.is_button_pressed("primary_click"),
+	}
+
+
+## The control an action is bound to (the panel's Quest bindings: an app setting each; "" for none)
+func bound(action: String) -> String:
+	var id := String(main.ui.app(action))
+	return id if id == "" or QUEST_CONTROLS.has(id) else ""
+
+
+## Whether an action's button went down this frame
+func just_pressed(action: String, inputs: Dictionary) -> bool:
+	var id := bound(action)
+	var now: bool = id != "" and bool(inputs.get(id, false))
+	var was: bool = button_was.get(action, false)
+	button_was[action] = now
+	return now and not was
 
 
 ## The panel opened in front of the head (level, facing it), or closed
@@ -423,6 +456,30 @@ func place() -> void:
 	draw_hud()
 
 
+## The view from the drone's camera drawn offscreen, size pixels (the panel's map thumbnails: the headset's own frames go
+## to its display, not to a texture to read): the same world, its clip planes the head's, no HUD (its layers are the
+## compositor's)
+func picture(size: Vector2i) -> Image:
+	var view := SubViewport.new()
+	view.size = size
+	view.world_3d = get_viewport().world_3d
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var camera := Camera3D.new()
+	camera.near = head.near
+	camera.far = head.far
+	camera.keep_aspect = main.camera.keep_aspect
+	camera.fov = main.camera.fov
+	view.add_child(camera)
+	add_child(view)
+	camera.global_transform = main.camera.global_transform
+	camera.make_current()
+	for i in range(3):
+		await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	view.queue_free()
+	return image
+
+
 # ----- the HUD -----
 
 ## A transparent 2D viewport size pixels, drawn every frame, for a layer
@@ -452,44 +509,32 @@ func equirect(v: SubViewport, side: float, up: float, down: float, order: int) -
 
 
 ## The horizon's picture: rows of latitude (+90 at the top, -90 at the bottom, HORIZON_PPD a degree) by columns of
-## azimuth (HORIZON_COLUMNS round): the horizon's line (latitude 0), its circles (45 either side) and its dots (within
-## DOT_ANGLE of the poles), each pixel the share of it they cover, checkered in the HUD's light and dark: a band's
-## segments (CHECKER_SEGMENTS round) alternate, its two halves across offset; a dot's sectors (DOT_SECTORS) and its two
-## rings alternate. Drawn once (the layer's turned instead), with the parts shown (parts: line, dots, rings)
+## azimuth (HORIZON_COLUMNS round): the horizon's line (latitude 0), its rings (45 either side) and its dots (within
+## DOT_ANGLE of the poles), each pixel the share of it they cover, striped black and white: each ring's RING_SEGMENTS
+## alternate (the horizon's line starting the other way from the rings), each dot's DOT_SECTORS alternate. Drawn once
+## (the layer's turned instead), with the parts shown (parts: line, dots, rings)
 func horizon_picture(parts: Dictionary) -> Image:
 	var rows := roundi(180.0 * HORIZON_PPD)
 	var image := Image.create(HORIZON_COLUMNS, rows, false, Image.FORMAT_RGBA8)
-	# Each: its latitude, half width (degrees), and whether it's a dot (its sectors and rings) or a band
+	# Each: its latitude, half width (degrees), how many pieces round, and whether its first piece is dark
 	var bands := []
 	if parts.get("line", true):
-		bands.append([0.0, rad_to_deg(HORIZON_HALF), false])
+		bands.append([0.0, rad_to_deg(HORIZON_HALF), RING_SEGMENTS, true])
 	if parts.get("rings", true):
-		bands.append_array([[45.0, rad_to_deg(LATITUDE_HALF), false], [-45.0, rad_to_deg(LATITUDE_HALF), false]])
+		bands.append_array([[45.0, rad_to_deg(LATITUDE_HALF), RING_SEGMENTS, false], [-45.0, rad_to_deg(LATITUDE_HALF), RING_SEGMENTS, false]])
 	if parts.get("dots", true):
-		bands.append_array([[90.0, rad_to_deg(DOT_ANGLE), true], [-90.0, rad_to_deg(DOT_ANGLE), true]])
+		bands.append_array([[90.0, rad_to_deg(DOT_ANGLE), DOT_SECTORS, false], [-90.0, rad_to_deg(DOT_ANGLE), DOT_SECTORS, false]])
 	for row in range(rows):
 		var top := 90.0 - row / HORIZON_PPD
 		var bottom := top - 1.0 / HORIZON_PPD
-		var middle := (top + bottom) / 2.0
-		# The band this row is in (its share of it) and which half or ring
-		var covered := 0.0
-		var odd := false
-		var dot := false
 		for band in bands:
-			var share := maxf(0.0, minf(top, band[0] + band[1]) - maxf(bottom, band[0] - band[1])) * HORIZON_PPD
-			if share > covered:
-				covered = share
-				dot = band[2]
-				# Which half across (a band), or which ring (a dot: nearer the pole or not)
-				odd = middle > band[0] if not dot else absf(middle - band[0]) > band[1] / 2.0
-		if covered <= 0.0:
-			continue
-		covered = minf(covered, 1.0)
-		var pieces := DOT_SECTORS if dot else CHECKER_SEGMENTS
-		for column in range(HORIZON_COLUMNS):
-			var piece := int(float(column) * pieces / HORIZON_COLUMNS)
-			var light := (piece % 2 == 0) != odd
-			image.set_pixel(column, row, Color(HUD.COLOR if light else HUD.MARKS, covered))
+			var covered := minf(1.0, maxf(0.0, minf(top, band[0] + band[1]) - maxf(bottom, band[0] - band[1])) * HORIZON_PPD)
+			if covered <= 0.0:
+				continue
+			for column in range(HORIZON_COLUMNS):
+				var piece := int(float(column) * band[2] / HORIZON_COLUMNS)
+				var dark: bool = (piece % 2 == 0) == band[3]
+				image.set_pixel(column, row, Color(STRIPE_DARK if dark else STRIPE_LIGHT, covered))
 	return image
 
 

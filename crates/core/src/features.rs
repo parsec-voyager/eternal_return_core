@@ -22,9 +22,6 @@ use crate::physics::{
 pub const STEP: f64 = 0.01;
 /// At most this long a frame is stepped (s): a long gap (the computer asleep) isn't flown as one huge stretch
 pub const MOST_FRAME: f64 = 0.1;
-/// Auto scale shrinks the drone within a clip start of what it measures to, and the scale control (Bounded) grows it
-/// only until that's a clip start away, this share short of it
-pub const GROWTH_BUFFER: f64 = 0.01;
 /// Lens clip (Bounded) keeps the clip start this share short of what auto scale measures to
 const BOUNDED_BUFFER: f64 = 0.01;
 /// The brake thickens the air up to this density (kg/m^3)
@@ -563,11 +560,8 @@ impl Features {
             self.carry = 1.0;
         }
         if controls.scale != 1.0 {
-            let mut factor = controls.scale.powf(STEP);
+            let factor = controls.scale.powf(STEP);
             let bounded = settings.bounded && (settings.auto_scale || controls.zoom != 1.0);
-            if bounded && settings.auto_scale && factor > 1.0 {
-                factor = factor.min(self.growth_room(distance, pose, settings));
-            }
             // Scaling by hand changes the drone's scale for its distance: it applies to what auto scale still owes
             let held = self.scale_about(
                 pose,
@@ -874,12 +868,6 @@ impl Features {
         settings.default_clip_start * pose.scale
     }
 
-    /// How much the scale control may grow the drone (Bounded, with auto scale): until what auto scale measures to is a
-    /// default clip start away, and never less than 1
-    fn growth_room(&self, distance: f64, pose: &Pose, settings: &Settings) -> f64 {
-        (1.0f64).max((1.0 - GROWTH_BUFFER) * distance / self.lower_bound(pose, settings))
-    }
-
     /// What auto scale still owes after a scaling the limits held back by held, at most the scale limits' ratio
     /// either way (owing more is only a longer wait for nothing)
     fn owed(&self, held: f64, settings: &Settings) -> f64 {
@@ -989,18 +977,8 @@ impl Features {
         if controls.zoom != 1.0 {
             return;
         }
-        let lower = self.lower_bound(pose, settings);
-        if distance < lower {
-            if distance > 0.0 {
-                let mut factor = (1.0 - GROWTH_BUFFER) * distance / lower;
-                if reference > 0.0 {
-                    factor = factor.min(distance / reference);
-                }
-                self.scale_about(pose, factor, None, true, false, looping, settings);
-                self.reference = Some(distance);
-            }
-            return;
-        }
+        // (Within a clip start of what it measures to, it goes on in step too: the user grows the drone past there by hand,
+        // the object inside the clip start, and it used to be shrunk back to it, the scale control held at it)
         if distance == reference || distance == 0.0 {
             return;
         }

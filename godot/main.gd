@@ -31,6 +31,8 @@ var maps: Array[String] = []
 ## (near its start, its levels built)
 var since_load := 0.0
 const THUMBNAIL_AFTER := 2.0
+## The headset's thumbnails' size (drawn offscreen: xr.gd's picture())
+const THUMBNAIL_SIZE := Vector2i(640, 360)
 var taking := false
 ## The headset (xr.gd), when OpenXR started (the Quest)
 var xr: Node
@@ -243,6 +245,13 @@ func take_thumbnail() -> void:
 	if taking or DisplayServer.get_name() == "headless":
 		return
 	taking = true
+	if xr != null:
+		# The headset's frames go to its display, not to a texture to read: drawn offscreen from the drone's camera
+		var picture: Image = await xr.picture(THUMBNAIL_SIZE)
+		taking = false
+		if picture != null and not picture.is_empty():
+			ui.keep_thumbnail(picture)
+		return
 	var shown := [ui.panel.visible, hud.visible, readout.visible]
 	ui.panel.visible = false
 	hud.visible = false
@@ -270,7 +279,7 @@ func _process(delta: float) -> void:
 		return
 	# A map with no picture yet gets one of its view a few seconds in (not a headless run's: it draws nothing)
 	since_load += delta
-	if since_load >= THUMBNAIL_AFTER and since_load - delta < THUMBNAIL_AFTER and not ui.is_open and xr == null \
+	if since_load >= THUMBNAIL_AFTER and since_load - delta < THUMBNAIL_AFTER and not ui.is_open \
 			and DisplayServer.get_name() != "headless" and not ui.has_thumbnail():
 		take_thumbnail()
 	# The view's clip planes and lens, and the fog's distance, as the frame's flight and the map's tick left the drone
