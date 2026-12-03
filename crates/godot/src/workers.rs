@@ -6,7 +6,6 @@ use crate::map::Map;
 use eternal_return_engine::below::World;
 use eternal_return_engine::cell_floor::{BuildAsk, BuildMap, build};
 use eternal_return_engine::cells::Floor;
-use eternal_return_engine::chart::Chart;
 use eternal_return_engine::records::Built;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
@@ -55,7 +54,7 @@ pub struct Workers {
 fn run(map: &Map, job: &Job) -> Result<(Floor, Built), String> {
     let (outlined, cores): (Vec<_>, Option<Vec<_>>) = (map.outlined.iter().map(|b| b.borrowed()).collect(), map.cores.as_ref().map(|c| c.iter().map(|b| b.borrowed()).collect()));
     let tables = eternal_return_engine::bars::Tables { kinds: &map.kinds, rots: map.orient.len() / 8, orient: &map.orient, middles: &map.middles, radii: &map.radii };
-    let chart = Chart::Flat(&map.chart);
+    let chart = map.chart();
     let at = BuildMap {
         mesh: &map.mesh,
         chart: &chart,
@@ -68,7 +67,7 @@ fn run(map: &Map, job: &Job) -> Result<(Floor, Built), String> {
         cores: cores.as_deref(),
         constants: &map.constants,
     };
-    build(&at, &job.world, job.levels, map.k, &job.ask).map_err(|e| format!("{e:?}"))
+    map.asked(|| build(&at, &job.world, job.levels, map.k, &job.ask)).map_err(|e| format!("{e:?}"))
 }
 
 impl Workers {

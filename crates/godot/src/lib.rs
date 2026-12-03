@@ -266,14 +266,14 @@ impl ErSurfaceMap {
     fn select_center(&mut self) {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
         let Ok(flight) = self.live.flight.as_ref() else { return };
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
         let reach = self.drone.features.clip_end;
         let mut start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
         let (mut along, mut hit) = (0.0, false);
         for _ in 0..256 {
             let p = [from[0] + way[0] * along, from[1] + way[1] * along, from[2] + way[2] * along];
-            let Ok(found) = below(&map.mesh, &chart, &map.search, &world, p, start.clone()) else { break };
+            let Ok(found) = map.asked(|| below(&map.mesh, &chart, &map.search, &world, p, start.clone())) else { break };
             let height = found.height.abs() * map.rho;
             if height <= 1e-6 * (along + height) {
                 hit = true;
@@ -377,7 +377,7 @@ impl ErSurfaceMap {
         let Some(foot) = self.below.as_ref().map(|b| b.foot) else { return Vector3::ZERO };
         let rho = map.rho;
         let point = [rho * foot[0], rho * foot[1], rho * foot[2]];
-        let center = self.mesh_origin(&Chart::Flat(&map.chart), &world);
+        let center = self.mesh_origin(&map.chart(), &world);
         let origin = if center.iter().all(|x| x.abs() <= f32::MAX as f64) { center } else { point };
         // The point below the eyes: the camera's foot moved along the surface by the eyes' offset across it (the
         // surface flat that near), so leaning over it moves the foot with the head and the horizon stays square to it
@@ -592,13 +592,13 @@ impl ErSurfaceMap {
         let Some(map) = self.map.clone() else { return };
         self.stopped = "start";
         let now = self.clock.elapsed().as_secs_f64();
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         self.keep_world(&map, &chart);
         let camera = self.drone.shown().position;
         let Some(world) = self.world.clone() else { return };
         let text = self.text.clone();
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
-        let found = match below(&map.mesh, &chart, &map.search, &world, camera, start) {
+        let found = match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, start.clone())) {
             Ok(found) => found,
             Err(error) => {
                 godot_warn!("ErSurfaceMap: the point below: {error:?}");
@@ -659,18 +659,10 @@ impl ErSurfaceMap {
             height: found.height,
             foot: found.foot,
         };
-        let decided = match self.floor.tick(
-            &mut self.motion,
-            &at,
-            camera,
-            settings,
-            &map.tunables,
-            now,
-            now,
-            false,
-            true,
-            finished,
-        ) {
+        // (asked again if a smooth chart's trees lacked something: the builds finished kept for it)
+        let decided = match map.asked(|| {
+            self.floor.tick(&mut self.motion, &at, camera, settings.clone(), &map.tunables, now, now, false, true, finished.clone())
+        }) {
             Ok(Ticked::Flight(decided)) => decided,
             Ok(Ticked::Start) => {
                 self.stopped = "a start";
@@ -730,7 +722,7 @@ impl ErSurfaceMap {
                 }
             }
         }
-        let done = match self.floor.finish(&at, &decided.wanted, decided.covered) {
+        let done = match map.asked(|| self.floor.finish(&at, &decided.wanted, decided.covered)) {
             Ok(done) => done,
             Err(error) => {
                 godot_warn!("ErSurfaceMap: the finish: {error:?}");
@@ -841,7 +833,7 @@ impl ErSurfaceMap {
             }
         }
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let origin = self.mesh_origin(&chart, &world);
         // Past float32's range (a map over 2^128 units deep: the endless planes start 1,000 levels down), the point
         // below: the add-on's get_pivot_vector() falls back to it past a float's range, and Blender's float32 drone
@@ -866,7 +858,7 @@ struct MapAround<'a> {
 
 impl MapAround<'_> {
     fn below(&self, p: V3) -> Option<Below> {
-        below(&self.map.mesh, &self.chart, &self.map.search, self.world, p, self.start.clone()).ok()
+        self.map.asked(|| below(&self.map.mesh, &self.chart, &self.map.search, self.world, p, self.start.clone())).ok()
     }
 }
 
@@ -912,7 +904,7 @@ impl ErSurfaceMap {
         {
             return *origin;
         }
-        let origin = world.origin(chart).unwrap_or([f64::INFINITY; 3]);
+        let origin = self.map.as_ref().map_or(world.origin(chart), |map| map.asked(|| world.origin(chart))).unwrap_or([f64::INFINITY; 3]);
         self.center = Some((self.text.clone(), origin));
         origin
     }
@@ -957,7 +949,7 @@ impl ErSurfaceMap {
             return;
         }
         let Some((levels, new)) = World::from_text(&text, map.rho, k, &map.mesh) else { return };
-        let (offset, scale) = match new.place_of(chart, &world, k, levels, self.levels) {
+        let (offset, scale) = match map.asked(|| new.place_of(chart, &world, k, levels, self.levels)) {
             Ok(place) => place,
             Err(error) => {
                 godot_warn!("ErSurfaceMap: placing the world {text}: {error:?}");
@@ -1059,7 +1051,7 @@ fn world_text(levels: i64, key: &Key) -> String {
 fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> Option<Gd<ArrayMesh>> {
     let (mut vertices, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
     for f in 0..map.corners.len() {
-        let Ok(cells) = world.face_about(chart, f, map.mesh.sides(f), base, reach, map.k as u32) else { continue };
+        let Ok(cells) = map.asked(|| world.face_about(chart, f, map.mesh.sides(f), base, reach, map.k as u32)) else { continue };
         for p in cells {
             let normal = polygon_normal(&p);
             let first = vertices.len() as i32;

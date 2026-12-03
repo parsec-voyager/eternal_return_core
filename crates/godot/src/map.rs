@@ -8,11 +8,14 @@ use eternal_return_core::rates::{FlightMode, RotationAxes, StickAxes, StickSetti
 use eternal_return_engine::bars::Bars;
 use eternal_return_engine::below::{Search, World};
 use eternal_return_engine::cell_floor::BuildConstants;
-use eternal_return_engine::chart::{Bilinear, V3};
+use eternal_return_engine::chart::{Bilinear, Chart, V3};
 use eternal_return_engine::inside::{Bars as Pieces, CellMotif};
 use eternal_return_engine::mesh::Mesh;
 use eternal_return_engine::settle::Tunables;
+use eternal_return_engine::smooth::{Smooth, Stop};
+use eternal_return_engine::supply::Supplier;
 use serde_json::Value;
+use std::sync::Mutex;
 
 /// A kind's bars as the floor's builds take them (bars::Bars), owned
 pub struct OwnedBars {
@@ -666,6 +669,9 @@ pub struct Map {
     pub corners: Vec<Vec<usize>>,
     pub mesh: Mesh,
     pub chart: Bilinear,
+    /// A smooth map's chart (its mesh's subdivision surface), made from the mesh itself, with what answers its trees'
+    /// asks (None: a flat-faced map, flown on `chart`)
+    pub smooth: Option<SmoothChart>,
     pub search: Search,
     /// The world the map was saved in (its text), its rho and k
     pub text: String,
@@ -763,7 +769,36 @@ fn bars(value: &Value) -> Result<Vec<OwnedBars>, String> {
     Ok(out)
 }
 
+/// A smooth map's chart and its supplier (eternal_return_engine::supply): the chart's trees ask for their nodes as
+/// points are asked of them, and the supplier works them out from the mesh, one giver at a time
+pub struct SmoothChart {
+    pub chart: Smooth,
+    supplier: Mutex<Supplier>,
+}
+
 impl Map {
+    /// The chart the map is flown on: its smooth one, else its faces' flat patches
+    pub fn chart(&self) -> Chart<'_> {
+        match &self.smooth {
+            Some(smooth) => Chart::Smooth(&smooth.chart),
+            None => Chart::Flat(&self.chart),
+        }
+    }
+
+    /// A question of the chart asked until it's answered: what a smooth chart's trees lack (Stop::Need) given by the
+    /// supplier, and the question asked again (a flat map's chart never asks)
+    pub fn asked<T>(&self, mut ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
+        loop {
+            match ask() {
+                Err(Stop::Need(need)) => {
+                    let smooth = self.smooth.as_ref().ok_or_else(|| Stop::Bad("a flat chart asked for a tree".into()))?;
+                    smooth.supplier.lock().unwrap_or_else(|e| e.into_inner()).give(&smooth.chart, &need)?;
+                }
+                other => return other,
+            }
+        }
+    }
+
     /// A map from its file (the add-on's tools/export_map.py), read through Godot's files (read_file(): inside the
     /// APK on the Quest, where res:// isn't a folder)
     pub fn load(path: &str) -> Result<Map, String> {
@@ -784,8 +819,23 @@ impl Map {
         let mesh = Mesh::new(corners.clone(), floats(m, "sigma_lo")?, floats(m, "sigma_hi")?, floats(m, "bend")?)
             .map_err(|e| e.0)?;
         let chart = Bilinear::new(&positions, &corners).map_err(|e| format!("{e:?}"))?;
-        let search =
-            Search { middle: triples(&floats(m, "middle")?), radius: floats(m, "radius")?, order: 0, patches: None };
+        // A smooth map: its chart made from the mesh itself
+        let smooth = match m.get("chart").and_then(|c| c.as_str()).unwrap_or("bilinear") {
+            "bilinear" => None,
+            _ => {
+                let supplier = Supplier::new(positions.clone(), corners.clone())?;
+                let chart = supplier.chart().map_err(|e| format!("the smooth chart: {e:?}"))?;
+                Some(SmoothChart { chart, supplier: Mutex::new(supplier) })
+            }
+        };
+        // (a smooth chart's search goes by its faces' polynomials, the export's)
+        let fitted = data.get("search").filter(|s| s.is_object());
+        let search = Search {
+            middle: triples(&floats(m, "middle")?),
+            radius: floats(m, "radius")?,
+            order: fitted.and_then(|s| s.get("order")).and_then(|o| o.as_u64()).unwrap_or(0) as usize,
+            patches: fitted.map(|s| floats(s, "patches")).transpose()?,
+        };
         let w = field(&data, "world")?;
         let world_text = field(w, "text")?.as_str().ok_or("the world's text")?.to_string();
         let (rho, k) = (number(w, "rho")?, number(w, "k")? as i64);
@@ -876,6 +926,7 @@ impl Map {
             corners,
             mesh,
             chart,
+            smooth,
             search,
             text: world_text,
             rho,
