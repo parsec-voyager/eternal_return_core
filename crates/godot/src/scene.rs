@@ -21,6 +21,7 @@ use eternal_return_core::Quat;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::closest::Triangles;
+use godot::classes::file_access::ModeFlags;
 use godot::classes::{
     ArrayMesh, DirAccess, FileAccess, GltfDocument, GltfState, INode3D, ImporterMesh, MeshInstance3D, Node, Node3D,
     PackedScene, ResourceLoader, ResourceSaver, Shader, ShaderMaterial,
@@ -253,7 +254,9 @@ const MESH_CACHE: &str = "user://map_meshes";
 fn meshes(name: &str, glb: &str, text: &str) -> Result<(Gd<Node>, bool), String> {
     // FNV-1a over the scene file's text: the same text, the same name on every device and run
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    let file = format!("{name}.{}.{hash:016x}.scn", FileAccess::get_size(glb));
+    // (opened for its length: FileAccess::get_size is -1 for a file packed in the headset's APK)
+    let length = FileAccess::open(glb, ModeFlags::READ).map_or(0, |f| f.get_length());
+    let file = format!("{name}.{length}.{hash:016x}.scn");
     let cache = format!("{MESH_CACHE}/{file}");
     if FileAccess::file_exists(&cache) {
         let scene = ResourceLoader::singleton().load(&cache).and_then(|r| r.try_cast::<PackedScene>().ok());
