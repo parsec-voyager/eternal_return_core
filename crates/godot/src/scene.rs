@@ -21,7 +21,10 @@ use eternal_return_core::Quat;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::closest::Triangles;
-use godot::classes::{GltfDocument, GltfState, INode3D, MeshInstance3D, Node, Node3D, Shader, ShaderMaterial};
+use godot::classes::{
+    ArrayMesh, DirAccess, FileAccess, GltfDocument, GltfState, INode3D, ImporterMesh, MeshInstance3D, Node, Node3D,
+    PackedScene, ResourceLoader, ResourceSaver, Shader, ShaderMaterial,
+};
 use godot::prelude::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -49,7 +52,14 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 #include \"res://fog.gdshaderinc\"
 uniform vec4 object_color : source_color;
 uniform float glow = 0.18;
+// A flat-shaded object: each face's own normal (from how the position changes across the pixel), toward the camera:
+// its coarser levels of detail share the full mesh's vertices, whose normals are other faces'
+uniform bool flat_faces = false;
 void fragment() {
+    if (flat_faces) {
+        vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+        NORMAL = dot(face, VERTEX) > 0.0 ? -face : face;
+    }
     ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
     ALBEDO = object_color.rgb * fog.tint;
     METALLIC = 0.25;
@@ -208,6 +218,82 @@ fn node_name(name: &str) -> String {
     name.chars().map(|c| if matches!(c, '.' | ':' | '@' | '/' | '"' | '%') { '_' } else { c }).collect()
 }
 
+/// The angle (degrees) under which a mesh's corners at one place count as one for its levels of detail (Godot's
+/// importer's own)
+const LOD_MERGE_ANGLE: f32 = 60.0;
+
+/// A mesh's levels of detail, as Godot's importer makes them (the glTF read at run time has none): coarser index lists
+/// over the same vertices, the one drawn chosen by how many pixels its error would be on the screen, so the same at
+/// every scale; a far object a few triangles. Its flat faces stay flat only by the shader's own normals (flat_faces).
+fn add_lods(instance: &mut Gd<MeshInstance3D>) {
+    let Some(mesh) = instance.get_mesh().and_then(|m| m.try_cast::<ArrayMesh>().ok()) else { return };
+    let mut importer = ImporterMesh::new_gd();
+    for s in 0..mesh.get_surface_count() {
+        let arrays = mesh.surface_get_arrays(s);
+        importer
+            .add_surface_ex(mesh.surface_get_primitive_type(s), &arrays)
+            .material(mesh.surface_get_material(s).as_ref())
+            .name(&mesh.surface_get_name(s))
+            .flags(mesh.surface_get_format(s).ord())
+            .done();
+    }
+    importer.generate_lods(LOD_MERGE_ANGLE, 0.0, &VarArray::new());
+    if let Some(with) = importer.get_mesh() {
+        instance.set_mesh(&with);
+    }
+}
+
+/// Where the maps' meshes with their levels of detail are kept (making them took the headset 12.6 s for
+/// vr_drone_simple's 4.3M triangles, each time it loaded)
+const MESH_CACHE: &str = "user://map_meshes";
+
+/// The map's meshes (a node each, by its object's name) with their levels of detail: from the cache, else read from
+/// its glTF, the levels made (add_lods) and the whole cached (the one before of this map removed). The cached file is
+/// named for the glTF's length and the scene file's text: a new export makes it again. Also whether it was cached.
+fn meshes(name: &str, glb: &str, text: &str) -> Result<(Gd<Node>, bool), String> {
+    // FNV-1a over the scene file's text: the same text, the same name on every device and run
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let file = format!("{name}.{}.{hash:016x}.scn", FileAccess::get_size(glb));
+    let cache = format!("{MESH_CACHE}/{file}");
+    if FileAccess::file_exists(&cache) {
+        let scene = ResourceLoader::singleton().load(&cache).and_then(|r| r.try_cast::<PackedScene>().ok());
+        if let Some(root) = scene.and_then(|s| s.instantiate()) {
+            return Ok((root, true));
+        }
+        godot_warn!("ErScene: {cache} unreadable: the meshes made again");
+    }
+    let mut document = GltfDocument::new_gd();
+    let state = GltfState::new_gd();
+    let error = document.append_from_file(glb, &state);
+    if error != godot::global::Error::OK {
+        return Err(format!("{glb}: {error:?}"));
+    }
+    let root = document.generate_scene(&state).ok_or("the glTF made no scene")?;
+    let mut stack: Vec<Gd<Node>> = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        stack.extend(node.get_children().iter_shared());
+        if let Ok(mut mesh) = node.try_cast::<MeshInstance3D>() {
+            add_lods(&mut mesh);
+        }
+    }
+    let mut packed = PackedScene::new_gd();
+    let saved = if packed.pack(&root) == godot::global::Error::OK {
+        DirAccess::make_dir_recursive_absolute(MESH_CACHE);
+        for old in DirAccess::get_files_at(MESH_CACHE).as_slice() {
+            if old.to_string().starts_with(&format!("{name}.")) {
+                DirAccess::remove_absolute(&format!("{MESH_CACHE}/{old}"));
+            }
+        }
+        ResourceSaver::singleton().save_ex(&packed).path(&cache).done()
+    } else {
+        godot::global::Error::FAILED
+    };
+    if saved != godot::global::Error::OK {
+        godot_warn!("ErScene: the meshes not cached ({cache}: {saved:?})");
+    }
+    Ok((root, false))
+}
+
 /// What the drone flies through, for the core's features: the triangles (each one's object; the selected object's
 /// own), the objects' sizes, origins and rotations, and the selected object
 struct Around<'a> {
@@ -293,12 +379,13 @@ impl ErScene {
         self.drone = Drone::new(self.live.flight.as_ref().ok(), camera, scale);
         self.drone.set_host_clip_start(self.host_clip_start);
         // The objects: their places and colors by their Godot names
-        let mut wanted: BTreeMap<String, (V3, [f32; 4])> = BTreeMap::new();
+        let mut wanted: BTreeMap<String, (V3, [f32; 4], bool)> = BTreeMap::new();
         let objects = field(&data, "objects")?.as_object().ok_or("objects: not a table")?;
         for (name, entry) in objects {
             let at: V3 =
                 floats(entry, "location")?.try_into().map_err(|_| format!("{name}: a location not three numbers"))?;
-            wanted.insert(node_name(name), (at, color(field(entry, "color")?)?));
+            let flat = entry.get("flat").and_then(|f| f.as_bool()).unwrap_or(false);
+            wanted.insert(node_name(name), (at, color(field(entry, "color")?)?, flat));
         }
         // Each triangle's object, the objects' triangles in turn as the file has them
         let mut target_names = Vec::new();
@@ -342,13 +429,8 @@ impl ErScene {
         self.own = self.own_triangles();
         // The meshes, under the stage
         let glb = format!("{folder}{}", field(&data, "glb")?.as_str().ok_or("the glTF's file")?);
-        let mut document = GltfDocument::new_gd();
-        let state = GltfState::new_gd();
-        let error = document.append_from_file(&glb, &state);
-        if error != godot::global::Error::OK {
-            return Err(format!("{glb}: {error:?}"));
-        }
-        let root = document.generate_scene(&state).ok_or("the glTF made no scene")?;
+        let lods_started = std::time::Instant::now();
+        let (root, cached) = meshes(&self.name, &glb, &text)?;
         let mut stage = Node3D::new_alloc();
         stage.add_child(&root);
         self.base_mut().add_child(&stage);
@@ -381,20 +463,23 @@ impl ErScene {
                 (None, Some((p, entry))) => (p, *entry),
                 _ => continue,
             };
-            let (at, c) = entry;
+            let (at, c, flat) = entry;
             let mut material = ShaderMaterial::new_gd();
             material.set_shader(&object_shader);
             material.set_shader_parameter("object_color", &Color::from_rgba(c[0], c[1], c[2], c[3]).to_variant());
+            material.set_shader_parameter("flat_faces", &flat.to_variant());
             material.set_next_pass(&outline_material);
             mesh.set_material_override(&material);
             self.objects.push((placed, at));
             found += 1;
         }
         godot_print!(
-            "ErScene: {} ({found} objects of {}, {} triangles)",
+            "ErScene: {} ({found} objects of {}, {} triangles; the meshes {} in {:.1} s)",
             self.name,
             wanted.len(),
-            self.triangles.as_ref().map_or(0, |t| t.len())
+            self.triangles.as_ref().map_or(0, |t| t.len()),
+            if cached { "from the cache" } else { "read, levels of detail made and cached" },
+            lods_started.elapsed().as_secs_f64()
         );
         Ok(())
     }

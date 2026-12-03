@@ -34,7 +34,8 @@ func shade(more: String) -> void:
 		stack.append_array(node.get_children())
 		if node is GeometryInstance3D and node.material_override is ShaderMaterial:
 			var shader: Shader = node.material_override.shader
-			if shader != null and not done.has(shader):
+			# (a shader with it already, as the headset's specular_disabled, is left: a render mode twice won't compile)
+			if shader != null and not done.has(shader) and not shader.code.contains(more):
 				done[shader] = shader.code
 				shader.code = shader.code.replace("render_mode ", "render_mode " + more + ", ")
 	print("XR GPU shaders changed: %d" % done.size())
