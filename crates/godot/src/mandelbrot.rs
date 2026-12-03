@@ -1,34 +1,38 @@
 //! A Mandelbrot floor flown in Godot: the node ErMandelbrot paints a flat floor with the Mandelbrot set, per pixel on
 //! the GPU, and flies the engine's drone over it (drone::Drone: the core's physics and flight features), the same
-//! calls for the fly script as the other maps' nodes. The add-on's mandelbrot.py in Rust, its first stage.
+//! calls for the fly script as the other maps' nodes. The add-on's mandelbrot.py in Rust (its exact numbers are the
+//! engine's mandelbrot module).
 //!
 //! The floor is the plane z = 0 of the map's axes, the real axis along X and the imaginary along Y. A point p of it is
 //!
 //!     c = center + units * (p - anchor)
 //!
-//! kept exactly (Mapping): the center in fixed point big integers with as many bits as the zoom needs, the anchor a
-//! float64 point near the drone, the units (complex units a meter) a mantissa and an exponent. The drone's pose is
-//! float64 and auto scale keeps its size in step with its height, so a dive zooms in; the world itself never loops, but
-//! whenever the drone's height leaves LOW..HIGH the world is scaled by a power of two about the point below (the
-//! drone's pose and the mapping together: the add-on's loop), so the numbers stay near 1 however deep the drone flies.
+//! kept exactly (the engine's Mapping): the center in fixed point big integers with as many bits as the zoom needs,
+//! the anchor a float64 point near the drone, the units (complex units a meter) a mantissa and an exponent. The
+//! drone's pose is float64 and auto scale keeps its size in step with its height, so a dive zooms in; the world itself
+//! never loops, but whenever the drone's height leaves LOW..HIGH the world is scaled by a power of two about the point
+//! below (the drone's pose and the mapping together: the add-on's loop), so the numbers stay near 1 however deep the
+//! drone flies.
 //!
 //! Drawing: each pixel's c is a reference point's plus a small offset. The GPU iterates, in float32, only how far the
 //! pixel's orbit is from the reference orbit (perturbation, with Zhuoran's rebasing), and the reference orbit is
 //! iterated here exactly, in fixed point with enough bits for the zoom, ORBIT_STEPS a frame, and handed over as a
 //! float texture a complex number a texel.
 //!
-//! Left out of this stage, all in the add-on: the skip-ahead tables (bilinear approximation), the scaled offsets (a
-//! pixel's offset from the reference kept with an exponent of its own, past float32's smallest numbers: without them
-//! the picture ends at a zoom of about 1e33), the lower resolution pass with its automatic resolution, the search for
-//! a longer-lived reference near the drone (the reference here is the point below the drone, iterated again as the
-//! drone leaves it or dives), the rainbow palette, the smooth filaments and the color cycling.
+//! Deep down, a pixel's offset from the reference is far smaller than float32's smallest number, about 1e-38: the GPU
+//! gets the offsets in units of about the view's size instead (2^scale_exponent), and keeps each pixel's offset from
+//! the reference orbit scaled, with an exponent of its own, until it's grown big enough to be a float32 by itself.
+//!
+//! Left out, all in the add-on: the skip-ahead tables (bilinear approximation), the lower resolution pass with its
+//! automatic resolution, the search for a longer-lived reference near the drone (the reference here is the point
+//! below the drone, iterated again as the drone leaves it or dives), the rainbow palette, the smooth filaments and
+//! the color cycling.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::map::{Configs, Live, configs, field, floats};
-use dashu::base::BitTest;
-use dashu::integer::IBig;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
+use eternal_return_engine::mandelbrot::{CENTER_MARGIN, Fixed, Mapping, Orbit, decimal, frexp, needed_bits};
 use eternal_return_engine::numbers::ldexp;
 use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
@@ -38,9 +42,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-/// Fixed point bits beyond what the zoom needs (a pixel is about 1/1000 of the view under the drone): the center has
-/// CENTER_MARGIN, a reference orbit ORBIT_MARGIN, which also covers its rounding errors growing along the orbit
-const CENTER_MARGIN: i64 = 80;
+/// Fixed point bits a reference orbit has beyond what the zoom needs (a pixel is about 1/1000 of the view under the
+/// drone), which also covers its rounding errors growing along the orbit
 const ORBIT_MARGIN: i64 = 64;
 /// A reference whose orbit's bits fall within this many of what the zoom needs is replaced at once
 const ORBIT_MIN_MARGIN: i64 = 16;
@@ -60,6 +63,8 @@ const REFERENCE_REACH: f64 = 30.0;
 const REFERENCE_LIMIT: f64 = 200.0;
 /// Another try for a reference below the drone only once it has zoomed this many times since the last
 const RETRY_ZOOM: f64 = 2.0;
+/// Offsets are scaled on the GPU while 2^scale_exponent is under 2^SCALED_BELOW (float32 holds down to about 2^-126)
+const SCALED_BELOW: i64 = -96;
 /// The set is about this wide, for the zoom shown and the iteration limit
 const SET_WIDTH: f64 = 3.0;
 const MAX_ITERATIONS: usize = 50000;
@@ -83,11 +88,12 @@ const EARTH_COLORS: [(&str, [u8; 3]); 7] = [
     ("LAND", [58, 104, 44]),
 ];
 
-/// The floor's material (the add-on's FRAGMENT_SOURCE, its plain perturbation loop): the mesh is in camera heights
-/// about the point below the camera, so a vertex is its floor point's offset. The palette's colors (linear) and the
-/// fog's constants are put before it (shader_code()). Offsets come in units of unit_size (a power of two about the view's size under the drone),
-/// so the values handed over are ordinary numbers at any depth; a pixel's own offset is unit_size times them, a
-/// float32 while the zoom is under about 1e33 (deeper needs the add-on's scaled offsets).
+/// The floor's material (the add-on's FRAGMENT_SOURCE): the mesh is in camera heights about the point below the
+/// camera, so a vertex is its floor point's offset. The palette's colors (linear) and the fog's constants are put
+/// before it (shader_code()). Offsets come in units of a power of two about the view's size under the drone
+/// (2^scale_exponent), so the values handed over are ordinary numbers at any depth. A pixel's own offset is
+/// 2^scale_exponent times them: deep down that's far below float32's smallest numbers, so the loop keeps it scaled,
+/// with an exponent of its own, until it's grown into a float32 (the add-on's scaled offsets).
 const SHADER: &str = "
 const int ORBIT_WIDTH = 1024;
 // Escaping beyond this radius (squared) rather than 2 makes the smooth iteration count smooth
@@ -95,7 +101,7 @@ const float BAILOUT = 1.0e6;
 uniform sampler2D orbit : filter_nearest, repeat_disable;
 uniform vec2 camera_from_reference;
 uniform float units_per_height = 1.0;
-uniform float unit_size = 1.0;
+uniform int scale_exponent = 0;
 uniform float pixel_ref = 0.001;
 uniform int max_iterations = 200;
 uniform int min_iterations = 200;
@@ -119,6 +125,21 @@ float max_part(vec2 v) {
     return max(abs(v.x), abs(v.y));
 }
 
+// 2^e exactly, from its bits, for the exponents a float32 has
+float power_of_two(int e) {
+    return intBitsToFloat((clamp(e, -126, 127) + 127) << 23);
+}
+
+// v 2^e (ldexp), in two steps, so neither factor leaves float32's range while the result is in it. Results under
+// float32's smallest numbers are 0, as the GPU would flush them.
+vec2 shifted(vec2 v, int e) {
+    if (e < -252) {
+        return vec2(0.0);
+    }
+    int first = min(e, 252) / 2;
+    return v * power_of_two(first) * power_of_two(min(e, 252) - first);
+}
+
 void vertex() {
     // (the map's X is Godot's, its Y Godot's -Z)
     floor_offset = vec2(VERTEX.x, -VERTEX.z);
@@ -129,7 +150,8 @@ void fragment() {
     float far = sqrt(1.0 + dot(floor_offset, floor_offset));
     vec3 transmission = exp(-far / (fog_heights * EXTINCTION));
 
-    // This pixel's c, from the reference point's, in units of unit_size
+    // This pixel's c, from the reference point's, in units of 2^scale_exponent (about the view's size under the
+    // drone), so it's an ordinary number at any depth
     vec2 dc = camera_from_reference + floor_offset * units_per_height;
     // A pixel covers this much of the complex plane, in the same units. Derivatives before any branching: they're
     // undefined where neighboring pixels take different branches.
@@ -144,18 +166,38 @@ void fragment() {
     float r2 = 0.0;
     bool escaped = false;
     if (far < fog_heights * FOG_CUTOFF) {
-        // The pixel's z minus the reference orbit's
+        // The pixel's z minus the reference orbit's, d, in one of two forms. Deep down it starts far below float32's
+        // smallest numbers, so it's kept scaled: d = ds 2^(scale_exponent + k), ds renormalized as it grows. Once d
+        // fits a float32 by itself it's kept as d. (Squared, a scaled d's square is far smaller still and, under
+        // float32's smallest, rightly nothing.)
+        bool scaled = scale_exponent < SCALED_BELOW;
+        vec2 ds = vec2(0.0);
+        int k = 0;
         vec2 d = vec2(0.0);
-        vec2 dc_plain = dc * unit_size;
+        vec2 dc_plain = shifted(dc, scale_exponent);
         vec2 ref_z = vec2(0.0);    // the reference orbit's z at m
         vec2 z = vec2(0.0);
         int m = 0;
         while (n < cap) {
-            d = 2.0 * cmul(ref_z, d) + cmul(d, d) + dc_plain;
+            if (scaled) {
+                ds = 2.0 * cmul(ref_z, ds) + shifted(cmul(ds, ds), scale_exponent + k) + shifted(dc, -k);
+                if (dot(ds, ds) > 1.8e19) {
+                    ds = shifted(ds, -32);
+                    k += 32;
+                }
+                // Big enough to be a float32 by itself
+                if (scale_exponent + k >= SCALED_BELOW) {
+                    d = shifted(ds, scale_exponent + k);
+                    scaled = false;
+                }
+            } else {
+                d = 2.0 * cmul(ref_z, d) + cmul(d, d) + dc_plain;
+            }
             m += 1;
             n += 1;
             ref_z = orbit_at(m);
-            z = ref_z + d;
+            vec2 d_now = scaled ? shifted(ds, scale_exponent + k) : d;
+            z = ref_z + d_now;
             r2 = dot(z, z);
             if (r2 > BAILOUT) {
                 escaped = true;
@@ -165,8 +207,9 @@ void fragment() {
             // start of the reference orbit instead, where its z is 0, so d stays small next to it. Also at the
             // reference orbit's end, if it escaped before this pixel. Compared by their bigger parts, which tiny
             // offsets keep (both squares would be 0, and the pixel never rebased).
-            if (max_part(z) < max_part(d) || m >= orbit_length - 1) {
+            if (max_part(z) < max_part(d_now) || m >= orbit_length - 1) {
                 d = z;
+                scaled = false;
                 m = 0;
                 ref_z = vec2(0.0);
             }
@@ -220,206 +263,11 @@ fn shader_code() -> String {
     }
     let [r, g, b] = EXTINCTION;
     code += &format!("const vec3 EXTINCTION = vec3({r:.7}, {g:.7}, {b:.7});\nconst float FOG_CUTOFF = {FOG_CUTOFF:.7};\n");
+    code += &format!("const int SCALED_BELOW = {SCALED_BELOW};\n");
     code + SHADER
 }
 
-// ----- exact numbers: complex fixed point, (re + i im) / 2^bits -----
-
-#[derive(Debug, Clone, PartialEq)]
-struct Fixed {
-    re: IBig,
-    im: IBig,
-    bits: i64,
-}
-
-/// value * 2^shift, rounded to nearest where bits are cut
-fn shifted(value: &IBig, shift: i64) -> IBig {
-    if shift >= 0 {
-        return value << shift as usize;
-    }
-    let cut = (-shift) as usize;
-    (value + (IBig::ONE << (cut - 1))) >> cut
-}
-
-/// value / 2^bits as a float, for an integer of any size
-fn to_float(value: &IBig, bits: i64) -> f64 {
-    let drop = (value.bit_len() as i64 - 60).max(0);
-    let top = i64::try_from(&(value >> drop as usize)).unwrap_or(0);
-    ldexp(top as f64, drop - bits)
-}
-
-/// A finite float as a whole number times a power of two, exactly: (mantissa, power)
-fn float_parts(x: f64) -> (IBig, i64) {
-    let bits = x.to_bits();
-    let (exponent, fraction) = (((bits >> 52) & 0x7ff) as i64, bits & ((1u64 << 52) - 1));
-    let (mantissa, power) = if exponent == 0 { (fraction, -1074) } else { (fraction | (1u64 << 52), exponent - 1075) };
-    (if bits >> 63 == 1 { -IBig::from(mantissa) } else { IBig::from(mantissa) }, power)
-}
-
-/// A float as its mantissa in 0.5..1 and its exponent (C's frexp)
-fn frexp(x: f64) -> (f64, i64) {
-    if x == 0.0 || !x.is_finite() {
-        return (x, 0);
-    }
-    let exponent = x.abs().log2().floor() as i64 + 1;
-    let mut mantissa = ldexp(x, -exponent);
-    let mut exponent = exponent;
-    // (log2 rounds: a power of two's neighbor may land a step off)
-    if mantissa.abs() >= 1.0 {
-        (mantissa, exponent) = (mantissa / 2.0, exponent + 1);
-    } else if mantissa.abs() < 0.5 {
-        (mantissa, exponent) = (mantissa * 2.0, exponent - 1);
-    }
-    (mantissa, exponent)
-}
-
-/// A decimal number (digits, a point, an exponent: "-0.7436438870371587", "2.5e-3") in fixed point of bits, rounded
-/// to nearest
-fn decimal(text: &str, bits: i64) -> Result<IBig, String> {
-    let bad = || format!("{text:?} isn't a decimal number");
-    let text = text.trim();
-    let (negative, rest) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let (number, power) = match rest.split_once(['e', 'E']) {
-        Some((number, power)) => (number, power.parse::<i64>().map_err(|_| bad())?),
-        None => (rest, 0),
-    };
-    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
-    let digits = format!("{whole}{fraction}");
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || power.abs() > 10000 {
-        return Err(bad());
-    }
-    let value = IBig::from_str_radix(&digits, 10).map_err(|_| bad())?;
-    let tens = power - fraction.len() as i64;
-    let scaled = if bits >= 0 { value << bits as usize } else { value >> (-bits) as usize };
-    let ten = IBig::from(10);
-    let out = if tens >= 0 {
-        scaled * ten.pow(tens as usize)
-    } else {
-        let below = ten.pow((-tens) as usize);
-        (scaled * IBig::from(2) + &below) / (below * IBig::from(2))
-    };
-    Ok(if negative { -out } else { out })
-}
-
-impl Fixed {
-    fn with_bits(&self, bits: i64) -> Fixed {
-        Fixed { re: shifted(&self.re, bits - self.bits), im: shifted(&self.im, bits - self.bits), bits }
-    }
-
-    /// self - other in units of 2^exponent, as floats: small numbers, like an offset from a reference, at any depth
-    fn minus_scaled(&self, other: &Fixed, exponent: i64) -> [f64; 2] {
-        let bits = self.bits.max(other.bits);
-        let (a, b) = (self.with_bits(bits), other.with_bits(bits));
-        [to_float(&(a.re - b.re), bits + exponent), to_float(&(a.im - b.im), bits + exponent)]
-    }
-}
-
-/// The bits that tell apart points 1/1000 of a view apart, under the drone, at log2 of the units a height
-fn needed_bits(log2_units_per_height: f64) -> i64 {
-    ((-log2_units_per_height).ceil() as i64).max(0) + 10
-}
-
-/// Where the floor is in the complex plane, exactly: c at map point p is center + units * (p - anchor), the center
-/// exact, the anchor a float64 point near the drone, units = mantissa 2^exponent (the add-on's Mapping)
-struct Mapping {
-    center: Fixed,
-    anchor: [f64; 2],
-    mantissa: f64,
-    exponent: i64,
-}
-
-impl Mapping {
-    fn log2_units(&self) -> f64 {
-        self.mantissa.log2() + self.exponent as f64
-    }
-
-    /// The exact c at a map point. The offset from the anchor is units times a float64 distance: exact as a binary
-    /// fraction, rounded to the center's bits.
-    fn c_at(&self, p: [f64; 2]) -> Fixed {
-        let (mantissa, power) = float_parts(self.mantissa);
-        let along = |from_anchor: f64| -> IBig {
-            let (distance, its_power) = float_parts(from_anchor);
-            shifted(&(&mantissa * distance), power + its_power + self.exponent + self.center.bits)
-        };
-        Fixed {
-            re: &self.center.re + along(p[0] - self.anchor[0]),
-            im: &self.center.im + along(p[1] - self.anchor[1]),
-            bits: self.center.bits,
-        }
-    }
-
-    /// The world was scaled by k about pivot (a map point, which lands on landed): the mapping with it, so every point
-    /// of the floor keeps its c. The pivot is the new anchor, so the drone is never far from it.
-    fn scale(&mut self, k: f64, pivot: [f64; 2], landed: [f64; 2]) {
-        let center = self.c_at(pivot);
-        let (mantissa, exponent) = frexp(self.mantissa / k);
-        (self.mantissa, self.exponent) = (mantissa, self.exponent + exponent);
-        // Bits for the new scale, growing as the drone dives and shrinking as it climbs
-        let bits = CENTER_MARGIN + ((-self.log2_units()).ceil() as i64).max(0);
-        self.center = center.with_bits(bits);
-        self.anchor = landed;
-    }
-}
-
 // ----- reference orbits -----
-
-/// The orbit of 0 under z -> z^2 + c for an exact c, in fixed point of `precision` bits, a chunk at a time, until it
-/// escapes (|z| > 2) or reaches limit iterations. The values, as floats, are all the GPU needs: offsets from them are
-/// small next to them. (The add-on's OrbitJob.)
-struct OrbitJob {
-    c: Fixed,
-    limit: usize,
-    /// The orbit's values, real and imaginary parts in turn
-    values: Vec<f32>,
-    zr: IBig,
-    zi: IBig,
-    escaped: bool,
-    done: bool,
-}
-
-impl OrbitJob {
-    fn new(c: &Fixed, precision: i64, limit: usize) -> OrbitJob {
-        OrbitJob {
-            c: c.with_bits(precision),
-            limit,
-            values: vec![0.0, 0.0],
-            zr: IBig::ZERO,
-            zi: IBig::ZERO,
-            escaped: false,
-            done: false,
-        }
-    }
-
-    /// Iterate up to count more; true once done
-    fn step(&mut self, count: usize) -> bool {
-        let p = self.c.bits as usize;
-        let four = IBig::from(4) << p;
-        for _ in 0..count {
-            if self.done {
-                break;
-            }
-            if self.values.len() / 2 > self.limit {
-                self.done = true;
-                break;
-            }
-            let (zr2, zi2) = ((&self.zr * &self.zr) >> p, (&self.zi * &self.zi) >> p);
-            // The last value escaped: it stays in the orbit, where a pixel that outlasts it rebases
-            if self.values.len() > 2 && &zr2 + &zi2 > four {
-                (self.escaped, self.done) = (true, true);
-                break;
-            }
-            let zi = ((&self.zr * &self.zi) >> (p - 1)) + &self.c.im;
-            self.zr = zr2 - zi2 + &self.c.re;
-            self.zi = zi;
-            self.values.push(to_float(&self.zr, p as i64) as f32);
-            self.values.push(to_float(&self.zi, p as i64) as f32);
-        }
-        self.done
-    }
-}
 
 /// A finished reference orbit: its exact c, how long it is and whether it escaped, and its values' texture
 struct Reference {
@@ -430,10 +278,10 @@ struct Reference {
 }
 
 impl Reference {
-    fn new(job: OrbitJob) -> Reference {
-        let length = job.values.len() / 2;
+    fn new(job: Orbit) -> Reference {
+        let length = job.values.len();
         let rows = length.div_ceil(ORBIT_WIDTH);
-        let mut values = job.values;
+        let mut values: Vec<f32> = job.values.iter().flat_map(|z| [z[0] as f32, z[1] as f32]).collect();
         values.resize(2 * rows * ORBIT_WIDTH, 0.0);
         let bytes: Vec<u8> = values.iter().flat_map(|x| x.to_le_bytes()).collect();
         let texture = Image::create_from_data(ORBIT_WIDTH as i32, rows as i32, false, Format::RGF, &PackedByteArray::from(bytes.as_slice()))
@@ -493,7 +341,7 @@ pub struct ErMandelbrot {
     fog_color: [f64; 3],
     reference: Option<Reference>,
     /// The next reference's orbit, being iterated
-    job: Option<OrbitJob>,
+    job: Option<Orbit>,
     /// The units a height the last reference below the drone was tried at and not taken
     tried: Option<f64>,
     /// A test's --over=<re>,<im>: the drone is held over that c (moved across the floor onto it every frame)
@@ -707,7 +555,7 @@ impl ErMandelbrot {
         };
         if replace_now {
             // Iterated all at once: there's nothing to draw by until it's there
-            let mut job = OrbitJob::new(&below, precision, limit);
+            let mut job = Orbit::new(&below, precision, limit);
             job.step(MAX_ITERATIONS + 2);
             self.reference = Some(Reference::new(job));
             (self.job, self.tried) = (None, None);
@@ -735,7 +583,7 @@ impl ErMandelbrot {
         // again only once the zoom has changed (where it didn't live as long, it won't a little further on either)
         let retry = self.tried.is_none_or(|u| !(1.0 / RETRY_ZOOM < units_per_height / u && units_per_height / u < RETRY_ZOOM));
         if needed || (reach > REFERENCE_NEAR && retry) {
-            self.job = Some(OrbitJob::new(&below, precision, limit));
+            self.job = Some(Orbit::new(&below, precision, limit));
         }
     }
 
@@ -763,7 +611,7 @@ impl ErMandelbrot {
         let mut set = |name: &str, value: Variant| material.set_shader_parameter(name, &value);
         set("camera_from_reference", Vector2::new(from_reference[0] as f32, from_reference[1] as f32).to_variant());
         set("units_per_height", (units_scaled as f32).to_variant());
-        set("unit_size", (ldexp(1.0, exponent) as f32).to_variant());
+        set("scale_exponent", (exponent.clamp(-(1 << 30), 1 << 30) as i32).to_variant());
         set("pixel_ref", ((std::f64::consts::SQRT_2 * pixel_angle * units_scaled) as f32).to_variant());
         set("max_iterations", (self.max_iterations as i32).to_variant());
         set("min_iterations", (self.iterations as i32).to_variant());
