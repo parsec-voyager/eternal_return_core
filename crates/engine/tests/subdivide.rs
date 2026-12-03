@@ -86,7 +86,7 @@ fn splits_match_the_add_on() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/subdivide.json")).unwrap();
     let data: Value = serde_json::from_str(&text).unwrap();
     let cases = data["cases"].as_array().unwrap();
-    assert!(cases.len() >= 6);
+    assert!(cases.len() >= 7);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let sides = index(&case["sides"]);

@@ -33,6 +33,8 @@ pub trait Coordinate: Clone + PartialEq + std::fmt::Debug {
     fn weighted(&self, common: &IBig, under: u64) -> Self;
     /// A limit rule's sum over scale times under
     fn over(&self, scale: &IBig, under: u64) -> Self::Limit;
+    /// A limit mask's sum: each coordinate times its fraction, all over scale
+    fn mix(terms: &[(&Self, &RBig)], scale: &IBig) -> Self::Limit;
 }
 
 impl Coordinate for IBig {
@@ -60,6 +62,11 @@ impl Coordinate for IBig {
         let (below, sign) = if below < IBig::ZERO { (-below, -1) } else { (below, 1) };
         RBig::from_parts(self * IBig::from(sign), below.try_into().unwrap_or_default())
     }
+
+    fn mix(terms: &[(&Self, &RBig)], scale: &IBig) -> RBig {
+        let sum = terms.iter().fold(RBig::ZERO, |sum, (c, m)| sum + RBig::from((*c).clone()) * *m);
+        sum / RBig::from(scale.clone())
+    }
 }
 
 impl Coordinate for f64 {
@@ -84,6 +91,10 @@ impl Coordinate for f64 {
 
     fn over(&self, _scale: &IBig, under: u64) -> f64 {
         self / under as f64
+    }
+
+    fn mix(terms: &[(&Self, &RBig)], _scale: &IBig) -> f64 {
+        terms.iter().map(|(c, m)| m.to_f64().value() * **c).sum()
     }
 }
 
@@ -175,7 +186,19 @@ impl<N: Coordinate> LocalMesh<N> {
 
     /// The scheme's regular valence: four quads, six triangles
     fn regular_valence(&self) -> usize {
-        if self.sides == 4 { 4 } else { 6 }
+        if self.sides == 3 { 6 } else { 4 }
+    }
+
+    /// Whether x is a regular corner for a face of so many sides. Among quads and triangles both (sides 0: Stam and
+    /// Loop's): four quads, or six triangles, and no other kind, its whole ring here; else kind_regular().
+    pub fn corner_regular(&self, x: usize, sides: usize) -> bool {
+        if self.sides != 0 {
+            return self.kind_regular(x);
+        }
+        self.valence.get(&x) == Some(&if sides == 4 { 4 } else { 6 })
+            && self.complete(x)
+            && !self.rim.contains_key(&x)
+            && self.faces(x).iter().all(|t| self.loops[*t].len() == sides)
     }
 
     /// Whether x is a regular vertex with its whole ring here (never one on the boundary)
@@ -197,13 +220,15 @@ impl<N: Coordinate> LocalMesh<N> {
     /// own corners at [1][1], [2][1], [2][2], [1][2]); a triangle's 12, in CONTROL12's order. None unless every corner
     /// is regular with its whole ring here.
     pub fn control(&self, t: usize) -> Option<Vec<usize>> {
-        if self.sides == 4 { self.quad_control(t) } else { self.loop_control(t) }
+        let sides = self.loops[t].len();
+        let regular = |x: usize| if self.sides == 0 { self.corner_regular(x, sides) } else { self.regular(x) };
+        if sides == 4 { self.quad_control(t, &regular) } else { self.loop_control(t, &regular) }
     }
 
-    fn quad_control(&self, f: usize) -> Option<Vec<usize>> {
+    fn quad_control(&self, f: usize, regular: &dyn Fn(usize) -> bool) -> Option<Vec<usize>> {
         let face = &self.loops[f];
         let (c0, c1, c2, c3) = (face[0], face[1], face[2], face[3]);
-        if !face.iter().all(|c| self.regular(*c)) {
+        if !face.iter().all(|c| regular(*c)) {
             return None;
         }
         let mut g: [[Option<usize>; 4]; 4] = [[None; 4]; 4];
@@ -253,10 +278,10 @@ impl<N: Coordinate> LocalMesh<N> {
         Some(out)
     }
 
-    fn loop_control(&self, f: usize) -> Option<Vec<usize>> {
+    fn loop_control(&self, f: usize, regular: &dyn Fn(usize) -> bool) -> Option<Vec<usize>> {
         let face = &self.loops[f];
         let (a, b, c) = (face[0], face[1], face[2]);
-        if !face.iter().all(|x| self.regular(*x)) {
+        if !face.iter().all(|x| regular(*x)) {
             return None;
         }
         // The corners' fans placed on the triangular lattice, a triangle across an edge at a time
@@ -340,7 +365,25 @@ impl<N: Coordinate> LocalMesh<N> {
             return over(self.sum(&[(rim[0], 1), (x, 4), (rim[1], 1)]), 6);
         }
         let n = self.valence[&x] as i64;
-        if self.sides == 4 {
+        // Among quads and triangles both: Catmull-Clark's or Warren's among one kind of face, else the vertex's
+        // subdivision matrix's left eigenvector (mixed_mask())
+        let kind = match self.sides {
+            0 => {
+                let sizes: BTreeSet<usize> = self.faces(x).iter().map(|t| self.loops[*t].len()).collect();
+                if sizes.len() == 1 { sizes.into_iter().next().unwrap_or(4) } else { 0 }
+            }
+            sides => sides,
+        };
+        if kind == 0 {
+            let Some((mask, roles)) = mixed_mask(self, x) else { return Vec::new() };
+            return (0..self.dims())
+                .map(|k| {
+                    let terms: Vec<(&N, &RBig)> = roles.iter().zip(&mask).map(|(y, m)| (&self.points[y][k], m)).collect();
+                    N::mix(&terms, &self.scale)
+                })
+                .collect();
+        }
+        if kind == 4 {
             // Each face's next corner after x (each edge once round a whole ring) and its far corner, as lists: where
             // two quads meet on two edges, the corner beside one is two quads' far corner, counted twice
             let mut terms = vec![(x, n * n)];
@@ -363,6 +406,10 @@ impl<N: Coordinate> LocalMesh<N> {
     /// at its corners in turn; a triangle's: its three corners', then the middle one), None for a child some of whose
     /// corners can't be worked out here: a vertex without its whole ring, an edge without both its faces
     pub fn subdivide(&self) -> (LocalMesh<N>, Vec<[Option<usize>; 4]>) {
+        if self.sides == 0 {
+            let (finer, children, _) = self.split();
+            return (finer, children);
+        }
         let whole: Vec<usize> = self.order.iter().copied().filter(|x| self.complete(*x)).collect();
         let quads = self.sides == 4;
         // Every rule's denominator's common multiple: 16 and 4 n^2 (quads), 16 and 8 n (triangles)
@@ -485,6 +532,253 @@ impl<N: Coordinate> LocalMesh<N> {
         }
         (LocalMesh::new(self.sides, points, valence, loops, scale, boundary), children)
     }
+}
+
+/// A new vertex's smoothing in a quad/triangle split: its neighbors along edges and across quads (what made each),
+/// how many edges and quads it has, and the kinds of faces round it (None: on the boundary, smoothed along its rim)
+type Smoothing = (Vec<Made>, Vec<Made>, usize, usize, Option<BTreeSet<usize>>);
+
+impl<N: Coordinate> LocalMesh<N> {
+    /// A split of quads and triangles together by Stam and Loop's quad/triangle rules: each edge halved, a quad into
+    /// four round its middle, a triangle into four (Loop's way), then every vertex moved to a weighted average of
+    /// itself (alpha), its neighbors along edges (beta) and across its quads (gamma): among quads only,
+    /// Catmull-Clark's ((n - 3) / n, 2 / n^2, 1 / n^2); among triangles only, Warren's Loop (1/4 and 3 / 4n, -1/8 and
+    /// 3/8 where three meet); among both, alpha = 1 / (1 + n_e / 2 + n_q / 4), beta = alpha / 2, gamma = alpha / 4.
+    /// The finer mesh, each face's children there, and the new vertices by what made them (vertices first, then
+    /// edges, then quads' middles).
+    #[allow(clippy::type_complexity)]
+    fn split(&self) -> (LocalMesh<N>, Vec<[Option<usize>; 4]>, HashMap<Made, usize>) {
+        let dims = self.dims();
+        let loops = &self.loops;
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (t, face) in loops.iter().enumerate() {
+            for s in 0..face.len() {
+                let key = edge(face[s], face[(s + 1) % face.len()]);
+                edge_faces
+                    .entry(key)
+                    .or_insert_with(|| {
+                        edges.push(key);
+                        Vec::new()
+                    })
+                    .push(t);
+            }
+        }
+        let key_e = |a: usize, b: usize| Made::Edge(a.min(b), a.max(b));
+        // The linear split's points, four times over (whole numbers: halves and quarters)
+        let lin = |key: &Made| -> Vec<N> {
+            match key {
+                Made::Vertex(x) => self.sum(&[(*x, 4)]),
+                Made::Edge(a, b) => self.sum(&[(*a, 2), (*b, 2)]),
+                Made::Face(t) => self.sum(&loops[*t].iter().map(|x| (*x, 1)).collect::<Vec<_>>()),
+            }
+        };
+        // Who smooths, in the order they're numbered
+        let mut smooth: Vec<(Made, Smoothing)> = Vec::new();
+        for &x in &self.order {
+            if !self.complete(x) {
+                continue;
+            }
+            if let Some(rim) = self.rim.get(&x) {
+                // On the boundary: smoothed along the rim alone (the rim's B-spline, (p + 6 x + q) / 8)
+                smooth.push((Made::Vertex(x), (vec![key_e(x, rim[0]), key_e(x, rim[1])], Vec::new(), self.valence[&x], 0, None)));
+                continue;
+            }
+            let (mut along, mut diagonal, mut kinds) = (Vec::new(), Vec::new(), BTreeSet::new());
+            for &t in self.faces(x) {
+                let face = &loops[t];
+                let (k, n) = (face.iter().position(|v| *v == x).unwrap_or(0), face.len());
+                kinds.insert(n);
+                along.push(key_e(x, face[(k + 1) % n]));
+                if n == 4 {
+                    diagonal.push(Made::Face(t));
+                }
+            }
+            let quads = diagonal.len();
+            smooth.push((Made::Vertex(x), (along, diagonal, self.valence[&x], quads, Some(kinds))));
+        }
+        for &(a, b) in &edges {
+            let faces = &edge_faces[&(a, b)];
+            if faces.len() != 2 {
+                if self.boundary.contains(&(a, b)) {
+                    // An open edge's middle stays one; its faces in the whole mesh: its quad's two children or its
+                    // triangle's three
+                    let n = if loops[faces[0]].len() == 4 { 2 } else { 3 };
+                    smooth.push((Made::Edge(a, b), (vec![Made::Vertex(a), Made::Vertex(b)], Vec::new(), n, 0, None)));
+                }
+                continue;
+            }
+            let (mut along, mut diagonal, mut kinds, mut quads) = (vec![Made::Vertex(a), Made::Vertex(b)], Vec::new(), BTreeSet::new(), 0);
+            for &t in faces {
+                let face = &loops[t];
+                let n = face.len();
+                kinds.insert(n);
+                if n == 4 {
+                    along.push(Made::Face(t));
+                    let (ka, kb) = (face.iter().position(|v| *v == a).unwrap_or(0), face.iter().position(|v| *v == b).unwrap_or(0));
+                    // The quad's other corners: the one beside b, and the one beside a
+                    let forward = (kb + 4 - ka) % 4 == 1;
+                    let (beside_b, beside_a) =
+                        if forward { (face[(kb + 1) % 4], face[(ka + 3) % 4]) } else { (face[(kb + 3) % 4], face[(ka + 1) % 4]) };
+                    diagonal.push(key_e(b, beside_b));
+                    diagonal.push(key_e(a, beside_a));
+                    quads += 2;
+                } else if let Some(c) = face.iter().copied().find(|y| *y != a && *y != b) {
+                    along.push(key_e(b, c));
+                    along.push(key_e(c, a));
+                }
+            }
+            let n = along.len();
+            smooth.push((Made::Edge(a, b), (along, diagonal, n, quads, Some(kinds))));
+        }
+        for (t, face) in loops.iter().enumerate() {
+            if face.len() == 4 {
+                let along = (0..4).map(|i| key_e(face[i], face[(i + 1) % 4])).collect();
+                let diagonal = face.iter().map(|y| Made::Vertex(*y)).collect();
+                smooth.push((Made::Face(t), (along, diagonal, 4, 4, Some(BTreeSet::from([4])))));
+            }
+        }
+        // Each one's weights (alpha, beta, gamma) as whole numbers over a whole number
+        let weights = |n: usize, quads: usize, kinds: &Option<BTreeSet<usize>>| -> (i64, i64, i64, u64) {
+            let n = n as i64;
+            match kinds {
+                None => (2, 1, 0, 4),
+                Some(k) if k.len() == 1 && k.contains(&4) => (n * (n - 3), 2, 1, (n * n) as u64),
+                Some(k) if k.len() == 1 && k.contains(&3) => {
+                    if n == 3 { (-1, 3, 0, 8) } else { (n, 3, 0, (4 * n) as u64) }
+                }
+                Some(_) => (4, 2, 1, (4 + 2 * n + quads as i64) as u64),
+            }
+        };
+        let found: Vec<(i64, i64, i64, u64)> = smooth.iter().map(|(_, (_, _, n, quads, kinds))| weights(*n, *quads, kinds)).collect();
+        let common = found.iter().fold(1u64, |l, w| lcm(l, w.3));
+        let common_big = IBig::from(common);
+        let scale = if N::EXACT { &self.scale * IBig::from(4) * &common_big } else { IBig::ONE };
+        let (mut ids, mut points, mut valence): (HashMap<Made, usize>, HashMap<usize, Vec<N>>, HashMap<usize, usize>) =
+            (HashMap::new(), HashMap::new(), HashMap::new());
+        for ((key, (along, diagonal, n, _, _)), (a, b, c, under)) in smooth.iter().zip(&found) {
+            let own = lin(key);
+            let mut sums: Vec<N> = own.iter().map(|x| x.times(*a)).collect();
+            for (others, weight) in [(along, *b), (diagonal, *c)] {
+                if weight == 0 {
+                    continue;
+                }
+                for z in others {
+                    for (o, x) in sums.iter_mut().zip(lin(z)) {
+                        *o = o.plus(&x.times(weight));
+                    }
+                }
+            }
+            // (in floats the linear split's four times goes with the weights' denominator)
+            let below = if N::EXACT { *under } else { 4 * under };
+            let id = points.len();
+            ids.insert(*key, id);
+            points.insert(id, sums.iter().map(|x| x.weighted(&common_big, below)).collect::<Vec<N>>());
+            valence.insert(id, *n);
+            let _ = dims;
+        }
+        let e = |x: usize, y: usize| ids.get(&key_e(x, y)).copied();
+        let v = |x: usize| ids.get(&Made::Vertex(x)).copied();
+        let (mut out, mut children): (Vec<Vec<usize>>, Vec<[Option<usize>; 4]>) = (Vec::new(), Vec::new());
+        for (t, face) in loops.iter().enumerate() {
+            let pieces: [Vec<Option<usize>>; 4] = if face.len() == 4 {
+                let (a, b, c, d) = (face[0], face[1], face[2], face[3]);
+                let f = ids.get(&Made::Face(t)).copied();
+                [vec![v(a), e(a, b), f, e(d, a)], vec![e(a, b), v(b), e(b, c), f], vec![f, e(b, c), v(c), e(c, d)], vec![e(d, a), f, e(c, d), v(d)]]
+            } else {
+                let (a, b, c) = (face[0], face[1], face[2]);
+                [vec![v(a), e(a, b), e(c, a)], vec![e(a, b), v(b), e(b, c)], vec![e(c, a), e(b, c), v(c)], vec![e(b, c), e(c, a), e(a, b)]]
+            };
+            let mut row = [None; 4];
+            for (k, piece) in pieces.into_iter().enumerate() {
+                if let Some(corners) = piece.into_iter().collect::<Option<Vec<usize>>>() {
+                    row[k] = Some(out.len());
+                    out.push(corners);
+                }
+            }
+            children.push(row);
+        }
+        let mut boundary = BTreeSet::new();
+        for &(a, b) in &self.boundary {
+            if let Some(m) = ids.get(&Made::Edge(a, b)) {
+                for end in [a, b] {
+                    if let Some(x) = ids.get(&Made::Vertex(end)) {
+                        boundary.insert(edge(*m, *x));
+                    }
+                }
+            }
+        }
+        (LocalMesh::new(0, points, valence, out, scale, boundary), children, ids)
+    }
+}
+
+/// The limit masks of vertices among quads and triangles both, by the arrangement of faces round them
+static MIXED_MASKS: std::sync::Mutex<Option<HashMap<Vec<usize>, Vec<RBig>>>> = std::sync::Mutex::new(None);
+
+/// Vertex x's limit mask among quads and triangles both: the weights (fractions) and the vertices they weigh: its
+/// subdivision matrix's left eigenvector for 1, over x, its neighbors along edges and across its quads, worked out
+/// once for each arrangement of faces round a vertex (round it in order, from the turn whose sizes read least) on a
+/// fan of its own whose points are unit vectors (a row of the matrix each new vertex of its split)
+fn mixed_mask<N: Coordinate>(mesh: &LocalMesh<N>, x: usize) -> Option<(Vec<RBig>, Vec<usize>)> {
+    // The faces round x in order: each one's corner after x (its edge to the next face) and its diagonal
+    let mut after: HashMap<usize, (usize, usize, Option<usize>)> = HashMap::new();
+    for &t in mesh.faces(x) {
+        let face = &mesh.loops[t];
+        let (k, n) = (face.iter().position(|v| *v == x)?, face.len());
+        after.insert(face[(k + n - 1) % n], (t, face[(k + 1) % n], (n == 4).then(|| face[(k + 2) % 4])));
+    }
+    let mut ring: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    let mut y = *after.keys().min()?;
+    for _ in 0..after.len() {
+        let (t, next, diagonal) = *after.get(&y)?;
+        ring.push((y, mesh.loops[t].len(), diagonal));
+        y = next;
+    }
+    let sizes: Vec<usize> = ring.iter().map(|r| r.1).collect();
+    let turned = |r: usize| -> Vec<usize> { sizes[r..].iter().chain(&sizes[..r]).copied().collect() };
+    let turn = (0..ring.len()).min_by_key(|r| turned(*r))?;
+    ring.rotate_left(turn);
+    let key: Vec<usize> = ring.iter().map(|r| r.1).collect();
+    let mut roles = vec![x];
+    roles.extend(ring.iter().map(|r| r.0));
+    roles.extend(ring.iter().filter(|r| r.1 == 4).filter_map(|r| r.2));
+    let mut masks = MIXED_MASKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(found) = masks.get_or_insert_with(HashMap::new).get(&key) {
+        return Some((found.clone(), roles));
+    }
+    let m = ring.len();
+    // The fan: center 0, edge neighbors 1..m, diagonals after; face i between edges i and i + 1
+    let quads: Vec<usize> = (0..m).filter(|i| key[*i] == 4).collect();
+    let diag: HashMap<usize, usize> = quads.iter().enumerate().map(|(j, i)| (*i, m + 1 + j)).collect();
+    let loops: Vec<Vec<usize>> = (0..m)
+        .map(|i| {
+            let (e0, e1) = (1 + i, 1 + (i + 1) % m);
+            if key[i] == 4 { vec![0, e1, diag[&i], e0] } else { vec![0, e1, e0] }
+        })
+        .collect();
+    let count = 1 + m + quads.len();
+    let points: HashMap<usize, Vec<IBig>> = (0..count).map(|r| (r, (0..count).map(|c| IBig::from((r == c) as u8)).collect())).collect();
+    let mut valence: HashMap<usize, usize> = (0..count).map(|r| (r, 99)).collect();
+    valence.insert(0, m);
+    let (finer, _, ids) = LocalMesh::new(0, points, valence, loops, IBig::ONE, BTreeSet::new()).split();
+    let mut new = vec![*ids.get(&Made::Vertex(0))?];
+    for i in 0..m {
+        new.push(*ids.get(&Made::Edge(0, 1 + i))?);
+    }
+    for i in &quads {
+        new.push(*ids.get(&Made::Face(*i))?);
+    }
+    let below: dashu::integer::UBig = finer.scale.clone().try_into().ok()?;
+    let rows: Vec<Vec<RBig>> = new.iter().map(|y| finer.points[y].iter().map(|c| RBig::from_parts(c.clone(), below.clone())).collect()).collect();
+    // l S = l, sum l = 1: (S^T - I) l = 0, the last row swapped for the sum
+    let one = RBig::ONE;
+    let mut a: Vec<Vec<RBig>> = (0..count).map(|i| (0..count).map(|j| if i == j { &rows[j][i] - &one } else { rows[j][i].clone() }).collect()).collect();
+    a[count - 1] = vec![RBig::ONE; count];
+    let mut b = vec![vec![RBig::ZERO]; count];
+    b[count - 1] = vec![RBig::ONE];
+    let found: Vec<RBig> = solve_exactly(&a, &b)?.into_iter().map(|row| row[0].clone()).collect();
+    masks.get_or_insert_with(HashMap::new).insert(key, found.clone());
+    Some((found, roles))
 }
 
 /// A X = B for square A, B with any number of columns: X, exactly (Gaussian elimination); None if A is singular

@@ -1,7 +1,8 @@
 """Golden vectors for the engine's subdivide module (a few faces of a mesh split by their scheme's rules, exactly),
 from the add-on's Python (subdivision.LocalMesh and LoopMesh) on small meshes: a cube and a torus of quads
 (Catmull-Clark: corners of three, all regular), an open grid of quads (a boundary), a tetrahedron and an octahedron
-(Loop's, with Warren's weights: corners of three and of four) and an open fan of triangles.
+(Loop's, with Warren's weights: corners of three and of four), an open fan of triangles, and a capped cylinder
+(quads and triangles together, Stam and Loop's: "sides" 0).
 
     <Blender's python> -I tools/record_engine_subdivide.py vectors/engine/subdivide.json <a built core's folder>
 
@@ -71,6 +72,24 @@ def fan(n=3):
     return points, loops
 
 
+def cylinder(around=5, rings=3):
+    """Quads round its side, a fan of triangles on each end (quads and triangles together: Stam and Loop's)"""
+    points, loops = {}, []
+    for k in range(rings):
+        for j in range(around):
+            points[k * around + j] = (31 * ((j * 7) % around) - 9 * j * j, 17 * j - 4 * k * k, 40 * k + j)
+    for k in range(rings - 1):
+        for j in range(around):
+            loops.append((k * around + j, k * around + (j + 1) % around, (k + 1) * around + (j + 1) % around,
+                          (k + 1) * around + j))
+    low, high = rings * around, rings * around + 1
+    points[low], points[high] = (3, 5, -30), (-2, 7, 40 * rings + 25)
+    for j in range(around):
+        loops.append((low, (j + 1) % around, j))
+        loops.append((high, (rings - 1) * around + j, (rings - 1) * around + (j + 1) % around))
+    return points, loops
+
+
 def told(mesh, split=True):
     """A mesh as the vectors keep it, with its answers (and its split's children)"""
     ids = sorted(mesh.points)
@@ -117,10 +136,11 @@ def shape_told(shape, depth):
 
 cases = []
 for name, make, kind in (("cube", cube, 4), ("torus of quads", torus, 4), ("open grid of quads", grid, 4),
-                         ("tetrahedron", tetrahedron, 3), ("octahedron", octahedron, 3), ("open fan of triangles", fan, 3)):
+                         ("tetrahedron", tetrahedron, 3), ("octahedron", octahedron, 3), ("open fan of triangles", fan, 3),
+                         ("capped cylinder", cylinder, 0)):
     points, loops = make()
     valence, boundary = closed(loops)
-    Mesh = subdivision.LocalMesh if kind == 4 else subdivision.LoopMesh
+    Mesh = subdivision.LocalMesh if kind == 4 else subdivision.LoopMesh if kind == 3 else subdivision.QuadTriMesh
     mesh = Mesh(points, valence, loops, 1, boundary)
     whole = told(mesh)
     first = whole.pop("finer")
