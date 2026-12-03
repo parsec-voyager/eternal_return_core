@@ -19,7 +19,6 @@ use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
-use eternal_return_engine::cells::Floor;
 use eternal_return_engine::chart::{Chart, V3};
 use eternal_return_engine::mesh::Key;
 use eternal_return_engine::motion::Motion;
@@ -123,7 +122,7 @@ pub struct ErSurfaceMap {
     below: Option<Below>,
     height: f64,
     /// Finished builds' bars until they're written
-    ready: BTreeMap<i64, Floor>,
+    ready: BTreeMap<i64, workers::LevelMesh>,
     nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
     surface: Option<Gd<MeshInstance3D>>,
     /// The map's 3D frames (frames.rs), if it has them
@@ -136,6 +135,8 @@ pub struct ErSurfaceMap {
     placed: usize,
     stopped: &'static str,
     spent: f64,
+    /// The tick's parts' time (s): the point below, the floor's decisions, its finish
+    parts: [f64; 6],
     ticks: u64,
     base: Base<Node3D>,
 }
@@ -172,6 +173,7 @@ impl INode3D for ErSurfaceMap {
             placed: 0,
             stopped: "",
             spent: 0.0,
+            parts: [0.0; 6],
             ticks: 0,
             base,
         }
@@ -498,7 +500,7 @@ impl ErSurfaceMap {
             )
         });
         GString::from(format!(
-            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms{frames}",
+            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}){frames}",
             self.levels,
             self.loops,
             self.recenters,
@@ -508,7 +510,13 @@ impl ErSurfaceMap {
             ready.len(),
             waiting,
             running,
-            ms
+            ms,
+            1000.0 * self.parts[0] / self.ticks.max(1) as f64,
+            1000.0 * self.parts[1] / self.ticks.max(1) as f64,
+            1000.0 * self.parts[2] / self.ticks.max(1) as f64,
+            1000.0 * self.parts[3] / self.ticks.max(1) as f64,
+            1000.0 * self.parts[4] / self.ticks.max(1) as f64,
+            1000.0 * self.parts[5] / self.ticks.max(1) as f64
         ).as_str())
     }
 }
@@ -535,35 +543,14 @@ impl ErSurfaceMap {
     }
 
     /// Level d's finished build written as a mesh (none if it came out empty), showing shown of its colors
-    fn write_level(&mut self, map: &Map, d: i64, bars: &Floor, shown: f64) {
-        if bars.sizes.is_empty() {
+    fn write_level(&mut self, map: &Map, d: i64, level: workers::LevelMesh, shown: f64) {
+        if level.indices.is_empty() {
             if let Some(mut node) = self.nodes.remove(&d) {
                 node.queue_free();
             }
             return;
         }
-        let table = map.level_colors(d);
-        let (mut vertices, mut normals, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let mut at = 0usize;
-        for (bar, &size) in bars.sizes.iter().enumerate() {
-            let size = size as usize;
-            let p: Vec<V3> = (at..at + size)
-                .map(|c| [bars.corners[3 * c] as f64, bars.corners[3 * c + 1] as f64, bars.corners[3 * c + 2] as f64])
-                .collect();
-            at += size;
-            let normal = polygon_normal(&p);
-            let c = table.get(bars.codes[bar].max(0) as usize).copied().unwrap_or(map.colors.outline);
-            let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
-            let first = vertices.len() as i32;
-            for q in &p {
-                vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
-                normals.push(normal);
-                colors.push(color);
-            }
-            for i in 1..size as i32 - 1 {
-                indices.extend([first, first + i, first + i + 1]);
-            }
-        }
+        let workers::LevelMesh { vertices, normals, colors, indices } = level;
         let mesh = array_mesh(vertices, normals, colors, indices);
         let material = self.material(shown, map.colors.floor);
         let mut node = match self.nodes.get(&d) {
@@ -593,11 +580,14 @@ impl ErSurfaceMap {
         self.stopped = "start";
         let now = self.clock.elapsed().as_secs_f64();
         let chart = map.chart();
+        let part = std::time::Instant::now();
         self.keep_world(&map, &chart);
+        self.parts[4] += part.elapsed().as_secs_f64();
         let camera = self.drone.shown().position;
         let Some(world) = self.world.clone() else { return };
         let text = self.text.clone();
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
+        let part = std::time::Instant::now();
         let found = match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, start.clone())) {
             Ok(found) => found,
             Err(error) => {
@@ -605,6 +595,7 @@ impl ErSurfaceMap {
                 return;
             }
         };
+        self.parts[0] += part.elapsed().as_secs_f64();
         self.height = (found.height.abs() * map.rho).max(1e-300);
         if !self.started {
             // The drone sized at the first point below: DRONE_HEIGHT of its meters over the surface
@@ -660,6 +651,7 @@ impl ErSurfaceMap {
             foot: found.foot,
         };
         // (asked again if a smooth chart's trees lacked something: the builds finished kept for it)
+        let part = std::time::Instant::now();
         let decided = match map.asked(|| {
             self.floor.tick(&mut self.motion, &at, camera, settings.clone(), &map.tunables, now, now, false, true, finished.clone())
         }) {
@@ -673,11 +665,13 @@ impl ErSurfaceMap {
                 return;
             }
         };
+        self.parts[1] += part.elapsed().as_secs_f64();
+        let acting = std::time::Instant::now();
         for action in &decided.actions {
             match action {
                 Action::Write { d, shown } => {
-                    if let Some(bars) = self.ready.remove(d) {
-                        self.write_level(&map, *d, &bars, *shown);
+                    if let Some(level) = self.ready.remove(d) {
+                        self.write_level(&map, *d, level, *shown);
                     }
                 }
                 Action::Drop { d } => {
@@ -722,6 +716,8 @@ impl ErSurfaceMap {
                 }
             }
         }
+        self.parts[5] += acting.elapsed().as_secs_f64();
+        let part = std::time::Instant::now();
         let done = match map.asked(|| self.floor.finish(&at, &decided.wanted, decided.covered)) {
             Ok(done) => done,
             Err(error) => {
@@ -729,6 +725,7 @@ impl ErSurfaceMap {
                 return;
             }
         };
+        self.parts[2] += part.elapsed().as_secs_f64();
         // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
@@ -776,8 +773,10 @@ impl ErSurfaceMap {
                 || *reach > 10.0 * SURFACE_REACH * clip_end
         });
         if stale {
+            let part = std::time::Instant::now();
             let reach = SURFACE_REACH * clip_end;
             let mesh = surface_about(&map, &chart, &world, camera, reach);
+            self.parts[3] += part.elapsed().as_secs_f64();
             if let Some(surface) = self.surface.as_mut() {
                 surface.set_mesh(&mesh.unwrap_or_else(ArrayMesh::new_gd));
             }
@@ -1070,7 +1069,7 @@ fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) 
     Some(array_mesh(vertices, normals, colors, indices))
 }
 
-fn polygon_normal(p: &[V3]) -> Vector3 {
+pub(crate) fn polygon_normal(p: &[V3]) -> Vector3 {
     if p.len() < 3 {
         return Vector3::UP;
     }

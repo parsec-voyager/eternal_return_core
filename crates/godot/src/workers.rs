@@ -23,12 +23,52 @@ pub struct Job {
     pub levels: i64,
 }
 
-/// A build finished: its level, the world it was built in (its text), its bars and record (or why it failed), and
+/// A built level's mesh as Godot takes it (its bars' corners, each bar's normal and color on each, the triangles'
+/// corners), made on the worker: a smooth map's levels are tens of thousands of bars each, cut to follow the surface,
+/// and laid out on the frame's thread they took 6 to 17 ms of it a level
+pub struct LevelMesh {
+    pub vertices: Vec<godot::prelude::Vector3>,
+    pub normals: Vec<godot::prelude::Vector3>,
+    pub colors: Vec<godot::prelude::Color>,
+    pub indices: Vec<i32>,
+}
+
+/// A level's bars as its mesh's arrays, colored by its level's table
+pub fn level_mesh(map: &Map, d: i64, bars: &Floor) -> LevelMesh {
+    use godot::prelude::{Color, Vector3};
+    let table = map.level_colors(d);
+    let corners: usize = bars.sizes.iter().map(|s| *s as usize).sum();
+    let (mut vertices, mut normals, mut colors, mut indices) =
+        (Vec::with_capacity(corners), Vec::with_capacity(corners), Vec::with_capacity(corners), Vec::with_capacity(3 * corners));
+    let mut at = 0usize;
+    for (bar, &size) in bars.sizes.iter().enumerate() {
+        let size = size as usize;
+        let p: Vec<eternal_return_engine::chart::V3> = (at..at + size)
+            .map(|c| [bars.corners[3 * c] as f64, bars.corners[3 * c + 1] as f64, bars.corners[3 * c + 2] as f64])
+            .collect();
+        at += size;
+        let normal = crate::polygon_normal(&p);
+        let c = table.get(bars.codes[bar].max(0) as usize).copied().unwrap_or(map.colors.outline);
+        let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
+        let first = vertices.len() as i32;
+        for q in &p {
+            vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
+            normals.push(normal);
+            colors.push(color);
+        }
+        for i in 1..size as i32 - 1 {
+            indices.extend([first, first + i, first + i + 1]);
+        }
+    }
+    LevelMesh { vertices, normals, colors, indices }
+}
+
+/// A build finished: its level, the world it was built in (its text), its mesh and record (or why it failed), and
 /// how long it ran (s)
 pub struct Done {
     pub d: i64,
     pub text: String,
-    pub result: Result<(Floor, Built), String>,
+    pub result: Result<(LevelMesh, Built), String>,
     pub ran: f64,
 }
 
@@ -93,7 +133,7 @@ impl Workers {
                             job
                         };
                         let began = Instant::now();
-                        let result = run(&map, &job);
+                        let result = run(&map, &job).map(|(bars, built)| (level_mesh(&map, job.d, &bars), built));
                         let ran = began.elapsed().as_secs_f64();
                         let mut queue = lock.lock().expect("the queue's lock");
                         queue.running.remove(&job.d);
