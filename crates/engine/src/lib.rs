@@ -66,6 +66,7 @@ pub mod level;
 pub mod mesh;
 pub mod mesh_giants;
 pub mod mesh_pieces;
+pub mod motif;
 pub mod motion;
 pub mod near;
 pub mod numbers;
