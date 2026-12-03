@@ -121,8 +121,10 @@ var marks := 0
 var screen_layer: OpenXRCompositionLayerEquirect
 var screen_canvas: Control
 var horizon_layer: OpenXRCompositionLayerEquirect
-## The horizon's picture and the parts it was drawn with (main.hud's horizon_parts: redrawn when they change)
+## The horizon's picture and the parts it was drawn with (main.hud's horizon_parts: redrawn when they change), and its
+## viewport (drawn once each time: redrawing the unchanging picture every frame cost the GPU 7% of its frame)
 var horizon_texture: ImageTexture
+var horizon_view: SubViewport
 var horizon_drawn := {}
 var velocity_layer: OpenXRCompositionLayerQuad
 var font: FontVariation
@@ -186,7 +188,7 @@ func start(owner_main) -> void:
 	screen_canvas.draw.connect(draw_screen)
 	screen_view.add_child(screen_canvas)
 	screen_layer = equirect(screen_view, SCREEN_SIDE, SCREEN_UP, SCREEN_DOWN, 3)
-	var horizon_view := viewport(Vector2i(HORIZON_COLUMNS, roundi(180.0 * HORIZON_PPD)))
+	horizon_view = viewport(Vector2i(HORIZON_COLUMNS, roundi(180.0 * HORIZON_PPD)))
 	var horizon := TextureRect.new()
 	horizon_drawn = main.hud.horizon_parts.duplicate()
 	horizon_texture = ImageTexture.create_from_image(horizon_picture(horizon_drawn))
@@ -195,6 +197,9 @@ func start(owner_main) -> void:
 	horizon.size = Vector2(horizon_view.size)
 	horizon_view.add_child(horizon)
 	horizon_layer = equirect(horizon_view, 180.0, 90.0, 90.0, 1)
+	redraw_horizon()
+	# Drawn once into the layer's image only while the session runs: again each time it's shown (the headset woken)
+	XRServer.find_interface("OpenXR").session_visible.connect(redraw_horizon)
 	var velocity_view := viewport(Vector2i(VELOCITY_PX, VELOCITY_PX))
 	var marker := Control.new()
 	marker.size = Vector2(velocity_view.size)
@@ -544,6 +549,12 @@ func viewport(size: Vector2i) -> SubViewport:
 	return v
 
 
+## The horizon's picture drawn into its layer once (the layer keeps showing it: Godot gives a viewport drawn once a
+## static image)
+func redraw_horizon() -> void:
+	horizon_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
 ## An equirect layer at infinity under the origin showing v: side degrees either side of its -z, up above, down below,
 ## order among the layers (higher: over)
 func equirect(v: SubViewport, side: float, up: float, down: float, order: int) -> OpenXRCompositionLayerEquirect:
@@ -627,6 +638,7 @@ func draw_hud() -> void:
 	if main.hud.horizon_parts != horizon_drawn:
 		horizon_drawn = main.hud.horizon_parts.duplicate()
 		horizon_texture.update(horizon_picture(horizon_drawn))
+		redraw_horizon()
 	if horizon_layer.visible:
 		# Its poles the map's up and down, its azimuth fixed in the world (the world's x along up's square, or its z when
 		# up is near x), so the checkers move as the drone turns
