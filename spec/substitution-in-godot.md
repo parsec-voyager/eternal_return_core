@@ -1,0 +1,222 @@
+# Substitution maps (Penrose, Darb-i Imam) in the Godot host: what's missing, in order
+
+The Godot host (`crates/godot`: `ErSurfaceMap`) flies cells maps only. Their whole in-flight floor lives in the
+engine: `cell_floor::CellFloor` (tick, collect, finish), `tick::measure`, `settle::decide`, `records::Records`,
+`giants::Giants`, and the build `cell_floor::build` -> `cells::floor`. A substitution map's floor is driven by the
+add-on's Python (`eternal_return/surface_substitution.py`), which calls engine kernels one at a time through
+`crates/python`. This is the list of what that Python still does that a host without Python needs, in dependency
+order. "SS" is `surface_substitution.py`; line counts are Rust lines without tests.
+
+## What the engine has already (both hosts use it, or can)
+
+| Engine | The add-on's Python it ports | Vectors |
+|---|---|---|
+| `rule::Rule` (`Rule::shared("penrose" / "darb_imam")`, tables in `crates/engine/rules/*.json`) | `substitution.Rule`, `penrose.py`, `darb_imam.py` tables | `rules.json` |
+| `level::Tiles`, `level::children` | `SS.level_below` (the tiles) | `level.json` |
+| `keep::keep_near`, `place_roots`, `side_offsets`, `exact_point(_on)`, `from_point`; `keep::Frames`, `Root`, `Center`, `World` | `SS.Level.keep_near` (its body), `place_root(s)`, `side_offsets`, `Faces.uv_exact` | `keep.json` |
+| `bars::level_bars` | `SS.level_bars` / `core_bars` (box_cut, split_along, halve_off, covering) | `bars.json` |
+| `tiling::split_near_flat`, `clip_half_planes` | `tiling.py` | `split_near.json`, `clip.json` |
+| `inside::bar`, `bar_indexed`, `Index` | `SS.bar_at`, `level_tiles` | `inside.json` |
+| `tick::measure` with `Shrink::Rule`, `tick::surface_tile` | `FloorTick._take` up to the giant levels' edge, `SS.surface_tile` | cells flights only |
+| `settle::decide`, `records::Records`, `motion::Motion` | `FloorTick.given/act/carry_out`, `SS.Drawn`, `stale`, `schedule.Motion` | `settle.json`, `motion.json` |
+| `below::below`, `below::World`, `below::Places` (k = 2 on a rule's map) | `surface.Below`, `surface.World`, `surface.transform` | (cells flights) |
+| `near::lattice_near` / `lattice_given`, `pieces::giant_pieces`, `layout`, `frames::due`, `view` | `parts_substitution.rhombs_near`, `pieces_near`, `finish_near`; `parts.py` kernels | `near.json`, `pieces.json`, `frames.json` |
+| **`kept::Kept`** (this branch: piece 1) | `SS.Level` (whole-number half), `level_zero`, `level_below`, `Level.take`, `Level.reroot` | `kept.json` |
+
+So every *kernel* of a substitution floor build exists. What's missing is everything that holds them together: the
+level a build starts from, the store of kept levels, the exact point below per face, the build as one call, the
+giant levels' answers from tiles, the tick, the map file and the node.
+
+## The tick, function by function: cells (in the engine) against substitution (still Python)
+
+| Step of `FloorTick` | Cells: engine | Substitution: missing |
+|---|---|---|
+| `_take`: height, foot, velocity, wait, flown | `CellFloor::tick` (`Motion`, `tick::drone`) | same code; nothing missing |
+| `_take`: r, tile0, px0, finest, plain, drawable | `tick::measure(.., Shrink::Cells(k), ..)` | `Shrink::Rule(rule)` exists; no caller passes it (piece 8) |
+| `_take`: `collect()` | `CellFloor::collect` | same code |
+| `_take`: `kept_levels(.., drawable - 1, foot_soon, reach, lowest=drawable - 1)` | none needed (cells are found anew) | `Levels::kept_levels` (piece 5), needs `Centers` (piece 3) and `Kept` (pieces 1, 4) |
+| `_take`: the giant levels' edge (`giant_answer` x EDGE_LEVELS) | `Giants::edge` -> `Giants::answer` -> `inside::cell` | `Giants::answer` from a kept level's tiles: `inside_bar` (piece 7) |
+| `_take`: `let_go(st, finest + 2)` | none needed | `Levels::let_go` (piece 5) |
+| `act` in flight: `floor_decide` | `Records::decide` -> `settle::decide` | same code |
+| `carry_out`: "ask" -> `build()` -> `want_tiles` + `build_level` on a worker | host's workers -> `cell_floor::build` | `Levels::want_tiles` (piece 5); `sub_floor::build` (piece 6) |
+| `decide_here` (a start, no workers) | host builds every level (`Ticked::Start`) | same host code once piece 6 is there |
+| `finish`: places, tint, push order | `CellFloor::finish` -> `Giants::tint` | `Giants::tint` with the tiles' source (piece 7) |
+| a build: `built_from_tiles` = `tiles()` + `built_level` | `cell_floor::build` = `below` + `cells::floor` | pieces 4, 5, 6 |
+
+## The pieces, in dependency order
+
+### 1. `kept.rs`: a level as it's kept (DONE on this branch, 170 lines)
+
+`kept::Kept { d, world, center, window, scale, roots: BTreeMap<i64, keep::Root>, tiles: level::Tiles, rel }`,
+`Kept::zero()`, `below()`, `take()`, `reroot()`, `kept::COEF_LIMIT`.
+- Ports: `SS.Level.__init__`, `set_tiles`, `take`, `reroot`, `moved_root`; `SS.level_zero` (the faces to take are
+  the caller's: `near_faces()` shallow, `Centers.uv`'s deep); `SS.level_below` (roots LAMBDA times the parent's).
+- Verified: `tools/record_engine_kept.py` -> `vectors/engine/kept.json` (4 walks, Penrose flat and curved roots,
+  Darb-i Imam with its straddling children; 12,000 tiles, the roots moved at limits of 1 to 5); `tests/kept.rs` to the last digit
+  (places to a last bit: numpy's BLAS order).
+
+### 2. `faces.rs`: a labeled mesh's faces (about 180 lines)
+
+`faces::Faces { frames: keep::Frames, tiles: Vec<Vec<rule::Tile>>, middle: Vec<V3>, radius: Vec<f64> }` with
+`Faces::near(world, center, window) -> Vec<i64>` and `Faces::ideal_exact(f, u, v) -> (Q5, Q5)`; a bridge
+`keep::World::of(&below::World, chart)` (the tick's world is `below::World`: N, face, U, V; `keep.rs` takes n, rho and
+the anchor's exact point: today only the Python binding makes one, `py_levels::world_of`).
+- Ports: `SS.Faces` as data (`ev_x`, `ev_y`, `q_ev_x`, `q_ev_y`, `sigma`, `sigma_hi`, `clip`, `polygon`,
+  `side_normals`, `side_lengths`, `tiles`, `middle`, `radius`), `Faces.ideal_exact`, `uv_float`, `SS.near_faces`.
+  NOT `Faces.__init__` / `rhombs()` / `pieces()`: those read Blender mesh attributes and run an SVD; the exporter
+  writes their results (piece 9), as it writes `faces.sigma` for cells maps today.
+- Verified: `keep.json`'s cases already carry a surface's frames as the binding takes them (the loader's shape);
+  `near_faces`: extend `tools/record_engine_keep.py` (shallow cases: the faces level 0 took).
+- Godot: `map.rs` loads it; shared read-only by the tick and the workers.
+
+### 3. `centers.rs`: the point below as each face near it sees it (about 220 lines)
+
+`centers::centers(mesh, chart, faces, world, under: &tick::Under, foot, window) -> Result<Centers, Stop>`,
+`Centers { uv: BTreeMap<i64, (RBig, RBig)>, seen: BTreeMap<i64, keep::Center> }` (`seen` is what
+`keep::keep_near` takes today from Python).
+- Ports: `SS.Centers.__init__`, `side_uv`, `side_t`, `SS.exact_offset` (flat: `chart.point_q5` less the anchor, as
+  `keep::Ctx::root_place` does it; smooth: `Chart::point_q5` with the Need restart). Walks faces across sides
+  (`Mesh::across`), needs each side's edge and corner order across it (`top._side_edge`, `_corners`: check
+  `mesh.rs` has the match of sides; else add it), a 3x2 least-squares step on `Chart::jacobian`.
+- Verified: new block in `tools/record_engine_keep.py`: the recorded keep_near calls
+  (`~/blender_tests/recorded_calls/*`) carry `(world, faces, centers, window, center)`; record each `Centers`'
+  `uv`, `extra`, `ideal` and the `Below` it was made from (`surface.Below(world, center)`). `uv` holds a float
+  least-squares step: compare the faces placed exactly and `uv` / `extra` to ~1e-12 relative (numpy's lstsq is an
+  SVD; a QR or normal-equation solve differs in last bits), the first face's exactly.
+
+### 4. The kept level's float half (about 230 lines, in `kept.rs`)
+
+`Kept::keep_near(rule, chart, faces, world, centers, window, center)` (calls `keep::keep_near`, then `take`, drops
+roots of faces left without tiles, sets `center` / `window`, `reroot(COEF_LIMIT)`), `Kept::face_params()`
+(`keep::place_roots`; on a smooth chart through `keep::Ctx`), `Kept::face_sides()` (`keep::side_offsets` -> the
+per-tile normals and offsets `bars::Tiles::sides` takes), `Kept::rebased(places, here)`, `Kept::covers()`,
+`Kept::placed_at()`, `Kept::index()` (the `inside::Index` kept on a level, shared by `rebased()` copies).
+- Ports: `SS.Level.keep_near` (its tail), `face_params`, `place_roots`, `take_placed`, `face_sides`, `outside`,
+  `copy`, `SS.rebased`, `covers`, `placed_at`, `origin_of`, `level_tiles`.
+- Verified: `keep.json` (rows kept, window, roots placed: the wrapper's results are asserted from the same cases;
+  its "exact" block has `place_roots` and `side_offsets`); `rebased`: the add-on's
+  `tools/probes/transform_check.py` cases.
+
+### 5. `levels.rs`: the map's kept levels (about 380 lines)
+
+`levels::Levels` (a `Mutex` over `BTreeMap<i64, Arc<Kept>>`, the builds' needs, and the levels being cut with a
+`Condvar`): `cut_levels()`, `kept_levels()`, `tiles()`, `kept()`, `parent_of()`, `want_tiles()`,
+`wanted_window()`, `keep_copy()`, `let_go()`; constants `SLACK`, `SLACK_TILES`, `KEPT_ASKED`, `NEED_TIME`,
+`NEED_MOST`, `PAD_STRETCH`, `TRIM_MIN`.
+- Ports: `SS.State` (levels, needs, cutting, lock), `SS.cut_levels`, `kept_levels`, `tiles`, `kept`, `parent_of`,
+  `want_tiles`, `wanted_window`, `keep_copy`, `for_build`, `let_go`. (`background.waiting()` / `give_way()` have no
+  counterpart: no interpreter lock.)
+- Verified: no vectors exist for the store. New recorder `tools/record_engine_levels.py`, run under Blender headless
+  on a map (`Blender -b plane_penrose_frames.blend --python ...`, in the style of the add-on's `tools/checks`):
+  a fixed list of (world, center, d, window) asks through `SS.tiles()` and `SS.kept_levels()` on a fresh `State`,
+  recording each returned level (`state()` of `record_engine_kept.py`) and its window. Plus a property test in Rust:
+  shallow, the tiles a descent keeps are those `keep_near` keeps of the whole level.
+
+### 6. `sub_floor::build`: a level's build in one call (about 220 lines)
+
+`sub_floor::build(map: &BuildMap, levels: &Levels, world, ask: &cell_floor::BuildAsk) -> Result<(cells::Floor, records::Built), Stop>`.
+- Ports: `SS.built_from_tiles`, `built_level` (trim if overbuilt, `reroot(COARSE_COEF)`, the level's bars,
+  `split_near_flat`, the record), `core_bars` (the arrays `bars::level_bars` takes: `face_params`, `face_sides`,
+  each (kind, mirror)'s bars), `holds`, `urgent_below`, `keep_copy`.
+- The tail (bars -> split near the camera -> `Built`) is `cells::floor`'s and `cell_floor::build`'s already: factor
+  it out of them rather than write it twice.
+- Verified: the add-on's recorded builds (`~/blender_tests/recorded_builds/{plane_penrose_frames,
+  sphere_penrose_frames,darb_torus_frames}{,_deep}`: `built_level` calls sampled over 200 s dives, replayed by
+  `tools/checks/replay_builds.py`). New recorder `tools/record_engine_built.py` cuts a dozen of them to JSON (the
+  surface, the level as it went in, the arguments; corners, sizes, codes and the record out), compared as the
+  add-on's `tools/checks/level_bars.py` compares (polygons as sets by outline).
+
+### 7. `giants.rs` for a rule (about 180 lines)
+
+`Giants::answer` takes its level's answer from a source: `inside::cell` (cells, as now) or
+`sub_floor::inside_bar(levels, centers, faces, rule, bars, here, d)`; `Giants::edge` asks
+`Levels::kept_levels(lowest = d)` first for a level not kept.
+- Ports: `SS.giant_answer` (the substitution branch), `inside_bar`, `bar_at`, `bars_by_kind`; the edge loop's
+  `kept_levels` in `FloorTick._take`; `giant_tint` and `Walked` are shared already (`Giants::tint`).
+- Verified: `inside.json` (bar_at's cases); for the whole answer, extend the add-on's
+  `tools/probes/giants_check.py` + `tint_exact.py` recordings to a Penrose plane deep dive (a recorder
+  `tools/record_engine_giants.py`: (below, level, centers) -> (found, clearance)).
+
+### 8. The tick for a rule (about 160 lines changed)
+
+`cell_floor::CellFloor` becomes the floor of either kind: `cell_floor::Map` gains
+`lattice: Lattice::{Cells { k, motif }, Rule { rule, faces, levels, bars }}`; `tick()` measures with
+`Shrink::Rule`, keeps the giant levels (`kept_levels`, `let_go(finest + 2)`), and `build_ask()`'s caller tells
+`Levels::want_tiles("floor", d, center, reach * BOX_CORNER or 1)`. Everything else in `tick`, `collect`, `finish`,
+the jobs and `Records` is the same code: one type, not a copy.
+- Ports: `SS.FloorTick.of`, `_take`, `_plan`, `build`, `finish` (their substitution branches).
+- Verified: `tests/tick.rs`, `tests/cell_floor.rs` hold cells flights; record a Penrose plane and a Darb torus
+  flight the same way (the add-on's `tools/probes/measure_check.py`, `cell_floor_check.py` extended to rule maps:
+  each tick's inputs and its decisions).
+
+### 9. The map file: exporter and loader (about 90 lines Python, 170 lines Rust)
+
+`tools/export_map.py` refuses substitution maps (`not surface.is_substitution(o)`). A substitution map's file needs,
+beyond a cells map's:
+- `"rule"`: today `{kinds, orient, middles, radii}` (the bars' tables). Add `"name"` ("penrose", "darb_imam": the
+  tables are built into the engine, `Rule::shared`); a rule the engine hasn't: its whole data as
+  `crates/engine/rules/*.json` has it (`tools/record_engine_rules.py`'s export) under `"data"` -> `Rule::from_json`.
+- `"faces"`: add `ev_x`, `ev_y`, `q_ev_x`, `q_ev_y` (Q(sqrt 5) pairs as fractions' strings), `clip`, `polygon` (ring
+  points), `side_normals`, `side_lengths`, `tiles` (each face's `[kind, rot, mirror, tau]`), `middle`, `radius`
+  (`sigma`, `sigma_hi` are there).
+- `"bars"`: each (kind, mirror) present, not kinds alone: `outlined` and `cores` entries gain `"mirror"`
+  (`map::OwnedBars::borrowed()` hard-codes `mirror: false`; Penrose has mirrored tiles, whose bars are
+  `motif.bars_reversed`). The motif itself (`motif.Hankin`, `motif.Edges`) is not ported: its bars are data.
+- `"inside"`: `SS.bars_by_kind(motif, rule)` (per kind: polygons, reversed, width, counts, edges) and the reach
+  (`INSIDE_REACH * radii.max() / PENROSE_RADIUS`): the giant levels' tint; a cells map's `"pieces"` stays null.
+- `"colors"`: as now (a Hankin motif has one paint: the palette by level).
+- `"constants"`: nothing new if the kept levels' constants live in the engine as `keep.rs`'s do (`FLOAT_N`,
+  `FEW_KEPT`, `MAX_TILES`); `cell_reach` is unused for a rule.
+- `"world"`: `k` is 2; `"frames"`: `parts_substitution`'s settings (piece 11), null until then.
+- `"format": 2` so an old host refuses the file plainly.
+
+### 10. The Godot node (about 220 lines)
+
+`ErSurfaceMap` (`lib.rs`) keeps the one floor type of piece 8 and an `Arc<Levels>`; `workers.rs::run()` calls
+`sub_floor::build` for a rule's map (the workers share `Levels`: `tiles()` cuts there, as on the add-on's worker
+threads); `level_mesh()` and `Map::level_colors()` are unchanged (codes are CORE, STRIP, BLEND times paints, the
+same). The plain surface under the floor (`World::face_about`) and the world's loops (k = 2) are unchanged.
+Checked by flying: export `plane_penrose_frames`, `sphere_penrose_frames`, `darb_torus_frames` (their floors), dive
+and climb on the desktop, compare the levels drawn (count, d range, bars a level) with the add-on's flight harness
+at the same spots; then the headset.
+
+### 11. Frames on substitution maps (about 700 lines engine, 250 Godot): after the floors fly
+
+`parts_substitution.py`: `SubstitutionPieces` (the level's lattice by `near::lattice_near`, laid out by
+`layout`), `built_pieces`, `tiles_pieces`, `levels_pieces` / `giant_levels_pieces` / `giant_faces` /
+`core_ring_faces` (giant windows: `pieces::giant_pieces`), `SubstitutionLattice` (the lattice point below). The
+kernels are ported (`near.json`, `pieces.json`); the builds as whole calls and the Godot `frames.rs` path for a
+rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_tiles("parts", ..)`).
+
+## Sizes
+
+| # | Piece | Rust lines | State |
+|---|---|---|---|
+| 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
+| 2 | `faces.rs` + `keep::World::of` | 180 | |
+| 3 | `centers.rs` | 220 | |
+| 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers) | 230 | |
+| 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 380 | |
+| 6 | `sub_floor::build` | 220 | |
+| 7 | `giants.rs` for a rule (`inside_bar`) | 180 | |
+| 8 | the tick for a rule (one floor type) | 160 | |
+| 9 | map file: exporter (Python) + loader | 90 + 170 | |
+| 10 | Godot node + workers | 220 | |
+| 11 | frames on substitution maps | 700 + 250 | later |
+
+Floors flying in Godot: pieces 1-10, about 2,200 lines of Rust and 90 of Python, plus four recorders
+(`record_engine_levels.py`, `record_engine_built.py`, `record_engine_giants.py`, a `centers` block in
+`record_engine_keep.py`). Pieces 2-4 need no Blender to record; 5-8 need headless Blender flights of the add-on.
+
+## Risks seen while reading
+
+- Smooth charts (`tile_monkey_penrose`, the smooth Darb torus): every chart call in pieces 3-7 can stop at
+  `Stop::Need`; the Godot host's `Map::asked()` retry loop wraps whole calls, so each piece must be safe to call
+  again (as `CellFloor::tick` is: "placing one, a smooth chart may need something of the host").
+- `Kept::reroot` picks the tile nearest the middle by floats; `kept.json` shows the same picks as numpy's on every
+  root it moves, but a near-tie can go the other way. Both picks are valid roots (only the coefficients differ), so
+  recordings downstream of a reroot should compare places, not coefficients.
+- Flat-bars maps only export mirror False bars today; forgetting the mirrored ones draws half of Penrose's tiles
+  with the wrong bars, silently.
+- The record of `tools/record_engine_kept.py`'s children is the installed core's `level_children` (the add-on has
+  no pure-Python path for int64 levels any more); `level.json` holds that kernel to the old Python.
