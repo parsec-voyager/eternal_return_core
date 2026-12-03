@@ -46,6 +46,11 @@ const SELECT_MARGIN: f64 = 1.1;
 /// little before the next selection), and the tangent of half the height its pixels are counted over
 const HEADSET_TANGENTS: (f64, f64) = (1.5, 1.35);
 const HEADSET_HALF_HEIGHT: f64 = 1.1;
+/// The headset's tiles' error, as many times the setting's: its eyes' pictures are some three times the screen's
+/// pixels per angle (about 1,000 a unit of tangent to the screen's 350), and at the setting's 16 pixels it would draw
+/// several times the tiles, each a draw call of its own, where a few hundred are what its processor draws at 72 frames
+/// a second. At 2.5 times, about the detail per angle the screen shows.
+const HEADSET_ERROR: f64 = 2.5;
 
 /// A tile's material: its texture as it is (Google's tiles are unlit photographs), through the Earth's air
 /// (air.gdshaderinc); both sides, as the add-on draws them. CLIP lines are the stand-in's: drawn only within its
@@ -128,8 +133,10 @@ pub struct ErEarth {
     drone: Drone,
     /// How far the lens clip reaches over its clip start (its corners' distance: the view's tangents)
     corner: f64,
-    /// The view's pixels per unit of its tangent (the screen-space error's scale)
+    /// The view's pixels per unit of its tangent (the screen-space error's scale), and the error the tiles are selected
+    /// for there (the setting's; the headset's HEADSET_ERROR times it)
     pixels: f64,
+    target: f64,
     attribution: String,
     /// Which selection the Earth is to the flight's features (look_from() makes it another: a jump)
     selection: u64,
@@ -209,6 +216,7 @@ impl INode3D for ErEarth {
             drone: Drone::default(),
             corner: 2.3,
             pixels: 800.0,
+            target: 16.0,
             attribution: String::new(),
             selection: 0,
             altitude: None,
@@ -378,6 +386,7 @@ impl ErEarth {
         let basis = camera.get_global_transform().basis;
         let (right, above, ahead) = (unit(map_axes(basis.col_a())), unit(map_axes(basis.col_b())), unit(map_axes(-basis.col_c())));
         let headset = XrServer::singleton().find_interface("OpenXR").filter(|x| x.is_initialized());
+        let headset_view = headset.is_some();
         let (tangent_x, tangent_y, pixels) = match headset {
             Some(xr) => {
                 let size = xr.get_render_target_size();
@@ -398,6 +407,7 @@ impl ErEarth {
         };
         self.corner = (1.0 + tangent_x * tangent_x + tangent_y * tangent_y).sqrt();
         self.pixels = pixels;
+        self.target = self.error * if headset_view { HEADSET_ERROR } else { 1.0 };
         let side = |axis: V3, tangent: f64, sign: f64| -> [f64; 4] {
             let n = unit(add(times(ahead, tangent * SELECT_MARGIN), times(axis, sign)));
             [n[0], n[1], n[2], 0.0]
@@ -410,7 +420,7 @@ impl ErEarth {
             side(above, tangent_y, -1.0),
             [-ahead[0], -ahead[1], -ahead[2], far],
         ];
-        Some(View { camera: self.drone.shown().position, forward: ahead, planes, k: pixels, target: self.error })
+        Some(View { camera: self.drone.shown().position, forward: ahead, planes, k: pixels, target: self.target })
     }
 
     /// A tile that came in made its node: a mesh of its parts in Godot's axes from its center, each part's texture in
@@ -600,7 +610,7 @@ impl ErEarth {
         let row = |layer: &[f64], scale_height: f64| {
             Vector4::new(fit(layer[0] / per_meter), fit(layer[1] / per_meter), fit(layer[2] / per_meter), fit(scale_height * per_meter))
         };
-        let error = self.error / self.pixels.max(1.0);
+        let error = self.target / self.pixels.max(1.0);
         server.global_shader_parameter_set(
             "er_air",
             &Vector4::new(fit(height * per_meter), fit((length(camera) * per_meter).min(1e18)), fit(error), 1.0).to_variant(),
