@@ -64,5 +64,6 @@ pub mod settle;
 pub mod tick;
 pub mod smooth;
 pub mod solids;
+pub mod subdivide;
 pub mod tiling;
 pub mod view;

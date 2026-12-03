@@ -1,0 +1,488 @@
+//! A few faces of a mesh split by their subdivision scheme's own rules, exactly (the add-on's subdivision.LocalMesh
+//! and LoopMesh): what a smooth chart's faces with an extraordinary corner are made of, split again and again toward
+//! the corner, and what its shapes' matrices are worked out from.
+//!
+//! - Quads: one Catmull-Clark split. A face's point is its corners' mean; an edge's the mean of its ends and its two
+//!   faces' points; a vertex of n faces (Q + 2 R + (n - 3) P) / n, Q its faces' points' mean, R its edges' middles'.
+//! - Triangles: one Loop split with Warren's weights (a vertex's new point 5/8 itself and 3/(8n) each of its n
+//!   neighbors, 7/16 and 3/16 where three triangles meet; an edge's 3/8 its ends, 1/8 the two corners across):
+//!   rational, where Loop's own cos(2 pi / n) weights aren't.
+//! - The whole mesh's open edges (its boundary) split and smoothed along themselves, by the rim's cubic B-spline.
+//!
+//! A mesh's points are whole numbers over one whole scale (exactly: a split's are whole numbers over that scale times
+//! every rule's denominator), or floats; any number of coordinates (a shape's are unit vectors). A vertex has its
+//! whole ring here when as many of its faces are as it has in the whole mesh (its valence): only then can its split
+//! and its limit be worked out. New vertices are numbered as they're made: the faces' points (quads), then the
+//! edges', in the order the faces' sides first meet them, then the vertices', in the order the faces first meet them.
+
+use dashu::integer::IBig;
+use dashu::rational::RBig;
+use std::collections::{BTreeSet, HashMap};
+
+/// A coordinate: a whole number (over the mesh's scale), or a float
+pub trait Coordinate: Clone + PartialEq + std::fmt::Debug {
+    /// The coordinate of a limit point: a fraction, or a float
+    type Limit: Clone + PartialEq + std::fmt::Debug;
+    const EXACT: bool;
+    fn zero() -> Self;
+    fn plus(&self, other: &Self) -> Self;
+    /// Times a small whole number
+    fn times(&self, k: i64) -> Self;
+    /// A rule's sum over its denominator: exactly, times common / under (common: every rule's denominator's common
+    /// multiple, which the split's scale takes); in floats, times 1 / under
+    fn weighted(&self, common: &IBig, under: u64) -> Self;
+    /// A limit rule's sum over scale times under
+    fn over(&self, scale: &IBig, under: u64) -> Self::Limit;
+}
+
+impl Coordinate for IBig {
+    type Limit = RBig;
+    const EXACT: bool = true;
+
+    fn zero() -> Self {
+        IBig::ZERO
+    }
+
+    fn plus(&self, other: &Self) -> Self {
+        self + other
+    }
+
+    fn times(&self, k: i64) -> Self {
+        self * IBig::from(k)
+    }
+
+    fn weighted(&self, common: &IBig, under: u64) -> Self {
+        self * (common / IBig::from(under))
+    }
+
+    fn over(&self, scale: &IBig, under: u64) -> RBig {
+        let below = scale * IBig::from(under);
+        let (below, sign) = if below < IBig::ZERO { (-below, -1) } else { (below, 1) };
+        RBig::from_parts(self * IBig::from(sign), below.try_into().unwrap_or_default())
+    }
+}
+
+impl Coordinate for f64 {
+    type Limit = f64;
+    const EXACT: bool = false;
+
+    fn zero() -> Self {
+        0.0
+    }
+
+    fn plus(&self, other: &Self) -> Self {
+        self + other
+    }
+
+    fn times(&self, k: i64) -> Self {
+        self * k as f64
+    }
+
+    fn weighted(&self, _common: &IBig, under: u64) -> Self {
+        self * (1.0 / under as f64)
+    }
+
+    fn over(&self, _scale: &IBig, under: u64) -> f64 {
+        self / under as f64
+    }
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+fn lcm(a: u64, b: u64) -> u64 {
+    a / gcd(a, b) * b
+}
+
+/// A regular triangle's 12 control points, as places on its triangular lattice (its corners at (0, 0), (1, 0), (0, 1),
+/// the point across an edge from a corner its ends' sum less the corner): its corners, then their other neighbors
+pub const CONTROL12: [(i32, i32); 12] =
+    [(0, 0), (1, 0), (0, 1), (-1, 0), (-1, 1), (0, -1), (1, -1), (2, -1), (2, 0), (1, 1), (0, 2), (-1, 2)];
+
+/// A few faces of a mesh, all quads (sides 4) or all triangles (sides 3): their corners' points (by vertex id), each
+/// vertex's valence in the whole mesh, the faces (loops of ids) and the scale the points are over
+#[derive(Clone, Debug)]
+pub struct LocalMesh<N: Coordinate> {
+    pub sides: usize,
+    pub points: HashMap<usize, Vec<N>>,
+    pub valence: HashMap<usize, usize>,
+    pub loops: Vec<Vec<usize>>,
+    pub scale: IBig,
+    /// Each vertex's faces here, in order, and the vertices in the order the faces first meet them
+    faces_of: HashMap<usize, Vec<usize>>,
+    order: Vec<usize>,
+    /// The whole mesh's open edges here (a local mesh's own rim isn't one), as (least, greatest) ids, and each vertex
+    /// on one its neighbors along them
+    pub boundary: BTreeSet<(usize, usize)>,
+    rim: HashMap<usize, Vec<usize>>,
+}
+
+/// What made a split's vertex: a face's point, an edge's (its ends, least first), a vertex's
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Made {
+    Face(usize),
+    Edge(usize, usize),
+    Vertex(usize),
+}
+
+fn edge(a: usize, b: usize) -> (usize, usize) {
+    (a.min(b), a.max(b))
+}
+
+impl<N: Coordinate> LocalMesh<N> {
+    pub fn new(
+        sides: usize,
+        points: HashMap<usize, Vec<N>>,
+        valence: HashMap<usize, usize>,
+        loops: Vec<Vec<usize>>,
+        scale: IBig,
+        boundary: BTreeSet<(usize, usize)>,
+    ) -> LocalMesh<N> {
+        let (mut faces_of, mut order): (HashMap<usize, Vec<usize>>, Vec<usize>) = (HashMap::new(), Vec::new());
+        for (t, face) in loops.iter().enumerate() {
+            for &x in face {
+                let faces = faces_of.entry(x).or_insert_with(|| {
+                    order.push(x);
+                    Vec::new()
+                });
+                if faces.last() != Some(&t) {
+                    faces.push(t);
+                }
+            }
+        }
+        let mut rim: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &(a, b) in &boundary {
+            rim.entry(a).or_default().push(b);
+            rim.entry(b).or_default().push(a);
+        }
+        LocalMesh { sides, points, valence, loops, scale, faces_of, order, boundary, rim }
+    }
+
+    fn dims(&self) -> usize {
+        self.points.values().next().map_or(0, |p| p.len())
+    }
+
+    /// The faces of vertex x here
+    pub fn faces(&self, x: usize) -> &[usize] {
+        self.faces_of.get(&x).map_or(&[], |f| f.as_slice())
+    }
+
+    /// Whether as many of x's faces are here as it has in the whole mesh
+    pub fn complete(&self, x: usize) -> bool {
+        self.faces(x).len() == self.valence.get(&x).copied().unwrap_or(usize::MAX)
+    }
+
+    /// The scheme's regular valence: four quads, six triangles
+    fn regular_valence(&self) -> usize {
+        if self.sides == 4 { 4 } else { 6 }
+    }
+
+    /// Whether x is a regular vertex with its whole ring here (never one on the boundary)
+    pub fn regular(&self, x: usize) -> bool {
+        self.valence.get(&x) == Some(&self.regular_valence()) && self.complete(x) && !self.rim.contains_key(&x)
+    }
+
+    /// Whether x is a regular corner for a face of its scheme, its ring here or not
+    pub fn kind_regular(&self, x: usize) -> bool {
+        self.valence.get(&x) == Some(&self.regular_valence()) && !self.rim.contains_key(&x)
+    }
+
+    /// The faces two vertices share, but one
+    fn shared(&self, x: usize, y: usize, not: usize) -> Vec<usize> {
+        self.faces(x).iter().copied().filter(|t| *t != not && self.faces(y).contains(t)).collect()
+    }
+
+    /// Face t's control points (vertex ids): a quad's 4 x 4, row by row (i * 4 + j, i along its u, j along its v, its
+    /// own corners at [1][1], [2][1], [2][2], [1][2]); a triangle's 12, in CONTROL12's order. None unless every corner
+    /// is regular with its whole ring here.
+    pub fn control(&self, t: usize) -> Option<Vec<usize>> {
+        if self.sides == 4 { self.quad_control(t) } else { self.loop_control(t) }
+    }
+
+    fn quad_control(&self, f: usize) -> Option<Vec<usize>> {
+        let face = &self.loops[f];
+        let (c0, c1, c2, c3) = (face[0], face[1], face[2], face[3]);
+        if !face.iter().all(|c| self.regular(*c)) {
+            return None;
+        }
+        let mut g: [[Option<usize>; 4]; 4] = [[None; 4]; 4];
+        (g[1][1], g[2][1], g[2][2], g[1][2]) = (Some(c0), Some(c1), Some(c2), Some(c3));
+        // In a face, the corner beside x that isn't y
+        let beside = |face: &[usize], x: usize, not_y: usize| -> Option<usize> {
+            let k = face.iter().position(|v| *v == x)?;
+            let (a, b) = (face[(k + 1) % 4], face[(k + 3) % 4]);
+            Some(if a == not_y { b } else { a })
+        };
+        // Across each side, the neighbor's two other corners, each next to the side's corner it's beside
+        for ((x, y), (px, py)) in [
+            ((c0, c1), ((1, 0), (2, 0))),
+            ((c1, c2), ((3, 1), (3, 2))),
+            ((c2, c3), ((2, 3), (1, 3))),
+            ((c3, c0), ((0, 2), (0, 1))),
+        ] {
+            let across = self.shared(x, y, f);
+            if across.len() != 1 {
+                return None;
+            }
+            let other = &self.loops[across[0]];
+            g[px.0][px.1] = beside(other, x, y);
+            g[py.0][py.1] = beside(other, y, x);
+        }
+        // The diagonal corners: the fourth vertex of the face round each corner opposite f
+        for (corner, a, b, out) in [
+            (c0, (1, 0), (0, 1), (0, 0)),
+            (c1, (2, 0), (3, 1), (3, 0)),
+            (c2, (3, 2), (2, 3), (3, 3)),
+            (c3, (1, 3), (0, 2), (0, 3)),
+        ] {
+            let (ga, gb) = (g[a.0][a.1]?, g[b.0][b.1]?);
+            let round: Vec<usize> =
+                self.faces(corner).iter().copied().filter(|t| *t != f && self.faces(ga).contains(t) && self.faces(gb).contains(t)).collect();
+            if round.len() != 1 {
+                return None;
+            }
+            g[out.0][out.1] = self.loops[round[0]].iter().copied().find(|v| *v != corner && *v != ga && *v != gb);
+        }
+        let mut out = Vec::with_capacity(16);
+        for row in g {
+            for x in row {
+                out.push(x?);
+            }
+        }
+        Some(out)
+    }
+
+    fn loop_control(&self, f: usize) -> Option<Vec<usize>> {
+        let face = &self.loops[f];
+        let (a, b, c) = (face[0], face[1], face[2]);
+        if !face.iter().all(|x| self.regular(*x)) {
+            return None;
+        }
+        // The corners' fans placed on the triangular lattice, a triangle across an edge at a time
+        let fan: BTreeSet<usize> = [a, b, c].iter().flat_map(|x| self.faces(*x).iter().copied()).collect();
+        let mut place: HashMap<usize, (i32, i32)> = HashMap::from([(a, (0, 0)), (b, (1, 0)), (c, (0, 1))]);
+        let (mut queue, mut seen) = (vec![f], BTreeSet::from([f]));
+        while let Some(g) = queue.pop() {
+            let face = self.loops[g].clone();
+            for s in 0..3 {
+                let (x, y, z) = (face[s], face[(s + 1) % 3], face[(s + 2) % 3]);
+                for h in self.shared(x, y, g) {
+                    if seen.contains(&h) || !fan.contains(&h) {
+                        continue;
+                    }
+                    let w = self.loops[h].iter().copied().find(|v| *v != x && *v != y)?;
+                    let at = (place[&x].0 + place[&y].0 - place[&z].0, place[&x].1 + place[&y].1 - place[&z].1);
+                    if *place.entry(w).or_insert(at) != at {
+                        return None;
+                    }
+                    seen.insert(h);
+                    queue.push(h);
+                }
+            }
+        }
+        let by_place: HashMap<(i32, i32), usize> = place.iter().map(|(v, at)| (*at, *v)).collect();
+        if by_place.len() != place.len() {
+            return None;
+        }
+        CONTROL12.iter().map(|at| by_place.get(at).copied()).collect()
+    }
+
+    /// The faces within rings of t (sharing a corner, again and again) as a mesh of their own, and t's index there
+    pub fn around(&self, t: usize, rings: usize) -> (LocalMesh<N>, usize) {
+        let mut keep: BTreeSet<usize> = BTreeSet::from([t]);
+        for _ in 0..rings {
+            let more: Vec<usize> =
+                keep.iter().flat_map(|f| self.loops[*f].iter()).flat_map(|x| self.faces(*x).iter().copied()).collect();
+            keep.extend(more);
+        }
+        let order: Vec<usize> = keep.into_iter().collect();
+        let loops: Vec<Vec<usize>> = order.iter().map(|f| self.loops[*f].clone()).collect();
+        let used: BTreeSet<usize> = loops.iter().flatten().copied().collect();
+        let mesh = LocalMesh::new(
+            self.sides,
+            used.iter().map(|x| (*x, self.points[x].clone())).collect(),
+            used.iter().map(|x| (*x, self.valence[x])).collect(),
+            loops,
+            self.scale.clone(),
+            self.boundary.iter().copied().filter(|e| used.contains(&e.0) && used.contains(&e.1)).collect(),
+        );
+        let at = order.iter().position(|f| *f == t).unwrap_or(0);
+        (mesh, at)
+    }
+
+    /// A sum of points, each times a small whole number
+    fn sum(&self, terms: &[(usize, i64)]) -> Vec<N> {
+        let mut out = vec![N::zero(); self.dims()];
+        for (x, k) in terms {
+            let p = &self.points[x];
+            for (o, c) in out.iter_mut().zip(p) {
+                *o = o.plus(&c.times(*k));
+            }
+        }
+        out
+    }
+
+    /// A triangle mesh's vertex's neighbors (each once)
+    fn ring(&self, x: usize) -> Vec<usize> {
+        let all: BTreeSet<usize> =
+            self.faces(x).iter().flat_map(|t| self.loops[*t].iter().copied()).filter(|y| *y != x).collect();
+        all.into_iter().collect()
+    }
+
+    /// Vertex x's point on the limit surface (its ring must be whole here). Quads: Catmull-Clark's
+    /// (n^2 v + 4 sum of its edge neighbors + sum of its diagonal ones) / (n (n + 5)); triangles: Warren's
+    /// (n v + sum of its neighbors) / (2 n), (2 v + sum) / 5 where three meet; on the boundary, its rim's cubic
+    /// B-spline's, (p + 4 x + q) / 6.
+    pub fn limit(&self, x: usize) -> Vec<N::Limit> {
+        let over = |sums: Vec<N>, under: u64| -> Vec<N::Limit> { sums.iter().map(|c| c.over(&self.scale, under)).collect() };
+        if let Some(rim) = self.rim.get(&x) {
+            return over(self.sum(&[(rim[0], 1), (x, 4), (rim[1], 1)]), 6);
+        }
+        let n = self.valence[&x] as i64;
+        if self.sides == 4 {
+            // Each face's next corner after x (each edge once round a whole ring) and its far corner, as lists: where
+            // two quads meet on two edges, the corner beside one is two quads' far corner, counted twice
+            let mut terms = vec![(x, n * n)];
+            for t in self.faces(x) {
+                let face = &self.loops[*t];
+                let k = face.iter().position(|v| *v == x).unwrap_or(0);
+                terms.push((face[(k + 1) % 4], 4));
+                terms.push((face[(k + 2) % 4], 1));
+            }
+            over(self.sum(&terms), (n * (n + 5)) as u64)
+        } else {
+            let (own, under) = if n == 3 { (2, 5) } else { (n, 2 * n) };
+            let mut terms = vec![(x, own)];
+            terms.extend(self.ring(x).into_iter().map(|y| (y, 1)));
+            over(self.sum(&terms), under as u64)
+        }
+    }
+
+    /// One split by the scheme's rules: the finer mesh, and for each face its four children's indices there (a quad's:
+    /// at its corners in turn; a triangle's: its three corners', then the middle one), None for a child some of whose
+    /// corners can't be worked out here: a vertex without its whole ring, an edge without both its faces
+    pub fn subdivide(&self) -> (LocalMesh<N>, Vec<[Option<usize>; 4]>) {
+        let whole: Vec<usize> = self.order.iter().copied().filter(|x| self.complete(*x)).collect();
+        let quads = self.sides == 4;
+        // Every rule's denominator's common multiple: 16 and 4 n^2 (quads), 16 and 8 n (triangles)
+        let common: u64 = whole.iter().fold(16, |l, x| {
+            let n = self.valence[x] as u64;
+            lcm(l, if quads { 4 * n * n } else { 8 * n })
+        });
+        let common_big = IBig::from(common);
+        let scale = if N::EXACT { &self.scale * &common_big } else { IBig::ONE };
+        let weighted = |sums: Vec<N>, under: u64| -> Vec<N> { sums.iter().map(|c| c.weighted(&common_big, under)).collect() };
+        let (mut points, mut valence, mut ids): (HashMap<usize, Vec<N>>, HashMap<usize, usize>, HashMap<Made, usize>) =
+            (HashMap::new(), HashMap::new(), HashMap::new());
+        let mut add = |key: Made, point: Vec<N>, n: usize| {
+            let id = points.len();
+            ids.insert(key, id);
+            points.insert(id, point);
+            valence.insert(id, n);
+        };
+        // The edges, in the order the faces' sides first meet them: a quad mesh's with their faces, a triangle
+        // mesh's with the corners across
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut beside: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (t, face) in self.loops.iter().enumerate() {
+            for s in 0..self.sides {
+                let key = edge(face[s], face[(s + 1) % self.sides]);
+                let list = beside.entry(key).or_insert_with(|| {
+                    edges.push(key);
+                    Vec::new()
+                });
+                list.push(if quads { t } else { face[(s + 2) % 3] });
+            }
+        }
+        // A quad's corners' sum
+        let face_sum = |t: usize| -> Vec<N> { self.sum(&self.loops[t].iter().map(|x| (*x, 1)).collect::<Vec<_>>()) };
+        let plus = |a: Vec<N>, b: &[N]| -> Vec<N> { a.iter().zip(b).map(|(x, y)| x.plus(y)).collect() };
+        if quads {
+            for t in 0..self.loops.len() {
+                add(Made::Face(t), weighted(face_sum(t), 4), 4);
+            }
+        }
+        for &(a, b) in &edges {
+            let with = &beside[&(a, b)];
+            if with.len() == 2 {
+                if quads {
+                    let sums = plus(plus(self.sum(&[(a, 4), (b, 4)]), &face_sum(with[0])), &face_sum(with[1]));
+                    add(Made::Edge(a, b), weighted(sums, 16), 4);
+                } else {
+                    add(Made::Edge(a, b), weighted(self.sum(&[(a, 3), (b, 3), (with[0], 1), (with[1], 1)]), 8), 6);
+                }
+            } else if self.boundary.contains(&(a, b)) {
+                // An open edge's middle (the rim's B-spline's), between its face's children
+                add(Made::Edge(a, b), weighted(self.sum(&[(a, 1), (b, 1)]), 2), if quads { 2 } else { 3 });
+            }
+        }
+        for &x in &whole {
+            let n = self.valence[&x];
+            if let Some(rim) = self.rim.get(&x) {
+                add(Made::Vertex(x), weighted(self.sum(&[(rim[0], 1), (x, 6), (rim[1], 1)]), 8), n);
+                continue;
+            }
+            let k = n as i64;
+            if quads {
+                // (Q + 2 R + (n - 3) P) / n, Q the faces' points' mean, R the edges' middles': over 4 n^2
+                let mut sums = self.sum(&[(x, 4 * k * (k - 3))]);
+                for t in self.faces(x) {
+                    let face = &self.loops[*t];
+                    let at = face.iter().position(|v| *v == x).unwrap_or(0);
+                    // (Each face's next corner after x: each edge once)
+                    sums = plus(plus(sums, &face_sum(*t)), &self.sum(&[(x, 4), (face[(at + 1) % 4], 4)]));
+                }
+                add(Made::Vertex(x), weighted(sums, (4 * k * k) as u64), n);
+            } else {
+                let (own, under) = if n == 3 { (7, 16) } else { (5 * k, 8 * k) };
+                let mut terms = vec![(x, own)];
+                terms.extend(self.ring(x).into_iter().map(|y| (y, 3)));
+                add(Made::Vertex(x), weighted(self.sum(&terms), under as u64), n);
+            }
+        }
+        let e = |x: usize, y: usize| ids.get(&Made::Edge(x.min(y), x.max(y))).copied();
+        let v = |x: usize| ids.get(&Made::Vertex(x)).copied();
+        let (mut loops, mut children): (Vec<Vec<usize>>, Vec<[Option<usize>; 4]>) = (Vec::new(), Vec::new());
+        for (t, face) in self.loops.iter().enumerate() {
+            let made: [Vec<Option<usize>>; 4] = if quads {
+                let (a, b, c, d) = (face[0], face[1], face[2], face[3]);
+                let f = ids.get(&Made::Face(t)).copied();
+                [
+                    vec![v(a), e(a, b), f, e(d, a)],
+                    vec![e(a, b), v(b), e(b, c), f],
+                    vec![f, e(b, c), v(c), e(c, d)],
+                    vec![e(d, a), f, e(c, d), v(d)],
+                ]
+            } else {
+                let (a, b, c) = (face[0], face[1], face[2]);
+                [
+                    vec![v(a), e(a, b), e(c, a)],
+                    vec![e(a, b), v(b), e(b, c)],
+                    vec![e(c, a), e(b, c), v(c)],
+                    vec![e(b, c), e(c, a), e(a, b)],
+                ]
+            };
+            let mut row = [None; 4];
+            for (k, child) in made.into_iter().enumerate() {
+                if let Some(corners) = child.into_iter().collect::<Option<Vec<usize>>>() {
+                    row[k] = Some(loops.len());
+                    loops.push(corners);
+                }
+            }
+            children.push(row);
+        }
+        // The boundary of the split: each open edge's halves
+        let mut boundary = BTreeSet::new();
+        for &(a, b) in &self.boundary {
+            if let Some(m) = ids.get(&Made::Edge(a, b)) {
+                for end in [a, b] {
+                    if let Some(x) = ids.get(&Made::Vertex(end)) {
+                        boundary.insert(edge(*m, *x));
+                    }
+                }
+            }
+        }
+        (LocalMesh::new(self.sides, points, valence, loops, scale, boundary), children)
+    }
+}

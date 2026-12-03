@@ -1,0 +1,130 @@
+//! subdivide.json: a few faces of a mesh split by their scheme's rules, against the add-on's own (its
+//! subdivision.LocalMesh and LoopMesh, recorded by tools/record_engine_subdivide.py): every face's control points,
+//! every whole vertex's limit point and every split, to the last digit; in floats within rounding.
+
+use dashu::integer::{IBig, UBig};
+use dashu::rational::RBig;
+use eternal_return_engine::subdivide::LocalMesh;
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+
+fn whole(v: &Value) -> IBig {
+    v.as_str().expect("a whole number in decimal").parse().expect("a whole number")
+}
+
+fn index(v: &Value) -> usize {
+    v.as_u64().expect("an index") as usize
+}
+
+fn mesh_of(sides: usize, m: &Value) -> LocalMesh<IBig> {
+    let points: HashMap<usize, Vec<IBig>> = m["points"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(x, p)| (x.parse().unwrap(), p.as_array().unwrap().iter().map(whole).collect()))
+        .collect();
+    let valence: HashMap<usize, usize> =
+        m["valence"].as_object().unwrap().iter().map(|(x, n)| (x.parse().unwrap(), index(n))).collect();
+    let loops: Vec<Vec<usize>> = m["loops"].as_array().unwrap().iter().map(|l| l.as_array().unwrap().iter().map(index).collect()).collect();
+    let boundary: BTreeSet<(usize, usize)> =
+        m["boundary"].as_array().unwrap().iter().map(|e| (index(&e[0]), index(&e[1]))).collect();
+    LocalMesh::new(sides, points, valence, loops, whole(&m["scale"]), boundary)
+}
+
+/// A mesh's answers against the recorded ones
+fn answers(name: &str, mesh: &LocalMesh<IBig>, m: &Value) {
+    for (t, want) in m["control"].as_array().unwrap().iter().enumerate() {
+        let want: Option<Vec<usize>> = want.as_array().map(|c| c.iter().map(index).collect());
+        assert_eq!(mesh.control(t), want, "{name}: face {t}'s control points");
+    }
+    let regular: BTreeSet<usize> = m["regular"].as_array().unwrap().iter().map(index).collect();
+    let mut limits = 0;
+    for x in mesh.points.keys() {
+        assert_eq!(mesh.regular(*x), regular.contains(x), "{name}: whether vertex {x} is regular");
+        let want = m["limit"].get(x.to_string());
+        assert_eq!(mesh.complete(*x), want.is_some(), "{name}: whether vertex {x} has its whole ring");
+        if let Some(want) = want {
+            let want: Vec<RBig> = want
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| RBig::from_parts(whole(&c[0]), UBig::try_from(whole(&c[1])).unwrap()))
+                .collect();
+            assert_eq!(mesh.limit(*x), want, "{name}: vertex {x}'s limit point");
+            limits += 1;
+        }
+    }
+    assert!(limits > 0, "{name}: no limit point checked");
+}
+
+/// Two meshes the same: points, valences, faces, scale and boundary
+fn same(name: &str, got: &LocalMesh<IBig>, want: &LocalMesh<IBig>) {
+    assert_eq!(got.scale, want.scale, "{name}: the scale");
+    assert_eq!(got.loops, want.loops, "{name}: the faces");
+    assert_eq!(got.valence, want.valence, "{name}: the valences");
+    assert_eq!(got.boundary, want.boundary, "{name}: the boundary");
+    assert_eq!(got.points.len(), want.points.len(), "{name}: how many points");
+    for (x, p) in &want.points {
+        assert_eq!(got.points.get(x), Some(p), "{name}: point {x}");
+    }
+}
+
+fn children_of(m: &Value) -> Vec<[Option<usize>; 4]> {
+    m["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let row: Vec<Option<usize>> = row.as_array().unwrap().iter().map(|c| c.as_u64().map(|c| c as usize)).collect();
+            [row[0], row[1], row[2], row[3]]
+        })
+        .collect()
+}
+
+#[test]
+fn splits_match_the_add_on() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/subdivide.json")).unwrap();
+    let data: Value = serde_json::from_str(&text).unwrap();
+    let cases = data["cases"].as_array().unwrap();
+    assert!(cases.len() >= 6);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let sides = index(&case["sides"]);
+        let mesh = mesh_of(sides, &case["mesh"]);
+        answers(name, &mesh, &case["mesh"]);
+        let (once, children) = mesh.subdivide();
+        assert_eq!(children, children_of(&case["mesh"]), "{name}: the split's children");
+        let want_once = mesh_of(sides, &case["once"]);
+        same(&format!("{name}, split"), &once, &want_once);
+        answers(&format!("{name}, split"), &once, &case["once"]);
+        let (twice, children) = once.subdivide();
+        assert_eq!(children, children_of(&case["once"]), "{name}: the second split's children");
+        same(&format!("{name}, split twice"), &twice, &mesh_of(sides, &case["twice"]));
+        answers(&format!("{name}, split twice"), &twice, &case["twice"]);
+        // The faces round the split's first face, a mesh of their own (some of its vertices without their rings)
+        let (near, at) = once.around(index(&case["around"]["of"]), 2);
+        assert_eq!(at, index(&case["around"]["at"]), "{name}: the face's place among those round it");
+        same(&format!("{name}, round a face"), &near, &mesh_of(sides, &case["around"]["mesh"]));
+        answers(&format!("{name}, round a face"), &near, &case["around"]["mesh"]);
+        assert_eq!(near.subdivide().1, children_of(&case["around"]["mesh"]), "{name}: the children round a face");
+        // In floats: the same split, within rounding
+        let floats: LocalMesh<f64> = LocalMesh::new(
+            sides,
+            mesh.points.iter().map(|(x, p)| (*x, p.iter().map(|c| c.to_f64().value()).collect())).collect(),
+            mesh.valence.clone(),
+            mesh.loops.clone(),
+            IBig::ONE,
+            mesh.boundary.clone(),
+        );
+        let (split, _) = floats.subdivide();
+        let want = case["floats"].as_object().unwrap();
+        assert_eq!(split.points.len(), want.len(), "{name}: how many points in floats");
+        for (x, p) in want {
+            let got = &split.points[&x.parse::<usize>().unwrap()];
+            for (g, w) in got.iter().zip(p.as_array().unwrap()) {
+                let w = f64::from_bits(w.as_u64().unwrap());
+                assert!((g - w).abs() <= 1e-12 * w.abs().max(1.0), "{name}: point {x} in floats, {g} for {w}");
+            }
+        }
+    }
+}

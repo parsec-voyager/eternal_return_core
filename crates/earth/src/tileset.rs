@@ -288,7 +288,11 @@ impl Tileset {
     /// source: "google", or a tileset's URL or path; key: Google's
     pub fn new(source: &str, key: Option<String>, limits: Limits) -> Tileset {
         let google = source == GOOGLE;
-        let error_message = (google && key.is_none()).then(|| "no Google Maps key".to_string());
+        let error_message = (google && key.is_none()).then(|| {
+            "no Google Maps key (GOOGLE_MAPS_API_KEY, ~/.config/eternal_return/google_maps_key, or in the headset \
+             user://google_maps_key: tools/quest_earth.sh puts it there)"
+                .to_string()
+        });
         let mut tileset = Tileset {
             google,
             root_url: if google { GOOGLE_ROOT.to_string() } else { source.to_string() },
