@@ -17,6 +17,7 @@ extends Camera3D
 ## frame.
 
 const Args := preload("res://args.gd")
+const Pads := preload("res://pads.gd")
 
 var map
 @export var speed := 1.0
@@ -132,7 +133,7 @@ func _process(delta: float) -> void:
 				map.click_released()
 			click_state = 2
 			print("let go at %.2f s: %s" % [flown, map.stats()])
-	var pads := Input.get_connected_joypads()
+	var pads := Pads.connected()
 	if joypad_flies and map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
 		var raw := axis(pads[0], map.click_axis())
 		var pressed: bool = not is_nan(raw) and map.click_pressed(raw)
@@ -142,7 +143,7 @@ func _process(delta: float) -> void:
 			map.click_released()
 		clicked = pressed
 	# A controller found since (Godot finds them a few frames in) flies the drone too
-	var flying := drone or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())
+	var flying := drone or (autopilot == 0.0 and not Pads.connected().is_empty())
 	if flying and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
 		var axes := PackedFloat64Array()
 		if joypad_flies and not pads.is_empty() and sticks.is_empty() and held.is_empty():

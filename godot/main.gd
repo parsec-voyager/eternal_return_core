@@ -9,6 +9,7 @@ extends Node3D
 ## --map=<path> starts with another.
 
 const Args := preload("res://args.gd")
+const Pads := preload("res://pads.gd")
 
 @export var map_path := "res://maps/torus_strapwork.json"
 var map
@@ -69,7 +70,7 @@ func _ready() -> void:
 	for file in DirAccess.get_files_at("res://maps"):
 		if file.ends_with(".json"):
 			maps.append("res://maps/" + file)
-	for device in Input.get_connected_joypads():
+	for device in Pads.connected():
 		print("controller %d: %s" % [device, Input.get_joy_name(device)])
 	camera = Camera3D.new()
 	camera.set_script(load("res://fly.gd"))
@@ -291,7 +292,7 @@ func _process(delta: float) -> void:
 		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale)
 	if not text_shown:
 		return
-	var pads := Input.get_connected_joypads()
+	var pads := Pads.connected()
 	var line := "no controller"
 	if not pads.is_empty():
 		var axes := []

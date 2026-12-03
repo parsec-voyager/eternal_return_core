@@ -7,6 +7,8 @@ extends Control
 ## which ahead is the camera's clip start, so it's as big on screen at any scale, drawn through the camera's own lens.
 ## Its text shows with the rest of the text (F1).
 
+const Pads := preload("res://pads.gd")
+
 var map
 var camera: Camera3D
 ## The readouts shown (the panel's Readouts: the bottom right's text, apart from the top left's)
@@ -124,7 +126,7 @@ func square(center: Vector2, half: float, z: float) -> PackedVector3Array:
 
 ## The controller's axis as the fly script reads it (0 until it has reported a position)
 func stick(a: int) -> float:
-	var pads := Input.get_connected_joypads()
+	var pads := Pads.connected()
 	if pads.is_empty() or not camera.has_method("axis"):
 		return 0.0
 	var raw: float = camera.axis(pads[0], a)

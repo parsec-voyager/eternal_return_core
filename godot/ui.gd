@@ -14,6 +14,7 @@ extends CanvasLayer
 ## tab: every map with its picture (taken of its view: user://<profile>_thumbnails/), to fly; back to the start.
 
 const Args := preload("res://args.gd")
+const Pads := preload("res://pads.gd")
 
 signal app_changed(id: String, value: Variant)
 ## The Maps tab: a map to fly (the one flown: back to its start), and a new picture of it wanted (main.gd takes it)
@@ -735,7 +736,7 @@ func vector_value(boxes: HBoxContainer, factor: float) -> Array:
 func connected() -> String:
 	if test_device != "":
 		return test_device
-	var pads := Input.get_connected_joypads()
+	var pads := Pads.connected()
 	return Input.get_joy_name(pads[0]) if not pads.is_empty() else ""
 
 
@@ -743,7 +744,7 @@ func connected() -> String:
 func raw_axis(a: int) -> float:
 	if test_device != "":
 		return test_axes[a] if a >= 0 and a < test_axes.size() else 0.0
-	var pads := Input.get_connected_joypads()
+	var pads := Pads.connected()
 	return Input.get_joy_axis(pads[0], a) if not pads.is_empty() and a >= 0 else 0.0
 
 
