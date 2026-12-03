@@ -848,10 +848,12 @@ impl ErEarth {
         let camera = self.drone.shown().position;
         let (lat, lon, height) = eternal_return_earth::geo::geodetic(camera);
         let info = self.tiles.as_ref().map(|t| t.info()).unwrap_or_default();
-        let complete = self.tiles.as_ref().and_then(|t| t.latest()).is_some_and(|s| s.complete);
+        let latest = self.tiles.as_ref().and_then(|t| t.latest());
+        let complete = latest.is_some_and(|s| s.complete);
+        let stand_ins = latest.map_or(0, |s| s.fallbacks.len());
         GString::from(
             format!(
-                "drone x{:.3e} at {:.4}, {:.4}, {:.0} m ({:.0} m over the valley level {:.0}), {} shown{}, {info}, {} made, tick {:.2} ms",
+                "drone x{:.3e} at {:.4}, {:.4}, {:.0} m ({:.0} m over the valley level {:.0}), {} shown ({stand_ins} standing in){}, {info}, {} made, tick {:.2} ms",
                 self.drone.pose.scale,
                 lat.to_degrees(),
                 lon.to_degrees(),

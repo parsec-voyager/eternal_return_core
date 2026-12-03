@@ -14,6 +14,8 @@ var printed := -1.0
 var settled_at := -1.0
 var worst := 0.0
 var frames := 0
+## The most tiles standing in for ones not in yet (clipped to their holes) in any frame
+var most_stand_ins := 0
 ## --place=<latitude>,<longitude>,<height m>,<heading>,<pitch>: the drone put there, looking that way, at the start
 var place: Array = []
 
@@ -42,9 +44,12 @@ func _process(delta: float) -> void:
 	if settled_at < 0.0 and map.settled():
 		settled_at = flown
 		print("EARTH settled at %.1f s" % flown)
+	var stand_ins := RegEx.create_from_string("\\((\\d+) standing in\\)").search(String(map.stats()))
+	if stand_ins != null:
+		most_stand_ins = maxi(most_stand_ins, int(stand_ins.get_string(1)))
 	if flown - printed >= 1.0:
 		printed = flown
-		print("EARTH t %.1f s, %d fps (worst frame %.0f ms), ground %.1f m away, settled %s: %s | %s" % [flown, Engine.get_frames_per_second(), worst * 1000.0, map.ground_distance(), map.settled(), map.stats(), map.attribution()])
+		print("EARTH t %.1f s, %d fps (worst frame %.0f ms), ground %.1f m away, settled %s, most standing in %d: %s | %s" % [flown, Engine.get_frames_per_second(), worst * 1000.0, map.ground_distance(), map.settled(), most_stand_ins, map.stats(), map.attribution()])
 		worst = 0.0
 	if not shots.is_empty() and flown >= shots[0] and out != "":
 		var at: float = shots.pop_front()

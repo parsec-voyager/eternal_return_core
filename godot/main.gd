@@ -209,9 +209,8 @@ func load_map(path: String) -> void:
 				material.set_shader_parameter(name, sky[name])
 		var whole_sky := Sky.new()
 		if sky.has("earth"):
-			# Drawn as it is every frame (its stars a pixel or two), not through a blurred radiance map
-			whole_sky.radiance_size = Sky.RADIANCE_SIZE_256
-			whole_sky.process_mode = Sky.PROCESS_MODE_REALTIME
+			# (the background is drawn by the shader itself every frame, the air's uniforms as they are then; nothing
+			# of the Earth is lit by the sky, so its radiance map is left as first made)
 			sky_material = material
 		else:
 			sky_material = null
