@@ -10,6 +10,7 @@
 mod drone;
 mod earth;
 mod frames;
+mod mandelbrot;
 mod map;
 mod scene;
 mod workers;

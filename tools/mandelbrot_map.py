@@ -1,0 +1,32 @@
+"""A Mandelbrot floor's map file for the Godot host (ErMandelbrot, crates/godot/src/mandelbrot.rs), written by hand:
+the floor's place and the flight's settings, the latter taken from a map the add-on exported (its "scene", "rig",
+"config" and "configs").
+
+    python3 tools/mandelbrot_map.py godot/maps/torus_strapwork.json godot/maps/mandelbrot.mandelbrot.json
+
+The center is two decimal strings (exact to their last digit), units the complex units a meter, the camera where the
+drone starts in meters from the center (over the floor, z up); it starts DRONE_HEIGHT of its own meters over the floor.
+"""
+
+import json
+import math
+import sys
+
+
+def main(flight_from, out):
+    with open(flight_from) as file:
+        exported = json.load(file)
+    rig = dict(exported["rig"], drone_scale=1.0)
+    # The camera looking along +Y (the imaginary axis), 45 degrees under the horizon
+    rig["camera_rotation"] = [math.cos(math.pi / 8), math.sin(math.pi / 8), 0.0, 0.0]
+    data = {
+        "format": 1, "name": "mandelbrot", "center": ["-0.5", "0"], "units": 0.001, "camera": [0.0, -1500.0, 2000.0],
+        "iterations": 200, "iterations_per_decade": 250, "fog_distance": 23000.0, "fog_color": [0.114, 0.352, 0.913],
+        "config": exported.get("config"), "configs": exported["configs"], "scene": exported["scene"], "rig": rig,
+    }
+    with open(out, "w") as file:
+        json.dump(data, file, indent=1)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:3])

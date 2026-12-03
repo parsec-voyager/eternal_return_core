@@ -1,6 +1,6 @@
 extends Node3D
 ## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor, ErScene: a Blender scene of objects, or
-## ErEarth: the Earth's 3D tiles, a map named *.earth.json), a
+## ErEarth: the Earth's 3D tiles, a map named *.earth.json, or ErMandelbrot: a Mandelbrot floor, *.mandelbrot.json), a
 ## camera flown about it (fly.gd), a sun, the scene's sky (sky.gdshader: its fog color, the sun's disc and glow) and
 ## fog (fog.gdshader: Blender's Rendered fog), a readout (the map, the controller and its axes as Godot reads them, and
 ## the floor's stats), and the drone's HUD (hud.gd: the add-on's ring, gimbals, horizon, velocity marker and readouts,
@@ -188,7 +188,7 @@ func load_map(path: String) -> void:
 	if map != null:
 		map.queue_free()
 	map_path = path
-	map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErSurfaceMap")
+	map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSurfaceMap")
 	map.map_path = path
 	add_child(map)
 	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one
@@ -251,7 +251,7 @@ func load_map(path: String) -> void:
 	camera.aimed = false
 	camera.basis = Basis()
 	since_load = 0.0
-	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth"), map_path)
+	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth").trim_suffix(".mandelbrot"), map_path)
 	# Godot's own clip start on every map (the panel's Clip Start, drone lengths), in place of the scene's
 	if map.has_method("set_clip_start"):
 		map.set_clip_start(float(ui.app("clip_start")))
@@ -332,4 +332,4 @@ func _process(delta: float) -> void:
 		line = "%s   %s" % [Input.get_joy_name(pads[0]), "  ".join(axes)]
 		for stick in ["throttle", "yaw", "pitch", "roll"]:
 			line += "\n%s on axis %d" % [stick, map.stick_axis(stick)] if stick == "throttle" else ", %s on %d" % [stick, map.stick_axis(stick)]
-	readout.text = "%s   (N: next map, F1: hide the text)\n%s\n%s" % [map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth"), line, map.stats()]
+	readout.text = "%s   (N: next map, F1: hide the text)\n%s\n%s" % [map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth").trim_suffix(".mandelbrot"), line, map.stats()]
