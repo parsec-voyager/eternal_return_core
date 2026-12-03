@@ -11,11 +11,13 @@
 //! at too). The places are the coefficients times the ring's basis, summed left to right: the add-on's to a last
 //! bit (its numpy hands that product to a BLAS, whose order is its own).
 
-use crate::chart::V3;
-use crate::keep::Root;
+use crate::chart::{Chart, V3};
+use crate::faces::Faces;
+use crate::keep::{self, Center, Root};
 use crate::level::{BadTiles, Tiles, children};
 use crate::numbers::Element;
 use crate::rule::{Rule, Tile};
+use crate::smooth::Stop;
 use dashu::integer::IBig;
 use std::collections::BTreeMap;
 
@@ -128,6 +130,34 @@ impl Kept {
             coef: rows.iter().flat_map(|&r| t.coef[4 * r..4 * r + 4].iter().copied()).collect(),
         };
         self.rel = rows.iter().map(|&r| self.rel[r]).collect();
+        Ok(())
+    }
+
+    /// Keep the tiles whose pieces come within `window` (map units) of the point below (`center`; deep down also
+    /// `seen`, the point as each face near it sees it: [`crate::centers::Centers::seen`]), as
+    /// [`keep::keep_near`] picks them (the add-on's Level.keep_near()): the level is round `center` then and covers
+    /// what the tiles kept do, the roots of faces left without tiles go, and faces whose coefficients have grown
+    /// are re-rooted. A level none of whose tiles was its own (a rule whose tiles are cut to their faces) is left
+    /// empty where it was. A smooth chart may stop at what it needs given: the level is as it was then, but for the
+    /// roots placed so far, and the call is made again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn keep_near(
+        &mut self, rule: &Rule, chart: &Chart, faces: &Faces, world: &keep::World, seen: &BTreeMap<i64, Center>, window: f64, center: V3,
+    ) -> Result<(), Stop> {
+        let mut level = keep::Level { d: self.d, scale: self.scale, tiles: &self.tiles, rel: &self.rel, roots: std::mem::take(&mut self.roots) };
+        let found = keep::keep_near(rule, chart, &faces.frames, world, &mut level, seen, window, center);
+        self.roots = level.roots;
+        let found = found?;
+        self.take(&found.rows).map_err(|error| Stop::Bad(error.0))?;
+        if found.none_its_own {
+            self.window = 0.0;
+            return Ok(());
+        }
+        self.center = center;
+        let tiles = &self.tiles;
+        self.roots.retain(|f, _| tiles.face.contains(f));
+        self.window = found.window;
+        self.reroot(rule, COEF_LIMIT);
         Ok(())
     }
 

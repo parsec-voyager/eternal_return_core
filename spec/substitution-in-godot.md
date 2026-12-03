@@ -104,18 +104,26 @@ takes its faces' tiles in it, so `Kept::zero(.., near = &centers.order, ..)`), `
   `Chart::point_q5` (`smooth.json`) and `Chart::derivatives`. A `Stop::Need` restarts the whole call (nothing is
   kept between). Piece 5's Blender recordings should include the monkey.
 
-### 4. The kept level's float half (about 230 lines, in `kept.rs`)
+### 4. The kept level's float half (`keep_near` DONE, 30 lines; the rest to do, about 200, in `kept.rs`)
 
-`Kept::keep_near(rule, chart, faces, world, centers, window, center)` (calls `keep::keep_near`, then `take`, drops
-roots of faces left without tiles, sets `center` / `window`, `reroot(COEF_LIMIT)`), `Kept::face_params()`
-(`keep::place_roots`; on a smooth chart through `keep::Ctx`), `Kept::face_sides()` (`keep::side_offsets` -> the
-per-tile normals and offsets `bars::Tiles::sides` takes), `Kept::rebased(places, here)`, `Kept::covers()`,
-`Kept::placed_at()`, `Kept::index()` (the `inside::Index` kept on a level, shared by `rebased()` copies).
-- Ports: `SS.Level.keep_near` (its tail), `face_params`, `place_roots`, `take_placed`, `face_sides`, `outside`,
-  `copy`, `SS.rebased`, `covers`, `placed_at`, `origin_of`, `level_tiles`.
-- Verified: `keep.json` (rows kept, window, roots placed: the wrapper's results are asserted from the same cases;
-  its "exact" block has `place_roots` and `side_offsets`); `rebased`: the add-on's
-  `tools/probes/transform_check.py` cases.
+Done: `Kept::keep_near(rule, chart, faces, world: &keep::World, seen: &BTreeMap<i64, keep::Center>, window, center)`
+(calls `keep::keep_near`, then `take`, drops roots of faces left without tiles, sets `center` / `window`,
+`reroot(COEF_LIMIT)`; `seen` is `Centers::seen`, an empty map shallow; a level none of whose tiles was its own is left
+empty where it was; at a `Stop::Need` the level is as it was but for the roots placed so far).
+- Verified: `keep.json`'s 11 cases through the wrapper (`tests/vectors.rs`, `kept_near`): the whole level after
+  (tiles, places, roots and their places, center, window) equal to the Python's rows taken, its roots placed and its
+  window (10 levels trimmed, 495 roots of faces left without tiles dropped). Not exercised by those cases: the
+  none-its-own return (no case has it), and whether a re-root happens at `COEF_LIMIT` (the recorder switches the
+  Python's reroot off; the test re-roots its expectation with `Kept::reroot`, which is `kept.json`'s).
+
+To do: `Kept::face_params()` (`keep::place_roots`; on a smooth chart through `keep::Ctx`), `Kept::face_sides()`
+(`keep::side_offsets` -> the per-tile normals and offsets `bars::Tiles::sides` takes), `Kept::rebased(places, here)`,
+`Kept::covers()`, `Kept::placed_at()`, `Kept::index()` (the `inside::Index` kept on a level, shared by `rebased()`
+copies).
+- Ports: `SS.Level.face_params`, `place_roots`, `take_placed`, `face_sides`, `outside`, `copy`, `SS.rebased`,
+  `covers`, `placed_at`, `origin_of`, `level_tiles`.
+- Verified by: `keep.json`'s "exact" block has `place_roots` and `side_offsets` (the kernels pass it already: assert
+  the wrappers from the same cases); `rebased`: the add-on's `tools/probes/transform_check.py` cases.
 
 ### 5. `levels.rs`: the map's kept levels (about 380 lines)
 
@@ -215,7 +223,7 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
 | 2 | `faces.rs` + `keep::World::of` + `keep::exact_offset` | 115 | done, tested |
 | 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts) |
-| 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers) | 230 | |
+| 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers) | 30 + 200 | `keep_near` done, tested; the rest to do |
 | 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 380 | |
 | 6 | `sub_floor::build` | 220 | |
 | 7 | `giants.rs` for a rule (`inside_bar`) | 180 | |
@@ -224,8 +232,8 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 10 | Godot node + workers | 220 | |
 | 11 | frames on substitution maps | 700 + 250 | later |
 
-Floors flying in Godot: pieces 1-10, about 2,100 lines of Rust and 90 of Python (pieces 1-3, 420 lines, are
-done; 4-10 remain, about 1,650), plus three recorders still to write (`record_engine_levels.py`,
+Floors flying in Godot: pieces 1-10, about 2,100 lines of Rust and 90 of Python (pieces 1-3 and
+piece 4's `keep_near`, 450 lines, are done; the rest of 4 to 10 remain, about 1,620), plus three recorders still to write (`record_engine_levels.py`,
 `record_engine_built.py`, `record_engine_giants.py`; `record_engine_centers.py` is there). Piece 4 needs no
 Blender to record; 5-8 need headless Blender flights of the add-on.
 

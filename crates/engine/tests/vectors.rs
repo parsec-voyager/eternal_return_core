@@ -1630,3 +1630,91 @@ mod centers_seen {
         }
     }
 }
+
+// ----- keep.json again: a kept level trimmed to the tiles near (Kept::keep_near) -----
+
+mod kept_near {
+    use super::keep_near::{big, element, ints, q5, surface_of};
+    use super::{float, floats, vectors};
+    use eternal_return_engine::chart::Chart;
+    use eternal_return_engine::faces::Faces;
+    use eternal_return_engine::keep::{Center, Root, World};
+    use eternal_return_engine::kept::{COEF_LIMIT, Kept};
+    use eternal_return_engine::level::Tiles;
+    use eternal_return_engine::numbers::ExactPoint;
+    use eternal_return_engine::rule::Rule;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_kept_level_trimmed_is_what_python_keeps() {
+        let cases = vectors("keep.json");
+        let (mut trimmed, mut emptied, mut dropped) = (0, 0, 0);
+        for (number, case) in cases.iter().enumerate() {
+            let name = format!("case {number} ({}, n {})", case["from"], case["world"]["n"]);
+            let rule = Rule::shared(case["rule"].as_str().unwrap()).unwrap();
+            let (chart, frames) = surface_of(&case["surface"]);
+            let faces = Faces { frames, tiles: Vec::new(), middle: chart.middle.clone(), radius: chart.radius.clone() };
+            let level = &case["level"];
+            let tiles = Tiles {
+                face: ints(&level["face"]),
+                kind: ints(&level["kind"]).into_iter().map(|k| k as i8).collect(),
+                rot: ints(&level["rot"]).into_iter().map(|r| r as i8).collect(),
+                mirror: level["mirror"].as_array().unwrap().iter().map(|m| m.as_bool().unwrap()).collect(),
+                coef: ints(&level["coef"]),
+            };
+            let mut roots = BTreeMap::new();
+            for root in case["roots"].as_array().unwrap() {
+                let placed = if root[2].is_null() { None } else { Some(floats(&root[2])).map(|p| ([p[0], p[1], p[2]], p[3], p[4])) };
+                roots.insert(root[0].as_i64().unwrap(), Root { tau: element(&root[1]), placed });
+            }
+            let world = World {
+                n: case["world"]["n"].as_i64().unwrap(),
+                rho: float(&case["world"]["rho"]),
+                anchor: ExactPoint { x: case["world"]["anchor"][0].as_array().unwrap().iter().map(big).collect(), d: big(&case["world"]["anchor"][1]) },
+            };
+            let seen: BTreeMap<i64, Center> =
+                case["centers"].as_array().unwrap().iter().map(|s| (s[0].as_i64().unwrap(), Center { x: q5(&s[1]), y: q5(&s[2]), extra: float(&s[3]) })).collect();
+            let center = floats(&case["center"]);
+            let center = [center[0], center[1], center[2]];
+            // (a level kept somewhere else, covering something else: both are set by what's kept)
+            let before = Kept {
+                d: level["d"].as_i64().unwrap(),
+                world: "w".into(),
+                center: [9.0, 8.0, 7.0],
+                window: 123.0,
+                scale: float(&level["scale"]),
+                roots,
+                rel: floats(&level["rel"]).chunks_exact(2).map(|p| [p[0], p[1]]).collect(),
+                tiles,
+            };
+            let mut kept = before.clone();
+            kept.keep_near(rule, &Chart::Flat(&chart), &faces, &world, &seen, float(&case["window"]), center).unwrap();
+            // What the Python's level is after: the rows it kept, round the center, the roots it placed on the way,
+            // the roots of faces left without tiles gone, re-rooted (Kept::take and reroot are kept.json's)
+            let wanted = &case["out"];
+            let rows: Vec<usize> = ints(&wanted["rows"]).into_iter().map(|r| r as usize).collect();
+            let mut after = before.clone();
+            for entry in wanted["placed"].as_array().unwrap() {
+                let p = floats(&entry[1]);
+                after.roots.get_mut(&entry[0].as_i64().unwrap()).unwrap().placed = Some(([p[0], p[1], p[2]], p[3], p[4]));
+            }
+            after.take(&rows).unwrap();
+            if wanted["none"].as_bool().unwrap() {
+                after.window = 0.0;
+                emptied += 1;
+            } else {
+                after.center = center;
+                after.window = float(&wanted["window"]);
+                let had = after.roots.len();
+                let faces_left = after.tiles.face.clone();
+                after.roots.retain(|f, _| faces_left.contains(f));
+                dropped += had - after.roots.len();
+                after.reroot(rule, COEF_LIMIT);
+                trimmed += (rows.len() < before.tiles.len()) as usize;
+            }
+            assert_eq!(kept, after, "{name}");
+        }
+        assert!(trimmed >= 4, "{trimmed} levels trimmed, {emptied} emptied, {dropped} roots dropped");
+        println!("{trimmed} levels trimmed, {emptied} emptied, {dropped} roots dropped");
+    }
+}
