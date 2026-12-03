@@ -800,7 +800,6 @@ impl ErSurfaceMap {
             let here = frames::Here {
                 map: &map,
                 mesh: &map.mesh,
-                chart: &map.chart,
                 world: &world,
                 text: &text,
                 levels: self.levels,

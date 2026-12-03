@@ -17,7 +17,7 @@
 use crate::map::Map;
 use crate::map::{field, number};
 use eternal_return_engine::below::{Below, World};
-use eternal_return_engine::chart::{Bilinear, Chart, V3};
+use eternal_return_engine::chart::{Chart, V3};
 use eternal_return_engine::frames as due;
 use eternal_return_engine::layout::Solids;
 use eternal_return_engine::mesh::{Mesh, Whole};
@@ -268,7 +268,6 @@ pub struct Frames {
 pub struct Here<'a> {
     pub map: &'a Arc<Map>,
     pub mesh: &'a Mesh,
-    pub chart: &'a Bilinear,
     pub world: &'a Arc<World>,
     pub text: &'a str,
     pub levels: i64,
@@ -371,14 +370,14 @@ impl Frames {
         // giant levels is hidden in this same tick (sinking)
         let landed = self.giants.land();
         let (h, k) = (here.h, here.k);
-        let chart = Chart::Flat(here.chart);
+        let chart = here.map.chart();
         let window = map.window * here.clip_end;
         let exact_from = exact_ratio(map, window / h);
         // Each level's cells where the drone is (surface.cell_sizes()): at the anchor where the face folds flat there
         let (b, w) = (here.below, here.world);
-        let mut unit = mesh_pieces::level_cell(here.chart, w, b.face, &b.base.0, &b.base.1);
+        let mut unit = level_cell(here, b.face, &b.base.0, &b.base.1);
         if !(unit > 0.0 && unit.is_finite()) {
-            unit = mesh_pieces::level_cell(here.chart, w, w.face, &w.u, &w.v);
+            unit = level_cell(here, w.face, &w.u, &w.v);
         }
         let size = |level: i64| unit * (k as f64).powf((here.levels - level) as f64);
         let wanted = wanted_levels(map, &size, here.levels, k as f64, h, 2.0 * exact_from * h);
@@ -435,7 +434,7 @@ impl Frames {
             if let Some(built) = slot.built.as_mut()
                 && built.placed.as_ref().is_none_or(|(text, ..)| text != here.text)
             {
-                match here.world.place_of(&chart, &built.world, k, here.levels, built.levels) {
+                match here.map.asked(|| here.world.place_of(&chart, &built.world, k, here.levels, built.levels)) {
                     Ok((offset, scale)) => built.placed = Some((here.text.to_string(), offset, scale)),
                     Err(_) => {
                         slot.built = None;
@@ -519,27 +518,29 @@ impl Frames {
             let began = Instant::now();
             if mesh_pieces::is_whole(here.mesh, &center.3, map.global_points) && !self.wholes.contains_key(&asked.level)
             {
-                match here.mesh.whole(&chart, &center.3) {
+                match here.map.asked(|| here.mesh.whole(&chart, &center.3)) {
                     Ok(whole) => {
                         self.wholes.insert(asked.level, whole);
                     }
                     Err(error) => godot_warn!("ErSurfaceMap: frames level {}'s whole lattice: {error:?}", asked.level),
                 }
             }
-            let built = mesh_pieces::build(
-                here.mesh,
-                &chart,
-                here.world,
-                here.levels,
-                k,
-                asked.level,
-                &center,
-                asked.radius,
-                &map.solids,
-                map.posts,
-                map.beams,
-                self.wholes.get(&asked.level),
-            );
+            let built = here.map.asked(|| {
+                mesh_pieces::build(
+                    here.mesh,
+                    &chart,
+                    here.world,
+                    here.levels,
+                    k,
+                    asked.level,
+                    &center,
+                    asked.radius,
+                    &map.solids,
+                    map.posts,
+                    map.beams,
+                    self.wholes.get(&asked.level),
+                )
+            });
             let ran = began.elapsed().as_secs_f64();
             self.most_build_ms = self.most_build_ms.max(1000.0 * ran);
             match built {
@@ -793,12 +794,14 @@ fn giant_worker(jobs: mpsc::Receiver<GiantJob>, done: mpsc::Sender<GiantDone>) {
         let began = Instant::now();
         let built = (|| {
             let frames = job.map.frames.as_ref().ok_or("a map with no frames")?;
-            let chart = Chart::Flat(&job.map.chart);
+            let chart = job.map.chart();
             for &(level, ..) in &job.windows {
                 let m = dashu::integer::IBig::from(job.map.k).pow(level.max(0) as usize);
                 if !wholes.contains_key(&level) && mesh_pieces::is_whole(&job.map.mesh, &m, frames.global_points) {
-                    let whole =
-                        job.map.mesh.whole(&chart, &m).map_err(|e| format!("level {level}'s whole lattice: {e:?}"))?;
+                    let whole = job
+                        .map
+                        .asked(|| job.map.mesh.whole(&chart, &m))
+                        .map_err(|e| format!("level {level}'s whole lattice: {e:?}"))?;
                     wholes.insert(level, Arc::new(whole));
                 }
             }
@@ -813,13 +816,30 @@ fn giant_worker(jobs: mpsc::Receiver<GiantJob>, done: mpsc::Sender<GiantDone>) {
                 h: job.h,
                 view: job.view,
             };
-            mesh_giants::build(&here, &frames.giant, &job.windows, &|level| wholes.get(&level).cloned())
+            job.map
+                .asked(|| mesh_giants::build(&here, &frames.giant, &job.windows, &|level| wholes.get(&level).cloned()))
                 .map_err(|e| format!("{e:?}"))
         })();
         let ran = began.elapsed().as_secs_f64();
         let answer = GiantDone { world: job.world, levels: job.levels, camera: job.camera, view: job.view, built, ran };
         if done.send(answer).is_err() {
             return;
+        }
+    }
+}
+
+/// A level-n cell's size at face f's point (I, J) of the world's level, in map units (mesh_pieces::level_cell()): on a
+/// smooth map, the geometric mean of the surface's derivatives' lengths there
+fn level_cell(here: &Here, f: usize, i: &dashu::integer::IBig, j: &dashu::integer::IBig) -> f64 {
+    use eternal_return_engine::numbers::int_float;
+    match here.map.chart() {
+        Chart::Flat(flat) => mesh_pieces::level_cell(flat, here.world, f, i, j),
+        chart => {
+            let n = int_float(&here.world.n);
+            let (u, v) = (int_float(i) / n, int_float(j) / n);
+            let Ok(found) = here.map.asked(|| chart.derivatives(&[f as i64], &[u], &[v])) else { return f64::NAN };
+            let norm = |d: &[f64]| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            here.world.rho * (norm(&found[0]) * norm(&found[1])).sqrt()
         }
     }
 }
@@ -865,8 +885,9 @@ impl Giants {
         {
             return Some((*offset, *scale));
         }
-        let chart = Chart::Flat(here.chart);
-        let (offset, scale) = here.world.place_of(&chart, &build.world, here.k, here.levels, build.levels).ok()?;
+        let chart = here.map.chart();
+        let (offset, scale) =
+            here.map.asked(|| here.world.place_of(&chart, &build.world, here.k, here.levels, build.levels)).ok()?;
         self.places.insert(build.number, (here.text.to_string(), offset, scale));
         Some((offset, scale))
     }
