@@ -9,7 +9,8 @@ Each case: the mesh (its points as whole numbers in decimal, its vertices' valen
 for the mesh itself, its split, the split's split and the faces round its first face (around()) the same again with
 what they answer: each face's control points (or null), each vertex's limit point where its ring is whole (fractions
 as [numerator, denominator]), and the split's children. In floats too ("floats": the first split's points, as their
-64 bits).
+64 bits). And the shapes ("shapes"): of the faces round the mesh's first face (the mesh's vertices in its order), its
+key, control points, corners' limit masks and children, each child's key and matrix, and the children's the same.
 """
 import importlib, json, os, struct, sys, types
 from fractions import Fraction
@@ -91,6 +92,29 @@ def told(mesh, split=True):
     return entry
 
 
+def key_of(key):
+    loops, valence, boundary = key
+    return {"loops": [list(l) for l in loops], "valence": list(valence), "boundary": [list(e) for e in boundary]}
+
+
+def shape_told(shape, depth):
+    """A shape as the vectors keep it: its key, its control points, its corners' limit masks, and its children (each
+    one's key and matrix, floats as their bits; depth more levels of them told the same)"""
+    entry = {"key": key_of((shape.loops, shape.valence, shape.boundary)), "n": shape.n, "control": shape.control,
+             "limits": [[bits(c) for c in row] for row in shape.limits()], "children": []}
+    for c in range(4):
+        child, matrix = shape.child(c)
+        if child is None:
+            entry["children"].append(None)
+            continue
+        told_child = {"key": key_of((child.loops, child.valence, child.boundary)),
+                      "matrix": [[bits(c) for c in row] for row in matrix]}
+        if depth:
+            told_child["shape"] = shape_told(child, depth - 1)
+        entry["children"].append(told_child)
+    return entry
+
+
 cases = []
 for name, make, kind in (("cube", cube, 4), ("torus of quads", torus, 4), ("open grid of quads", grid, 4),
                          ("tetrahedron", tetrahedron, 3), ("octahedron", octahedron, 3), ("open fan of triangles", fan, 3)):
@@ -107,7 +131,11 @@ for name, make, kind in (("cube", cube, 4), ("torus of quads", torus, 4), ("open
     near = told(round_first)
     near.pop("finer")
     floats = Mesh({x: tuple(float(c) for c in p) for x, p in points.items()}, valence, loops, 1.0, boundary).subdivide()[0]
-    cases.append({"name": name, "sides": kind, "mesh": whole, "once": once, "twice": twice,
+    # The shapes: of the faces round the mesh's first face, its children's and theirs
+    about, at0 = mesh.around(0)
+    root, order = subdivision.shape_of(about, at0)
+    shapes = {"order": list(order), "root": shape_told(root, 1)}
+    cases.append({"name": name, "sides": kind, "mesh": whole, "once": once, "twice": twice, "shapes": shapes,
                   "around": {"of": 0, "at": at, "mesh": near},
                   "floats": {str(x): [bits(c) for c in floats.points[x]] for x in sorted(floats.points)}})
     print(f"{name}: {len(loops)} faces, split {len(first.loops)} and {len(second.loops)}, around {len(round_first.loops)}")

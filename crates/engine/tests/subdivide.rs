@@ -159,3 +159,62 @@ fn patches_match_the_add_on() {
     }
     assert!(checked >= 4);
 }
+
+fn key_of(sides: usize, k: &Value) -> eternal_return_engine::subdivide::ShapeKey {
+    let loops = k["loops"].as_array().unwrap().iter().map(|l| l.as_array().unwrap().iter().map(index).collect()).collect();
+    let valence = k["valence"].as_array().unwrap().iter().map(index).collect();
+    let boundary = k["boundary"].as_array().unwrap().iter().map(|e| (index(&e[0]), index(&e[1]))).collect();
+    (sides, loops, valence, boundary)
+}
+
+fn rows_close(name: &str, got: &[Vec<f64>], want: &Value) {
+    let want = want.as_array().unwrap();
+    assert_eq!(got.len(), want.len(), "{name}: how many rows");
+    for (g, w) in got.iter().zip(want) {
+        let w: Vec<f64> = w.as_array().unwrap().iter().map(|x| f64::from_bits(x.as_u64().unwrap())).collect();
+        assert_eq!(g.len(), w.len(), "{name}: a row's length");
+        for (a, b) in g.iter().zip(&w) {
+            assert!((a - b).abs() <= 1e-14, "{name}: {a} for {b}");
+        }
+    }
+}
+
+/// A shape against the recorded one, and its children's down the levels recorded
+fn shape_matches(name: &str, sides: usize, shape: &eternal_return_engine::subdivide::Shape, want: &Value) -> usize {
+    assert_eq!(shape.key, key_of(sides, &want["key"]), "{name}: the shape's key");
+    assert_eq!(shape.n, index(&want["n"]), "{name}: the shape's vertices");
+    let control: Option<Vec<usize>> = want["control"].as_array().map(|c| c.iter().map(index).collect());
+    assert_eq!(shape.control, control, "{name}: the shape's control points");
+    rows_close(&format!("{name}: limits"), &shape.limits(), &want["limits"]);
+    let mut checked = 1;
+    for (c, (child, told)) in shape.children().iter().zip(want["children"].as_array().unwrap()).enumerate() {
+        assert_eq!(child.is_some(), !told.is_null(), "{name}: whether child {c} can be worked out");
+        let Some((key, matrix)) = child else { continue };
+        assert_eq!(key, &key_of(sides, &told["key"]), "{name}: child {c}'s key");
+        rows_close(&format!("{name}: child {c}'s matrix"), matrix, &told["matrix"]);
+        if !told["shape"].is_null() {
+            let below = eternal_return_engine::subdivide::Shape::new(key.clone());
+            checked += shape_matches(&format!("{name}, child {c}"), sides, &below, &told["shape"]);
+        }
+    }
+    checked
+}
+
+#[test]
+fn shapes_match_the_add_on() {
+    use eternal_return_engine::subdivide::Shape;
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/subdivide.json")).unwrap();
+    let data: Value = serde_json::from_str(&text).unwrap();
+    let mut checked = 0;
+    for case in data["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let sides = index(&case["sides"]);
+        let mesh = mesh_of(sides, &case["mesh"]);
+        let (about, at) = mesh.around(0, 2);
+        let (shape, order) = Shape::of(&about, at).expect("the faces round a face are joined");
+        let want_order: Vec<usize> = case["shapes"]["order"].as_array().unwrap().iter().map(index).collect();
+        assert_eq!(order, want_order, "{name}: the vertices' order");
+        checked += shape_matches(name, sides, &shape, &case["shapes"]["root"]);
+    }
+    assert!(checked > 12, "only {checked} shapes checked");
+}

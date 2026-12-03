@@ -607,3 +607,120 @@ pub fn loop_patch() -> Option<SchemePatch> {
     }
     Some((m, d, 12))
 }
+
+/// A node's pattern (canonical()): its sides, its faces as loops of its own vertex numbers, its vertices' valences
+/// and its open edges: the same for every node alike, anywhere in any mesh and at any depth
+pub type ShapeKey = (usize, Vec<Vec<usize>>, Vec<usize>, Vec<(usize, usize)>);
+
+/// Mesh's vertices numbered from its face t: t's corners first, in its loop's order, then each face's new corners as
+/// the faces are reached across edges, a face's loop read from its corner numbered least. The key, and the mesh's
+/// vertices in that order; None if the faces aren't joined by their edges.
+pub fn canonical<N: Coordinate>(mesh: &LocalMesh<N>, t: usize) -> Option<(ShapeKey, Vec<usize>)> {
+    let loops = &mesh.loops;
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (g, face) in loops.iter().enumerate() {
+        for i in 0..face.len() {
+            edge_faces.entry(edge(face[i], face[(i + 1) % face.len()])).or_default().push(g);
+        }
+    }
+    let (mut number, mut order): (HashMap<usize, usize>, Vec<usize>) = (HashMap::new(), Vec::new());
+    let (mut seen, mut queue, mut out) = (BTreeSet::from([t]), vec![t], Vec::new());
+    let mut at = 0;
+    while at < queue.len() {
+        let g = queue[at];
+        at += 1;
+        let face = &loops[g];
+        let n = face.len();
+        // (the first of the corners numbered least: none numbered, the first)
+        let first = if g == t {
+            0
+        } else {
+            (0..n).min_by_key(|i| number.get(&face[*i]).copied().unwrap_or(usize::MAX)).unwrap_or(0)
+        };
+        let turned: Vec<usize> = (0..n).map(|i| face[(first + i) % n]).collect();
+        for x in &turned {
+            if !number.contains_key(x) {
+                number.insert(*x, order.len());
+                order.push(*x);
+            }
+        }
+        out.push(turned.iter().map(|x| number[x]).collect::<Vec<usize>>());
+        for i in 0..n {
+            for &h in &edge_faces[&edge(turned[i], turned[(i + 1) % n])] {
+                if seen.insert(h) {
+                    queue.push(h);
+                }
+            }
+        }
+    }
+    if queue.len() != loops.len() {
+        return None;
+    }
+    let mut boundary: Vec<(usize, usize)> = mesh.boundary.iter().map(|(a, b)| edge(number[a], number[b])).collect();
+    boundary.sort();
+    let valence = order.iter().map(|x| mesh.valence[x]).collect();
+    Some(((mesh.sides, out, valence, boundary), order))
+}
+
+/// A tree's node as a pattern (the add-on's subdivision.Shape). What a node's points make is linear in them, so a
+/// child's points are the shape's matrix for it times the node's, and its corners' limit points likewise, each worked
+/// out once from a split of unit vectors (the shape as a mesh whose vertex k is the k-th unit vector).
+#[derive(Clone, Debug)]
+pub struct Shape {
+    pub key: ShapeKey,
+    /// How many vertices it has
+    pub n: usize,
+    /// Its regular patch's control points (vertex numbers), or None if it isn't one
+    pub control: Option<Vec<usize>>,
+}
+
+/// A node's child: its shape's key, and the matrix (its n rows of this node's n) taking this node's points to its
+pub type ShapeChild = Option<(ShapeKey, Vec<Vec<f64>>)>;
+
+impl Shape {
+    pub fn new(key: ShapeKey) -> Shape {
+        let n = key.2.len();
+        let mut shape = Shape { key, n, control: None };
+        shape.control = shape.unit().control(0);
+        shape
+    }
+
+    /// The shape of a mesh about its face t, and the mesh's vertices in its order
+    pub fn of<N: Coordinate>(mesh: &LocalMesh<N>, t: usize) -> Option<(Shape, Vec<usize>)> {
+        let (key, order) = canonical(mesh, t)?;
+        Some((Shape::new(key), order))
+    }
+
+    /// The shape as a mesh of unit vectors
+    pub fn unit(&self) -> LocalMesh<f64> {
+        let n = self.n;
+        let (sides, loops, valence, boundary) = &self.key;
+        LocalMesh::new(
+            *sides,
+            (0..n).map(|x| (x, (0..n).map(|y| if y == x { 1.0 } else { 0.0 }).collect())).collect(),
+            valence.iter().copied().enumerate().collect(),
+            loops.clone(),
+            IBig::ONE,
+            boundary.iter().copied().collect(),
+        )
+    }
+
+    /// The node's four children: each one's shape and matrix, or None if it can't be worked out from the node's rings
+    pub fn children(&self) -> Vec<ShapeChild> {
+        let (finer, children) = self.unit().subdivide();
+        children[0]
+            .iter()
+            .map(|index| {
+                let (mesh, t) = finer.around((*index)?, 2);
+                let (key, order) = canonical(&mesh, t)?;
+                Some((key, order.iter().map(|x| mesh.points[x].clone()).collect()))
+            })
+            .collect()
+    }
+
+    /// The node's corners' limit masks (a row a corner, n long): a corner's limit point is its row times the points
+    pub fn limits(&self) -> Vec<Vec<f64>> {
+        let unit = self.unit();
+        self.key.1[0].iter().map(|x| unit.limit(*x)).collect()
+    }
+}
