@@ -21,7 +21,8 @@ order. "SS" is `surface_substitution.py`; line counts are Rust lines without tes
 | `settle::decide`, `records::Records`, `motion::Motion` | `FloorTick.given/act/carry_out`, `SS.Drawn`, `stale`, `schedule.Motion` | `settle.json`, `motion.json` |
 | `below::below`, `below::World`, `below::Places` (k = 2 on a rule's map) | `surface.Below`, `surface.World`, `surface.transform` | (cells flights) |
 | `near::lattice_near` / `lattice_given`, `pieces::giant_pieces`, `layout`, `frames::due`, `view` | `parts_substitution.rhombs_near`, `pieces_near`, `finish_near`; `parts.py` kernels | `near.json`, `pieces.json`, `frames.json` |
-| **`kept::Kept`** (this branch: piece 1) | `SS.Level` (whole-number half), `level_zero`, `level_below`, `Level.take`, `Level.reroot` | `kept.json` |
+| **`kept::Kept`** (piece 1) | `SS.Level` (whole-number half), `level_zero`, `level_below`, `Level.take`, `Level.reroot` | `kept.json` |
+| **`faces::Faces`**, `keep::World::of`, `keep::exact_offset` (piece 2) | `SS.Faces` as data, `near_faces`, `Faces.ideal_exact`, `uv_float`, `exact_offset` | `centers.json` ("near") |
 
 So every *kernel* of a substitution floor build exists. What's missing is everything that holds them together: the
 level a build starts from, the store of kept levels, the exact point below per face, the build as one call, the
@@ -55,18 +56,27 @@ giant levels' answers from tiles, the tick, the map file and the node.
   Darb-i Imam with its straddling children; 12,000 tiles, the roots moved at limits of 1 to 5); `tests/kept.rs` to the last digit
   (places to a last bit: numpy's BLAS order).
 
-### 2. `faces.rs`: a labeled mesh's faces (about 180 lines)
+### 2. `faces.rs`: a labeled mesh's faces (DONE, 70 lines + 45 in `keep.rs` / `below.rs`)
 
 `faces::Faces { frames: keep::Frames, tiles: Vec<Vec<rule::Tile>>, middle: Vec<V3>, radius: Vec<f64> }` with
-`Faces::near(world, center, window) -> Vec<i64>` and `Faces::ideal_exact(f, u, v) -> (Q5, Q5)`; a bridge
-`keep::World::of(&below::World, chart)` (the tick's world is `below::World`: N, face, U, V; `keep.rs` takes n, rho and
-the anchor's exact point: today only the Python binding makes one, `py_levels::world_of`).
+`Faces::near(world, center, window) -> Vec<i64>`, `Faces::ideal_exact(f, u, v) -> Option<(Q5, Q5)>` (None for a face
+the map hasn't) and `uv_float`; the bridge `keep::World::of(&below::World, chart, levels)` (the tick's world is
+`below::World`: N, face, U, V; `keep.rs` takes n, rho and the anchor's exact point: `below::World::anchor_point()`,
+a smooth chart's fractions over their common denominator; `levels` is the host's, as `below::World` keeps N only);
+`keep::exact_offset(chart, world, f, u, v)` (the add-on's `exact_offset()`, the code `keep::Ctx::root_place` had
+inline, now shared with piece 3).
 - Ports: `SS.Faces` as data (`ev_x`, `ev_y`, `q_ev_x`, `q_ev_y`, `sigma`, `sigma_hi`, `clip`, `polygon`,
-  `side_normals`, `side_lengths`, `tiles`, `middle`, `radius`), `Faces.ideal_exact`, `uv_float`, `SS.near_faces`.
+  `side_normals`, `side_lengths`, `tiles`, `middle`, `radius`), `Faces.ideal_exact`, `uv_float`, `SS.near_faces`,
+  `SS.exact_offset`.
   NOT `Faces.__init__` / `rhombs()` / `pieces()`: those read Blender mesh attributes and run an SVD; the exporter
   writes their results (piece 9), as it writes `faces.sigma` for cells maps today.
-- Verified: `keep.json`'s cases already carry a surface's frames as the binding takes them (the loader's shape);
-  `near_faces`: extend `tools/record_engine_keep.py` (shallow cases: the faces level 0 took).
+- Verified: a recorder of its own, `tools/record_engine_centers.py` -> `vectors/engine/centers.json` (not a block
+  in `record_engine_keep.py` as first planned: `keep.json` is 690 kB already, and running its recorder again would
+  rewrite vectors that are held to the bit). Its "near" block: 7 shallow worlds of the recorded keep_near calls
+  (sphere Penrose n 0, 3, 9; Darb torus n 0, 6, 9), `near_faces()` at 4 windows each on a thinning of the map's
+  faces: the same faces, to the last one (28 asks, 928 faces taken, 4,264 left out). Each case's world goes through
+  `keep::World::of`: the anchor's exact point is the Python's. `ideal_exact`: the 300 (u, v) of the "cases" block,
+  exactly. The frames themselves are `keep.json`'s (the loader's shape, unchanged).
 - Godot: `map.rs` loads it; shared read-only by the tick and the workers.
 
 ### 3. `centers.rs`: the point below as each face near it sees it (about 220 lines)
@@ -193,7 +203,7 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | # | Piece | Rust lines | State |
 |---|---|---|---|
 | 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
-| 2 | `faces.rs` + `keep::World::of` | 180 | |
+| 2 | `faces.rs` + `keep::World::of` + `keep::exact_offset` | 115 | done, tested |
 | 3 | `centers.rs` | 220 | |
 | 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers) | 230 | |
 | 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 380 | |

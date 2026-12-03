@@ -15,6 +15,7 @@ use crate::mesh::{Key, Mesh};
 use crate::numbers::{ExactPoint, int_float, quotient};
 use crate::patch;
 use crate::smooth::Stop;
+use dashu::base::Gcd;
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 use std::sync::{Mutex, OnceLock};
@@ -290,6 +291,22 @@ impl World {
             }
         }
         Ok(out)
+    }
+
+    /// The anchor's point in the mesh's own units as whole numbers over one denominator (the add-on's
+    /// World.anchor_point(); a smooth chart's fractions over their least common one: the same point)
+    pub fn anchor_point(&self, chart: &Chart) -> Result<ExactPoint, Stop> {
+        Ok(match self.anchor(chart)? {
+            Exact::Ints(point) => point.clone(),
+            Exact::Fractions(point) => {
+                let d = point.iter().fold(IBig::ONE, |d, x| {
+                    let den = IBig::from(x.denominator().clone());
+                    let shared = IBig::from((&d).gcd(&den));
+                    d / shared * den
+                });
+                ExactPoint { x: point.iter().map(|x| x.numerator() * (&d / IBig::from(x.denominator().clone()))).collect(), d }
+            }
+        })
     }
 
     /// The anchor's point in the mesh's own units, exactly (three rationals)

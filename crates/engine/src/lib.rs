@@ -5,6 +5,7 @@
 //! - [`below`]: the point of a mesh's surface nearest a point: its face, lattice point, normal and height.
 //! - [`cells`]: a square or triangle map's cells near a point at one of its levels: what its floor's bars stand on.
 //! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
+//! - [`faces`]: a labeled mesh's faces as a substitution map's levels see them: each one's frame, tiles and ball.
 //! - [`floor`]: a surface map's plain floor near the camera, face by face, its bulging cells split near it.
 //! - [`giant`]: a giant level's 3D pieces on a mesh's lattice, what each stands on worked out exactly, then cut to the
 //!   window round the camera.
@@ -45,6 +46,7 @@ pub mod cell_floor;
 pub mod cells;
 pub mod chart;
 pub mod closest;
+pub mod faces;
 pub mod floor;
 pub mod frames;
 pub mod giants;

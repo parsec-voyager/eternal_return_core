@@ -1460,3 +1460,86 @@ mod giant_pieces {
         assert!(float_cases >= 1 && exact_cases >= 1 && edges >= 1);
     }
 }
+
+// ----- centers.json: the faces a shallow level 0 takes -----
+
+mod faces_near {
+    use super::keep_near::{big, ints, surface_of};
+    use super::{float, floats};
+    use dashu::integer::IBig;
+    use dashu::rational::RBig;
+    use eternal_return_engine::below;
+    use eternal_return_engine::chart::Chart;
+    use eternal_return_engine::faces::Faces;
+    use eternal_return_engine::keep::World;
+    use serde_json::Value;
+
+    pub(super) fn block(name: &str) -> Vec<Value> {
+        let path = super::common::vectors("centers.json");
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let whole: Value = serde_json::from_str(&text).unwrap();
+        whole[name].as_array().unwrap().clone()
+    }
+
+    /// A case's world as the tick has it, bridged to the levels' (keep::World::of()): its anchor's exact point is the
+    /// Python's
+    pub(super) fn world_of(case: &Value, chart: &Chart) -> World {
+        let world = &case["world"];
+        let n = world["n"].as_i64().unwrap();
+        let ticked = below::World::new(IBig::ONE << n as usize, float(&world["rho"]), world["face"].as_u64().unwrap() as usize, big(&world["U"]), big(&world["V"]));
+        let found = World::of(&ticked, chart, n).unwrap();
+        let d = RBig::from(big(&world["anchor"][1]));
+        for k in 0..3 {
+            let wanted = RBig::from(big(&world["anchor"][0][k])) / &d;
+            assert_eq!(RBig::from(found.anchor.x[k].clone()) / RBig::from(found.anchor.d.clone()), wanted, "the anchor's coordinate {k}");
+        }
+        assert_eq!((found.n, found.rho.to_bits()), (n, float(&world["rho"]).to_bits()));
+        found
+    }
+
+    #[test]
+    fn the_faces_a_shallow_level_zero_takes_are_pythons() {
+        let cases = block("near");
+        assert!(cases.len() >= 6);
+        let (mut asked, mut taken, mut left) = (0, 0, 0);
+        for (number, case) in cases.iter().enumerate() {
+            let name = format!("case {number} ({}, n {})", case["from"], case["world"]["n"]);
+            let (chart, frames) = surface_of(&case["surface"]);
+            let world = world_of(case, &Chart::Flat(&chart));
+            let middle: Vec<[f64; 3]> = floats(&case["middle"]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+            let faces = Faces { frames, tiles: Vec::new(), radius: floats(&case["radius"]), middle };
+            let center = floats(&case["center"]);
+            for ask in case["asks"].as_array().unwrap() {
+                let found = faces.near(&world, [center[0], center[1], center[2]], float(&ask[0]));
+                assert_eq!(found, ints(&ask[1]), "{name}: the faces within {}", float(&ask[0]));
+                asked += 1;
+                taken += found.len();
+                left += faces.radius.len() - found.len();
+            }
+        }
+        // (faces taken and faces left out both: a recording of all or none would pass a test that always says so)
+        assert!(asked >= 24 && taken >= 500 && left >= 2000, "{asked} asks took {taken} faces and left {left}");
+    }
+
+    #[test]
+    fn a_faces_ideal_point_of_exact_parameters_is_pythons() {
+        // (the Python's (u, v) of the faces its Centers placed, and their ideal points)
+        let mut asked = 0;
+        for case in block("cases") {
+            let (chart, frames) = surface_of(&case["surface"]);
+            let faces = Faces { frames, tiles: Vec::new(), middle: chart.middle.clone(), radius: chart.radius.clone() };
+            for row in case["out"].as_array().unwrap() {
+                let f = row[0].as_u64().unwrap() as usize;
+                let ideal = faces.ideal_exact(f, &fraction(&row[1]), &fraction(&row[2])).unwrap();
+                assert_eq!(ideal, (super::keep_near::q5(&row[4]), super::keep_near::q5(&row[5])), "{}: face {f}", case["from"]);
+                asked += 1;
+            }
+            assert!(faces.ideal_exact(faces.frames.q_ev_x.len(), &RBig::ZERO, &RBig::ZERO).is_none());
+        }
+        assert!(asked >= 250, "{asked} points");
+    }
+
+    pub(super) fn fraction(value: &Value) -> RBig {
+        RBig::from_parts(big(&value[0]), value[1].as_str().unwrap().parse::<dashu::integer::UBig>().unwrap())
+    }
+}

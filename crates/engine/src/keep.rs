@@ -61,6 +61,39 @@ pub struct World {
     pub anchor: ExactPoint,
 }
 
+impl World {
+    /// The tick's world ([`crate::below::World`]: N cells across a face, its anchor a lattice point) as the levels
+    /// take it: `levels` is its n (N = 2^n on a rule's map), the host's to say, and its anchor's exact point is
+    /// worked out here once (a smooth chart may need something given first)
+    pub fn of(world: &crate::below::World, chart: &Chart, levels: i64) -> Result<World, Stop> {
+        Ok(World { n: levels, rho: world.rho, anchor: world.anchor_point(chart)? })
+    }
+
+    /// The anchor's coordinates in the mesh's units, as fractions
+    pub(crate) fn anchor_rational(&self) -> [RBig; 3] {
+        [0, 1, 2].map(|k| whole(&self.anchor.x[k]) / whole(&self.anchor.d))
+    }
+}
+
+/// An exact point of the mesh's units (a chart's point_q5()) from the anchor's, in map units (rho 2^n the mesh's),
+/// each coordinate rounded once
+pub(crate) fn offset_of(point: &[Q5; 3], anchor: &[RBig; 3], n: i64, rho: f64) -> V3 {
+    let two_n = RBig::from(IBig::ONE << n.max(0) as usize);
+    [0, 1, 2].map(|k| {
+        let a = &point[k].a - &anchor[k];
+        rho * float_sqrt(&(a * &two_n), &(&point[k].b * &two_n), 5, 64)
+    })
+}
+
+/// Face f's point at exact (u, v) from the world's anchor's, in map units, as floats (the add-on's exact_offset();
+/// a smooth chart's asks for what it lacks)
+pub fn exact_offset(chart: &Chart, world: &World, f: usize, u: &Q5, v: &Q5) -> Result<V3, Stop> {
+    if f >= chart.len() {
+        return Err(Stop::Bad(format!("face {f} of {}", chart.len())));
+    }
+    Ok(offset_of(&chart.point_q5(f, u, v)?, &world.anchor_rational(), world.n, world.rho))
+}
+
 /// A face's root: an exact point of the level, and once placed, its map place and the face's (u, v) there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Root {
@@ -180,14 +213,8 @@ impl<'a> Ctx<'a> {
             let shrink = self.shrink.get_or_init(|| self.rule.q_grow(-self.d));
             let (u, v) = uv_exact(self.rule, self.frames, face, tau, shrink)?;
             // Its place from the anchor's, in map units
-            let anchor = self.anchor.get_or_init(|| [0, 1, 2].map(|k| whole(&self.world.anchor.x[k]) / whole(&self.world.anchor.d)));
-            let two_n = RBig::from(IBig::ONE << self.world.n as usize);
-            let point = self.chart.point_q5(face, &u, &v)?;
-            let mut place = [0.0; 3];
-            for k in 0..3 {
-                let a = &point[k].a - &anchor[k];
-                place[k] = self.world.rho * float_sqrt(&(a * &two_n), &(&point[k].b * &two_n), 5, 64);
-            }
+            let anchor = self.anchor.get_or_init(|| self.world.anchor_rational());
+            let place = offset_of(&self.chart.point_q5(face, &u, &v)?, anchor, self.world.n, self.world.rho);
             Ok((place, u.float(), v.float()))
         }
     }
