@@ -549,10 +549,13 @@ impl Tileset {
     // ----- loading -----
 
     /// The loader's results, as many as `more` allows (asked before each: the frame's budget): tilesets added to the
-    /// tree, models made into Tiles and handed to `made` (the host's: its GPU's mesh and texture), each with its node
-    pub fn take_results(&mut self, more: &mut dyn FnMut() -> bool, made: &mut dyn FnMut(usize, &Content)) {
+    /// tree, models made into Tiles and handed to `made` (the host's: its GPU's mesh and texture), each with its node.
+    /// How many results were taken (none: nothing's in).
+    pub fn take_results(&mut self, more: &mut dyn FnMut() -> bool, made: &mut dyn FnMut(usize, &Content)) -> usize {
+        let mut taken = 0;
         while more() {
             let Some(((generation, index, epoch), result)) = self.loader.result() else { break };
+            taken += 1;
             if generation != self.generation {
                 continue; // asked for before a reset
             }
@@ -615,6 +618,7 @@ impl Tileset {
             self.drop_all();
             self.reset();
         }
+        taken
     }
 
     /// A node's content, loaded, made its Tile
