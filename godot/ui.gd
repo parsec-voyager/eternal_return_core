@@ -48,7 +48,7 @@ const QUEST_ACTIONS := {
 	"quest_throttle_forward": "Forward throttle: fully, a third",
 	"quest_throttle_back": "Back throttle (3D flight mode): fully, a third",
 	"quest_scale": "Scale", "quest_roll": "Roll", "quest_pitch": "Pitch", "quest_yaw": "Yaw", "quest_zoom": "Zoom",
-	"quest_lens_clip": "Lens clip", "quest_brake": "Brake", "quest_orbit": "Orbit, held: the turns go round the selection",
+	"quest_lens_clip": "Lens clip", "quest_brake": "Brake", "quest_orbit": "Orbit: once on (the turns go round the selection); again off",
 	"quest_click": "Click: once on, selecting what's mid-view; again off",
 	"quest_next_map": "The next map", "quest_mark": "Test: mark the moment", "quest_specks": "Test: the black-speck check",
 }
@@ -933,8 +933,9 @@ func draw_quest(on: Control, accent: Color) -> void:
 			HORIZONTAL_ALIGNMENT_LEFT, width, 12, DIM)
 		var value = quest_state.get(id, null)
 		var at := Rect2(width - 90, y + 6, 90, 10)
-		if id == String(app("quest_click")):
-			var on_now: bool = quest_state.get("click", false)
+		var switch := "click" if id == String(app("quest_click")) else "orbit" if id == String(app("quest_orbit")) else ""
+		if switch != "":
+			var on_now: bool = quest_state.get(switch, false)
 			on.draw_string(font, Vector2(at.position.x, y + 15), "ON" if on_now else "off", HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, accent if on_now else DIM)
 		elif value is float:
 			on.draw_rect(at, Color(1.0, 1.0, 1.0, 0.08))

@@ -562,7 +562,7 @@ impl ErScene {
 
     #[func]
     fn clip_start(&self) -> f64 {
-        self.drone.features.clip_start
+        self.drone.shown_clip().0
     }
 
     /// The host's clip start (drone meters, Godot's own: main.gd's Clip Start), in place of the scene's: its Clip Start
@@ -575,7 +575,7 @@ impl ErScene {
 
     #[func]
     fn clip_end(&self) -> f64 {
-        self.drone.features.clip_end
+        self.drone.shown_clip().1
     }
 
     /// Away from the nearest geometry (Godot's axes); zero before the first frame
@@ -662,14 +662,18 @@ impl ErScene {
     }
 
     /// The horizon's down from the camera moved by eyes (world units, Godot's axes: the headset's eyes off the drone's
-    /// camera): toward the pivot as the eyes see it
+    /// camera): toward the selected object's origin as the eyes see it (it turns as the head moves about it), or with
+    /// Horizon's Mesh to its surface's nearest point to the eyes (the head moving over it moves that point, the horizon
+    /// staying square to the surface)
     #[func]
     fn horizon_down_from(&self, eyes: Vector3) -> Vector3 {
         let Ok(flight) = self.live.flight.as_ref() else { return Vector3::ZERO };
+        let e = crate::drone::map_axes(eyes);
         let c = self.drone.shown().position;
+        let at = [c[0] + e[0], c[1] + e[1], c[2] + e[2]];
         let target =
-            self.selected.map(|o| (self.origins[o], self.own.as_ref().and_then(|t| t.nearest(c)).map(|(p, _)| p)));
-        self.drone.horizon_down(flight, &flight.features, target, crate::drone::map_axes(eyes)).map_or(Vector3::ZERO, godot_axes)
+            self.selected.map(|o| (self.origins[o], self.own.as_ref().and_then(|t| t.nearest(at)).map(|(p, _)| p)));
+        self.drone.horizon_down(flight, &flight.features, target, e).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker

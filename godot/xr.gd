@@ -9,8 +9,8 @@ extends Node
 ## curve (the panel's Quest Stick Deadzone and Expo: a short stick is touchy, the radio's long one isn't), A the click as
 ## the radio's switch is (pressed once: on, selecting what the view points at; again: off, letting go as the scene's
 ## Auto Deselect has it), B the next map, X marks the moment in the log (for a test following it to take the headset's
-## picture), Y runs the black-speck check there, the right stick's click held orbits (the turns turn the drone about the
-## selected object); zoom, lens clip and brake have no control till bound; the left menu button opens the panel (never
+## picture), Y runs the black-speck check there, the right stick's click orbits, on and off as the click (the turns turn
+## the drone about the selected object while it's on); zoom, lens clip and brake have no control till bound; the left menu button opens the panel (never
 ## rebound). The panel is dragged as the Quest's windows are: pointed at, the right grip squeezed, it follows the hand. The head is tracked in
 ## OpenXR's local space (project.godot): its origin where the head was when the app started, so the eyes start on the
 ## drone's camera and only leaning moves them (in the room's space they sat a standing height above it, scaled by the
@@ -88,8 +88,10 @@ const VALUE_GAP := 0.0032
 const PANEL_DISTANCE := 0.7
 const PANEL_HEIGHT := 0.6
 const PANEL_SIZE := Vector2i(672, 1500)
-## The pointer's dot on the panel: its radius (the panel's pixels)
-const CURSOR_PX := 7
+## The pointer's dot on the panel: its radius and dark edge (the panel's pixels: big enough to see at arm's length, the
+## user's: 7 was hard to find)
+const CURSOR_PX := 16
+const CURSOR_EDGE := 4
 ## A grip squeezed past this starts the throttle
 const GRIP_STARTS := 0.05
 ## The Quest controllers' controls by the names the panel's bindings use (quest_inputs()), and the analog ones
@@ -109,6 +111,8 @@ var left: XRController3D
 var right: XRController3D
 ## The click's switch (its button toggles it), each button action's button as it was last frame, the menu button's
 var clicked := false
+## Orbit's switch (its button toggles it, as the click's)
+var orbiting := false
 var button_was := {}
 var menu_pressed := false
 var marks := 0
@@ -217,8 +221,10 @@ func start(owner_main) -> void:
 	main.ui.place()
 	cursor = Panel.new()
 	var dot := StyleBoxFlat.new()
-	dot.bg_color = Color(0.95, 0.85, 0.5)
+	dot.bg_color = Color(1.0, 0.85, 0.3)
 	dot.set_corner_radius_all(CURSOR_PX)
+	dot.set_border_width_all(CURSOR_EDGE)
+	dot.border_color = Color(0.0, 0.0, 0.0, 0.85)
 	cursor.add_theme_stylebox_override("panel", dot)
 	cursor.size = Vector2.ONE * CURSOR_PX * 2
 	cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -229,7 +235,10 @@ func start(owner_main) -> void:
 	panel_layer.layer_viewport = panel_view
 	panel_layer.quad_size = Vector2(PANEL_HEIGHT * PANEL_SIZE.x / PANEL_SIZE.y, PANEL_HEIGHT)
 	panel_layer.alpha_blend = true
-	panel_layer.sort_order = 4
+	# Behind the scene, a hole punched through it for the panel (a layer over everything hid the beam's end over it, and
+	# its start, pointed away, where it crossed the panel): the beam drawn in the scene shows in front of it, not behind
+	panel_layer.sort_order = -1
+	panel_layer.enable_hole_punch = true
 	panel_layer.visible = false
 	origin.add_child(panel_layer)
 	beam_mesh = ImmediateMesh.new()
@@ -239,13 +248,17 @@ func start(owner_main) -> void:
 	beam.extra_cull_margin = 16384.0
 	var lit := StandardMaterial3D.new()
 	lit.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lit.albedo_color = Color(0.95, 0.85, 0.5)
-	lit.no_depth_test = true
-	lit.render_priority = 12
+	lit.albedo_color = Color(1.0, 0.85, 0.3)
 	beam.material_override = lit
 	main.add_child(beam)
 	XRServer.world_scale = 1.0
-	RenderingServer.frame_pre_draw.connect(place)
+	# Placed last in the frame's processing, after the flight and the map's tick, before Godot hands the frame's
+	# transforms to the renderer (at frame_pre_draw the map's new scale reached the screen a frame late: at a loop, a
+	# frame of the world at the wrong scale, a jump cut and a flash in the fog)
+	var late := Late.new()
+	late.process_priority = 1000
+	late.work = place
+	add_child(late)
 	print("xr: started (%s, %d Hz)" % [XRServer.primary_interface.get_name(), int(XRServer.primary_interface.display_refresh_rate)])
 
 
@@ -293,8 +306,10 @@ func _process(delta: float) -> void:
 	if brake_id != "":
 		var amount = inputs[brake_id]
 		effects["brake"] = (1.0 if amount else 0.0) if amount is bool else clampf(float(amount), 0.0, 1.0)
-	var orbit_id := bound("quest_orbit")
-	if orbit_id != "" and bool(inputs[orbit_id]):
+	# Orbit on and off by its button, as the click (the turns turn the drone about the selected object while it's on)
+	if just_pressed("quest_orbit", inputs):
+		orbiting = not orbiting
+	if orbiting:
 		effects["orbit"] = 1.0
 	for key in effects.keys():
 		if absf(effects[key]) < 0.01:
@@ -302,6 +317,7 @@ func _process(delta: float) -> void:
 	main.camera.extra = effects
 	# The panel's Quest controllers table, live
 	inputs["click"] = clicked
+	inputs["orbit"] = orbiting
 	inputs["throttle"] = throttle
 	main.ui.quest_state = inputs
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
@@ -338,6 +354,7 @@ func _process(delta: float) -> void:
 	if just_pressed("quest_next_map", inputs) and not main.maps.is_empty():
 		main.load_map(main.maps[(main.maps.find(main.map_path) + 1) % main.maps.size()])
 		clicked = false
+		orbiting = false
 
 
 ## The Quest controllers this frame, by the names the panel's bindings use: the sticks' axes, the grips and triggers
@@ -472,7 +489,7 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 	panel_view.push_input(event)
 
 
-## The head placed where the drone's camera is, just before the frame is drawn (RenderingServer's frame_pre_draw: after
+## The head placed where the drone's camera is, last in the frame's processing (Late: after
 ## the frame's flight and the map's tick, so all of it is this frame's): the origin turned as the drone is; the map drawn
 ## at 1 / the drone's scale about the camera (main.gd's render_scale), so a drone meter is a drawn unit, the room's
 ## meter: OpenXR's world scale stays 1 (Godot clamps it to 0.01..1000, and past those the eyes and the head's moves were
@@ -771,3 +788,11 @@ func wrapped(words: String, width: float, px: int) -> PackedStringArray:
 				current = tried
 		out.append(current)
 	return out
+
+
+## A node that does work last in the frame's processing (its process_priority set high)
+class Late extends Node:
+	var work: Callable
+
+	func _process(_delta: float) -> void:
+		work.call()

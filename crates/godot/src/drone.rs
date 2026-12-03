@@ -234,6 +234,14 @@ impl Drone {
         self.features.shown(&self.pose)
     }
 
+    /// The clip planes at the pose shown (world units): the features' are the last step's, and drawn with the shown
+    /// pose's scale they went back and forth by the step's scaling every other frame (the clip end 50,000 then 49,714
+    /// drone m: things at either plane flickered)
+    pub fn shown_clip(&self) -> (f64, f64) {
+        let k = if self.pose.scale > 0.0 { self.shown().scale / self.pose.scale } else { 1.0 };
+        (self.features.clip_start * k, self.features.clip_end * k)
+    }
+
     /// The camera moved by the host itself (free flight)
     pub fn moved(&mut self, d: V3) {
         for (p, d) in self.pose.position.iter_mut().zip(d) {

@@ -356,7 +356,8 @@ impl ErSurfaceMap {
     }
 
     /// The horizon's down from the camera moved by eyes (world units, Godot's axes: the headset's eyes off the drone's
-    /// camera): toward the pivot as the eyes see it
+    /// camera): toward the map's center as the eyes see it (it turns as the head moves about it), or with Horizon's
+    /// Mesh square to the surface below the eyes (the head moving over it moves the foot, not the horizon)
     #[func]
     fn horizon_down_from(&mut self, eyes: Vector3) -> Vector3 {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return Vector3::ZERO };
@@ -365,9 +366,22 @@ impl ErSurfaceMap {
         let point = [rho * foot[0], rho * foot[1], rho * foot[2]];
         let center = self.mesh_origin(&Chart::Flat(&map.chart), &world);
         let origin = if center.iter().all(|x| x.abs() <= f32::MAX as f64) { center } else { point };
+        // The point below the eyes: the camera's foot moved along the surface by the eyes' offset across it (the
+        // surface flat that near), so leaning over it moves the foot with the head and the horizon stays square to it
+        let e = drone::map_axes(eyes);
+        let c = self.drone.shown().position;
+        let up = [c[0] - point[0], c[1] - point[1], c[2] - point[2]];
+        let height = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+        let point = if height > 0.0 {
+            let n = [up[0] / height, up[1] / height, up[2] / height];
+            let along = n[0] * e[0] + n[1] * e[1] + n[2] * e[2];
+            [point[0] + e[0] - n[0] * along, point[1] + e[1] - n[1] * along, point[2] + e[2] - n[2] * along]
+        } else {
+            point
+        };
         let target = self.selected.then_some((origin, Some(point)));
         let Ok(flight) = self.live.flight.as_ref() else { return Vector3::ZERO };
-        self.drone.horizon_down(flight, &flight.features, target, drone::map_axes(eyes)).map_or(Vector3::ZERO, godot_axes)
+        self.drone.horizon_down(flight, &flight.features, target, e).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
@@ -412,7 +426,7 @@ impl ErSurfaceMap {
 
     #[func]
     fn clip_start(&self) -> f64 {
-        self.drone.features.clip_start
+        self.drone.shown_clip().0
     }
 
     /// The host's clip start (drone meters, Godot's own: main.gd's Clip Start), in place of the scene's: its Clip Start
@@ -425,7 +439,7 @@ impl ErSurfaceMap {
 
     #[func]
     fn clip_end(&self) -> f64 {
-        self.drone.features.clip_end
+        self.drone.shown_clip().1
     }
 
     /// Up from the camera's point below: toward the camera (Godot's axes); zero before the first tick

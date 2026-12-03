@@ -1,0 +1,129 @@
+extends Node
+## Jump cuts at loops (main.gd --test=res://tests/xr_loops.gd; on the screen with --autopilot, which dives through
+## loops; in the headset via user://launch_args while the user flies through them): the drone camera's view drawn
+## offscreen every frame (small), each frame against the one before (how much the picture changed, a channel's share on
+## average, and its light), with the clip planes and the fog's distance in drone meters (constant through a loop: a
+## jump there is a flash). Whenever the map loops or recenters, or the picture changes SPIKE times its usual (the
+## median of the last frames: flying moves it every frame) and by at least JUMP, the frames about it are printed
+## ("XR LOOPS"); with --out=<folder>, a jump's frame and the one before are saved there. Runs SPAN s (--span=<s>), then
+## XR LOOPS DONE.
+
+const Args := preload("res://args.gd")
+const SPAN := 90.0
+const SIZE := Vector2i(256, 144)
+const JUMP := 0.02
+const SPIKE := 3.0
+const KEEP := 4
+
+var main
+var view: SubViewport
+var eye: Camera3D
+var before: Image
+var frames := []
+var after := 0
+var loops := -1
+var recenters := -1
+var events := 0
+var started := 0
+var span := SPAN
+var changes := []
+var out := ""
+
+
+func _ready() -> void:
+	main = get_parent()
+	view = SubViewport.new()
+	view.size = SIZE
+	view.world_3d = get_viewport().world_3d
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	eye = Camera3D.new()
+	view.add_child(eye)
+	add_child(view)
+	eye.make_current()
+	# After the headset's place() (1000), before the frame's transforms go to the renderer
+	process_priority = 1001
+	started = Time.get_ticks_msec()
+	for argument in Args.user():
+		if argument.begins_with("--span="):
+			span = float(argument.trim_prefix("--span="))
+		elif argument.begins_with("--out="):
+			out = argument.trim_prefix("--out=")
+	# --dive in the headset: fly.gd's autopilot dive (free flight) instead of the controllers, through loops on its own
+	if Args.user().has("--dive") and main.xr != null:
+		main.camera.drone = false
+		main.camera.autopilot = span + 60.0
+		main.camera.dive = 0.3
+
+
+## The offscreen camera where the view is this frame (after the headset's place())
+func follow() -> void:
+	var scale: float = main.render_scale
+	eye.global_transform = main.camera.global_transform
+	eye.keep_aspect = main.camera.keep_aspect
+	eye.fov = main.camera.fov
+	eye.near = main.map.clip_start() * scale
+	eye.far = main.map.clip_end() * scale
+
+
+func _process(_delta: float) -> void:
+	if Time.get_ticks_msec() - started > span * 1000.0:
+		print("XR LOOPS DONE: %d events" % events)
+		set_process(false)
+		if Args.user().has("--quit-after"):
+			get_tree().quit()
+		return
+	follow()
+	var image := view.get_texture().get_image()
+	if image == null or image.is_empty():
+		return
+	image.convert(Image.FORMAT_RGB8)
+	var data := image.get_data()
+	var change := 0.0
+	var light := 0.0
+	var old := before.get_data() if before != null else PackedByteArray()
+	var previous := before
+	for i in range(0, data.size(), 12):
+		light += data[i + 1]
+		if not old.is_empty():
+			change += absi(data[i] - old[i]) + absi(data[i + 1] - old[i + 1]) + absi(data[i + 2] - old[i + 2])
+	var samples := data.size() / 12.0
+	change /= samples * 3.0 * 255.0
+	light /= samples * 255.0
+	before = image
+	var stats: String = main.map.stats() if main.map.has_method("stats") else ""
+	var found := RegEx.create_from_string("(\\d+) loops, (\\d+) recenters").search(stats)
+	var l := int(found.get_string(1)) if found != null else 0
+	var r := int(found.get_string(2)) if found != null else 0
+	var size: float = main.map.drone_scale()
+	var line := "frame %d: change %.3f, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
+		Engine.get_frames_drawn(), change, light, l, r, String.num_scientific(size), main.map.clip_start() / size,
+		main.map.clip_end() / size, main.map.fog_distance() / size]
+	var usual := 0.0
+	if changes.size() >= 4:
+		var sorted := changes.duplicate()
+		sorted.sort()
+		usual = sorted[sorted.size() / 2]
+	var jumped := changes.size() >= 4 and change > JUMP and change > SPIKE * usual
+	changes.append(change)
+	if changes.size() > 8:
+		changes.pop_front()
+	var event := (loops >= 0 and (l != loops or r != recenters)) or jumped
+	loops = l
+	recenters = r
+	if event:
+		events += 1
+		print("XR LOOPS event %d (%s):" % [events, "the picture jumped %.1f times its usual" % (change / maxf(usual, 1e-6)) if jumped else "a loop or recenter"])
+		for kept in frames:
+			print("XR LOOPS   " + kept)
+		print("XR LOOPS > " + line)
+		after = KEEP
+		if jumped and out != "" and previous != null:
+			DirAccess.make_dir_recursive_absolute(out)
+			previous.save_png("%s/jump%02d_before.png" % [out, events])
+			image.save_png("%s/jump%02d_after.png" % [out, events])
+	elif after > 0:
+		print("XR LOOPS   " + line)
+		after -= 1
+	frames.append(line)
+	if frames.size() > KEEP:
+		frames.pop_front()
