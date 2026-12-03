@@ -1,5 +1,6 @@
 extends Node3D
-## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor, or ErScene: a Blender scene of objects), a
+## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor, ErScene: a Blender scene of objects, or
+## ErEarth: the Earth's 3D tiles, a map named *.earth.json), a
 ## camera flown about it (fly.gd), a sun, the scene's sky (sky.gdshader: its fog color, the sun's disc and glow) and
 ## fog (fog.gdshader: Blender's Rendered fog), a readout (the map, the controller and its axes as Godot reads them, and
 ## the floor's stats), and the drone's HUD (hud.gd: the add-on's ring, gimbals, horizon, velocity marker and readouts,
