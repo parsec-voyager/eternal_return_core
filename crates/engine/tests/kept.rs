@@ -121,3 +121,81 @@ fn bad_faces_and_rows_are_errors() {
     level.reroot(rule, 1);
     assert!(level.below(rule, &world, [0.0; 3]).unwrap().tiles.is_empty());
 }
+
+/// A level of the first walk: its faces' tiles split three times
+fn walked() -> (&'static Rule, Kept) {
+    let case = &vectors()[0];
+    let rule = Rule::shared(case["rule"].as_str().unwrap()).unwrap();
+    let world = In { text: "w", levels: case["levels"].as_i64().unwrap(), rho: float(&case["rho"]) };
+    let faces: Vec<Vec<Tile>> = case["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|face| face.as_array().unwrap().iter().map(|t| Tile { kind: t[0].as_u64().unwrap() as usize, rot: t[1].as_u64().unwrap() as u8, mirror: t[2].as_bool().unwrap(), tau: element(&t[3]) }).collect())
+        .collect();
+    let mut level = Kept::zero(rule, &world, [0.5, -2.0, 3.0], &faces, &ints(&case["near"]), false).unwrap();
+    for _ in 0..3 {
+        level = level.below(rule, &world, [0.5, -2.0, 3.0]).unwrap();
+    }
+    level.window = 40.0;
+    (rule, level)
+}
+
+#[test]
+fn a_level_in_another_world_is_the_same_tiles_placed_there() {
+    let (rule, mut level) = walked();
+    level.roots.values_mut().next().unwrap().placed = Some(([1.0, 2.0, 3.0], 0.25, 0.5));
+    let then = In { text: "v", levels: 31, rho: 3.0 };
+    let (offset, scale) = ([10.0, 20.0, -30.0], 2.0);
+    let fresh = level.rebased(rule, &then, offset, scale);
+    assert_eq!((fresh.d, fresh.world.as_str()), (level.d, "v"));
+    assert_eq!(fresh.center, [10.0 + 2.0 * 0.5, 20.0 + 2.0 * -2.0, -30.0 + 2.0 * 3.0]);
+    assert_eq!(fresh.window, 80.0);
+    assert_eq!(fresh.scale.to_bits(), (3.0 * rule.shrink_float(level.d, 31)).to_bits());
+    assert!(fresh.same_tiles(&level) && fresh.tiles == level.tiles && fresh.rel == level.rel);
+    assert_eq!(fresh.roots.len(), level.roots.len());
+    assert!(fresh.roots.iter().all(|(f, root)| root.placed.is_none() && root.tau == level.roots[f].tau), "the roots are the same points, to be placed again");
+    // Where it is today is where it was, seen from today's map: it covers there what it covered
+    assert_eq!(level.placed_at(offset, scale), (fresh.center, fresh.window));
+    assert_eq!(fresh.placed_at([0.0; 3], 1.0), (fresh.center, fresh.window));
+    for (center, window, held) in [([0.5, -2.0, 3.0], 40.0, true), ([0.5, -2.0, 3.0], 40.5, false), ([0.5, 1.0, 7.0], 35.0, true), ([0.5, 1.0, 7.0], 35.5, false), ([0.5, -2.0, 3.0], f64::NAN, false), ([f64::INFINITY, 0.0, 0.0], 1.0, false)] {
+        assert_eq!(level.covers([0.0; 3], 1.0, center, window), held, "its own world, {center:?} out to {window}");
+        let there = [0, 1, 2].map(|k| offset[k] + scale * center[k]);
+        assert_eq!(fresh.covers([0.0; 3], 1.0, there, scale * window), held, "today's, {there:?}");
+        assert_eq!(level.covers(offset, scale, there, scale * window), held, "placed in today's, {there:?}");
+    }
+}
+
+#[test]
+fn copies_share_their_tiles_and_grid_until_one_changes() {
+    let (rule, level) = walked();
+    let reach = 2.5;
+    let grid = level.index(rule, reach);
+    assert_eq!(grid.face, level.tiles.face);
+    assert_eq!(grid.rel, level.rel.iter().flatten().copied().collect::<Vec<f64>>());
+    assert_eq!(grid.kind, level.tiles.kind.iter().map(|&k| k as i64).collect::<Vec<_>>());
+    assert_eq!(grid.rule(&[]).orient.len(), 8 * rule.orient.len());
+    assert_eq!(grid.tiles().mirror.len(), level.tiles.len());
+    let same = |a: &Kept| std::sync::Arc::ptr_eq(&a.index(rule, reach), &grid);
+    // A copy, the level in another world, and a copy that takes every tile or re-roots nothing: the same tiles
+    let mut copy = level.clone();
+    assert!(copy.same_tiles(&level) && same(&copy));
+    assert!(same(&level.rebased(rule, &In { text: "v", levels: 31, rho: 1.0 }, [1.0; 3], 2.0)));
+    copy.take(&(0..level.tiles.len()).collect::<Vec<_>>()).unwrap();
+    copy.reroot(rule, i64::MAX);
+    assert!(copy.same_tiles(&level) && same(&copy));
+    // Re-rooted, a copy has coefficients, places and a grid of its own; what it was copied from is as it was
+    let before = level.clone();
+    copy.reroot(rule, 1);
+    assert!(!copy.same_tiles(&level) && !same(&copy));
+    assert_ne!(copy.tiles.coef, level.tiles.coef);
+    assert_eq!(level, before);
+    assert!(same(&level));
+    assert_eq!(copy.index(rule, reach).rel, copy.rel.iter().flatten().copied().collect::<Vec<f64>>());
+    // Trimmed, too
+    let mut trimmed = level.clone();
+    trimmed.take(&[3, 1, 2]).unwrap();
+    assert!(!trimmed.same_tiles(&level) && !same(&trimmed));
+    assert_eq!(trimmed.index(rule, reach).face.len(), 3);
+    assert_eq!(level, before);
+}

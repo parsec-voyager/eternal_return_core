@@ -104,9 +104,9 @@ takes its faces' tiles in it, so `Kept::zero(.., near = &centers.order, ..)`), `
   `Chart::point_q5` (`smooth.json`) and `Chart::derivatives`. A `Stop::Need` restarts the whole call (nothing is
   kept between). Piece 5's Blender recordings should include the monkey.
 
-### 4. The kept level's float half (`keep_near` DONE, 30 lines; the rest to do, about 200, in `kept.rs`)
+### 4. The kept level's float half (DONE, 30 + 190 lines, in `kept.rs`)
 
-Done: `Kept::keep_near(rule, chart, faces, world: &keep::World, seen: &BTreeMap<i64, keep::Center>, window, center)`
+`Kept::keep_near(rule, chart, faces, world: &keep::World, seen: &BTreeMap<i64, keep::Center>, window, center)`
 (calls `keep::keep_near`, then `take`, drops roots of faces left without tiles, sets `center` / `window`,
 `reroot(COEF_LIMIT)`; `seen` is `Centers::seen`, an empty map shallow; a level none of whose tiles was its own is left
 empty where it was; at a `Stop::Need` the level is as it was but for the roots placed so far).
@@ -116,14 +116,39 @@ empty where it was; at a `Stop::Need` the level is as it was but for the roots p
   none-its-own return (no case has it), and whether a re-root happens at `COEF_LIMIT` (the recorder switches the
   Python's reroot off; the test re-roots its expectation with `Kept::reroot`, which is `kept.json`'s).
 
-To do: `Kept::face_params()` (`keep::place_roots`; on a smooth chart through `keep::Ctx`), `Kept::face_sides()`
-(`keep::side_offsets` -> the per-tile normals and offsets `bars::Tiles::sides` takes), `Kept::rebased(places, here)`,
-`Kept::covers()`, `Kept::placed_at()`, `Kept::index()` (the `inside::Index` kept on a level, shared by `rebased()`
-copies).
-- Ports: `SS.Level.face_params`, `place_roots`, `take_placed`, `face_sides`, `outside`, `copy`, `SS.rebased`,
-  `covers`, `placed_at`, `origin_of`, `level_tiles`.
-- Verified by: `keep.json`'s "exact" block has `place_roots` and `side_offsets` (the kernels pass it already: assert
-  the wrappers from the same cases); `rebased`: the add-on's `tools/probes/transform_check.py` cases.
+The rest, as built:
+- `Kept::place_roots(rule, chart, faces, world, fs)` and `Kept::face_params(rule, chart, faces, world) -> Params
+  { place, ur, vr }` (every tile's, flat arrays as `bars::Tiles` takes them; through `keep::Ctx::place_root`, so a
+  smooth chart's `Stop::Need` leaves the roots placed so far placed). The roots' places are the cache: the Python's
+  `Level.params` has no counterpart.
+- `Kept::face_sides(rule, faces) -> (normals, offsets)` (every tile's: 8 and 4 numbers; `keep::side_offsets` once a
+  face a call; the Python's `_face_sides` cache across calls has no counterpart: a build asks once and keeps the
+  arrays).
+- `Kept::rebased(rule, world: &In, offset, scale)`, `Kept::placed_at(offset, scale)`, `Kept::covers(offset, scale,
+  center, window)`: the (offset, scale) are `below::Places::place`'s (the store of piece 5 asks them: a level doesn't
+  keep `_at`, `Places` keeps each world's once). `covers` is `settle::py_dist`'s distance, as the Python's math.dist.
+- `Kept.tiles` and `Kept.rel` are `Arc`s: a clone (the Python's `Level.copy()`) and `rebased()` share them, and
+  `take()` / `reroot()` give the level arrays of its own only when they change something (`Arc::make_mut`). `take()`
+  of every row in order and a `reroot()` that moves nothing leave them shared. `Kept::same_tiles(&other)` is the
+  Python's `origin_of(a) is origin_of(b)`. `Kept::of(..)` makes a level from its parts (the tests, a host).
+- `Kept::index(rule, reach) -> Arc<kept::Indexed>` (the Python's `level_tiles()`: the tiles as `inside::Tiles`'
+  arrays, the rule's tables flat, and the `inside::Index`), made once and shared by every copy that still has those
+  tiles; `take()` and a `reroot()` that moved a root start a new one.
+- Not ported: `Level.outside` (its two uses are inside `keep::keep_near` and `bars::level_bars` already),
+  `take_placed`, `core_roots`, `for_build` (the binding's plumbing).
+- Verified: `tests/vectors.rs` `kept_near`, on `keep.json`'s 11 cases: `face_params` of the level as it went in, every
+  root placed anew, equal to the "exact" block's places for each tile's face, to the bit (2,579 tiles; only the
+  tiles' faces' roots get placed; asked again, the same and nothing copied); `face_sides` on the clipped cases equal
+  to the block's sides for each tile's face, to 4 last bits as the kernel's test (1,620 tiles), the normals the
+  frames' own. `tests/kept.rs`: `rebased` (center, window, scale, roots unplaced, tiles shared), `placed_at` and
+  `covers` in its own world and placed in another (edges, NaN, infinity), and what copies share (tiles and grid
+  until a trim or a re-root; the original untouched by a copy's re-root). `rebased` against the Python itself is
+  piece 5's recorder (a level asked for in another world); `transform_check.py` is a flight probe of
+  `World::place_of`, not a source of cases.
+- Seen in the add-on on the way (not changed there): `SS.level_tiles()` keeps its grid while `level.face` is the
+  same array, and `Level.reroot()` keeps that array while it changes every place. A copy of a level the tint has
+  asked about, re-rooted by a coarse build and kept (`keep_copy()`), answers the tint from places measured from the
+  old root while `inside_bar()` measures the point from the new one. Here a re-root starts a new grid.
 
 ### 5. `levels.rs`: the map's kept levels (about 380 lines)
 
@@ -223,7 +248,7 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
 | 2 | `faces.rs` + `keep::World::of` + `keep::exact_offset` | 115 | done, tested |
 | 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts) |
-| 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers) | 30 + 200 | `keep_near` done, tested; the rest to do |
+| 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers, index) | 30 + 190 | done, tested |
 | 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 380 | |
 | 6 | `sub_floor::build` | 220 | |
 | 7 | `giants.rs` for a rule (`inside_bar`) | 180 | |

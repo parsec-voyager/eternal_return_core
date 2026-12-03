@@ -1635,7 +1635,7 @@ mod centers_seen {
 
 mod kept_near {
     use super::keep_near::{big, element, ints, q5, surface_of};
-    use super::{float, floats, vectors};
+    use super::{float, floats, same, vectors};
     use eternal_return_engine::chart::Chart;
     use eternal_return_engine::faces::Faces;
     use eternal_return_engine::keep::{Center, Root, World};
@@ -1648,7 +1648,7 @@ mod kept_near {
     #[test]
     fn a_kept_level_trimmed_is_what_python_keeps() {
         let cases = vectors("keep.json");
-        let (mut trimmed, mut emptied, mut dropped) = (0, 0, 0);
+        let (mut trimmed, mut emptied, mut dropped, mut placed_tiles, mut sided_tiles) = (0, 0, 0, 0, 0);
         for (number, case) in cases.iter().enumerate() {
             let name = format!("case {number} ({}, n {})", case["from"], case["world"]["n"]);
             let rule = Rule::shared(case["rule"].as_str().unwrap()).unwrap();
@@ -1677,16 +1677,8 @@ mod kept_near {
             let center = floats(&case["center"]);
             let center = [center[0], center[1], center[2]];
             // (a level kept somewhere else, covering something else: both are set by what's kept)
-            let before = Kept {
-                d: level["d"].as_i64().unwrap(),
-                world: "w".into(),
-                center: [9.0, 8.0, 7.0],
-                window: 123.0,
-                scale: float(&level["scale"]),
-                roots,
-                rel: floats(&level["rel"]).chunks_exact(2).map(|p| [p[0], p[1]]).collect(),
-                tiles,
-            };
+            let rel = floats(&level["rel"]).chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+            let before = Kept::of(level["d"].as_i64().unwrap(), "w", [9.0, 8.0, 7.0], 123.0, float(&level["scale"]), roots, tiles, rel);
             let mut kept = before.clone();
             kept.keep_near(rule, &Chart::Flat(&chart), &faces, &world, &seen, float(&case["window"]), center).unwrap();
             // What the Python's level is after: the rows it kept, round the center, the roots it placed on the way,
@@ -1713,8 +1705,46 @@ mod kept_near {
                 trimmed += (rows.len() < before.tiles.len()) as usize;
             }
             assert_eq!(kept, after, "{name}");
+            // What a build takes of the level as it went in: each tile's face's root placed (every root anew) and,
+            // cut to its faces, each tile's face's sides: the Python's own, a tile at a time
+            let exact = &case["exact"];
+            let by_face = |name: &str| -> BTreeMap<i64, Vec<f64>> {
+                exact[name].as_array().unwrap().iter().map(|e| (e[0].as_i64().unwrap(), floats(&e[1]))).collect()
+            };
+            let mut whole = before.clone();
+            for root in whole.roots.values_mut() {
+                root.placed = None;
+            }
+            let params = whole.face_params(rule, &Chart::Flat(&chart), &faces, &world).unwrap();
+            let wanted = by_face("places");
+            assert_eq!((params.place.len(), params.ur.len(), params.vr.len()), (3 * whole.tiles.len(), whole.tiles.len(), whole.tiles.len()), "{name}: params' sizes");
+            for (t, f) in whole.tiles.face.iter().enumerate() {
+                let (got, wanted) = ([params.place[3 * t], params.place[3 * t + 1], params.place[3 * t + 2], params.ur[t], params.vr[t]], &wanted[f]);
+                assert!((0..5).all(|k| same(got[k], wanted[k])), "{name}: tile {t}'s root's place: {got:?} for {wanted:?}");
+                placed_tiles += 1;
+            }
+            // (only the tiles' faces' roots are placed, and asking again places nothing more and says the same)
+            let faces_with: std::collections::BTreeSet<i64> = whole.tiles.face.iter().copied().collect();
+            assert!(whole.roots.iter().all(|(f, root)| root.placed.is_some() == faces_with.contains(f)), "{name}: which roots were placed");
+            assert_eq!(whole.face_params(rule, &Chart::Flat(&chart), &faces, &world).unwrap(), params, "{name}: asked again");
+            assert!(whole.same_tiles(&before), "{name}: placing roots copied the tiles");
+            if faces.frames.clip {
+                let (normals, offsets) = whole.face_sides(rule, &faces).unwrap();
+                let wanted = by_face("sides");
+                assert_eq!((normals.len(), offsets.len()), (8 * whole.tiles.len(), 4 * whole.tiles.len()), "{name}: sides' sizes");
+                for (t, f) in whole.tiles.face.iter().enumerate() {
+                    let near = |a: f64, b: f64| same(a, b) || (a - b).abs() <= 4.0 * f64::EPSILON * b.abs().max(1.0);
+                    assert!((0..4).all(|k| near(offsets[4 * t + k], wanted[f][k])), "{name}: tile {t}'s face's sides: {:?} for {:?}", &offsets[4 * t..4 * t + 4], wanted[f]);
+                    let own: Vec<f64> = faces.frames.side_normals[*f as usize].iter().flatten().copied().collect();
+                    assert_eq!(&normals[8 * t..8 * t + 8], &own[..], "{name}: tile {t}'s face's normals");
+                    sided_tiles += 1;
+                }
+            } else {
+                assert!(whole.face_sides(rule, &faces).is_err() || whole.tiles.is_empty(), "{name}: sides of a map that has none");
+            }
         }
         assert!(trimmed >= 4, "{trimmed} levels trimmed, {emptied} emptied, {dropped} roots dropped");
-        println!("{trimmed} levels trimmed, {emptied} emptied, {dropped} roots dropped");
+        assert!(placed_tiles >= 1000 && sided_tiles >= 500, "{placed_tiles} tiles' roots placed, {sided_tiles} tiles' sides");
+        println!("{trimmed} levels trimmed, {emptied} emptied, {dropped} roots dropped; {placed_tiles} tiles' roots placed, {sided_tiles} tiles' sides");
     }
 }
