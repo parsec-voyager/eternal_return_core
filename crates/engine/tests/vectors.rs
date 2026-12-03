@@ -1543,3 +1543,90 @@ mod faces_near {
         RBig::from_parts(big(&value[0]), value[1].as_str().unwrap().parse::<dashu::integer::UBig>().unwrap())
     }
 }
+
+// ----- centers.json: the point below as each face near it sees it -----
+
+mod centers_seen {
+    use super::faces_near::{block, fraction, world_of};
+    use super::keep_near::{big, ints, surface_of};
+    use super::{float, floats};
+    use dashu::integer::{IBig, UBig};
+    use dashu::rational::RBig;
+    use eternal_return_engine::centers::{centers, side_t, side_uv};
+    use eternal_return_engine::chart::Chart;
+    use eternal_return_engine::faces::Faces;
+    use eternal_return_engine::mesh::Mesh;
+    use eternal_return_engine::numbers::quotient;
+    use eternal_return_engine::tick::Under;
+
+    fn as_float(x: &RBig) -> f64 {
+        quotient(x.numerator(), &IBig::from(x.denominator().clone()))
+    }
+
+    #[test]
+    fn the_point_below_as_the_faces_near_see_it_is_pythons() {
+        let cases = block("cases");
+        assert!(cases.len() >= 15);
+        let (mut placed, mut across, mut triangles, mut quads, mut worst_uv, mut worst_extra) = (0, 0, 0, 0, 0.0f64, 0.0f64);
+        for (number, case) in cases.iter().enumerate() {
+            let name = format!("case {number} ({}, n {}, window {})", case["from"], case["world"]["n"], float(&case["window"]));
+            let (chart, frames) = surface_of(&case["surface"]);
+            let corners: Vec<Vec<usize>> = case["surface"]["faces"].as_array().unwrap().iter().map(|f| ints(f).into_iter().map(|v| v as usize).collect()).collect();
+            let count = corners.len();
+            let mesh = Mesh::new(corners, chart.sigma_lo.clone(), chart.sigma_hi.clone(), vec![0.0; count]).unwrap();
+            let flat = Chart::Flat(&chart);
+            let world = world_of(case, &flat);
+            let faces = Faces { frames, tiles: vec![Vec::new(); count], middle: chart.middle.clone(), radius: chart.radius.clone() };
+            let (base, d) = ((big(&case["below"]["base"][0]), big(&case["below"]["base"][1])), floats(&case["below"]["d"]));
+            let foot = floats(&case["foot"]);
+            let foot = [foot[0], foot[1], foot[2]];
+            let under = Under { face: case["below"]["face"].as_u64().unwrap() as usize, base: (&base.0, &base.1), d: [d[0], d[1]], height: 0.0, foot };
+            let window = float(&case["window"]);
+            let found = centers(&mesh, &flat, &faces, &world, &under, foot, window).unwrap();
+            let wanted = case["out"].as_array().unwrap();
+            // The same faces, placed in the same order (a deep level 0 takes their tiles in it)
+            assert_eq!(found.order, wanted.iter().map(|row| row[0].as_i64().unwrap()).collect::<Vec<i64>>(), "{name}: the faces placed");
+            assert_eq!((found.uv.len(), found.seen.len()), (wanted.len(), wanted.len()), "{name}: how many");
+            // Map units a unit of a face's (u, v)
+            let unit = world.rho * 2f64.powi(world.n as i32);
+            for (at, row) in wanted.iter().enumerate() {
+                let f = row[0].as_i64().unwrap();
+                let (u, v, extra) = (fraction(&row[1]), fraction(&row[2]), float(&row[3]));
+                let (got_u, got_v) = &found.uv[&f];
+                let seen = &found.seen[&f];
+                if at == 0 {
+                    // The point's own face: exact, its ideal point too
+                    assert_eq!((got_u, got_v), (&u, &v), "{name}: the point below in its own face");
+                    assert_eq!((&seen.x, &seen.y), (&super::keep_near::q5(&row[4]), &super::keep_near::q5(&row[5])), "{name}: its ideal point");
+                    assert_eq!(seen.extra.to_bits(), 0f64.to_bits(), "{name}: nothing left over in its own face");
+                } else {
+                    // A face across a side: a float step (the Python's by a library's SVD), in map units against the
+                    // window it was placed within
+                    let off = (as_float(&(got_u - &u)).abs().max(as_float(&(got_v - &v)).abs()) * unit) / window;
+                    let off_extra = (seen.extra - extra).abs() / window;
+                    worst_uv = worst_uv.max(off);
+                    worst_extra = worst_extra.max(off_extra);
+                    assert!(off <= 1e-12, "{name}: face {f}'s (u, v) is {off} windows off");
+                    assert!(off_extra <= 1e-12, "{name}: face {f}'s left over is {off_extra} windows off: {} for {extra}", seen.extra);
+                    assert_eq!(faces.ideal_exact(f as usize, got_u, got_v).unwrap(), (seen.x.clone(), seen.y.clone()), "{name}: face {f}'s ideal point");
+                    across += 1;
+                }
+                placed += 1;
+                if mesh.sides(f as usize) == 3 { triangles += 1 } else { quads += 1 }
+            }
+        }
+        println!("{placed} faces placed, {across} across sides; worst (u, v) {worst_uv:e} windows, worst left over {worst_extra:e} windows");
+        assert!(across >= 200 && triangles >= 100 && quads >= 50, "{across} faces across sides, {triangles} triangles, {quads} quads");
+    }
+
+    #[test]
+    fn a_sides_points_are_counted_both_ways() {
+        let third = RBig::from_parts(IBig::from(1), UBig::from(3u8));
+        for sides in [3, 4] {
+            for s in 0..sides {
+                let (u, v) = side_uv(s, &third, sides);
+                assert_eq!(side_t(&u, &v, s, sides), third, "side {s} of {sides}");
+            }
+        }
+    }
+}

@@ -4,6 +4,7 @@
 //! - [`bars`]: a floor level's bars, each tile's share of its motif as polygons of map points.
 //! - [`below`]: the point of a mesh's surface nearest a point: its face, lattice point, normal and height.
 //! - [`cells`]: a square or triangle map's cells near a point at one of its levels: what its floor's bars stand on.
+//! - [`centers`]: the point below as each face near it sees it, exactly: what a deep level's tiles are kept round.
 //! - [`chart`]: the shape a mesh's faces stand for (bilinear patches), in floats and exactly.
 //! - [`faces`]: a labeled mesh's faces as a substitution map's levels see them: each one's frame, tiles and ball.
 //! - [`floor`]: a surface map's plain floor near the camera, face by face, its bulging cells split near it.
@@ -44,6 +45,7 @@ pub mod bars;
 pub mod below;
 pub mod cell_floor;
 pub mod cells;
+pub mod centers;
 pub mod chart;
 pub mod closest;
 pub mod faces;

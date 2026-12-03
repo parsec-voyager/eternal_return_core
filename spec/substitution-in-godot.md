@@ -22,6 +22,7 @@ order. "SS" is `surface_substitution.py`; line counts are Rust lines without tes
 | `below::below`, `below::World`, `below::Places` (k = 2 on a rule's map) | `surface.Below`, `surface.World`, `surface.transform` | (cells flights) |
 | `near::lattice_near` / `lattice_given`, `pieces::giant_pieces`, `layout`, `frames::due`, `view` | `parts_substitution.rhombs_near`, `pieces_near`, `finish_near`; `parts.py` kernels | `near.json`, `pieces.json`, `frames.json` |
 | **`kept::Kept`** (piece 1) | `SS.Level` (whole-number half), `level_zero`, `level_below`, `Level.take`, `Level.reroot` | `kept.json` |
+| **`centers::centers`**, `side_uv`, `side_t`, `Mesh::side_across` (piece 3) | `SS.Centers`, `side_uv`, `side_t` | `centers.json` ("cases") |
 | **`faces::Faces`**, `keep::World::of`, `keep::exact_offset` (piece 2) | `SS.Faces` as data, `near_faces`, `Faces.ideal_exact`, `uv_float`, `exact_offset` | `centers.json` ("near") |
 
 So every *kernel* of a substitution floor build exists. What's missing is everything that holds them together: the
@@ -79,20 +80,29 @@ inline, now shared with piece 3).
   exactly. The frames themselves are `keep.json`'s (the loader's shape, unchanged).
 - Godot: `map.rs` loads it; shared read-only by the tick and the workers.
 
-### 3. `centers.rs`: the point below as each face near it sees it (about 220 lines)
+### 3. `centers.rs`: the point below as each face near it sees it (DONE, 125 lines)
 
-`centers::centers(mesh, chart, faces, world, under: &tick::Under, foot, window) -> Result<Centers, Stop>`,
-`Centers { uv: BTreeMap<i64, (RBig, RBig)>, seen: BTreeMap<i64, keep::Center> }` (`seen` is what
-`keep::keep_near` takes today from Python).
-- Ports: `SS.Centers.__init__`, `side_uv`, `side_t`, `SS.exact_offset` (flat: `chart.point_q5` less the anchor, as
-  `keep::Ctx::root_place` does it; smooth: `Chart::point_q5` with the Need restart). Walks faces across sides
-  (`Mesh::across`), needs each side's edge and corner order across it (`top._side_edge`, `_corners`: check
-  `mesh.rs` has the match of sides; else add it), a 3x2 least-squares step on `Chart::jacobian`.
-- Verified: new block in `tools/record_engine_keep.py`: the recorded keep_near calls
-  (`~/blender_tests/recorded_calls/*`) carry `(world, faces, centers, window, center)`; record each `Centers`'
-  `uv`, `extra`, `ideal` and the `Below` it was made from (`surface.Below(world, center)`). `uv` holds a float
-  least-squares step: compare the faces placed exactly and `uv` / `extra` to ~1e-12 relative (numpy's lstsq is an
-  SVD; a QR or normal-equation solve differs in last bits), the first face's exactly.
+`centers::centers(mesh, chart, faces, world: &keep::World, under: &tick::Under, foot, window) -> Result<Centers, Stop>`,
+`Centers { order: Vec<i64>, uv: BTreeMap<i64, (RBig, RBig)>, seen: BTreeMap<i64, keep::Center> }` (`seen` is what
+`keep::keep_near` takes; `order` is the faces as they were placed, the Python dict's order: a deep `level_zero`
+takes its faces' tiles in it, so `Kept::zero(.., near = &centers.order, ..)`), `side_uv`, `side_t`.
+- Ports: `SS.Centers.__init__`, `side_uv`, `side_t` (`exact_offset` is piece 2's `keep::exact_offset`).
+- The assumption checked: `mesh.rs` had the data to match a side to its neighbour's (`side_edge`, `corners`) but no
+  way to ask from outside the module (`across()` gives the face only). Added `Mesh::side_across(f, s) -> Option<(g,
+  the side of g on the same edge, whether it runs from the same corner)>`, as the Python reads `top._side_edge` and
+  `top._corners`. The least-squares step is `chart::least_squares` (the normal equations, with numpy's rank cut),
+  made `pub(crate)`: no new solver.
+- Verified: `centers.json`'s "cases" (`tools/record_engine_centers.py`): 21 Centers made anew by the Python from
+  `surface.Below(world, center)` of deep recorded worlds (Penrose plane n 694 to 769, sphere Penrose n 24 to 42: quads;
+  Darb torus n 30 to 93: triangles), each at the call's window and at 0.5 and 1.5 of the anchor's face across (the
+  recorded calls' own Centers all hold one face: their windows never reached a side). The faces placed and their
+  order: the same. The first face's (u, v) and ideal point: exact. The 279 faces placed across sides (up to 55 a
+  case): (u, v) and `extra` within 1e-12 of the window in map units (worst seen 8e-16, 2e-16; the Python's step is
+  numpy's SVD).
+- Not covered by vectors: a smooth chart (the only smooth recording, `keep_tile_monkey_penrose`, needs its chart
+  made from the mesh in the test: `supply`). The smooth path differs in two calls, both held elsewhere:
+  `Chart::point_q5` (`smooth.json`) and `Chart::derivatives`. A `Stop::Need` restarts the whole call (nothing is
+  kept between). Piece 5's Blender recordings should include the monkey.
 
 ### 4. The kept level's float half (about 230 lines, in `kept.rs`)
 
@@ -204,7 +214,7 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 |---|---|---|---|
 | 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
 | 2 | `faces.rs` + `keep::World::of` + `keep::exact_offset` | 115 | done, tested |
-| 3 | `centers.rs` | 220 | |
+| 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts) |
 | 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers) | 230 | |
 | 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 380 | |
 | 6 | `sub_floor::build` | 220 | |
@@ -214,9 +224,10 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 10 | Godot node + workers | 220 | |
 | 11 | frames on substitution maps | 700 + 250 | later |
 
-Floors flying in Godot: pieces 1-10, about 2,200 lines of Rust and 90 of Python, plus four recorders
-(`record_engine_levels.py`, `record_engine_built.py`, `record_engine_giants.py`, a `centers` block in
-`record_engine_keep.py`). Pieces 2-4 need no Blender to record; 5-8 need headless Blender flights of the add-on.
+Floors flying in Godot: pieces 1-10, about 2,100 lines of Rust and 90 of Python (pieces 1-3, 420 lines, are
+done; 4-10 remain, about 1,650), plus three recorders still to write (`record_engine_levels.py`,
+`record_engine_built.py`, `record_engine_giants.py`; `record_engine_centers.py` is there). Piece 4 needs no
+Blender to record; 5-8 need headless Blender flights of the add-on.
 
 ## Risks seen while reading
 

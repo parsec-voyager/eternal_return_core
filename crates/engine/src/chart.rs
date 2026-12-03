@@ -298,7 +298,7 @@ impl Bilinear {
 
 /// The least-squares answer to `x0 a + x1 b = r` (a 3 x 2 system), the shortest one where a and b don't span a
 /// plane.
-fn least_squares(a: V3, b: V3, r: V3) -> [f64; 2] {
+pub(crate) fn least_squares(a: V3, b: V3, r: V3) -> [f64; 2] {
     let (g11, g12, g22) = (dot(a, a), dot(a, b), dot(b, b));
     let (c1, c2) = (dot(a, r), dot(b, r));
     let det = g11 * g22 - g12 * g12;

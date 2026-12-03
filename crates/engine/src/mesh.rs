@@ -381,6 +381,16 @@ impl Mesh {
         self.edge_sides[self.side_edge[f][s]].iter().find(|&&(g, _, _)| g != f).map(|&(g, _, _)| g)
     }
 
+    /// The face across face f's side s, the side of it that's the same edge (its first on it), and whether that side
+    /// runs the same way (from the same corner) as f's: how a point along one side is counted along the other (None at
+    /// the mesh's rim)
+    pub fn side_across(&self, f: usize, s: usize) -> Option<(usize, usize, bool)> {
+        let g = self.across(f, s)?;
+        let edge = self.side_edge[f][s];
+        let side = self.side_edge[g].iter().position(|&e| e == edge)?;
+        Some((g, side, self.corners[g][side] == self.corners[f][s]))
+    }
+
     /// The sides of face f its point (I, J) is on
     fn sides_on(&self, f: usize, i: &IBig, j: &IBig, m: &IBig) -> Vec<usize> {
         let zero = IBig::ZERO;
