@@ -486,3 +486,124 @@ impl<N: Coordinate> LocalMesh<N> {
         (LocalMesh::new(self.sides, points, valence, loops, scale, boundary), children)
     }
 }
+
+/// A X = B for square A, B with any number of columns: X, exactly (Gaussian elimination); None if A is singular
+pub fn solve_exactly(a: &[Vec<RBig>], b: &[Vec<RBig>]) -> Option<Vec<Vec<RBig>>> {
+    let n = a.len();
+    let mut rows: Vec<Vec<RBig>> = a.iter().zip(b).map(|(x, y)| x.iter().chain(y).cloned().collect()).collect();
+    for col in 0..n {
+        let pivot = (col..n).find(|r| rows[*r][col] != RBig::ZERO)?;
+        rows.swap(col, pivot);
+        let p = rows[col][col].clone();
+        for x in rows[col].iter_mut() {
+            *x = &*x / &p;
+        }
+        let lead = rows[col].clone();
+        for (r, row) in rows.iter_mut().enumerate() {
+            if r != col && row[col] != RBig::ZERO {
+                let k = row[col].clone();
+                for (x, y) in row.iter_mut().zip(&lead) {
+                    *x = &*x - &k * y;
+                }
+            }
+        }
+    }
+    Some(rows.into_iter().map(|row| row[n..].to_vec()).collect())
+}
+
+/// A scheme's regular patch: (M, D, how many control points), a face's coefficient of s^a t^b being
+/// sum_i M[(a * order + b) * controls + i] P_i / D over its control points P
+pub type SchemePatch = (Vec<IBig>, IBig, usize);
+
+/// The uniform cubic B-spline's basis in powers of u, times 6: B_i(u) = sum_a BASIS[a][i] u^a / 6
+const BASIS: [[i64; 4]; 4] = [[1, 4, 1, 0], [-3, 0, 3, 0], [3, -6, 3, 0], [-1, 3, -3, 1]];
+
+/// The regular Catmull-Clark patch (order 4, 16 control points, row by row): the uniform bicubic B-spline's
+pub fn catmull_clark_patch() -> SchemePatch {
+    let mut m = Vec::with_capacity(4 * 4 * 16);
+    for a in 0..4 {
+        for b in 0..4 {
+            for i in 0..4 {
+                for j in 0..4 {
+                    m.push(IBig::from(BASIS[a][i] * BASIS[b][j]));
+                }
+            }
+        }
+    }
+    (m, IBig::from(36), 16)
+}
+
+/// The regular Loop patch (order 5: a + b <= 4; 12 control points, CONTROL12's order). Worked out from the scheme
+/// itself, exactly: a regular triangular lattice whose points are the control points' indicator vectors (and their
+/// lattice places, which Loop's rules keep: they reproduce what's linear) split twice, and the quartic through the
+/// limit points of the 15 quarter points of the triangle (0, 0), (1, 0), (0, 1).
+pub fn loop_patch() -> Option<SchemePatch> {
+    let mut ids: HashMap<(i32, i32), usize> = HashMap::new();
+    let mut places: Vec<(i32, i32)> = Vec::new();
+    let mut vid = |i: i32, j: i32| -> usize {
+        *ids.entry((i, j)).or_insert_with(|| {
+            places.push((i, j));
+            places.len() - 1
+        })
+    };
+    let mut loops = Vec::new();
+    for i in -4..7 {
+        for j in -4..7 {
+            loops.push(vec![vid(i, j), vid(i + 1, j), vid(i, j + 1)]);
+            loops.push(vec![vid(i + 1, j), vid(i + 1, j + 1), vid(i, j + 1)]);
+        }
+    }
+    let mut points: HashMap<usize, Vec<IBig>> = HashMap::new();
+    for (x, (i, j)) in places.iter().enumerate() {
+        let mut p = vec![IBig::from(*i), IBig::from(*j)];
+        p.extend(CONTROL12.iter().map(|at| IBig::from((at == &(*i, *j)) as u8)));
+        points.insert(x, p);
+    }
+    let valence = (0..places.len()).map(|x| (x, 6)).collect();
+    let mut mesh = LocalMesh::new(3, points, valence, loops, IBig::ONE, BTreeSet::new());
+    for _ in 0..2 {
+        mesh = mesh.subdivide().0;
+    }
+    // The split's vertices by their lattice places, in quarters (the two splits' scale is its quarters' times 4)
+    let quarter = &mesh.scale / IBig::from(4);
+    let by_place: HashMap<(IBig, IBig), usize> =
+        mesh.points.iter().filter(|(_, p)| &p[0] % &quarter == IBig::ZERO && &p[1] % &quarter == IBig::ZERO).map(|(x, p)| ((&p[0] / &quarter, &p[1] / &quarter), *x)).collect();
+    let monomials: Vec<(u32, u32)> = (0..5).flat_map(|a| (0..5 - a).map(move |b| (a, b))).collect();
+    let power = |x: &RBig, k: u32| (0..k).fold(RBig::ONE, |p, _| p * x);
+    let (mut rows, mut values) = (Vec::new(), Vec::new());
+    for i in 0..5 {
+        for j in 0..5 - i {
+            let (s, t) = (RBig::from_parts(IBig::from(i), 4u8.into()), RBig::from_parts(IBig::from(j), 4u8.into()));
+            rows.push(monomials.iter().map(|(a, b)| power(&s, *a) * power(&t, *b)).collect::<Vec<RBig>>());
+            let x = *by_place.get(&(IBig::from(i), IBig::from(j)))?;
+            if !mesh.complete(x) {
+                return None;
+            }
+            values.push(mesh.limit(x));
+        }
+    }
+    let solved = solve_exactly(&rows, &values)?;
+    // Every coefficient's denominator's common multiple
+    let mut d = IBig::ONE;
+    for c in solved.iter().flatten() {
+        let below = IBig::from(c.denominator().clone());
+        let mut a = d.clone();
+        let mut b = below.clone();
+        while b != IBig::ZERO {
+            (a, b) = (b.clone(), &a % &b);
+        }
+        d = &d / a * below;
+    }
+    let mut m = vec![IBig::ZERO; 5 * 5 * 12];
+    for ((a, b), row) in monomials.iter().zip(&solved) {
+        // The lattice places' own rows must come out as s and t
+        let is = |on: bool| RBig::from(IBig::from(on as u8));
+        if row[0] != is((*a, *b) == (1, 0)) || row[1] != is((*a, *b) == (0, 1)) {
+            return None;
+        }
+        for (i, c) in row[2..].iter().enumerate() {
+            m[((*a * 5 + *b) * 12) as usize + i] = c.numerator() * (&d / IBig::from(c.denominator().clone()));
+        }
+    }
+    Some((m, d, 12))
+}

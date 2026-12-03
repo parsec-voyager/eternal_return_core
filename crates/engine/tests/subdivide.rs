@@ -128,3 +128,34 @@ fn splits_match_the_add_on() {
         }
     }
 }
+
+/// The schemes' regular patches against the ones the add-on gives the core's smooth chart (smooth.json's cases)
+#[test]
+fn patches_match_the_add_on() {
+    use eternal_return_engine::subdivide::{catmull_clark_patch, loop_patch};
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/smooth.json")).unwrap();
+    let data: Value = serde_json::from_str(&text).unwrap();
+    let float = |v: &Value| f64::from_bits(v.as_u64().unwrap());
+    let mut checked = 0;
+    for case in data["cases"].as_array().unwrap() {
+        let order = index(&case["order"]);
+        for (name, patch, own) in [("quad", catmull_clark_patch(), 4), ("triangle", loop_patch().expect("the Loop patch"), 5)] {
+            let Some(want) = case[name].as_array() else { continue };
+            let (m, d, controls) = patch;
+            assert_eq!(d.to_f64().value(), float(&want[1]), "{name}: the patch's denominator");
+            let recorded: Vec<f64> = want[0].as_array().unwrap().iter().map(float).collect();
+            assert_eq!(recorded.len(), order * order * controls, "{name}: the recorded patch's size");
+            // (the chart's order may be more than the scheme's own: its patch padded with zeros)
+            for a in 0..order {
+                for b in 0..order {
+                    for i in 0..controls {
+                        let mine = if a < own && b < own { m[(a * own + b) * controls + i].to_f64().value() } else { 0.0 };
+                        assert_eq!(mine, recorded[(a * order + b) * controls + i], "{name}: M[{a}][{b}][{i}]");
+                    }
+                }
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 4);
+}
