@@ -1,5 +1,5 @@
 {
- "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user), for the map flown (scope map: over the map's own, which Map Defaults goes back to) or for the controller connected (scope device: its axes and how they're read, over the map's own); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off (with 'when', unless it's one of those values); 'widget' axis gives an axis its Assign (learn) button and live bar; 'custom' items are the panel's own instruments (device, axes, a rate curve, the maps and this flight's buttons); 'suffix' shows a number's unit in place of the schema's (a rate's °/s); 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here).",
+ "about": "The settings panel's layout (ui.gd): its tabs, their sections and the settings in each, by the add-on's names (settings_schema.json: group and id), each saved for you on every map (scope user), for the map flown (scope map: over the map's own, which Map Defaults goes back to) or for the controller connected (scope device: its axes and how they're read, over the map's own); 'text' names it as the add-on's panel does; 'under' puts an option under a switch (its id in the same group, or group.id), greyed while that's off (with 'when', unless it's one of those values); 'widget' axis gives an axis its Assign (learn) button and live bar; 'custom' items are the panel's own instruments (device, axes, a rate curve, the maps and this flight's buttons); 'suffix' shows a number's unit in place of the schema's (a rate's °/s); 'log' slides a number over its powers of ten. The app group is Godot's own (its settings are described here); the earth group an Earth map's own (ErEarth: its tiles and the flight over them), its sections shown only on one ('only': earth).",
  "tabs": [
   {
    "name": "Controller",
@@ -422,6 +422,17 @@
      "items": [
       {"group": "app", "id": "fog", "scope": "user"}
      ]
+    },
+    {
+     "name": "Earth",
+     "only": "earth",
+     "items": [
+      {"group": "earth", "id": "tiles_error", "scope": "map", "suffix": " px"},
+      {"group": "earth", "id": "tiles_motion", "scope": "map"},
+      {"group": "earth", "id": "tiles_valley", "scope": "map"},
+      {"group": "earth", "id": "tiles_floor", "scope": "map"},
+      {"group": "earth", "id": "tiles_base", "scope": "map", "suffix": " m"}
+     ]
     }
    ]
   },
@@ -496,5 +507,12 @@
   {"id": "quest_orbit", "kind": "enum", "name": "Orbit", "description": "The button that orbits, on and off as the click: while it's on, the turns turn the drone about the selected object", "default": "right_stick", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
   {"id": "quest_zoom_invert", "kind": "bool", "name": "Invert", "description": "The zoom axis the other way round", "default": false},
   {"id": "quest_lens_clip_invert", "kind": "bool", "name": "Invert", "description": "The lens clip axis the other way round", "default": false}
+ ],
+ "earth": [
+  {"id": "tiles_error", "kind": "float", "name": "Tile Error", "description": "How coarse the Earth's tiles may look before finer ones are loaded: their error on screen, in pixels. Lower is sharper and loads more; higher is faster", "default": 16.0, "min": 4.0, "max": 64.0, "precision": 0},
+  {"id": "tiles_motion", "kind": "bool", "name": "Wait for Motion", "description": "Detail the view's motion would smear (ground streaking past) isn't loaded until it slows, so what the flight is headed for comes first", "default": true},
+  {"id": "tiles_valley", "kind": "float", "name": "Valley Reach", "description": "Auto scale measures the drone's height over the lowest ground around it, out to this many times its height: over a ridge it's sized for the valley beside it. 0: its height over the lowest level everywhere", "default": 2.0, "min": 0.0, "max": 8.0, "precision": 1},
+  {"id": "tiles_floor", "kind": "float", "name": "Floor", "description": "How near the ground the drone may come, as a share of how far its lens clip reaches: at 1 or more the ground is never cut away by the clip. 0: no floor", "default": 1.1, "min": 0.0, "max": 4.0, "precision": 2},
+  {"id": "tiles_base", "kind": "float", "name": "Lowest Level", "description": "The lowest level the drone's height is measured over (meters over the ellipsoid; the Dead Sea's shore is at -430)", "default": -430.0, "min": -500.0, "max": 9000.0, "precision": 0}
  ]
 }

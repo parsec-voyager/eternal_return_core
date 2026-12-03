@@ -271,12 +271,14 @@ impl ErEarth {
                 .and_then(|v| Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?, v.get(2)?.as_f64()?]))
                 .unwrap_or(default)
         };
-        self.error = number("earth", "error", 16.0);
-        self.motion = data.pointer("/earth/motion").and_then(|m| m.as_bool()).unwrap_or(true);
-        self.ground = Ground::new(Settings {
-            base: number("earth", "base", -430.0),
-            valley: number("earth", "valley", 2.0),
-            floor: number("earth", "floor", 1.1),
+        // The Earth's own settings, a group among the scene's (the panel's Earth section changes them as it does the
+        // flight's: set_setting())
+        let earth = serde_json::json!({
+            "tiles_error": number("earth", "error", 16.0),
+            "tiles_motion": data.pointer("/earth/motion").and_then(|m| m.as_bool()).unwrap_or(true),
+            "tiles_valley": number("earth", "valley", 2.0),
+            "tiles_floor": number("earth", "floor", 1.1),
+            "tiles_base": number("earth", "base", -430.0),
         });
         self.air = Air {
             color: three("air", "color", self.air.color),
@@ -288,12 +290,13 @@ impl ErEarth {
         };
         self.config = data.get("config").filter(|c| c.is_object()).cloned();
         self.config_frame = configs(data.get("configs"));
-        self.live = Live::new(
-            data.get("scene").filter(|s| s.is_object()).cloned(),
-            data.get("rig").cloned().unwrap_or(Value::Null),
-            configs(data.get("configs")),
-            true,
-        );
+        let mut scene = data.get("scene").filter(|s| s.is_object()).cloned();
+        if let Some(groups) = scene.as_mut().and_then(|s| s.as_object_mut()) {
+            groups.insert("earth".into(), earth);
+        }
+        self.live = Live::new(scene, data.get("rig").cloned().unwrap_or(Value::Null), configs(data.get("configs")), true);
+        self.ground = Ground::new(Settings::default());
+        self.apply_earth();
         if let Err(problem) = &self.live.flight {
             godot_warn!("ErEarth: no drone to fly ({problem}): free flight only");
         }
@@ -304,6 +307,18 @@ impl ErEarth {
         let mut source = field(&data, "tiles")?.as_str().ok_or("the tiles' source")?.to_string();
         if source.starts_with("res://") || source.starts_with("user://") {
             source = ProjectSettings::singleton().globalize_path(&source).to_string();
+        }
+        // A test's --tiles=<source> in place of the map's; "synthetic": a small made-up tileset about where the drone
+        // starts, written into the user's folder (eternal_return_earth::synthetic: no network, no Google)
+        for argument in Os::singleton().get_cmdline_user_args().as_slice() {
+            if let Some(other) = argument.to_string().strip_prefix("--tiles=") {
+                source = other.to_string();
+            }
+        }
+        if source == "synthetic" {
+            let folder = ProjectSettings::singleton().globalize_path("user://synthetic_tiles").to_string();
+            let (lat, lon, _) = eternal_return_earth::geo::geodetic(camera);
+            source = eternal_return_earth::synthetic::write(std::path::Path::new(&folder), (lat.to_degrees(), lon.to_degrees()), 2.0, 7)?;
         }
         let key = if source == GOOGLE { google_key() } else { None };
         if source == GOOGLE && key.is_none() {
@@ -340,6 +355,20 @@ impl ErEarth {
             scale
         );
         Ok(())
+    }
+
+    /// The Earth's own settings as they are now (the settings' "earth" group) taken up: the tiles' error and whether
+    /// motion counts, the valley's reach, the floor and the lowest level
+    fn apply_earth(&mut self) {
+        let Some(earth) = self.live.settings.get("earth") else { return };
+        let number = |name: &str, default: f64| earth.get(name).and_then(|x| x.as_f64()).unwrap_or(default);
+        self.error = number("tiles_error", 16.0).clamp(1.0, 1024.0);
+        self.motion = earth.get("tiles_motion").and_then(|m| m.as_bool()).unwrap_or(true);
+        self.ground.settings = Settings {
+            base: number("tiles_base", -430.0),
+            valley: number("tiles_valley", 2.0),
+            floor: number("tiles_floor", 1.1),
+        };
     }
 
     /// The view the tiles are selected for: the camera drawn from (the screen's, or the headset's head), from the
@@ -724,6 +753,7 @@ impl ErEarth {
     fn fill_settings(&mut self, defaults: GString) {
         if let Ok(defaults) = serde_json::from_str(&defaults.to_string()) {
             self.live.fill(&defaults);
+            self.apply_earth();
         }
     }
 
@@ -732,6 +762,7 @@ impl ErEarth {
         let result = serde_json::from_str(&value.to_string())
             .map_err(|e| e.to_string())
             .and_then(|v| self.live.set(&group.to_string(), &prop.to_string(), v));
+        self.apply_earth();
         GString::from(result.err().unwrap_or_default().as_str())
     }
 

@@ -155,6 +155,9 @@ func _ready() -> void:
 		if not headset and entry.has("headset_items"):
 			entry["items"] = entry["items"].filter(func(pair: Array) -> bool: return not entry["headset_items"].has(pair[0]))
 		schema.get_or_add("app", {})[entry["id"]] = entry
+	# An Earth map's own settings (ErEarth's "earth" group), described in the layout too
+	for entry in layout.get("earth", []):
+		schema.get_or_add("earth", {})[entry["id"]] = entry
 	for argument in Args.user():
 		if argument.begins_with("--profile="):
 			profile_path = argument.trim_prefix("--profile=")
@@ -354,7 +357,8 @@ func refresh() -> void:
 	# The sections for what flies
 	var flying := String(app("fly_with"))
 	for pair in by_input:
-		pair[0].visible = pair[1] == flying
+		# (a section of an Earth map's own shows only on one)
+		pair[0].visible = settings.has("earth") if pair[1] == "earth" else pair[1] == flying
 	for path in map_cards:
 		(map_cards[path] as Button).set_pressed_no_signal(path == map_path)
 	if device_label != null:
