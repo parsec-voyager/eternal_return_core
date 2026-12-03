@@ -6,8 +6,15 @@
    "accent": [240, 225, 127],
    "sections": [
     {
-     "name": "Quest controllers",
+     "name": "Fly with",
      "only": "headset",
+     "items": [
+      {"group": "app", "id": "quest_input", "scope": "user"}
+     ]
+    },
+    {
+     "name": "Quest controllers",
+     "only": "quest",
      "items": [
       {"custom": "quest"},
       {"group": "app", "id": "quest_deadzone", "scope": "user"},
@@ -16,7 +23,7 @@
     },
     {
      "name": "Quest bindings",
-     "only": "headset",
+     "only": "quest",
      "items": [
       {"group": "app", "id": "quest_throttle_forward", "scope": "user"},
       {"group": "app", "id": "quest_throttle_back", "scope": "user"},
@@ -42,14 +49,14 @@
     },
     {
      "name": "Controller",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"custom": "device"}
      ]
     },
     {
      "name": "Axes",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"custom": "axes"}
      ]
@@ -64,7 +71,7 @@
     },
     {
      "name": "Throttle",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "throttle", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "throttle_invert", "scope": "device", "text": "Invert"},
@@ -74,7 +81,7 @@
     },
     {
      "name": "Yaw",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "yaw", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "yaw_invert", "scope": "device", "text": "Invert"},
@@ -87,7 +94,7 @@
     },
     {
      "name": "Pitch",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "pitch", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "pitch_invert", "scope": "device", "text": "Invert"},
@@ -100,7 +107,7 @@
     },
     {
      "name": "Roll",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "roll", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "roll_invert", "scope": "device", "text": "Invert"},
@@ -113,7 +120,7 @@
     },
     {
      "name": "Scale",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "scale", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "scale_invert", "scope": "device", "text": "Invert"},
@@ -122,7 +129,7 @@
     },
     {
      "name": "Zoom",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "zoom", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "zoom_invert", "scope": "device", "text": "Invert"},
@@ -131,7 +138,7 @@
     },
     {
      "name": "Camera",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "camera", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "camera_invert", "scope": "device", "text": "Invert"},
@@ -140,7 +147,7 @@
     },
     {
      "name": "Lens Clip",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "lens_clip", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "lens_clip_invert", "scope": "device", "text": "Invert"},
@@ -149,7 +156,7 @@
     },
     {
      "name": "Brake",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "brake", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "brake_invert", "scope": "device", "text": "Invert"},
@@ -159,7 +166,7 @@
     },
     {
      "name": "Orbit",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "orbit", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "orbit_invert", "scope": "device", "text": "Invert"},
@@ -169,7 +176,7 @@
     },
     {
      "name": "Click",
-     "only": "screen",
+     "only": "joypad",
      "items": [
       {"group": "control_axes", "id": "click", "scope": "device", "text": "Axis", "widget": "axis"},
       {"group": "control_settings", "id": "click_invert", "scope": "device", "text": "Invert"},
@@ -410,6 +417,7 @@
   {"id": "readouts", "kind": "bool", "name": "Readouts", "description": "The HUD's readouts at the bottom right: the frame rate and the Altitude, Speed, Scale and Scale Speed turned on below", "default": true},
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
   {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},
+  {"id": "quest_input", "kind": "enum", "name": "Fly With", "description": "What flies the drone in the headset: the Quest controllers, or a radio or gamepad connected to the headset (a radio by USB, a gamepad by Bluetooth; its settings below, kept for it as on the screen). The left menu button opens this panel either way", "default": "quest", "items": [ [ "quest", "Quest controllers" ], [ "joypad", "A radio or gamepad" ] ]},
   {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0},
   {"id": "quest_expo", "kind": "float", "name": "Quest Stick Expo", "description": "How much each Quest controller stick's response is softened round its middle, the same at full deflection (RC expo: a short stick is touchier than a radio's long gimbal)", "default": 50.0, "min": 0.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0},
   {"id": "horizon_line", "kind": "bool", "name": "Horizon Line", "description": "The horizon's line, level with down", "default": true},

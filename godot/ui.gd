@@ -71,6 +71,8 @@ var profile := {"settings": {}, "maps": {}, "devices": {}, "app": {}}
 ## Each setting's widget and what it was made from ({entry, item, row, show: shows a value without sending it back,
 ## page}); a setting can have more than one (Gravity: the Drone tab's and the Scaling tab's)
 var widgets: Array[Dictionary] = []
+## The sections shown by what flies in the headset: each one's box and its "only" ("joypad" or "quest")
+var by_input: Array = []
 ## Each setting's layout item ("group.id"), for where it's saved, and the switch it's under ("group.id" -> "group.id")
 var items := {}
 var unders := {}
@@ -93,8 +95,9 @@ const LEARN_TRAVEL := 0.5
 const LEARN_WAIT := 10.0
 ## The instruments redrawn every frame while the panel is open (the axes' bars, the rate curves, the axis rows' bars)
 var instruments: Array[Control] = []
-## In the headset (OpenXR running): the layout's sections for the screen only left out, the headset's shown; and the
-## Quest controllers as xr.gd reads them each frame (grips, triggers, sticks, the click's switch, the throttle)
+## In the headset (OpenXR running): the layout's sections for the headset built (on the screen they're left out), those
+## for a radio or gamepad ("joypad") and for the Quest controllers ("quest") shown by what flies (app quest_input); and
+## the Quest controllers as xr.gd reads them each frame (grips, triggers, sticks, the click's switch, the throttle)
 var headset := false
 var quest_state := {}
 ## How many of the controller's axes can be mapped (the add-on's NUM_AXES)
@@ -328,6 +331,10 @@ func write_profile() -> void:
 func refresh() -> void:
 	var settings := current()
 	shown = settings
+	# In the headset, the sections for what flies there (a radio's on the screen, always)
+	var flying := "joypad" if not headset or app("quest_input") == "joypad" else "quest"
+	for pair in by_input:
+		pair[0].visible = pair[1] == flying
 	for path in map_cards:
 		(map_cards[path] as Button).set_pressed_no_signal(path == map_path)
 	if device_label != null:
@@ -527,12 +534,15 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 		back.pressed.connect(func() -> void: map_defaults(page))
 		note.add_child(back)
 	for section in tab.get("sections", []):
-		# A section for the screen only (a radio's axes) or the headset only (the Quest controllers)
-		if String(section.get("only", "")) == ("screen" if headset else "headset"):
+		# A section for the headset only (what flies there, the Quest controllers'): not on the screen
+		var only := String(section.get("only", ""))
+		if not headset and (only == "headset" or only == "quest"):
 			continue
 		var box := PanelContainer.new()
 		box.add_theme_stylebox_override("panel", glass(Color(1.0, 1.0, 1.0, 0.04), 12.0, Color(accent, 0.35)))
 		page.add_child(box)
+		if only == "joypad" or only == "quest":
+			by_input.append([box, only])
 		var rows := VBoxContainer.new()
 		rows.add_theme_constant_override("separation", 6)
 		box.add_child(rows)

@@ -154,6 +154,9 @@ var scroll_wait := 0.0
 ## The sticks as the HUD shows them (the radio's axes 0 to 3) and their deadzone, this frame
 var sticks := [0.0, 0.0, 0.0, 0.0]
 var dead := 0.2
+## Whether the Quest controllers fly the drone (the panel's Fly With), or a radio or gamepad connected to the headset
+## does (fly.gd reads it as on the screen; the Quest controllers then only open, point at and grab the panel)
+var quest_flies := true
 
 
 func start(owner_main) -> void:
@@ -278,6 +281,8 @@ func axis(x: float, expo: float) -> float:
 
 
 func _process(delta: float) -> void:
+	quest_flies = main.ui.app("quest_input") != "joypad"
+	main.camera.joypad_flies = not quest_flies
 	dead = clampf(float(main.ui.app("quest_deadzone")) / 100.0, 0.0, 0.9)
 	var expo: float = clampf(float(main.ui.app("quest_expo")) / 100.0, 0.0, 1.0)
 	var inputs := quest_inputs()
@@ -312,21 +317,25 @@ func _process(delta: float) -> void:
 		var amount = inputs[brake_id]
 		effects["brake"] = (1.0 if amount else 0.0) if amount is bool else clampf(float(amount), 0.0, 1.0)
 	# Orbit on and off by its button, as the click (the turns turn the drone about the selected object while it's on)
-	if just_pressed("quest_orbit", inputs):
+	if just_pressed("quest_orbit", inputs) and quest_flies:
 		orbiting = not orbiting
 	if orbiting:
 		effects["orbit"] = 1.0
 	for key in effects.keys():
 		if absf(effects[key]) < 0.01:
 			effects.erase(key)
-	main.camera.extra = effects
+	main.camera.extra = effects if quest_flies else {}
 	# The panel's Quest controllers table, live
 	inputs["click"] = clicked
 	inputs["orbit"] = orbiting
 	inputs["throttle"] = throttle
 	main.ui.quest_state = inputs
-	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
-	sticks = [inputs["right_x"], inputs["right_y"], inputs["left_y"], inputs["left_x"]]
+	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x), or the radio's
+	# or gamepad's own as the screen's HUD reads them
+	if quest_flies:
+		sticks = [inputs["right_x"], inputs["right_y"], inputs["left_y"], inputs["left_x"]]
+	else:
+		sticks = [main.hud.stick(0), main.hud.stick(1), main.hud.stick(2), main.hud.stick(3)]
 	# Marking the moment in the log ("XR SHOT mark <n>": a test following the log takes the headset's picture then, so
 	# what the user sees can be looked at)
 	if just_pressed("quest_mark", inputs):
@@ -348,6 +357,8 @@ func _process(delta: float) -> void:
 		point(inputs["right_y"], delta)
 		return
 	beam.visible = false
+	if not quest_flies:
+		return
 	# The click, on and off as the radio's switch (pressed once: on, selecting what the view points at; again: off,
 	# letting go as the scene's Auto Deselect has it: held only while it's on, a sprung button let go at once)
 	if just_pressed("quest_click", inputs):
@@ -676,7 +687,7 @@ func draw_hud() -> void:
 	for g in gimbals:
 		var middle := Vector2(g[0] * -HUD.GIMBAL_CENTER.x, HUD.GIMBAL_CENTER.y)
 		shapes.append([rectangle(middle, HUD.GIMBAL_HALF, HUD.GIMBAL_HALF, z), HUD.COLOR, 0.0, true])
-		if settings.get("deadzones", false) and dead > 0.0:
+		if settings.get("deadzones", false) and dead > 0.0 and quest_flies:
 			shapes.append([rectangle(middle, travel * dead, HUD.GIMBAL_HALF, z), HUD.BANDS, 0.0, true])
 			shapes.append([rectangle(middle, HUD.GIMBAL_HALF, travel * dead, z), HUD.BANDS, 0.0, true])
 		shapes.append([[Vector3(middle.x, middle.y - HUD.GIMBAL_HALF, z), Vector3(middle.x, middle.y + HUD.GIMBAL_HALF, z)], HUD.MARKS, line, false])

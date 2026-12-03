@@ -37,6 +37,9 @@ const KEYS := {"throttle": [KEY_W, KEY_S], "yaw": [KEY_D, KEY_A], "pitch": [KEY_
 var drone := false
 ## Controls' effects from elsewhere (xr.gd: the headset's controllers), on top of the keyboard's
 var extra := {}
+## Whether a radio or gamepad connected flies the drone (and clicks): always on the screen; in the headset, only while
+## it's what flies there (xr.gd sets it from the panel's Fly With)
+var joypad_flies := true
 var flown := 0.0
 var printed := 0.0
 var aimed := false
@@ -130,7 +133,7 @@ func _process(delta: float) -> void:
 			click_state = 2
 			print("let go at %.2f s: %s" % [flown, map.stats()])
 	var pads := Input.get_connected_joypads()
-	if map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
+	if joypad_flies and map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
 		var raw := axis(pads[0], map.click_axis())
 		var pressed: bool = not is_nan(raw) and map.click_pressed(raw)
 		if pressed and not clicked:
@@ -142,7 +145,7 @@ func _process(delta: float) -> void:
 	var flying := drone or (autopilot == 0.0 and not Input.get_connected_joypads().is_empty())
 	if flying and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
 		var axes := PackedFloat64Array()
-		if not pads.is_empty() and sticks.is_empty() and held.is_empty():
+		if joypad_flies and not pads.is_empty() and sticks.is_empty() and held.is_empty():
 			for a in range(8):
 				axes.append(axis(pads[0], a))
 		map.fly_controls(axes, keys(), delta)
