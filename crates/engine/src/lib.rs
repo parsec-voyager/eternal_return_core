@@ -27,6 +27,8 @@
 //! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
 //!   piece that holds a point, and points past a face's sides.
 //! - [`solids`]: the frames' pieces as solids: their faces, and the measures the lay-out and the giant levels take.
+//! - [`sphere_chart`]: the sphere maps' conformal charts (Rančić's cube, the conformal icosahedron) at an exact anchor:
+//!   offsets to the sphere and back with no cancellation at any depth, the domain's walls and folds.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
 //! - [`view`]: which of a frames level's pieces are shown: near the point below the camera, or in its view.
 //!
@@ -64,6 +66,7 @@ pub mod settle;
 pub mod tick;
 pub mod smooth;
 pub mod solids;
+pub mod sphere_chart;
 pub mod subdivide;
 pub mod supply;
 pub mod supply_bounds;
