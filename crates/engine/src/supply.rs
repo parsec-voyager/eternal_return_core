@@ -30,10 +30,10 @@ pub struct Supplier {
     pub order: usize,
     quad: Option<SchemePatch>,
     triangle: Option<SchemePatch>,
-    loops: Vec<Vec<usize>>,
-    positions: Vec<V3>,
+    pub(crate) loops: Vec<Vec<usize>>,
+    pub(crate) positions: Vec<V3>,
     valence: Vec<usize>,
-    faces_of: Vec<Vec<usize>>,
+    pub(crate) faces_of: Vec<Vec<usize>>,
     boundary: BTreeSet<(usize, usize)>,
     /// The coordinates as whole numbers over 2^e
     pub e: usize,
