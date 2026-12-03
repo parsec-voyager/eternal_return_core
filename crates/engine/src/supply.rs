@@ -12,7 +12,7 @@
 //! triangles together (Stam and Loop's) aren't here yet.
 
 use crate::chart::V3;
-use crate::smooth::{Need, Smooth, Stop};
+use crate::smooth::{Kind, Need, OffCorners, Patch, Sides, Smooth, Stop};
 use crate::subdivide::{LocalMesh, SchemePatch, Shape, ShapeKey, catmull_clark_patch, loop_patch};
 use dashu::integer::IBig;
 use dashu::rational::RBig;
@@ -326,6 +326,119 @@ impl Supplier {
                 chart.set_corner(*f, path, *k, point)
             }
         }
+    }
+}
+
+/// How far off an extraordinary corner a normal is taken, as a share of the face: at a corner of fewer faces than
+/// regular (or on a rim), where the derivatives go to 0; and at one of more, where they grow and the faces' normals
+/// close in slowly
+const CORNER_NUDGE: f64 = 1.0 / 1024.0;
+const CROWDED_NUDGE: f64 = 1.0 / 16_777_216.0;
+
+/// The affine map from a face's parameters to those of the face beyond its side k (corners p, in its loop's order),
+/// whose side j that is (its corners g): (L, a 2 x 2; t), q = L p + t. The two joined as the regular lattice joins
+/// them: a quad's neighbor the square beside it, a triangle's the triangle completing a parallelogram.
+pub fn side_map(p: &[(f64, f64)], k: usize, g: &[(f64, f64)], j: usize) -> ([[f64; 2]; 2], [f64; 2]) {
+    let (m, n) = (p.len(), g.len());
+    let (a, b) = (p[k], p[(k + 1) % m]);
+    let out = if m == 4 {
+        let before = p[(k + m - 1) % m];
+        (a.0 - before.0, a.1 - before.1)
+    } else {
+        let across = p[(k + 2) % m];
+        ((a.0 + b.0) * 0.5 - across.0, (a.1 + b.1) * 0.5 - across.1)
+    };
+    let far = if n == 4 { (a.0 + out.0, a.1 + out.1) } else { ((a.0 + b.0) * 0.5 + out.0, (a.1 + b.1) * 0.5 + out.1) };
+    // Columns: the side back (a - b) and out to the far corner (far - b), here; their images there
+    let (f00, f10, f01, f11) = (a.0 - b.0, a.1 - b.1, far.0 - b.0, far.1 - b.1);
+    let (g0, g1, g2) = (g[j], g[(j + 1) % n], g[(j + 2) % n]);
+    let (h00, h10, h01, h11) = (g1.0 - g0.0, g1.1 - g0.1, g2.0 - g0.0, g2.1 - g0.1);
+    let det = f00 * f11 - f01 * f10;
+    let (i00, i01, i10, i11) = (f11 / det, -f01 / det, -f10 / det, f00 / det);
+    let l = [[h00 * i00 + h01 * i10, h00 * i01 + h01 * i11], [h10 * i00 + h11 * i10, h10 * i01 + h11 * i11]];
+    let t = [g0.0 - l[0][0] * b.0 - l[0][1] * b.1, g0.1 - l[1][0] * b.0 - l[1][1] * b.1];
+    (l, t)
+}
+
+impl Supplier {
+    /// The mesh's smooth chart, for points in floats and exactly: every face's kind, the regular ones' patches, the
+    /// sides' table, the scheme's patch and where normals are taken by extraordinary corners; its trees empty, what
+    /// they ask for given as they ask (give())
+    pub fn chart(&self) -> Result<Smooth, Stop> {
+        let faces = self.loops.len();
+        let kind = if self.sides == 4 { Kind::Quad } else { Kind::Triangle };
+        let corners = kind.corners();
+        let (m, d, controls) = &self.patch;
+        let n = self.order;
+        let weights: Vec<f64> = m.iter().map(|w| w.to_f64().value() / d.to_f64().value()).collect();
+        // A regular face's coefficients of u^a v^b
+        let mut patches = vec![0.0; faces * n * n * 3];
+        for (f, control) in self.controls.iter().enumerate() {
+            let Some(control) = control else { continue };
+            for cell in 0..n * n {
+                for k in 0..3 {
+                    patches[(f * n * n + cell) * 3 + k] =
+                        (0..*controls).map(|i| weights[cell * controls + i] * self.positions[control[i]][k]).sum();
+                }
+            }
+        }
+        // Each face's sides as half-planes of its parameters, the face beyond each, which side of its that is, and
+        // the map to its parameters
+        let mut place: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+        for (f, face) in self.loops.iter().enumerate() {
+            for k in 0..self.sides {
+                place.insert((face[k], face[(k + 1) % self.sides]), (f, k));
+            }
+        }
+        let mut sides = Sides {
+            normal: vec![[[0.0; 2]; 4]; faces],
+            point: vec![[[0.0; 2]; 4]; faces],
+            beyond: vec![[-1; 4]; faces],
+            map: vec![[[[0.0; 3]; 2]; 4]; faces],
+            beyond_side: vec![[-1; 4]; faces],
+        };
+        for (f, face) in self.loops.iter().enumerate() {
+            for k in 0..self.sides {
+                let (a, b) = (corners[k], corners[(k + 1) % self.sides]);
+                sides.normal[f][k] = [b.1 - a.1, a.0 - b.0];
+                sides.point[f][k] = [a.0, a.1];
+                let Some(&(g, j)) = place.get(&(face[(k + 1) % self.sides], face[k])) else { continue };
+                let (l, t) = side_map(corners, k, corners, j);
+                (sides.beyond[f][k], sides.beyond_side[f][k]) = (g as i64, j as i64);
+                sides.map[f][k] = [[l[0][0], l[0][1], t[0]], [l[1][0], l[1][1], t[1]]];
+            }
+        }
+        let scheme = Patch { m: m.iter().map(|w| w.to_f64().value()).collect(), d: d.to_f64().value(), controls: *controls };
+        let (quad, triangle) = if self.sides == 4 { (Some(scheme), None) } else { (None, Some(scheme)) };
+        let regular = self.controls.iter().map(|c| c.is_some()).collect();
+        let mut chart = Smooth::new(n, self.border(), vec![kind; faces], regular, patches, sides, quad, triangle)?;
+        // Where normals are taken by extraordinary corners: each face's corners' places (a triangle's last twice),
+        // its middle, and how far off each corner (0: a regular one)
+        let rim: BTreeSet<usize> = self.boundary.iter().flat_map(|e| [e.0, e.1]).collect();
+        let regular_valence = if self.sides == 4 { 4 } else { 6 };
+        let middle = kind.middle();
+        let mut off = OffCorners { corner: Vec::new(), middle: vec![[middle.0, middle.1]; faces], nudge: Vec::new() };
+        for face in &self.loops {
+            let (mut corner, mut nudge) = ([[0.0; 2]; 4], [0.0; 4]);
+            for k in 0..4 {
+                let at = corners[k.min(self.sides - 1)];
+                corner[k] = [at.0, at.1];
+            }
+            for (k, x) in face.iter().enumerate() {
+                let on_rim = rim.contains(x);
+                nudge[k] = if self.valence[*x] == regular_valence && !on_rim {
+                    0.0
+                } else if self.valence[*x] > regular_valence && !on_rim {
+                    CROWDED_NUDGE
+                } else {
+                    CORNER_NUDGE
+                };
+            }
+            off.corner.push(corner);
+            off.nudge.push(nudge);
+        }
+        chart.off_corners = Some(off);
+        Ok(chart)
     }
 }
 

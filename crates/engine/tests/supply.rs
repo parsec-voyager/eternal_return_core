@@ -161,3 +161,57 @@ fn the_supplier_gives_what_the_add_on_gave() {
     println!("{roots} roots, {matrices} children's matrices, {patches} exact patches, {nodes} exact nodes, {corners} corners");
     assert!(roots >= 10 && matrices >= 20 && nodes >= 10 && patches >= 1, "{roots} roots, {matrices} matrices, {nodes} nodes, {patches} patches");
 }
+
+/// The chart made from the mesh alone, asked the recorded questions, its trees given what they ask for by the supplier:
+/// the add-on's answers, within what the recording allows (its slack, and 1e-9 of a value's own size)
+#[test]
+fn a_chart_from_the_mesh_alone_answers_as_the_add_on() {
+    use eternal_return_engine::smooth::Stop;
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/smooth.json")).unwrap();
+    let data: Value = serde_json::from_str(&text).unwrap();
+    let (mut asks, mut numbers, mut gives) = (0, 0, 0);
+    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron())] {
+        let case = data["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).expect("the case");
+        let mut supplier = Supplier::new(positions, faces).unwrap();
+        let chart = supplier.chart().unwrap();
+        // What the chart is made with, against what the add-on made its own with
+        close(&format!("{name}: the regular patches"), &chart.patches, &floats(&case["patches"]));
+        close(&format!("{name}: the sides' normals"), &chart.sides.normal.concat().concat(), &floats(&case["side_normal"]));
+        close(&format!("{name}: the sides' points"), &chart.sides.point.concat().concat(), &floats(&case["side_point"]));
+        close(&format!("{name}: the sides' maps"), &chart.sides.map.concat().concat().concat(), &floats(&case["beyond_map"]));
+        let whole_numbers = |v: &Value| -> Vec<i64> { v.as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect() };
+        assert_eq!(chart.sides.beyond.concat(), whole_numbers(&case["beyond"]), "{name}: the faces beyond the sides");
+        assert_eq!(chart.sides.beyond_side.concat(), whole_numbers(&case["beyond_side"]), "{name}: their sides");
+        for ask in case["asks"].as_array().unwrap() {
+            let kind = ask["points"].as_str().unwrap();
+            let faces = whole_numbers(&ask["faces"]);
+            let (u, v) = (floats(&ask["u"]), floats(&ask["v"]));
+            let wanted: Vec<(usize, usize)> =
+                ask["wanted"].as_array().unwrap().iter().map(|w| (w[0].as_u64().unwrap() as usize, w[1].as_u64().unwrap() as usize)).collect();
+            let depth = ask["depth"].as_u64().map(|d| d as usize);
+            let found = loop {
+                match chart.evaluate(&faces, &u, &v, &wanted, depth) {
+                    Ok(found) => break found,
+                    Err(Stop::Need(need)) => {
+                        supplier.give(&chart, &need).unwrap_or_else(|e| panic!("{name}, {kind}: giving {need:?}: {e:?}"));
+                        gives += 1;
+                    }
+                    Err(other) => panic!("{name}, {kind}: {other:?}"),
+                }
+            };
+            for ((got, want), slack) in found.iter().zip(ask["out"].as_array().unwrap()).zip(ask["slack"].as_array().unwrap()) {
+                let (want, slack) = (floats(want), floats(slack));
+                assert_eq!(got.len(), want.len(), "{name}, {kind}: how many numbers");
+                // (a slack a point: its three numbers')
+                for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                    let s = slack[i / 3];
+                    assert!(g == w || (g - w).abs() <= s + 1e-9 * w.abs(), "{name}, {kind}: {g} for {w} (slack {s})");
+                    numbers += 1;
+                }
+            }
+            asks += 1;
+        }
+    }
+    println!("{asks} asks, {numbers} numbers, {gives} gives");
+    assert!(asks >= 40 && numbers > 5000 && gives > 20);
+}
