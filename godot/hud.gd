@@ -44,7 +44,16 @@ const ARC_POINTS := 49
 const MIN_VIEW_Z := 0.15
 const DOT_RADIUS := 0.0025
 const DOT_DEPTH := 0.1035
-const DOT_EDGE := 1.5
+## The horizon's stripes, the same on the screen and in the headset (xr.gd's picture), so turning shows: each circle in
+## STRIPE_SEGMENTS pieces of one color, black and white in turn, the horizon's line the other way round from the
+## 45-degree circles; each dot (DOT_ANGLE across: half the dot the add-on draws) in DOT_SECTORS, their edges on the
+## circles' (every 30 degrees takes in every 90). Counted round the map's up from a direction fixed in the world
+## (horizon_side())
+const STRIPE_SEGMENTS := 12
+const DOT_SECTORS := 4
+const STRIPE_LIGHT := Color(0.95, 0.95, 0.95)
+const STRIPE_DARK := Color(0.05, 0.05, 0.05)
+const DOT_ANGLE := 0.5 * DOT_RADIUS / DOT_DEPTH
 const VELOCITY_DEPTH := 0.1032
 const VELOCITY_RADIUS := 0.0035
 const TICK_LENGTH := 0.0035
@@ -135,12 +144,29 @@ func stick(a: int) -> float:
 	return 0.0 if is_nan(raw) else clampf(raw, -1.0, 1.0)
 
 
-## The horizon's circles (each a polyline with its thickness) and dots, level with down (horizon.lines())
-func horizon(down: Vector3) -> Array:
-	down = down.normalized()
-	var helper := Vector3.RIGHT if absf(down.x) < 0.9 else Vector3.UP
-	var across := down.cross(helper).normalized()
-	var across_too := down.cross(across)
+## The direction the horizon's stripes are counted from: level with up, fixed in the world (the world's x along up's
+## square, or its z where up is near x), so the stripes stay with the world as the drone turns
+static func horizon_side(up: Vector3) -> Vector3:
+	var side := Vector3.RIGHT - up * up.x
+	if side.length() < 0.1:
+		side = Vector3.BACK - up * up.z
+	return side.normalized()
+
+
+## Which of count pieces round the horizon the angle a falls in (a from horizon_side() toward side x up): the columns
+## of the headset's picture, whose middle looks along -(side x up), a quarter turn back from side
+static func stripe(a: float, count: int) -> int:
+	return int(floor(fposmod(0.75 + a / TAU, 1.0) * count)) % count
+
+
+## The horizon's circles (each piece a polyline with its thickness and color) and dots (each sector a filled wedge with
+## its color), level with down (the world's; horizon.lines(), striped)
+func horizon(down_world: Vector3) -> Array:
+	var up_world := -down_world.normalized()
+	var side_world := horizon_side(up_world)
+	var down := in_hud(-up_world)
+	var across := in_hud(side_world)
+	var across_too := in_hud(side_world.cross(up_world))
 	var curves := []
 	for step in range(1, 180 / LATITUDE_STEP):
 		var line := 2 * step * LATITUDE_STEP == 180
@@ -153,16 +179,34 @@ func horizon(down: Vector3) -> Array:
 		var sweep := acos(clampf((MIN_VIEW_Z - middle) / maxf(swing, 1e-6), -1.0, 1.0))
 		if sweep < 1e-5:
 			continue
-		var points := PackedVector3Array()
-		for i in range(2 * ARC_POINTS - 1):
-			var angle := widest + (-1.0 + 2.0 * i / (2.0 * ARC_POINTS - 2.0)) * sweep
-			var direction := cos(latitude) * down + sin(latitude) * (cos(angle) * across + sin(angle) * across_too)
-			points.append(direction * (HORIZON_DEPTH / direction.z))
-		curves.append([points, HORIZON_RADIUS if line else LATITUDE_RADIUS])
+		# The arc in view, a piece of one color at a time
+		var a := widest - sweep
+		var to := widest + sweep
+		while a < to - 1e-9:
+			var along := fposmod(0.75 + a / TAU, 1.0) * STRIPE_SEGMENTS
+			var end := minf(a + (floor(along + 1e-7) + 1.0 - along) * TAU / STRIPE_SEGMENTS, to)
+			var count := maxi(2, ceili((end - a) / (2.0 * sweep) * (2 * ARC_POINTS - 2)) + 1)
+			var points := PackedVector3Array()
+			for i in range(count):
+				var angle := lerpf(a, end, float(i) / (count - 1))
+				var direction := cos(latitude) * down + sin(latitude) * (cos(angle) * across + sin(angle) * across_too)
+				points.append(direction * (HORIZON_DEPTH / direction.z))
+			var dark := (stripe((a + end) / 2.0, STRIPE_SEGMENTS) % 2 == 0) == line
+			curves.append([points, HORIZON_RADIUS if line else LATITUDE_RADIUS, STRIPE_DARK if dark else STRIPE_LIGHT])
+			a = end
 	var dots := []
-	for direction in [down, -down]:
-		if horizon_parts["dots"] and direction.z > MIN_VIEW_Z:
-			dots.append(direction * (DOT_DEPTH / direction.z))
+	for pole in [down, -down]:
+		if not horizon_parts["dots"] or pole.z <= MIN_VIEW_Z:
+			continue
+		for sector in range(DOT_SECTORS):
+			# The sector's angles: stripe() counts from three quarters of a turn back
+			var from := TAU * (float(sector) / DOT_SECTORS - 0.75)
+			var wedge := PackedVector3Array([pole * (DOT_DEPTH / pole.z)])
+			for i in range(9):
+				var angle := from + TAU / DOT_SECTORS * i / 8.0
+				var direction: Vector3 = cos(DOT_ANGLE) * pole + sin(DOT_ANGLE) * (cos(angle) * across + sin(angle) * across_too)
+				wedge.append(direction * (DOT_DEPTH / direction.z))
+			dots.append([wedge, STRIPE_LIGHT if sector % 2 == 0 else STRIPE_DARK])
 	return [curves, dots]
 
 
@@ -234,9 +278,9 @@ func _draw() -> void:
 	var dots := []
 	var down: Vector3 = map.horizon_down()
 	if down != Vector3.ZERO:
-		var drawn := horizon(in_hud(down))
+		var drawn := horizon(down)
 		for curve in drawn[0]:
-			polyline(curve[0], curve[1], COLOR)
+			polyline(curve[0], curve[1], curve[2])
 		dots = drawn[1]
 	var velocity: Vector3 = map.velocity()
 	if settings["velocity"] and velocity.length() > MIN_SPEED:
@@ -256,14 +300,9 @@ func _draw() -> void:
 		var outline := square(dot, GIMBAL_DOT_HALF, z)
 		outline.append(outline[0])
 		polyline(outline, GIMBAL_LINE, MARKS)
-	# The horizon's dots: filled, a thin line round their edge
-	for center in dots:
-		var rim := PackedVector2Array()
-		for i in range(33):
-			var angle := TAU * i / 32.0
-			rim.append(at(center + Vector3(DOT_RADIUS * cos(angle), DOT_RADIUS * sin(angle), 0.0)))
-		draw_colored_polygon(rim, COLOR)
-		draw_polyline(rim, COLOR, DOT_EDGE, true)
+	# The horizon's dots: their sectors, black and white in turn
+	for wedge in dots:
+		fill(wedge[0], wedge[1])
 	for g in gimbals:
 		if not settings["gimbal_values"]:
 			break

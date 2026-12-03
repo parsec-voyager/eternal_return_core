@@ -32,7 +32,6 @@ const HUD := preload("res://hud.gd")
 ## circles' half widths, the dots' radius, the velocity marker's radius, half width and ticks
 const HORIZON_HALF := 0.0006 / 0.104
 const LATITUDE_HALF := 0.00025 / 0.104
-const DOT_ANGLE := 0.5 * 0.0025 / 0.1035
 const VELOCITY_ANGLE := 0.0035 / 0.1032
 const VELOCITY_HALF := 0.00045 / 0.1032
 const TICK_ANGLE := 0.0035 / 0.1032
@@ -44,9 +43,8 @@ const TICK_ANGLE := 0.0035 / 0.1032
 ##   as the horizon does, its letters widened by 1 / cos(latitude) to keep their shape;
 ## - the horizon (its line, the circles 45 degrees either side, the dots on down and up): a whole-sphere equirect layer
 ##   turned so its poles are up and down and its azimuth fixed in the world, so its picture never changes: HORIZON_PPD
-##   rows a degree, HORIZON_COLUMNS round; striped black and white so turning shows (the user's): each ring in
-##   RING_SEGMENTS of one color, the horizon's line the other way round from the 45-degree rings, each dot (DOT_ANGLE
-##   across) in DOT_SECTORS, their edges on the rings' (every 30 degrees takes in every 90);
+##   rows a degree, HORIZON_COLUMNS round; striped black and white so turning shows (hud.gd's stripes, the screen's
+##   too);
 ## - the velocity marker: a quad layer VELOCITY_LAYER_DISTANCE room meters out the way the drone flies, its picture
 ##   (VELOCITY_PX across) drawn once.
 ## The text laid out by angles (degrees): the screen HUD's sizes taken as angles came out huge round the user (a flat
@@ -61,10 +59,6 @@ const SCREEN_UP := 30.0
 const SCREEN_DOWN := 42.0
 const HORIZON_PPD := 20.0
 const HORIZON_COLUMNS := 720
-const RING_SEGMENTS := 12
-const DOT_SECTORS := 4
-const STRIPE_LIGHT := Color(0.95, 0.95, 0.95)
-const STRIPE_DARK := Color(0.05, 0.05, 0.05)
 ## The layers' vertical angles stay this short of 90 degrees (Godot's setter takes a float32, whose pi / 2 rounds past
 ## the double pi / 2 it checks against: at 90 the setting failed, the whole horizon squeezed into the default range and
 ## the dots gone)
@@ -558,8 +552,8 @@ func equirect(v: SubViewport, side: float, up: float, down: float, order: int) -
 
 ## The horizon's picture: rows of latitude (+90 at the top, -90 at the bottom, HORIZON_PPD a degree) by columns of
 ## azimuth (HORIZON_COLUMNS round): the horizon's line (latitude 0), its rings (45 either side) and its dots (within
-## DOT_ANGLE of the poles), each pixel the share of it they cover, striped black and white: each ring's RING_SEGMENTS
-## alternate (the horizon's line starting the other way from the rings), each dot's DOT_SECTORS alternate. Drawn once
+## DOT_ANGLE of the poles), each pixel the share of it they cover, striped black and white (hud.gd's: each ring's
+## STRIPE_SEGMENTS alternate, the horizon's line starting the other way from the rings, each dot's DOT_SECTORS). Drawn once
 ## (the layer's turned instead), with the parts shown (parts: line, dots, rings)
 func horizon_picture(parts: Dictionary) -> Image:
 	var rows := roundi(180.0 * HORIZON_PPD)
@@ -567,11 +561,11 @@ func horizon_picture(parts: Dictionary) -> Image:
 	# Each: its latitude, half width (degrees), how many pieces round, and whether its first piece is dark
 	var bands := []
 	if parts.get("line", true):
-		bands.append([0.0, rad_to_deg(HORIZON_HALF), RING_SEGMENTS, true])
+		bands.append([0.0, rad_to_deg(HORIZON_HALF), HUD.STRIPE_SEGMENTS, true])
 	if parts.get("rings", true):
-		bands.append_array([[45.0, rad_to_deg(LATITUDE_HALF), RING_SEGMENTS, false], [-45.0, rad_to_deg(LATITUDE_HALF), RING_SEGMENTS, false]])
+		bands.append_array([[45.0, rad_to_deg(LATITUDE_HALF), HUD.STRIPE_SEGMENTS, false], [-45.0, rad_to_deg(LATITUDE_HALF), HUD.STRIPE_SEGMENTS, false]])
 	if parts.get("dots", true):
-		bands.append_array([[90.0, rad_to_deg(DOT_ANGLE), DOT_SECTORS, false], [-90.0, rad_to_deg(DOT_ANGLE), DOT_SECTORS, false]])
+		bands.append_array([[90.0, rad_to_deg(HUD.DOT_ANGLE), HUD.DOT_SECTORS, false], [-90.0, rad_to_deg(HUD.DOT_ANGLE), HUD.DOT_SECTORS, false]])
 	for row in range(rows):
 		var top := 90.0 - row / HORIZON_PPD
 		var bottom := top - 1.0 / HORIZON_PPD
@@ -582,7 +576,7 @@ func horizon_picture(parts: Dictionary) -> Image:
 			for column in range(HORIZON_COLUMNS):
 				var piece := int(float(column) * band[2] / HORIZON_COLUMNS)
 				var dark: bool = (piece % 2 == 0) == band[3]
-				image.set_pixel(column, row, Color(STRIPE_DARK if dark else STRIPE_LIGHT, covered))
+				image.set_pixel(column, row, Color(HUD.STRIPE_DARK if dark else HUD.STRIPE_LIGHT, covered))
 	return image
 
 
@@ -626,13 +620,10 @@ func draw_hud() -> void:
 		horizon_texture.update(horizon_picture(horizon_drawn))
 		redraw_horizon()
 	if horizon_layer.visible:
-		# Its poles the map's up and down, its azimuth fixed in the world (the world's x along up's square, or its z when
-		# up is near x), so the checkers move as the drone turns
+		# Its poles the map's up and down, its azimuth fixed in the world (hud.gd's horizon_side()), so the stripes move as
+		# the drone turns
 		var up := -down.normalized()
-		var side := Vector3.RIGHT - up * up.x
-		if side.length() < 0.1:
-			side = Vector3.BACK - up * up.z
-		side = side.normalized()
+		var side := HUD.horizon_side(up)
 		var world := Basis(side, up, side.cross(up))
 		horizon_layer.transform = Transform3D(to_local * world, Vector3.ZERO)
 	var velocity: Vector3 = main.map.velocity() if not settings.is_empty() else Vector3.ZERO
