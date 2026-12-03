@@ -199,12 +199,15 @@ impl Drone {
     /// What the HUD's horizon is level with, from the camera shown (the add-on's get_horizon_level()), in the map's or
     /// Blender's axes: toward the selected object (target: its origin and its nearest surface point; with Horizon's
     /// Mesh the point, else the origin, a surface map's center) along auto scale's Split Axes, or with nothing selected
-    /// the way the drone's gravity pulls (down the frame's Z at its strength); None while hidden or with no down
+    /// the way the drone's gravity pulls (down the frame's Z at its strength); None while hidden or with no down. From
+    /// the camera moved by offset (world units: the headset's eyes, off the camera by however the head leans, so the
+    /// dot lies on the pivot as the eyes see it)
     pub fn horizon_down(
         &self,
         flight: &Flight,
         features: &crate::map::Features,
         target: Option<(V3, Option<V3>)>,
+        offset: V3,
     ) -> Option<V3> {
         if !features.horizon {
             return None;
@@ -213,6 +216,7 @@ impl Drone {
             Some((origin, nearest)) => {
                 let point = if features.horizon_mesh { nearest.unwrap_or(origin) } else { origin };
                 let c = self.shown().position;
+                let c = [c[0] + offset[0], c[1] + offset[1], c[2] + offset[2]];
                 let way = [point[0] - c[0], point[1] - c[1], point[2] - c[2]];
                 features.auto_scale_axes.get().map_or(way, |a| a.project(way))
             }

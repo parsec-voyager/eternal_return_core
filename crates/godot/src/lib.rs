@@ -352,6 +352,13 @@ impl ErSurfaceMap {
     /// or its center, else the drone's gravity with the map let go
     #[func]
     fn horizon_down(&mut self) -> Vector3 {
+        self.horizon_down_from(Vector3::ZERO)
+    }
+
+    /// The horizon's down from the camera moved by eyes (world units, Godot's axes: the headset's eyes off the drone's
+    /// camera): toward the pivot as the eyes see it
+    #[func]
+    fn horizon_down_from(&mut self, eyes: Vector3) -> Vector3 {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return Vector3::ZERO };
         let Some(foot) = self.below.as_ref().map(|b| b.foot) else { return Vector3::ZERO };
         let rho = map.rho;
@@ -360,7 +367,7 @@ impl ErSurfaceMap {
         let origin = if center.iter().all(|x| x.abs() <= f32::MAX as f64) { center } else { point };
         let target = self.selected.then_some((origin, Some(point)));
         let Ok(flight) = self.live.flight.as_ref() else { return Vector3::ZERO };
-        self.drone.horizon_down(flight, &flight.features, target).map_or(Vector3::ZERO, godot_axes)
+        self.drone.horizon_down(flight, &flight.features, target, drone::map_axes(eyes)).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker

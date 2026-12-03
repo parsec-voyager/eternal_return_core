@@ -47,7 +47,8 @@ const QUEST_CONTROLS := [
 const QUEST_ACTIONS := {
 	"quest_throttle_forward": "Forward throttle: fully, a third",
 	"quest_throttle_back": "Back throttle (3D flight mode): fully, a third",
-	"quest_scale": "Scale", "quest_roll": "Roll", "quest_pitch": "Pitch", "quest_yaw": "Yaw",
+	"quest_scale": "Scale", "quest_roll": "Roll", "quest_pitch": "Pitch", "quest_yaw": "Yaw", "quest_zoom": "Zoom",
+	"quest_lens_clip": "Lens clip", "quest_brake": "Brake", "quest_orbit": "Orbit, held: the turns go round the selection",
 	"quest_click": "Click: once on, selecting what's mid-view; again off",
 	"quest_next_map": "The next map", "quest_mark": "Test: mark the moment", "quest_specks": "Test: the black-speck check",
 }
@@ -922,6 +923,8 @@ func draw_quest(on: Control, accent: Color) -> void:
 			doing.append("This panel, open and shut")
 		if id == "right_trigger":
 			doing.append("the panel's click")
+		elif id == "right_grip":
+			doing.append("grabs the panel")
 		elif id == "right_y":
 			doing.append("scrolls the panel")
 		var y := i * QUEST_ROW

@@ -9,7 +9,9 @@ extends Node
 ## curve (the panel's Quest Stick Deadzone and Expo: a short stick is touchy, the radio's long one isn't), A the click as
 ## the radio's switch is (pressed once: on, selecting what the view points at; again: off, letting go as the scene's
 ## Auto Deselect has it), B the next map, X marks the moment in the log (for a test following it to take the headset's
-## picture), Y runs the black-speck check there; the left menu button opens the panel (never rebound). The head is tracked in
+## picture), Y runs the black-speck check there, the right stick's click held orbits (the turns turn the drone about the
+## selected object); zoom, lens clip and brake have no control till bound; the left menu button opens the panel (never
+## rebound). The panel is dragged as the Quest's windows are: pointed at, the right grip squeezed, it follows the hand. The head is tracked in
 ## OpenXR's local space (project.godot): its origin where the head was when the app started, so the eyes start on the
 ## drone's camera and only leaning moves them (in the room's space they sat a standing height above it, scaled by the
 ## drone's size: scaling the drone moved the view).
@@ -96,6 +98,8 @@ const QUEST_CONTROLS := ["left_x", "left_y", "right_x", "right_y", "left_grip", 
 const ANALOG := ["left_grip", "right_grip", "left_trigger", "right_trigger"]
 ## The right trigger clicks past this; the right stick scrolls a notch every SCROLL_EVERY s held past half
 const CLICK_AT := 0.6
+## A grip holding the panel lets go of it below this
+const GRAB_LET_GO := 0.3
 const SCROLL_EVERY := 0.08
 
 var main
@@ -133,6 +137,10 @@ var cursor: Panel
 var panel_place := Transform3D()
 var beam: MeshInstance3D
 var beam_mesh: ImmediateMesh
+## The panel held by the right grip (pointed at it and squeezed: it follows the hand, upright, facing the head, as the
+## Quest's own windows do), and where it sat in the hand's space when grabbed
+var grabbing := false
+var grab_hold := Transform3D()
 ## Where the beam meets the panel (its pixels; negative: off it), whether the trigger's held there, the scroll's wait
 var pointed := Vector2(-1.0, -1.0)
 var pressing := false
@@ -259,7 +267,7 @@ func _process(delta: float) -> void:
 	# The throttle: only while the forward or back control is squeezed (reverse thrust: 3D flight mode's), the firmer of
 	# them plus the analog controls bound to neither, a third each (the right trigger is the panel's click while it's
 	# open)
-	var analog := func(id: String) -> float: return 0.0 if id == "" or (open and id == "right_trigger") else float(inputs[id])
+	var analog := func(id: String) -> float: return 0.0 if id == "" or (open and id == "right_trigger") or (grabbing and id == "right_grip") else float(inputs[id])
 	var forward_id := bound("quest_throttle_forward")
 	var back_id := bound("quest_throttle_back")
 	var forward: float = analog.call(forward_id)
@@ -275,11 +283,19 @@ func _process(delta: float) -> void:
 	var effects := {"throttle": throttle}
 	# The stick axes' actions, each through its deadzone and expo (inverted as the panel has it); the right stick's
 	# scroll the panel while it's open: they don't fly then
-	for action in ["scale", "roll", "pitch", "yaw"]:
+	for action in ["scale", "roll", "pitch", "yaw", "zoom", "lens_clip"]:
 		var id := bound("quest_" + action)
 		if id == "" or (open and id.begins_with("right_")):
 			continue
 		effects[action] = axis(inputs[id], expo) * (-1.0 if main.ui.app("quest_%s_invert" % action) else 1.0)
+	# The brake by how far its control goes (a button: all of it, a stick: its push one way), orbit while its button's held
+	var brake_id := bound("quest_brake")
+	if brake_id != "":
+		var amount = inputs[brake_id]
+		effects["brake"] = (1.0 if amount else 0.0) if amount is bool else clampf(float(amount), 0.0, 1.0)
+	var orbit_id := bound("quest_orbit")
+	if orbit_id != "" and bool(inputs[orbit_id]):
+		effects["orbit"] = 1.0
 	for key in effects.keys():
 		if absf(effects[key]) < 0.01:
 			effects.erase(key)
@@ -356,6 +372,7 @@ func just_pressed(action: String, inputs: Dictionary) -> bool:
 
 ## The panel opened in front of the head (level, facing it), or closed
 func set_panel(open: bool) -> void:
+	grabbing = false
 	main.ui.set_open(open)
 	panel_layer.visible = open
 	panel_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if open else SubViewport.UPDATE_DISABLED
@@ -392,6 +409,23 @@ func point(stick_y: float, delta: float) -> void:
 			if absf(local.x) <= half.x and absf(local.y) <= half.y:
 				hit = Vector2(local.x / panel_layer.quad_size.x + 0.5, 0.5 - local.y / panel_layer.quad_size.y) * Vector2(PANEL_SIZE)
 				to = p
+	# Grabbed with the right grip while the beam's on it, it follows the hand till let go (the throttle's grip doesn't
+	# throttle meanwhile)
+	var grip: float = right.get_float("grip")
+	if grabbing and grip < GRAB_LET_GO:
+		grabbing = false
+	elif not grabbing and grip > CLICK_AT and hit.x >= 0.0:
+		grabbing = true
+		grab_hold = right.transform.affine_inverse() * panel_place
+	if grabbing:
+		var held := right.transform * grab_hold
+		var away := held.origin - head.transform.origin
+		away.y = 0.0
+		if away.length() > 1e-3:
+			panel_place = Transform3D(Basis.looking_at(away.normalized(), Vector3.UP), held.origin)
+			panel_layer.transform = panel_place
+		to = panel_place.origin
+		hit = Vector2(-1.0, -1.0)
 	beam.visible = true
 	beam_mesh.clear_surfaces()
 	beam_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
@@ -566,7 +600,12 @@ func draw_hud() -> void:
 	texts.clear()
 	screen_canvas.queue_redraw()
 	var to_local: Basis = origin.global_transform.basis.orthonormalized().inverse()
-	var down: Vector3 = main.map.horizon_down() if not settings.is_empty() else Vector3.ZERO
+	# Toward the pivot from the eyes (off the drone's camera by however the head leans), in world units (the map is drawn
+	# at render_scale about the camera)
+	var eyes: Vector3 = (head.global_transform.origin - main.camera.global_transform.origin) / main.render_scale
+	var down: Vector3 = Vector3.ZERO
+	if not settings.is_empty():
+		down = main.map.horizon_down_from(eyes) if main.map.has_method("horizon_down_from") else main.map.horizon_down()
 	horizon_layer.visible = down != Vector3.ZERO
 	if main.hud.horizon_parts != horizon_drawn:
 		horizon_drawn = main.hud.horizon_parts.duplicate()

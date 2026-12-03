@@ -658,11 +658,18 @@ impl ErScene {
     /// own surface with Horizon's Mesh, else the drone's gravity
     #[func]
     fn horizon_down(&self) -> Vector3 {
+        self.horizon_down_from(Vector3::ZERO)
+    }
+
+    /// The horizon's down from the camera moved by eyes (world units, Godot's axes: the headset's eyes off the drone's
+    /// camera): toward the pivot as the eyes see it
+    #[func]
+    fn horizon_down_from(&self, eyes: Vector3) -> Vector3 {
         let Ok(flight) = self.live.flight.as_ref() else { return Vector3::ZERO };
         let c = self.drone.shown().position;
         let target =
             self.selected.map(|o| (self.origins[o], self.own.as_ref().and_then(|t| t.nearest(c)).map(|(p, _)| p)));
-        self.drone.horizon_down(flight, &flight.features, target).map_or(Vector3::ZERO, godot_axes)
+        self.drone.horizon_down(flight, &flight.features, target, crate::drone::map_axes(eyes)).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
