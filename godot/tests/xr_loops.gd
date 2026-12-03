@@ -5,7 +5,9 @@ extends Node
 ## average, and its light), with the clip planes and the fog's distance in drone meters (constant through a loop: a
 ## jump there is a flash). Whenever the map loops or recenters, or the picture changes SPIKE times its usual (the
 ## median of the last frames: flying moves it every frame) and by at least JUMP, the frames about it are printed
-## ("XR LOOPS"); with --out=<folder>, a jump's frame and the one before are saved there. Runs SPAN s (--span=<s>), then
+## ("XR LOOPS"); with --out=<folder>, a jump's frame and the one before are saved there. --light: no picture at all
+## (reading one back each frame costs the headset frames), only each loop and recenter logged with the clip planes and
+## fog, for the user's own flight beside their marks (X: "XR SHOT mark"). Runs SPAN s (--span=<s>), then
 ## XR LOOPS DONE.
 
 const Args := preload("res://args.gd")
@@ -28,10 +30,19 @@ var started := 0
 var span := SPAN
 var changes := []
 var out := ""
+var light_only := false
 
 
 func _ready() -> void:
 	main = get_parent()
+	light_only = Args.user().has("--light")
+	if light_only:
+		process_priority = 1001
+		started = Time.get_ticks_msec()
+		for argument in Args.user():
+			if argument.begins_with("--span="):
+				span = float(argument.trim_prefix("--span="))
+		return
 	view = SubViewport.new()
 	view.size = SIZE
 	view.world_3d = get_viewport().world_3d
@@ -71,6 +82,9 @@ func _process(_delta: float) -> void:
 		set_process(false)
 		if Args.user().has("--quit-after"):
 			get_tree().quit()
+		return
+	if light_only:
+		watch_loops()
 		return
 	follow()
 	var image := view.get_texture().get_image()
@@ -127,3 +141,19 @@ func _process(_delta: float) -> void:
 	frames.append(line)
 	if frames.size() > KEEP:
 		frames.pop_front()
+
+
+## --light: each loop and recenter logged (the frame, the time, the drone's scale, the clip planes and fog in drone m)
+func watch_loops() -> void:
+	var stats: String = main.map.stats() if main.map.has_method("stats") else ""
+	var found := RegEx.create_from_string("(\\d+) loops, (\\d+) recenters").search(stats)
+	var l := int(found.get_string(1)) if found != null else 0
+	var r := int(found.get_string(2)) if found != null else 0
+	if loops >= 0 and (l != loops or r != recenters):
+		events += 1
+		var size: float = main.map.drone_scale()
+		print("XR LOOPS %s at frame %d: loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
+			"loop" if l != loops else "recenter", Engine.get_frames_drawn(), l, r, String.num_scientific(size),
+			main.map.clip_start() / size, main.map.clip_end() / size, main.map.fog_distance() / size])
+	loops = l
+	recenters = r
