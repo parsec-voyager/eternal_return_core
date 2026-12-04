@@ -862,6 +862,10 @@ impl INode3D for ErSphere {
             self.zoom_log10 = world.n() as f64 * std::f64::consts::LOG10_2 + (world.rho() / h).log10();
         }
         self.tick_frames();
+        // The frames' node placed here, in the frame's processing, not at frame_pre_draw: a node moved there reaches
+        // the renderer a frame late, so the frames stood a frame's flight behind the floor (the shader's, told at
+        // once), and a frame in the world before at every loop and recenter
+        self.follow_frames();
         self.spent += began.elapsed().as_secs_f64();
         self.ticks += 1;
     }
@@ -1418,12 +1422,11 @@ impl ErSphere {
     }
 
     /// Right before a frame is drawn (the rendering server's frame_pre_draw), once every node has moved the view's
-    /// camera: the plan and the shader's uniforms for it
+    /// camera: the plan and the shader's uniforms for it (the frames' node is placed in process(): see there)
     #[func]
     fn sync_view(&mut self) {
         let began = Instant::now();
         self.draw();
-        self.follow_frames();
         self.spent += began.elapsed().as_secs_f64();
     }
 

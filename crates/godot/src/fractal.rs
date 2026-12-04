@@ -477,6 +477,11 @@ impl INode3D for ErFractal {
             let t = Instant::now();
             self.refresh();
             self.cost.refresh = t.elapsed().as_secs_f64();
+            // The levels' nodes placed here, in the frame's processing, not at frame_pre_draw: a node moved there
+            // reaches the renderer a frame late (Godot hands the frame's transforms over before it), and a build
+            // landed this frame, its cells written at once, was drawn a frame where the build before it stood: a level
+            // of cells flashed out of place some ten times a second in flight
+            self.place_levels();
         }
         let total = began.elapsed().as_secs_f64();
         self.spent += total;
@@ -808,9 +813,8 @@ impl ErFractal {
         self.cost.fly = began.elapsed().as_secs_f64();
     }
 
-    /// The level nodes where their frames are from the drone's camera (shown), scaled to their cells, and the cells'
-    /// uniforms
-    fn place(&mut self) {
+    /// The level nodes where their frames are from the drone's camera (shown), scaled to their cells
+    fn place_levels(&mut self) {
         let shown = self.drone.shown();
         let Some(lat) = self.lat.as_ref() else { return };
         for (level, held) in self.levels.iter_mut() {
@@ -821,6 +825,12 @@ impl ErFractal {
                 node.set_scale(Vector3::splat(size));
             }
         }
+    }
+
+    /// The cells' uniforms for the frame about to be drawn (a material's reach the renderer at once): where the eye
+    /// is and how far the cells reach, by the node's transform as the frame's last movers left it (a headset's scale)
+    fn place(&mut self) {
+        let shown = self.drone.shown();
         let transform = self.base().get_global_transform();
         let eye = transform.origin;
         let scale = transform.basis.col_a().length() as f64;
@@ -907,7 +917,7 @@ impl ErFractal {
     }
 
     /// Right before a frame is drawn (the rendering server's frame_pre_draw), once every node has moved the view's
-    /// camera: the levels placed about the drone's camera, the cells' uniforms
+    /// camera: the cells' uniforms (the levels' nodes are placed in process(): see there)
     #[func]
     fn sync_view(&mut self) {
         let began = Instant::now();
