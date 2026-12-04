@@ -43,7 +43,7 @@ pub fn big(value: &Value) -> IBig {
     value.as_str().unwrap().parse().unwrap()
 }
 
-fn q5(value: &Value) -> Q5 {
+pub fn q5(value: &Value) -> Q5 {
     let fraction = |v: &Value| RBig::from_parts(big(&v[0]), v[1].as_str().unwrap().parse::<UBig>().unwrap());
     Q5::new(fraction(&value[0]), fraction(&value[1]))
 }

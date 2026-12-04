@@ -12,11 +12,18 @@ window and the point below):
 
     <Blender's python> -I tools/record_engine_centers.py vectors/engine/centers.json <a built core's folder> <folders of recorded calls>
 
+With --smooth first, the cases of a smooth map instead (the monkey's: vectors/engine/centers_smooth.json, its recorded calls
+in keep_tile_monkey_penrose): the map's surface is not written into each case (a smooth chart is made from the whole mesh:
+vectors/engine/map_monkey_penrose.json, tools/engine_maps.py), so the cases' faces are the map's own numbers.
+
 Floats as their 64 bits, whole numbers of any size in decimal, fractions as [numerator, denominator].
 """
 import importlib, json, os, pickle, struct, sys, types
 from fractions import Fraction
 import numpy as np
+SMOOTH = sys.argv[1] == "--smooth"
+if SMOOTH:
+    del sys.argv[1]
 out, core_folder, folders = sys.argv[1], sys.argv[2], sys.argv[3:]
 sys.path.insert(1, core_folder)
 package = types.ModuleType("eternal_return")
@@ -56,6 +63,11 @@ def world_of(world, face_at):
 def near(world, faces, center, window, source):
     """near_faces() at the call's window and at ones round it, on a thinning of the faces"""
     count = len(faces.radius)
+    if SMOOTH:
+        windows = [window * share for share in (0.0, 0.25, 1.0, 3.0)]
+        taken = [SS.near_faces(world, faces, np.asarray(center, dtype=float), w) for w in windows]
+        return {"from": source, "world": world_of(world, {world.face: world.face}), "center": B(center),
+                "asks": [[bits(w), [int(f) for f in found]] for w, found in zip(windows, taken)]}
     windows = [window * share for share in (0.0, 0.25, 1.0, 3.0)]
     taken = [SS.near_faces(world, faces, np.asarray(center, dtype=float), w) for w in windows]
     # Every face the middle windows take (or the nearest of them), the anchor's, and a share of the rest
@@ -77,8 +89,8 @@ def centers(world, faces, center, window, source):
     for f in found.uv:
         used.update(g for s in range(int(top.sides[f])) for g in [top.across(f, s)] if g is not None)
     used = sorted(used | {world.face})
-    face_at = {f: i for i, f in enumerate(used)}
-    return {"from": source, "rule": faces.rule.name, "surface": part(world, faces, used), "world": world_of(world, face_at),
+    face_at = {f: f for f in used} if SMOOTH else {f: i for i, f in enumerate(used)}
+    return {"from": source, "rule": faces.rule.name, "surface": None if SMOOTH else part(world, faces, used), "world": world_of(world, face_at),
             "below": {"face": face_at[below.face], "base": [I(below.base[0]), I(below.base[1])], "d": B(below.d)},
             "foot": B(center), "window": bits(window),
             "out": [[face_at[f], F(u), F(v), bits(found.extra[f]), Q(found.ideal[f][0]), Q(found.ideal[f][1])] for f, (u, v) in found.uv.items()]}
@@ -98,14 +110,16 @@ for folder in folders:
         call = pickle.load(open(os.path.join(folder, name), "rb"))
         _level, (world, faces, _centers, window, center), _kwargs = bg.loads(call["before"])
         top = world.topology
-        if top.chart_name != "bilinear":
+        if (top.chart_name != "bilinear") == SMOOTH:
+            pass
+        else:
             continue
         if world.n < SS.FLOAT_N:
             if world.n not in shallow and len(shallow) < 3:
                 shallow.add(world.n)
                 case = near(world, faces, center, window, source)
                 near_cases.append(case)
-                print("near", source, "n", world.n, "faces", len(case["radius"]), "of", len(faces.radius), "taken", [len(a[1]) for a in case["asks"]])
+                print("near", source, "n", world.n, "faces", len(case.get("radius", faces.radius)), "of", len(faces.radius), "taken", [len(a[1]) for a in case["asks"]])
         elif world.n not in deep and len(deep) < 3:
             deep.add(world.n)
             # The call's own window, and ones as wide as the anchor's face is across and wider (map units): the
@@ -116,7 +130,7 @@ for folder in folders:
                     continue
                 case = centers(world, faces, center, wide, source)
                 centers_cases.append(case)
-                print("centers", source, "n", world.n, "window", wide, "faces", len(case["surface"]["faces"]), "placed", len(case["out"]),
+                print("centers", source, "n", world.n, "window", wide, "faces", len(case["surface"]["faces"]) if case["surface"] else len(top.corners), "placed", len(case["out"]),
                       "extra", max(float(found) for found in [struct.unpack("<d", struct.pack("<Q", row[3]))[0] for row in case["out"]]))
                 if len(case["out"]) == 1 and len(top.corners) == 1:
                     break
