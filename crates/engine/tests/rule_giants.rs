@@ -113,6 +113,14 @@ fn the_giant_levels_answers_on_a_smooth_chart_are_pythons_edge_tint_and_all() {
     assert!(counted.ticks >= 20 && counted.tints >= 10 && counted.strips >= 3 && counted.bars >= 3);
 }
 
+/// giants_smooth_darb.json: the same script on the smooth Darb torus (Loop's chart on triangles, tiles cut to the faces; 4 runs,
+/// n 30 to 204)
+#[test]
+fn the_giant_levels_answers_on_the_smooth_darb_torus_are_pythons_edge_tint_and_all() {
+    let counted = replay("giants_smooth_darb.json", 4);
+    assert!(counted.ticks >= 20 && counted.tints >= 4 && counted.strips >= 1 && counted.bars >= 3);
+}
+
 struct Counted {
     ticks: usize,
     tints: usize,

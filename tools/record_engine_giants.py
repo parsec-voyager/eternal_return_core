@@ -24,7 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
-SMOOTH = sys.argv[1] == "--smooth"
+SMOOTH = sys.argv[1] in ("--smooth", "--smooth-darb")
+DARB = sys.argv[1] == "--smooth-darb"   # the smooth Darb torus (Loop's chart on triangles) in place of the monkey
 if SMOOTH:
     del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
@@ -37,9 +38,11 @@ RUNS = [("plane_penrose", "plane_penrose_frames", [(694, 706), (706, 715)]),
         ("darb_torus", "darb_torus_frames_deep", [(30, 66)])]
 if SMOOTH:
     RUNS = [("monkey_penrose", "keep_tile_monkey_penrose", [(27, 42), (60, 75), (87, 93)])]
+if DARB:
+    RUNS = [("darb_torus_smooth", "darb_torus_smooth_frames", [(30, 42), (66, 78), (105, 117), (192, 204)])]
 # How far the sight round the drone reaches, as a share of the recorded call's window: a giant level's bars are huge, and
 # an answer holds until the drone is that far from where it was worked out
-SIGHTS = {"plane_penrose": 0.02, "sphere_penrose": 0.02, "darb_torus": 0.02, "monkey_penrose": 0.02}
+SIGHTS = {"plane_penrose": 0.02, "sphere_penrose": 0.02, "darb_torus": 0.02, "monkey_penrose": 0.02, "darb_torus_smooth": 0.02}
 
 # tiles() reads the clock for the builds' needs; the script's own
 CLOCK = [0.0]
