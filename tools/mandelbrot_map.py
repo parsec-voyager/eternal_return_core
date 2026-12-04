@@ -6,6 +6,8 @@ the floor's place and the flight's settings, the latter taken from a map the add
 
 The center is two decimal strings (exact to their last digit), units the complex units a meter, the camera where the
 drone starts in meters from the center (over the floor, z up); it starts DRONE_HEIGHT of its own meters over the floor.
+The add-on's settings of the same names: skip_ahead (many iterations at a jump, deep down), resolution (the share of the
+view's pixels the set is worked out at) and auto_resolution (that share lowered while frames miss the display's refresh).
 """
 
 import json
@@ -22,6 +24,7 @@ def main(flight_from, out):
     data = {
         "format": 1, "name": "mandelbrot", "center": ["-0.5", "0"], "units": 0.001, "camera": [0.0, -1500.0, 2000.0],
         "iterations": 200, "iterations_per_decade": 250, "fog_distance": 23000.0, "fog_color": [0.114, 0.352, 0.913],
+        "skip_ahead": True, "resolution": 0.5, "auto_resolution": True,
         "config": exported.get("config"), "configs": exported["configs"], "scene": exported["scene"], "rig": rig,
     }
     with open(out, "w") as file:

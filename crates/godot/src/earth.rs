@@ -44,8 +44,8 @@ const LOAD_BUDGET: f64 = 0.002;
 const SELECT_MARGIN: f64 = 1.1;
 /// The headset's view for the selection: its sides' tangents across and up (both eyes', and the head free to turn a
 /// little before the next selection), and the tangent of half the height its pixels are counted over
-const HEADSET_TANGENTS: (f64, f64) = (1.5, 1.35);
-const HEADSET_HALF_HEIGHT: f64 = 1.1;
+pub(crate) const HEADSET_TANGENTS: (f64, f64) = (1.5, 1.35);
+pub(crate) const HEADSET_HALF_HEIGHT: f64 = 1.1;
 /// The headset's tiles' error, as many times the setting's: its eyes' pictures are some three times the screen's
 /// pixels per angle (about 1,000 a unit of tangent to the screen's 350), and at the setting's 16 pixels it would draw
 /// several times the tiles, each a draw call of its own, where a few hundred are what its processor draws at 72 frames

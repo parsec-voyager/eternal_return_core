@@ -22,24 +22,38 @@
 //! Deep down, a pixel's offset from the reference is far smaller than float32's smallest number, about 1e-38: the GPU
 //! gets the offsets in units of about the view's size instead (2^scale_exponent), and keeps each pixel's offset from
 //! the reference orbit scaled, with an exponent of its own, until it's grown big enough to be a float32 by itself.
+//! And the deeper, the more iterations a pixel needs: while a pixel's offset is tiny next to the reference orbit,
+//! advancing it is all but linear, so many iterations combine into one jump, which the GPU takes from tables
+//! (skip-ahead, the engine's skip_tables()). The tables' float64 offsets run out at a zoom of about 1e300.
 //!
-//! Left out, all in the add-on: the skip-ahead tables (bilinear approximation), the lower resolution pass with its
-//! automatic resolution, the search for a longer-lived reference near the drone (the reference here is the point
-//! below the drone, iterated again as the drone leaves it or dives), the rainbow palette, the smooth filaments and
-//! the color cycling.
+//! The set is worked out at a share of the view's pixels (the map's "resolution", lowered while frames miss the
+//! display's refresh: AutoResolution) in a viewport of its own and scaled up to the view on the floor's own mesh, so
+//! its depth is the floor's. The picture is put on the floor by the floor's own points (where the pass's camera saw
+//! each), so a headset's two eyes share one pass, taken from between them through a lens wide enough for both.
+//!
+//! Left out, all in the add-on: the search for a longer-lived reference near the drone (the reference here is the
+//! point below the drone, iterated again as the drone leaves it or dives), the rainbow palette, the smooth filaments
+//! and the color cycling.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
+use crate::earth::{HEADSET_HALF_HEIGHT, HEADSET_TANGENTS};
 use crate::map::{Configs, Live, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
-use eternal_return_engine::mandelbrot::{CENTER_MARGIN, Fixed, Mapping, Orbit, decimal, frexp, needed_bits};
+use eternal_return_engine::mandelbrot::{CENTER_MARGIN, Fixed, Mapping, Orbit, SKIP_WIDTH, decimal, frexp, needed_bits, skip_tables};
 use eternal_return_engine::numbers::ldexp;
 use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
-use godot::classes::{ArrayMesh, Camera3D, INode3D, Image, ImageTexture, MeshInstance3D, Node3D, Os, Shader, ShaderMaterial};
+use godot::classes::camera_3d::KeepAspect;
+use godot::classes::environment::BgMode;
+use godot::classes::sub_viewport::UpdateMode;
+use godot::classes::{
+    ArrayMesh, Camera3D, Environment, INode3D, Image, ImageTexture, MeshInstance3D, Node3D, Os, RenderingServer, Shader,
+    ShaderMaterial, SubViewport, XrServer,
+};
 use godot::prelude::*;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
 /// Fixed point bits a reference orbit has beyond what the zoom needs (a pixel is about 1/1000 of the view under the
@@ -65,6 +79,24 @@ const REFERENCE_LIMIT: f64 = 200.0;
 const RETRY_ZOOM: f64 = 2.0;
 /// Offsets are scaled on the GPU while 2^scale_exponent is under 2^SCALED_BELOW (float32 holds down to about 2^-126)
 const SCALED_BELOW: i64 = -96;
+/// Skip-ahead's tables hold for offsets of the pixel's c from the reference's up to SKIP_NEAR drone heights (the floor
+/// near the camera, where iteration counts are highest), with room for the view to zoom out twice as far before
+/// they're rebuilt
+const SKIP_NEAR: f64 = 40.0;
+/// Auto resolution (the add-on's auto_resolution.py). A frame slower than MISSED_FRAME missed the display's refresh
+/// (it took two, 33 ms at 60 Hz; flight jitters a few ms around 16.7 without missing any). MISSED_TO_LOWER of the last
+/// RECENT_FRAMES lower the resolution a step (a lone hitch doesn't), and FAST_FRAMES_TO_RAISE in a row without a miss
+/// raise it a step. A step up that turns out too slow doubles the wait before trying it again (up to
+/// MAX_RAISE_WAIT), so a resolution on the edge doesn't pulse. Frames further apart than IN_FLIGHT seconds aren't
+/// frames in a row.
+const MISSED_FRAME: f64 = 0.025;
+const RECENT_FRAMES: usize = 12;
+const MISSED_TO_LOWER: usize = 2;
+const FAST_FRAMES_TO_RAISE: usize = 60;
+const MAX_RAISE_WAIT: usize = 480;
+const RESOLUTION_STEP: f64 = 0.05;
+const MIN_RESOLUTION: f64 = 0.2;
+const IN_FLIGHT: f64 = 0.1;
 /// The set is about this wide, for the zoom shown and the iteration limit
 const SET_WIDTH: f64 = 3.0;
 const MAX_ITERATIONS: usize = 50000;
@@ -107,6 +139,14 @@ uniform int max_iterations = 200;
 uniform int min_iterations = 200;
 uniform float iterations_per_decade = 250.0;
 uniform int orbit_length = 1;
+// Skip-ahead's tables (the engine's skip_tables()): a jump's factors A and B, and log2 of the radius it holds within
+uniform sampler2D skip_ab : filter_nearest, repeat_disable;
+uniform sampler2D skip_log_r : filter_nearest, repeat_disable;
+uniform int skip_levels = 0;
+uniform int skip_count = 0;
+uniform int skip_span = 0;
+uniform float skip_c_max2 = 0.0;
+uniform float skip_max_log_r = -1.0e30;
 uniform float fog_heights = 1000.0;
 uniform vec3 fog_color;
 varying vec2 floor_offset;
@@ -120,9 +160,20 @@ vec2 orbit_at(int m) {
 }
 
 // An offset's size, measured without squaring it: the GPU flushes numbers under about 1e-38 to 0, so the squares of
-// an offset under about 1e-19 vanish
+// an offset under about 1e-19 vanish (length() of one is 0, its log2 -infinity, under every skip-ahead radius: every
+// jump would be taken, wrong, in a square of floor around the reference)
 float max_part(vec2 v) {
     return max(abs(v.x), abs(v.y));
+}
+
+// log2 |v|, from its bigger part
+float log2_size(vec2 v) {
+    float big = max_part(v);
+    if (big == 0.0) {
+        return -1.0e30;
+    }
+    vec2 unit = v / big;
+    return log2(big) + 0.5 * log2(dot(unit, unit));
 }
 
 // 2^e exactly, from its bits, for the exponents a float32 has
@@ -178,23 +229,76 @@ void fragment() {
         vec2 ref_z = vec2(0.0);    // the reference orbit's z at m
         vec2 z = vec2(0.0);
         int m = 0;
+        // Skip-ahead's tables hold for offsets from the reference up to their c_max (near the camera). A pixel stops
+        // trying once its offset is past every jump's radius, until it's rebased.
+        bool skip = skip_levels > 0 && dot(dc, dc) <= skip_c_max2;
         while (n < cap) {
-            if (scaled) {
-                ds = 2.0 * cmul(ref_z, ds) + shifted(cmul(ds, ds), scale_exponent + k) + shifted(dc, -k);
-                if (dot(ds, ds) > 1.8e19) {
-                    ds = shifted(ds, -32);
-                    k += 32;
+            int steps = 0;
+            if (skip && m > 0) {
+                // log2 of the offset's size (unscaled), what the tables' radii are kept as: only worked out here, as
+                // the plain iterations at an orbit's end are most of the work
+                float log_size = scaled ? log2_size(ds) + float(scale_exponent + k) : log2_size(d);
+                // The biggest jump of 2, 4, 8, ... iterations from m whose table entry holds for an offset this size,
+                // within the iterations left. Jumps of 2^j start at m = 1 + i 2^j, so only those up to the trailing
+                // zeros of m - 1 start here. A jump is d -> A d + B dc, on whichever form the offset is in.
+                int first = m - 1;
+                int jump = skip_levels - 1;
+                if (first > 0) {
+                    int zeros = 0;
+                    while (((first >> zeros) & 1) == 0) {
+                        zeros++;
+                    }
+                    jump = min(jump, zeros);
                 }
-                // Big enough to be a float32 by itself
-                if (scale_exponent + k >= SCALED_BELOW) {
-                    d = shifted(ds, scale_exponent + k);
-                    scaled = false;
+                while (jump >= 1 && steps == 0) {
+                    int entry = first >> jump;
+                    if (entry < (skip_count >> jump) && (1 << jump) <= cap - n) {
+                        int i = skip_span - (skip_span >> jump) + entry;
+                        ivec2 at = ivec2(i % SKIP_WIDTH, i / SKIP_WIDTH);
+                        if (log_size < texelFetch(skip_log_r, at, 0).x) {
+                            vec4 ab = texelFetch(skip_ab, at, 0);
+                            if (scaled) {
+                                // A jump's A can be up to 1e30: ds brought down to about 1 first, so the product fits
+                                // a float32, and again after. Measured by its bigger part, not length(), whose
+                                // squares overflow a float32 past 1e19.
+                                int down = max(0, int(floor(log2(max(max_part(ds), 1.0e-30)))));
+                                ds = shifted(ds, -down);
+                                k += down;
+                                ds = cmul(ab.xy, ds) + cmul(ab.zw, shifted(dc, -k));
+                                down = max(0, int(floor(log2(max(max_part(ds), 1.0e-30)))));
+                                ds = shifted(ds, -down);
+                                k += down;
+                            } else {
+                                // B dc in dc's units first: dc itself is under float32's smallest numbers deep down
+                                // (the GPU makes those 0), but B can be big enough to make B dc count
+                                d = cmul(ab.xy, d) + shifted(cmul(ab.zw, dc), scale_exponent);
+                            }
+                            steps = 1 << jump;
+                        }
+                    }
+                    jump -= 1;
                 }
-            } else {
-                d = 2.0 * cmul(ref_z, d) + cmul(d, d) + dc_plain;
+                skip = steps > 0 || log_size < skip_max_log_r;
             }
-            m += 1;
-            n += 1;
+            if (steps == 0) {
+                if (scaled) {
+                    ds = 2.0 * cmul(ref_z, ds) + shifted(cmul(ds, ds), scale_exponent + k) + shifted(dc, -k);
+                } else {
+                    d = 2.0 * cmul(ref_z, d) + cmul(d, d) + dc_plain;
+                }
+                steps = 1;
+            }
+            if (scaled && dot(ds, ds) > 1.8e19) {
+                ds = shifted(ds, -32);
+                k += 32;
+            }
+            // Big enough to be a float32 by itself
+            if (scaled && scale_exponent + k >= SCALED_BELOW) {
+                d = shifted(ds, scale_exponent + k);
+                scaled = false;
+            }
+            m += steps;
+            n += steps;
             ref_z = orbit_at(m);
             vec2 d_now = scaled ? shifted(ds, scale_exponent + k) : d;
             z = ref_z + d_now;
@@ -212,6 +316,7 @@ void fragment() {
                 scaled = false;
                 m = 0;
                 ref_z = vec2(0.0);
+                skip = skip_levels > 0 && dot(dc, dc) <= skip_c_max2;
             }
         }
     }
@@ -243,6 +348,29 @@ void fragment() {
 }
 ";
 
+/// Scales the floor, worked out at a lower resolution in a viewport of its own, up to the view: on the same rings, so
+/// the depth is the floor's and whatever else is drawn (the HUD) sorts against it as ever. Each point of the floor
+/// takes the picture's color where the pass's camera saw that point (low_from_floor: the floor's mesh to the pass's
+/// clip space), not where it is on the screen: the floor is a plane, so the picture fits it from any eye, and a
+/// headset's two eyes share one pass. The viewport's picture is linear light (its use_hdr_2d), filtered between its
+/// pixels.
+const COMPOSITE_SHADER: &str = "
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform sampler2D low : filter_linear, repeat_disable;
+uniform mat4 low_from_floor;
+varying vec4 low_clip;
+
+void vertex() {
+    low_clip = low_from_floor * vec4(VERTEX, 1.0);
+}
+
+void fragment() {
+    // (a picture's rows run down, clip space's up)
+    ALBEDO = texture(low, vec2(low_clip.x, -low_clip.y) / low_clip.w * 0.5 + 0.5).rgb;
+}
+";
+
 /// An sRGB channel, 0 to 1, as linear light
 fn srgb_to_linear(c: f64) -> f64 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
@@ -263,18 +391,47 @@ fn shader_code() -> String {
     }
     let [r, g, b] = EXTINCTION;
     code += &format!("const vec3 EXTINCTION = vec3({r:.7}, {g:.7}, {b:.7});\nconst float FOG_CUTOFF = {FOG_CUTOFF:.7};\n");
-    code += &format!("const int SCALED_BELOW = {SCALED_BELOW};\n");
+    code += &format!("const int SCALED_BELOW = {SCALED_BELOW};\nconst int SKIP_WIDTH = {SKIP_WIDTH};\n");
     code + SHADER
 }
 
 // ----- reference orbits -----
 
-/// A finished reference orbit: its exact c, how long it is and whether it escaped, and its values' texture
+/// A finished reference orbit: its exact c, how long it is and whether it escaped, its values and their texture, and
+/// its skip-ahead tables
 struct Reference {
     c: Fixed,
     length: usize,
     escaped: bool,
+    orbit: Vec<[f64; 2]>,
     texture: Option<Gd<ImageTexture>>,
+    skip: Option<Skip>,
+}
+
+/// A reference's skip-ahead tables (the engine's skip_tables()) as textures: for offsets of c up to c_max, made at a
+/// view's scale. No levels where the orbit is too short for any, or past float64's range.
+struct Skip {
+    log2_units_per_height: f64,
+    c_max: f64,
+    levels: usize,
+    count: usize,
+    span: usize,
+    max_log_r: f64,
+    ab: Option<Gd<ImageTexture>>,
+    log_r: Option<Gd<ImageTexture>>,
+}
+
+/// Floats as a texture, width across
+fn float_texture(values: &[f32], width: usize, format: Format) -> Option<Gd<ImageTexture>> {
+    let channels = match format {
+        Format::RF => 1,
+        Format::RGF => 2,
+        _ => 4,
+    };
+    let bytes: Vec<u8> = values.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let rows = values.len() / (channels * width);
+    Image::create_from_data(width as i32, rows as i32, false, format, &PackedByteArray::from(bytes.as_slice()))
+        .and_then(|image| ImageTexture::create_from_image(&image))
 }
 
 impl Reference {
@@ -283,11 +440,124 @@ impl Reference {
         let rows = length.div_ceil(ORBIT_WIDTH);
         let mut values: Vec<f32> = job.values.iter().flat_map(|z| [z[0] as f32, z[1] as f32]).collect();
         values.resize(2 * rows * ORBIT_WIDTH, 0.0);
-        let bytes: Vec<u8> = values.iter().flat_map(|x| x.to_le_bytes()).collect();
-        let texture = Image::create_from_data(ORBIT_WIDTH as i32, rows as i32, false, Format::RGF, &PackedByteArray::from(bytes.as_slice()))
-            .and_then(|image| ImageTexture::create_from_image(&image));
-        Reference { c: job.c, length, escaped: job.escaped, texture }
+        let texture = float_texture(&values, ORBIT_WIDTH, Format::RGF);
+        Reference { c: job.c, length, escaped: job.escaped, orbit: job.values, texture, skip: None }
     }
+
+    /// Skip-ahead tables for offsets up to SKIP_NEAR heights at twice this view's scale, rebuilt once the view has
+    /// zoomed a factor of 2 either way (zoomed in, they'd hold, but jump less than they could)
+    fn update_skip(&mut self, log2_units_per_height: f64) {
+        if self.skip.as_ref().is_some_and(|skip| (log2_units_per_height - skip.log2_units_per_height).abs() < 1.0) {
+            return;
+        }
+        let c_max = 2.0 * SKIP_NEAR * 2f64.powf(log2_units_per_height);
+        let tables = if c_max > 0.0 { skip_tables(&self.orbit, c_max) } else { None };
+        self.skip = Some(match tables {
+            Some(tables) => Skip {
+                log2_units_per_height,
+                c_max,
+                levels: tables.levels,
+                count: tables.count,
+                span: tables.span,
+                max_log_r: tables.max_log_r,
+                ab: float_texture(&tables.ab, SKIP_WIDTH, Format::RGBAF),
+                log_r: float_texture(&tables.log_r, SKIP_WIDTH, Format::RF),
+            },
+            None => Skip { log2_units_per_height, c_max, levels: 0, count: 0, span: 0, max_log_r: -1.0e30, ab: None, log_r: None },
+        });
+    }
+}
+
+/// The share of the view's pixels, across and down, the floor is worked out at (the add-on's AutoResolution): it drops
+/// a step while frames miss the display's refresh and comes back up once they've kept up for a while
+struct AutoResolution {
+    /// A multiple of RESOLUTION_STEP, up to the setting
+    resolution: Option<f64>,
+    fast_frames: usize,
+    recent_missed: VecDeque<bool>,
+    raise_wait: usize,
+    /// The last step was up, so slowing down now means it was one too far
+    raised: bool,
+    last_draw: Option<Instant>,
+}
+
+impl AutoResolution {
+    fn new() -> AutoResolution {
+        AutoResolution {
+            resolution: None,
+            fast_frames: 0,
+            recent_missed: VecDeque::new(),
+            raise_wait: FAST_FRAMES_TO_RAISE,
+            raised: false,
+            last_draw: None,
+        }
+    }
+
+    /// The resolution to draw at now. top: the setting (the most it may draw at), on: whether it adjusts itself
+    fn current(&mut self, top: f64, on: bool) -> f64 {
+        let top = top.clamp(MIN_RESOLUTION, 1.0);
+        if !on {
+            return top;
+        }
+        if self.resolution.is_none_or(|resolution| resolution > top) {
+            self.resolution = Some(top);
+        }
+        self.resolution.unwrap_or(top)
+    }
+
+    /// As a frame draws: only frames drawn one after another, as in flight, change the resolution
+    fn drawn(&mut self, top: f64, on: bool) {
+        let now = Instant::now();
+        if let Some(last) = self.last_draw {
+            let interval = (now - last).as_secs_f64();
+            if interval < IN_FLIGHT && on {
+                self.adjust(interval, top);
+            }
+        }
+        self.last_draw = Some(now);
+    }
+
+    fn adjust(&mut self, interval: f64, top: f64) {
+        let top = top.clamp(MIN_RESOLUTION, 1.0);
+        let current = self.current(top, true);
+        let missed = interval > MISSED_FRAME;
+        if self.recent_missed.len() == RECENT_FRAMES {
+            self.recent_missed.pop_front();
+        }
+        self.recent_missed.push_back(missed);
+        self.fast_frames = if missed { 0 } else { self.fast_frames + 1 };
+        if self.recent_missed.iter().filter(|missed| **missed).count() >= MISSED_TO_LOWER && current > MIN_RESOLUTION {
+            let lower = ((current - RESOLUTION_STEP) / RESOLUTION_STEP).round() * RESOLUTION_STEP;
+            self.resolution = Some(lower.max(MIN_RESOLUTION));
+            self.raise_wait = if self.raised { (self.raise_wait * 2).min(MAX_RAISE_WAIT) } else { FAST_FRAMES_TO_RAISE };
+            self.raised = false;
+            self.recent_missed.clear();
+            self.fast_frames = 0;
+        } else if self.fast_frames >= self.raise_wait && current < top {
+            self.resolution = Some((current + RESOLUTION_STEP).min(top));
+            self.raised = true;
+            self.fast_frames = 0;
+        }
+    }
+}
+
+/// A view's lens: the tangents of its half angles across and up, and its pixels to a unit of tangent
+struct Lens {
+    across: f64,
+    up: f64,
+    pixels: f64,
+}
+
+/// The lower resolution pass's picture for a frame: its pixels, and the tangent of the half angle it spans upward
+/// (its shape gives the one across)
+struct Pass {
+    size: Vector2i,
+    up: f64,
+}
+
+/// The headset's render target's size (an eye's pixels), while the view is a headset's
+fn headset_size() -> Option<Vector2> {
+    XrServer::singleton().find_interface("OpenXR").filter(|xr| xr.is_initialized()).map(|xr| xr.get_render_target_size())
 }
 
 /// The floor around the camera, in camera heights (the add-on's ring_mesh()): a fan right below it, then rings sqrt(2)
@@ -348,6 +618,29 @@ pub struct ErMandelbrot {
     over: Option<Fixed>,
     floor: Option<Gd<MeshInstance3D>>,
     material: Option<Gd<ShaderMaterial>>,
+    /// Jump many iterations at once while a pixel's orbit stays close to the reference's (the map's "skip_ahead")
+    skip_ahead: bool,
+    log2_units_per_height: f64,
+    /// The share of the view's pixels, across and down, the set is worked out at and scaled up from (the map's
+    /// "resolution"), lowered while frames miss the display's refresh ("auto_resolution")
+    resolution: f64,
+    auto_resolution: bool,
+    auto: AutoResolution,
+    /// The resolution this frame draws at, its lower resolution pass if it has one, and whether the pass is on
+    drawn_resolution: f64,
+    pass: Option<Pass>,
+    low_on: bool,
+    /// A test's: the pass taken through a lens of these tangents (across, up) from a camera this far off the view's
+    /// (camera heights, the camera's axes), as a headset's pass is off its eyes
+    low_lens: Option<(f64, f64, Vector3)>,
+    /// The lower resolution pass: a viewport with a world of its own, where a camera like the view's sees the floor
+    /// alone, and the material that scales its picture up to the view
+    low: Option<Gd<SubViewport>>,
+    low_camera: Option<Gd<Camera3D>>,
+    low_floor: Option<Gd<MeshInstance3D>>,
+    composite: Option<Gd<ShaderMaterial>>,
+    /// A test's: the drone held where it is, so the same view is drawn every frame
+    frozen: bool,
     config: Option<Value>,
     config_frame: Configs,
     live: Live,
@@ -403,6 +696,20 @@ impl INode3D for ErMandelbrot {
             over: None,
             floor: None,
             material: None,
+            skip_ahead: true,
+            log2_units_per_height: 0.0,
+            resolution: 0.5,
+            auto_resolution: true,
+            auto: AutoResolution::new(),
+            drawn_resolution: 1.0,
+            pass: None,
+            low_on: false,
+            low_lens: None,
+            low: None,
+            low_camera: None,
+            low_floor: None,
+            composite: None,
+            frozen: false,
             config: None,
             config_frame: configs(None),
             live: Live::none(),
@@ -428,7 +735,11 @@ impl INode3D for ErMandelbrot {
         self.hold_over();
         self.keep_in_range();
         self.update_reference();
+        if self.skip_ahead && let Some(reference) = self.reference.as_mut() {
+            reference.update_skip(self.log2_units_per_height);
+        }
         self.draw();
+        self.place_low();
         self.spent += began.elapsed().as_secs_f64();
         self.ticks += 1;
     }
@@ -461,6 +772,9 @@ impl ErMandelbrot {
         self.iterations = (number("iterations", 200.0) as usize).clamp(1, MAX_ITERATIONS);
         self.iterations_per_decade = number("iterations_per_decade", 250.0).max(0.0);
         self.fog = number("fog_distance", 23000.0);
+        self.resolution = number("resolution", 0.5);
+        let flag = |name: &str, default: bool| data.get(name).and_then(|x| x.as_bool()).unwrap_or(default);
+        (self.skip_ahead, self.auto_resolution) = (flag("skip_ahead", true), flag("auto_resolution", true));
         if let Some(color) = data.get("fog_color").and_then(|c| Some([c.get(0)?.as_f64()?, c.get(1)?.as_f64()?, c.get(2)?.as_f64()?])) {
             self.fog_color = color;
         }
@@ -469,6 +783,14 @@ impl ErMandelbrot {
             if let Some((re, im)) = argument.to_string().strip_prefix("--over=").and_then(|pair| pair.split_once(',').map(|(a, b)| (a.to_string(), b.to_string()))) {
                 let bits = 4 * re.len().max(im.len()) as i64 + 512;
                 self.over = Some(Fixed { re: decimal(&re, bits)?, im: decimal(&im, bits)?, bits });
+            }
+            // A test's --resolution=<share> (as set, not adjusted) and --skip-ahead=<0 or 1>
+            let argument = argument.to_string();
+            if let Some(share) = argument.strip_prefix("--resolution=").and_then(|x| x.parse::<f64>().ok()) {
+                (self.resolution, self.auto_resolution) = (share, false);
+            }
+            if let Some(on) = argument.strip_prefix("--skip-ahead=") {
+                self.skip_ahead = on != "0";
             }
         }
         self.config = data.get("config").filter(|c| c.is_object()).cloned();
@@ -487,13 +809,44 @@ impl ErMandelbrot {
         material.set_shader(&shader);
         let c = self.fog_color;
         material.set_shader_parameter("fog_color", &Vector3::new(c[0] as f32, c[1] as f32, c[2] as f32).to_variant());
+        let mesh = ring_mesh();
         let mut floor = MeshInstance3D::new_alloc();
-        floor.set_mesh(&ring_mesh());
+        floor.set_mesh(&mesh);
         floor.set_material_override(&material);
         floor.set_cast_shadows_setting(godot::classes::geometry_instance_3d::ShadowCastingSetting::OFF);
         floor.set_name("floor");
         self.base_mut().add_child(&floor);
+        // The lower resolution pass: the floor alone in a world of its own, on the fog's color (all the floor's
+        // horizon is), seen by a camera kept like the view's (sync_low()), drawn only while the pass is on
+        let mut low = SubViewport::new_alloc();
+        low.set_name("low");
+        low.set_use_own_world_3d(true);
+        low.set_use_hdr_2d(true);
+        low.set_update_mode(UpdateMode::DISABLED);
+        let mut environment = Environment::new_gd();
+        environment.set_background(BgMode::COLOR);
+        environment.set_bg_color(self.background());
+        let mut eye = Camera3D::new_alloc();
+        eye.set_environment(&environment);
+        let mut low_floor = MeshInstance3D::new_alloc();
+        low_floor.set_mesh(&mesh);
+        low_floor.set_material_override(&material);
+        low.add_child(&eye);
+        low.add_child(&low_floor);
+        self.base_mut().add_child(&low);
+        eye.set_current(true);
+        let mut composite_shader = Shader::new_gd();
+        composite_shader.set_code(COMPOSITE_SHADER);
+        let mut composite = ShaderMaterial::new_gd();
+        composite.set_shader(&composite_shader);
+        if let Some(picture) = low.get_texture() {
+            composite.set_shader_parameter("low", &picture.to_variant());
+        }
+        // The pass's camera follows the view's once every node has moved it, right before the frame is drawn
+        let follow = self.base().callable("sync_low");
+        RenderingServer::singleton().connect("frame_pre_draw", &follow);
         (self.floor, self.material) = (Some(floor), Some(material));
+        (self.low, self.low_camera, self.low_floor, self.composite) = (Some(low), Some(eye), Some(low_floor), Some(composite));
         godot_print!("ErMandelbrot: {} (center {re} {im}i, {units:e} a meter, drone {:.0} m over it)", self.name, camera[2]);
         Ok(())
     }
@@ -537,6 +890,7 @@ impl ErMandelbrot {
         }
         let log2_uph = mapping.log2_units() + p[2].log2();
         let units_per_height = 2f64.powf(log2_uph);
+        self.log2_units_per_height = log2_uph;
         self.zoom_log10 = (SET_WIDTH / 2.0).log10() - log2_uph * std::f64::consts::LOG10_2;
         self.max_iterations =
             ((self.iterations as f64 + self.iterations_per_decade * self.zoom_log10.max(0.0)) as usize).min(MAX_ITERATIONS);
@@ -592,9 +946,24 @@ impl ErMandelbrot {
         let (Some(mapping), Some(reference)) = (self.mapping.as_ref(), self.reference.as_ref()) else { return };
         let pose = self.drone.shown();
         let height = pose.position[2];
-        // What a pixel right under the camera covers (the least any does): the camera height times a pixel's angle,
-        // along both axes as fwidth() measures it
-        let pixel_angle = self.pixel_angle().unwrap_or(0.001);
+        let resolution = self.auto.current(self.resolution, self.auto_resolution);
+        self.auto.drawn(self.resolution, self.auto_resolution);
+        self.drawn_resolution = resolution;
+        // The pass's picture: the view's lens (or a test's) at a share of its pixels
+        let lens = self.lens();
+        self.pass = lens.as_ref().filter(|_| resolution < 1.0 && height > 0.0).map(|lens| {
+            let (across, up) = self.low_lens.map_or((lens.across, lens.up), |(across, up, _)| (across, up));
+            let pixels = |tangent: f64| ((2.0 * tangent * lens.pixels * resolution).round() as i32).clamp(1, 8192);
+            Pass { size: Vector2i::new(pixels(across), pixels(up)), up }
+        });
+        // What a pixel right under the camera covers (the least any does): the camera height times a pixel's angle
+        // (the pass's, if the floor is drawn through it), along both axes as fwidth() measures it
+        let pixel_angle = match (self.pass.as_ref(), lens.as_ref()) {
+            (Some(pass), _) => 2.0 * pass.up / pass.size.y as f64,
+            (None, Some(lens)) => 1.0 / lens.pixels,
+            (None, None) => 0.001,
+        };
+        let skip_ahead = self.skip_ahead;
         let (Some(floor), Some(material)) = (self.floor.as_mut(), self.material.as_mut()) else { return };
         floor.set_visible(height > 0.0);
         if !(height > 0.0) {
@@ -617,22 +986,57 @@ impl ErMandelbrot {
         set("min_iterations", (self.iterations as i32).to_variant());
         set("iterations_per_decade", (self.iterations_per_decade as f32).to_variant());
         set("orbit_length", (reference.length as i32).to_variant());
+        let skip = reference.skip.as_ref().filter(|skip| skip_ahead && skip.levels > 0);
+        set("skip_levels", (skip.map_or(0, |skip| skip.levels) as i32).to_variant());
+        if let Some((skip, ab, log_r)) = skip.and_then(|skip| Some((skip, skip.ab.as_ref()?, skip.log_r.as_ref()?))) {
+            set("skip_count", (skip.count as i32).to_variant());
+            set("skip_span", (skip.span as i32).to_variant());
+            set("skip_c_max2", (ldexp(skip.c_max, -exponent).powi(2) as f32).to_variant());
+            set("skip_max_log_r", (skip.max_log_r as f32).to_variant());
+            set("skip_ab", ab.to_variant());
+            set("skip_log_r", log_r.to_variant());
+        }
         set("fog_heights", ((self.fog * pose.scale / height) as f32).to_variant());
         if let Some(texture) = reference.texture.as_ref() {
             set("orbit", texture.to_variant());
         }
     }
 
-    /// The angle a pixel of the view spans at its middle (radians), from the camera drawn from
-    fn pixel_angle(&self) -> Option<f64> {
+    /// The lower resolution pass turned on or off for this frame, its viewport sized for its picture
+    fn place_low(&mut self) {
+        let (Some(low), Some(floor), Some(material), Some(composite)) =
+            (self.low.as_mut(), self.floor.as_mut(), self.material.as_ref(), self.composite.as_ref())
+        else {
+            return;
+        };
+        let on = self.pass.is_some();
+        if on != self.low_on {
+            floor.set_material_override(if on { composite } else { material });
+            low.set_update_mode(if on { UpdateMode::ALWAYS } else { UpdateMode::DISABLED });
+            self.low_on = on;
+        }
+        if let Some(pass) = self.pass.as_ref().filter(|pass| low.get_size() != pass.size) {
+            low.set_size(pass.size);
+        }
+    }
+
+    /// The lens of the view drawn to. A headset's: wide enough for both eyes' sides (and the head free to turn a
+    /// little), its eye's pixels over the tangents they span (both as the Earth's view() takes them).
+    fn lens(&self) -> Option<Lens> {
+        if let Some(size) = headset_size() {
+            let (across, up) = HEADSET_TANGENTS;
+            return (size.y >= 1.0).then(|| Lens { across, up, pixels: 0.5 * size.y as f64 / HEADSET_HALF_HEIGHT });
+        }
         let viewport = self.base().get_viewport()?;
         let camera: Gd<Camera3D> = viewport.get_camera_3d()?;
         let size = viewport.get_visible_rect().size;
-        let half = (0.5 * camera.get_fov() as f64).to_radians().tan();
+        if !(size.x >= 1.0 && size.y >= 1.0) {
+            return None;
+        }
+        let (half, aspect) = ((0.5 * camera.get_fov() as f64).to_radians().tan(), (size.x / size.y) as f64);
         // (fly.gd keeps the lens's width: the field of view is across)
-        let across = camera.get_keep_aspect_mode() == godot::classes::camera_3d::KeepAspect::WIDTH;
-        let pixels = if across { size.x } else { size.y } as f64;
-        (pixels >= 1.0).then(|| 2.0 * half / pixels)
+        let (across, up) = if camera.get_keep_aspect_mode() == KeepAspect::WIDTH { (half, half / aspect) } else { (half * aspect, half) };
+        Some(Lens { across, up, pixels: 0.5 * size.y as f64 / up })
     }
 
     /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame()) over the floor
@@ -648,14 +1052,77 @@ impl ErMandelbrot {
     /// The drone flown for dt by the controller's raw axes and the keyboard's overrides (ErSurfaceMap.fly_controls())
     #[func]
     fn fly_controls(&mut self, axes: PackedFloat64Array, keys: VarDictionary, dt: f64) {
-        self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
+        if !self.frozen {
+            self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
+        }
     }
 
     /// Free flight: the camera moved by delta (Godot's axes, meters), then a frame of dt with the controls at rest
     #[func]
     fn fly(&mut self, delta: Vector3, dt: f64) {
-        self.drone.moved(map_axes(delta));
-        self.fly_frame(&[], &BTreeMap::new(), dt);
+        if !self.frozen {
+            self.drone.moved(map_axes(delta));
+            self.fly_frame(&[], &BTreeMap::new(), dt);
+        }
+    }
+
+    /// Right before a frame is drawn (the rendering server's frame_pre_draw), once every node has moved the view's
+    /// camera: the lower resolution pass's camera put where the view's is (a headset's: its head), with the pass's
+    /// lens, the pass's floor where the view's is, and the composite told where the pass's camera sees each point of
+    /// the floor. Straight to the rendering server: the nodes' own transforms would only reach it a frame late from
+    /// here.
+    #[func]
+    fn sync_low(&mut self) {
+        if !self.low_on {
+            return;
+        }
+        let Some(camera) = self.base().get_viewport().and_then(|viewport| viewport.get_camera_3d()) else { return };
+        let (Some(pass), Some(eye), Some(floor), Some(low_floor), Some(composite)) =
+            (self.pass.as_ref(), self.low_camera.as_mut(), self.floor.as_ref(), self.low_floor.as_ref(), self.composite.as_mut())
+        else {
+            return;
+        };
+        // (the viewport's shape gives the lens its width)
+        eye.set_keep_aspect_mode(KeepAspect::HEIGHT);
+        eye.set_fov((2.0 * pass.up.atan()).to_degrees() as f32);
+        eye.set_near(camera.get_near());
+        eye.set_far(camera.get_far());
+        let on_floor = floor.get_global_transform();
+        let mut from = camera.get_global_transform();
+        if let Some((.., aside)) = self.low_lens {
+            from.origin += from.basis * aside * on_floor.basis.col_a().length();
+        }
+        let mut server = RenderingServer::singleton();
+        server.camera_set_transform(eye.get_camera_rid(), from);
+        server.instance_set_transform(low_floor.get_instance(), on_floor);
+        let low_from_floor = eye.get_camera_projection() * Projection::from(from.affine_inverse() * on_floor);
+        composite.set_shader_parameter("low_from_floor", &low_from_floor.to_variant());
+    }
+
+    /// The share of the view's pixels the floor is worked out at (1: every pixel, no pass), and whether it adjusts
+    /// itself to the frame rate under that
+    #[func]
+    fn set_resolution(&mut self, share: f64, auto: bool) {
+        (self.resolution, self.auto_resolution) = (share, auto);
+    }
+
+    #[func]
+    fn set_skip_ahead(&mut self, on: bool) {
+        self.skip_ahead = on;
+    }
+
+    /// A test's: the lower resolution pass taken through a lens of its own (the tangents of its half angles across and
+    /// up) from a camera aside of the view's (camera heights, along the camera's axes), as a headset's pass is taken
+    /// from between its eyes; tangents of 0 for the view's own lens again
+    #[func]
+    fn set_low_lens(&mut self, across: f64, up: f64, aside: Vector3) {
+        self.low_lens = (across > 0.0 && up > 0.0).then_some((across, up, aside));
+    }
+
+    /// A test's: the drone held where it is (true), so every frame draws the same view
+    #[func]
+    fn set_frozen(&mut self, on: bool) {
+        self.frozen = on;
     }
 
     /// The click pressed: the floor is all there is to select, its scaling config applied again
@@ -836,9 +1303,12 @@ impl ErMandelbrot {
         });
         GString::from(
             format!(
-                "zoom 1e{:.1}, {} iterations, {reference}, {} orbits{}, {} loops, height {:.3e}, drone x{:.3e}, tick {:.2} ms",
+                "zoom 1e{:.1}, {} iterations, resolution {:.2}{}, skip-ahead {}, {reference}, {} orbits{}, {} loops, height {:.3e}, drone x{:.3e}, tick {:.2} ms",
                 self.zoom_log10,
                 self.max_iterations,
+                self.drawn_resolution,
+                if self.auto_resolution { " auto" } else { "" },
+                self.reference.as_ref().and_then(|r| r.skip.as_ref()).filter(|_| self.skip_ahead).map_or(String::from("off"), |s| format!("{} levels", s.levels)),
                 self.orbits,
                 if self.job.is_some() { " (one under way)" } else { "" },
                 self.loops,
