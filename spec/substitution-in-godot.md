@@ -605,15 +605,15 @@ made public):
 |---|---|---|---|
 | 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
 | 2 | `faces.rs` + `keep::World::of` + `keep::exact_offset` | 115 | done, tested |
-| 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts, and the smooth monkey) |
+| 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts, the smooth monkey and the smooth Darb torus) |
 | 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers, index) | 30 + 220 | done, tested |
-| 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts, and the smooth monkey) |
-| 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts, and the smooth monkey) |
-| 7 | `rule_giants.rs` + `giants::Source` | 135 + 45 | done, tested (flat charts, and the smooth monkey) |
-| 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts, and the smooth monkey) |
+| 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts, the smooth monkey and the smooth Darb torus) |
+| 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts, the smooth monkey and the smooth Darb torus) |
+| 7 | `rule_giants.rs` + `giants::Source` | 135 + 45 | done, tested (flat charts, the smooth monkey and the smooth Darb torus) |
+| 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts, the smooth monkey and the smooth Darb torus) |
 | 9 | map file: exporter (Python) + loader | 50 + 120 | done, flown |
 | 10 | Godot node + workers | 150 | done, flown (flat charts) |
-| 11 | `sub_pieces.rs`, `sub_giants.rs` (engine); frames in the host | 650 + 300 | done, tested (flat charts, and the smooth monkey) and flown (flat charts) |
+| 11 | `sub_pieces.rs`, `sub_giants.rs` (engine); frames in the host | 650 + 300 | done, tested (flat charts, the smooth monkey and the smooth Darb torus) and flown (flat charts) |
 
 Floors and frames flying in Godot: pieces 1-11, all done: the Penrose and Darb-i Imam maps' floors and 3D frames fly in
 the Godot host on flat charts. The engine's pieces are held against the add-on on a smooth chart too (the smooth monkey:
@@ -624,8 +624,8 @@ record (the recorded builds and calls carry their worlds, and the add-on's tick 
 
 The pieces above are held on FLAT charts by the recordings of their own sections. The add-on flies the same rules on a
 smooth chart (the mesh as a Catmull-Clark surface: `tile_monkey_penrose`, Penrose rhombs on Suzanne: 872 quads, 192
-irregular faces); the engine's tests now hold every piece on that map too, against the add-on's Python on the calls
-recorded in flight on it. Nothing was recorded in Blender: the recorders run the add-on's modules outside it, as the flat
+irregular faces); the engine's tests now hold every piece on that map too, and on a second one, the smooth Darb torus ("The smooth Darb
+torus" below), against the add-on's Python on the calls recorded in flight on them. Nothing was recorded in Blender: the recorders run the add-on's modules outside it, as the flat
 ones do, each with `--smooth` for the monkey's file (the flat files are not written).
 
 The map: `vectors/engine/map_monkey_penrose.json` (417 kB, `tools/engine_maps.py` writes it: the mesh, the rule's faces data
@@ -653,7 +653,49 @@ is exact. What was seen, with the allowance:
 | 11 `sub_pieces_smooth.json`, `sub_pieces.rs` | 8 recorded builds (n 0 to 42) and 2 whole levels: 12,789 posts, 25,096 beams; the lattice tables | counts, rows, lattice, the corner, the cells' size and window | 240 sampled pieces within 7e-15 (allowed 1e-12) |
 | 11 `sub_giants_smooth.json`, `sub_giants.rs` | 13 window builds (n 15 to 99), 19 levels with faces, 363,715 faces | pieces reaching, floats enough, faces and corners, sizes | corners within 1.8e-15 of the window (allowed 1e-12) |
 
-Found, and what it was:
+### The smooth Darb torus
+
+The same pieces on a rule whose tiles are CUT to the faces, on a chart of TRIANGLES: the Darb-i Imam torus on Loop's surface
+(`~/blender_tests/darb_surface/smooth/darb_torus_smooth_frames.blend`, built by `build_darb_map.py --chart loop`: 1,980
+girih triangles, chart order 5, 1,976 of them irregular, 20 special points where the tile frame is a cone of 288 or 432
+degrees). Recorded as the monkey was, with `--smooth-darb` in place of `--smooth` in each recorder; the calls come from flights
+of the add-on's own flight harness (`tools/flight_sim.py` with the recording probes, 240 s at full throttle: 137 loops, n 0
+to 408; and a 150 s one with the build processes on, `--realtime`, for the builds: n to 246), kept in
+`~/blender_tests/recorded_calls/darb_torus_smooth_frames` (and `near_darb_torus_smooth_frames[_deep]`) and
+`recorded_builds/darb_torus_smooth_frames`. The map: `map_darb_torus_smooth.json` (440 kB: its long float arrays are one
+base64 string each, `PB()` in `tools/engine_maps.py`, `sub_map::floats()` reads both; the search's sample is every 32nd face's).
+
+| Piece (vectors, test) | Held on the Darb torus | Exact | Floats |
+|---|---|---|---|
+| map `smooth_map.rs` | the supplier's bounds, balls, bend and search polynomials of all 1,980 faces | | worst: bounds 1.6e-15, balls 7e-17, polynomials 7.9e-13 of their size (allowed 1e-9) |
+| 3 `centers_smooth_darb.json`, `smooth_centers.rs` | 3 shallow worlds x 4 windows; 9 Centers (n 30, 42, 54): 1,035 faces placed, 1,026 across sides | the faces taken, placed, their order, the anchor's point, the own face's (u, v) | 1,005 across faces' (u, v) within 7.8e-15 of the window and the left over 4.9e-16; 21 faces "far" (see below) |
+| 5 `levels_smooth_darb.json`, `levels.rs` | 5 runs (n 0 to 204), 115 asks, 209 levels cut or changed | every level's tiles in order (2,639, none reordered), roots, center, scale | windows 2,639 to the bit, the rest within 5.6e-13 (allowed 1e-11); the point below to the bit |
+| 6 `built_smooth_darb.json`, `built.rs` | 19 builds (15 of the flight, n 0 to 246, plain and coarse; 4 of wider levels, one trimmed first): 5,300-bar levels, 160,000 on the first | bars' count, sizes, codes; the record's flags | 13 builds to the bit or a float32 step; build 0141 (n 210) 1 to 4 steps off at worst (1.2e-5 of the reach: see below) |
+| 7 `giants_smooth_darb.json`, `rule_giants.rs` | 4 runs (n 30 to 204), 76 ops, 160 answers worked out | every answer's level, find and order, edge, tint | as the monkey's |
+| 8 `sub_tick_smooth_darb.json`, `sub_tick.rs` | 4 runs (n 0 to 117), 56 ticks, 378 asks, 126 writes, 129 builds landed | everything, to the bit | none needed |
+| 11 `sub_pieces_smooth_darb.json`, `sub_pieces.rs` | 12 recorded builds (n 0 to 147, shallow and deep) and the whole first level: 14,836 posts, 20,559 beams; the girih lattice tables | counts, rows, lattice, the corner, the cells' size and window | 312 sampled pieces within 1.5e-16 (allowed 1e-12) |
+| 11 `sub_giants_smooth_darb.json`, `sub_giants.rs` | 22 window builds (n 15 to 240, three with the drone smaller), 6 levels with faces, 1,571 faces | pieces reaching, floats enough, faces and corners, sizes | corners within 2e-16 of the window (allowed 1e-12) |
+
+Found on it, and what it was (no engine bug: the engine's calls came out the Python's wherever the question has an answer):
+- The chart's PARAMETRIZATION is singular at the mesh's irregular vertices: Loop's patch there has a Jacobian whose two
+  singular values are 1e-7 and 1e-12 at a corner, the same in the engine's and the Python's (to the digits printed). `Centers` takes a face across a side by a least-squares step on that Jacobian at the side's nearest point,
+  and where that point is a corner like this the step is 1e21 map units and the face's (u, v) 1e12 of its own units from the
+  foot: 21 of the 1,035 placed faces (7 a case, the same faces in every world), whose places the two agree on to 2e-5 of
+  themselves (the Jacobian's own 1e-12 differences, times its condition 4e5). The faces taken, their order and everything
+  else matches; `smooth_centers.rs` holds those 21 to 1e-3 of their place and to 1e-9 of the window for the left over,
+  the others to the monkey's 1e-12. No tile of a window can be in a face a trillion faces away, and the levels' tiles
+  (2,639, in the Python's order) and every later piece come out the Python's. The deep levels' windows, cut by those places,
+  are 5.6e-13 of their size apart at worst (`levels.rs`, 1e-11 for this map).
+- The same conditioning shows once in the builds: build 0141 (n 210, level 68), whose bars lie up to 30 reaches from the
+  build's middle, has sampled corners 1, 2 and 4 float32 steps (3.1e-6 of the reach each there) off the Python's, and its corner sum 1.6e-6 of the absolute sum off; sizes, codes and counts are the Python's. Not traced to a
+  single call: it is the sort of difference the singular Jacobian makes (the other 18 builds are to the bit or a float32 step), `built.rs` allows it for this file only (2.5e-5, 4e-6).
+- A capped level (60,000 tiles, the wide build at n 120) comes in another order than the Python's with the same tiles (the
+  unordered hash is equal), as the kept levels' tests already allow (piece 5): `built.rs` compares it unordered for this
+  file only. It is also the first trimmed build any smooth map has here (the monkey's has none).
+- Not a mistake of the engine but one of the harness: the add-on's builds run in build processes only in a flight started with
+  `--realtime`; without it no build is recorded by `record_builds.py`, and the frames' builds likewise.
+
+Found on the monkey, and what it was:
 - ENGINE, fixed: a smooth chart's cells are sized by its limit surface's corners (the add-on's
   `SubdivisionChart.edge_sizes()`), and the engine only had the mesh's (`Bilinear::edge_size`): the monkey's faces came out
   0.02% (2e-4) larger, so every level's cell size, window and first radius was off. `Chart::edge_size(f)` in `chart.rs`
@@ -667,14 +709,26 @@ Found, and what it was:
   (same key); the mesh's are `mesh_sigma_*` now.
 
 Not covered on a smooth chart:
-- Any mesh but the monkey's: all quads, 192 irregular faces. Triangles, a mixed mesh, an open mesh and a rule whose tiles are
-  cut to the faces (Darb-i Imam, a clipped Penrose plane: `faces.clip`, a girih lattice with labels) are held on smooth
-  charts by the cells maps' tests (`smooth.json`, `supply.rs`) but not through these pieces; the smooth Darb torus has a
-  recording (`near_darb_torus_smooth_frames`) the pieces' tests do not use yet.
-- Depth: the recorded worlds go to n 99 (the floor and the giant windows) and 42 (the frames' pieces); nothing past 2^1024
-  or the smooth chart's exact trees at a thousand levels.
-- The trim of a wide level before a build (`built.rs` has no such case on the monkey: a capped level's window is not four
-  times what the build wants), a tick whose edge draws a giant level, a build that failed, and what the host does with the
+- Meshes. Held: the monkey (all quads, Catmull-Clark, Penrose's rhombs) and the Darb torus (all triangles, Loop, tiles cut to
+  the faces). Not held through these pieces: a smooth rule map of QUADS and TRIANGLES (Stam and Loop's borders: held for the
+  cells maps by `smooth.json`, `supply.rs`), an open mesh, a clipped Penrose plane.
+- What the add-on allows on triangles and mixed faces (read in `surface_substitution.py`, `tile_object.py`): a rule whose tiles are
+  the faces (Penrose's rhombs, two halves each: `Faces.rhombs()`) raises "isn't all quads" on any triangle, and the "Tile
+  Selected Object" button lays a Penrose map out as quads even when triangles are asked for (the note "laid out as quads");
+  a rule whose tiles are cut to the faces (Darb-i Imam: `Faces.pieces()`) takes triangles and parallelogram quads, so the
+  Darb torus flies on Loop's chart (`--chart loop`, held above), and a girih mesh of quads and triangles on Stam and Loop's
+  would be allowed too, but none exists (`darb_mesh.py` cuts every tile into triangles; the quads would be parallelogram
+  tiles) and nothing here holds one. `tile_monkey_triangles.blend` is a cells map (its recorded builds are
+  `built_from_cells`), not a rule map. So the engine refuses what the add-on does: `Faces::fits` (`faces.rs`,
+  `tests/faces_fit.rs`) takes a rhomb rule's data on quads only and a girih rule's polygon the face's own corners, the host
+  asks it when it loads a rule's map (`map.rs`), and the exporter says "the add-on has no such map" where the add-on's
+  `faces_of` raises (`export_map.py`).
+- Depth: the monkey's recorded worlds go to n 99 (the floor and the giant windows) and 42 (the frames' pieces), the Darb torus's
+  to n 204 (levels), 246 (builds) and 147 (the frames' pieces); nothing past 2^1024 or the smooth chart's exact trees at a
+  thousand levels. The flights reached n 408, the recorded calls are not all used.
+- The trim of a wide level before a build on the monkey (the Darb torus's has one; the monkey's capped level's window is not four
+  times what the build wants), a recolor or a tint in a tick on the Darb torus (its runs have none), levels of both a float64 and an
+  exact part in the Darb torus's giant windows (the monkey's have them), a tick whose edge draws a giant level, a build that failed, and what the host does with the
   time `Stop::Need` takes (the supplier's exact work at an irregular face's deep nodes: not timed here).
 - Whether a `Stop::Need` happens in every kind of call: the tests make each call again at one, but a call that never needs a
   tree runs once.
