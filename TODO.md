@@ -21,11 +21,15 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [x] Frames' view reach (arches of every size out to where the camera looks): behind a View Reach switch in
   View > Performance, off by default (some ten times the pieces: 54 to 37 frames a second on an M1 on a Penrose
   sphere, and on a smooth map two ticks over 50 ms: see item 3).
-- [~] Headset build with all of the above installed (installed: the build through the smooth Darb fix; the fractal
-  maps and what follows need a new one).
-- [ ] The smooth maps' dives in the headset read again with it cool (warm, at 48 to 50 C, the headset itself
-  dropped to 45 frames a second for 14 s stretches with the app's frame time under budget).
-- [ ] Planet image on the headset (its pyramid, 521 MB, pushed to the app's storage).
+- [x] Headset build with all of the above installed (4 December, 14:13): every map loads and shows something
+  (`tests/xr_maps.gd`); warm, dives at 73 frames a second on both fractal maps, the Mandelbrot and the planet sphere.
+- [ ] The fractal maps and the planet looked at in the headset (its pictures over adb came out black with it off a
+  head: seen by wearing it, or from a screenshot taken in it).
+- [ ] The smooth maps' dives in the headset read again with it cool (warm, at 46 to 50 C: the smooth Penrose
+  monkey 72 and 64.5 on two runs, the smooth Darb-i Imam torus 70 and 69 with stretches at 45 on both, its frame
+  time mostly under budget).
+- [x] Planet image on the headset (`tools/quest_planet.sh`: its pyramid, 521 MB, in the app's storage; the cube
+  planet sphere dives at 73 frames a second).
 
 ## 2. Spectator view: the flight at 1080p60 on the Mac, for VJ output
 
@@ -66,8 +70,9 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 4. Plane maps' slow start in the headset
 
-- [x] Not seen on the 4 December build: three plane maps start at 72 frames a second in the headset and a plane
-  dive holds 71 (they started at 38 to 63 before the mesh upload and CPU fixes of that day).
+- [~] Mostly gone on the 4 December build: three plane maps start at 72 frames a second in the headset and a plane
+  dive holds 71 (they started at 38 to 63 before the mesh upload and CPU fixes of that day). Still slow 8 s after
+  loading, in a pass over every map: the plane of triangles at 53, the 2 x 2 strapwork plane at 69.
 
 ## 5. Pointed throttle on the Quest controllers
 
