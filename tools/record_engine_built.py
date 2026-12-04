@@ -3,7 +3,10 @@ add-on's Python (surface_substitution.built_level() on the level tiles() gives i
 flight (the add-on's tools/probes/record_builds.py: each call carries its world, the map's faces, the build's middle,
 reach, camera, drone height and foot).
 
-    <Blender's python> -I tools/record_engine_built.py vectors/engine/built.json <a built core's folder> [<the recorded builds' folder>]
+    <Blender's python> -I tools/record_engine_built.py [--smooth] vectors/engine/built.json <a built core's folder> [<the recorded builds' folder>]
+
+With --smooth, the builds of the smooth monkey (the 13 recorded in flight, n 0 to 99, and four of a wider level kept first;
+write vectors/engine/built_smooth.json: the flat builds' file is not written) on the map vectors/engine/map_monkey_penrose.json.
 
 No Blender, and no level stored: the recorded levels are tens of thousands of tiles each. Each build's level is cut
 anew from the faces down by the Python's own store (State, tiles(): the engine's `Levels::tiles` is held to it by
@@ -22,6 +25,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
+SMOOTH = sys.argv[1] == "--smooth"
+if SMOOTH:
+    del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
 recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_builds")
 bg, SS, surface = engine_maps.load(core_folder)
@@ -44,6 +50,9 @@ BUILDS += [("plane_penrose", "plane_penrose_frames", "0001", 15.0), ("plane_penr
            ("plane_penrose", "plane_penrose_frames_deep", "0096", 10.0), ("sphere_penrose", "sphere_penrose_frames", "0001", 10.0),
            ("sphere_penrose", "sphere_penrose_frames_deep", "0089", 15.0), ("darb_torus", "darb_torus_frames", "0001", 10.0),
            ("darb_torus", "darb_torus_frames_deep", "0101", 8.0)]
+if SMOOTH:
+    BUILDS = [("monkey_penrose", "tile_monkey_penrose", n, None) for n in ("0001", "0037", "0044", "0048", "0051", "0053", "0055", "0057", "0058", "0059", "0060", "0061", "0062")]
+    BUILDS += [("monkey_penrose", "tile_monkey_penrose", n, wide) for n, wide in (("0001", 10.0), ("0037", 8.0), ("0048", 15.0), ("0053", 10.0))]
 SAMPLE = 30
 
 # tiles() reads the clock for the builds' needs: none here, so any

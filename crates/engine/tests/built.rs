@@ -19,6 +19,11 @@
 //! last digit, and whether its clip keeps a corner twice there depends on that last bit: with the sum left to right,
 //! 16 bars of the first torus build had a corner more. (The numbers above are the same as when the build had its own
 //! sum and the kept levels' was left to right: the build took its places from the coefficients either way.)
+//!
+//! built_smooth.json: the same on the smooth monkey (its chart made from the mesh by the supplier, each call made again
+//! at a `Stop::Need`): the 13 builds recorded in flight (worlds n 0 to 99; plain, coarse, empty) and four of levels kept
+//! wider first (none of them trims: the capped shallow level's window isn't four times what the build wants), held by the same
+//! checks, the record's heights within SMOOTH_RECORD of their size.
 
 mod common;
 #[path = "common/sub_map.rs"]
@@ -38,6 +43,10 @@ use sub_map::{SubMap, big, float, floats, hash_words, point, read, sub_map, summ
 const CORNER_SHARE: f64 = 1e-6;
 /// The sums of corners (float32 each, summed in float64): as a share of the sum of their absolute values
 const SUM_SHARE: f64 = 1e-6;
+/// A smooth chart's record heights (see its use): the supplier's chart and the add-on's are the same surface to the
+/// rounding of their coefficients, and a height over the surface carries that rounding times how small the tiles are
+/// against their face (the worst seen, a level 98 deep, is 5e-12; the tolerance is twenty times that)
+const SMOOTH_RECORD: f64 = 1e-10;
 
 fn ints_of(value: &Value) -> Vec<u64> {
     value.as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect()
@@ -64,20 +73,42 @@ fn optional(value: &Value) -> Option<f64> {
 
 #[test]
 fn a_levels_build_is_pythons_plain_and_coarse() {
-    let data = read("built.json");
+    let found = replay("built.json", 12);
+    assert!(found.coarse >= 4 && found.coarse < found.builds, "plain and coarse builds both");
+    assert!(found.sampled >= 100 && found.trimmed >= 2, "builds that trim a level first, shallow and deep");
+}
+
+#[test]
+fn a_levels_build_on_a_smooth_chart_is_pythons_plain_and_coarse() {
+    let found = replay("built_smooth.json", 17);
+    assert!(found.coarse >= 5 && found.coarse < found.builds, "plain and coarse builds both");
+    assert!(found.sampled >= 100, "bars one by one");
+}
+
+struct Found {
+    builds: usize,
+    coarse: usize,
+    sampled: usize,
+    trimmed: usize,
+}
+
+/// A file of builds, each against the Python's answer
+fn replay(file: &str, least: usize) -> Found {
+    let data = read(file);
     let builds = data["builds"].as_array().unwrap();
-    assert!(builds.len() >= 12);
+    assert!(builds.len() >= least);
     let constants = constants(&data["constants"]);
     let overbuilt = float(&data["constants"]["overbuilt"]);
     let texts: Vec<&str> = data["worlds"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
     let mut maps: BTreeMap<String, SubMap> = BTreeMap::new();
     let (mut bars, mut sampled, mut coarse, mut covered, mut empty, mut split, mut worst) = (0, 0, 0, 0, 0, 0, 0.0f64);
     let (mut apart, mut corners, mut trimmed) = (0, 0, 0);
+    let worst_record = std::cell::Cell::new(0.0f64);
     for (number, b) in builds.iter().enumerate() {
         let name = b["map"].as_str().unwrap();
         let what = format!("build {number} ({name}, {})", b["from"].as_str().unwrap());
         let map = maps.entry(name.to_owned()).or_insert_with(|| sub_map(name));
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let text = texts[b["world"].as_u64().unwrap() as usize];
         let (levels_n, world) = World::from_text(text, map.rho, 2, &map.mesh).unwrap();
         assert_eq!(levels_n, b["levels"].as_i64().unwrap(), "{what}: the world's levels");
@@ -101,11 +132,11 @@ fn a_levels_build_is_pythons_plain_and_coarse() {
 
         // (A level kept wider than the build wants is asked for first, and kept)
         if let Some(wide) = optional(&b["wide"]) {
-            store.tiles(&of, &here, ask.d, ask.center, wide * reach_of_tiles, 0.0).unwrap();
+            map.asked(|| store.tiles(&of, &here, ask.d, ask.center, wide * reach_of_tiles, 0.0)).unwrap();
         }
         // The level the build starts from is the Python's (its tiles and roots: the window may differ where the level
         // is capped, as levels.json says, and no build here is)
-        let went_in = store.tiles(&of, &here, ask.d, ask.center, reach_of_tiles, 0.0).unwrap();
+        let went_in = map.asked(|| store.tiles(&of, &here, ask.d, ask.center, reach_of_tiles, 0.0)).unwrap();
         let got = summary(&went_in.level);
         let w = b["went_in"].as_array().unwrap();
         let wanted = (w[0].as_i64().unwrap(), w[1].as_u64().unwrap() as usize, w[2].as_u64().unwrap() as usize, [w[4][0].as_u64().unwrap(), w[4][1].as_u64().unwrap(), w[4][2].as_u64().unwrap()], w[5].as_u64().unwrap(), w[6].as_u64().unwrap(), w[7].as_u64().unwrap());
@@ -131,10 +162,10 @@ fn a_levels_build_is_pythons_plain_and_coarse() {
             height: float(&bl["height"]),
         };
         // (the point below is the one the Python's tick had: and the one the engine finds is the same face)
-        let found = below(&map.mesh, &chart, &map.search, &world, ask.foot, None).unwrap();
+        let found = map.asked(|| below(&map.mesh, &chart, &map.search, &world, ask.foot, None)).unwrap();
         assert_eq!(found.face, under.face, "{what}: the point below the foot");
 
-        let (floor, built) = build(&build_map, &store, &here, &under, &ask, 0.0).unwrap();
+        let (floor, built) = map.asked(|| build(&build_map, &store, &here, &under, &ask, 0.0)).unwrap();
         let a = &b["answer"];
         let faces = a["faces"].as_u64().unwrap() as usize;
         assert_eq!(floor.sizes.len(), faces, "{what}: how many bars");
@@ -181,6 +212,13 @@ fn a_levels_build_is_pythons_plain_and_coarse() {
         // The record
         let r = &a["record"];
         let same = |got: Option<f64>, wanted: Option<f64>, field: &str| match (got, wanted) {
+            (Some(g), Some(w)) if map.smooth.is_some() => {
+                // (as a share of the larger of the number and the drone's height: `holds` is that height and how far the floor
+                // is lifted, nearly equal numbers, whose difference carries the rounding of the height's size)
+                let off = (g - w).abs() / w.abs().max(ask.height.abs());
+                worst_record.set(worst_record.get().max(off));
+                assert!(off <= SMOOTH_RECORD, "{what}: record {field}: {g} for {w}");
+            }
             (Some(g), Some(w)) => assert!((g - w).abs() <= 1e-12 * w.abs(), "{what}: record {field}: {g} for {w}"),
             (g, w) => assert_eq!(g.is_some(), w.is_some(), "{what}: record {field}: {g:?} for {w:?}"),
         };
@@ -203,6 +241,8 @@ fn a_levels_build_is_pythons_plain_and_coarse() {
         split += built.split_height.is_some() as usize;
     }
     println!("{} builds ({coarse} coarse, {covered} covering, {empty} empty, {split} cut into pieces): {bars} bars, {sampled} one by one; {trimmed} trimmed first, {corners} sampled corners, {apart} a float32 step off, at worst {worst:.2e} of the reach", builds.len());
-    assert!(coarse >= 4 && coarse < builds.len(), "plain and coarse builds both");
-    assert!(sampled >= 100 && trimmed >= 2, "builds that trim a level first, shallow and deep");
+    if worst_record.get() > 0.0 {
+        println!("the record's heights, worst off the Python's: {:e} of their size or the drone's height", worst_record.get());
+    }
+    Found { builds: builds.len(), coarse, sampled, trimmed }
 }
