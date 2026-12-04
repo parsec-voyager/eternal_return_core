@@ -440,6 +440,20 @@
       {"group": "earth", "id": "tiles_floor", "scope": "map"},
       {"group": "earth", "id": "tiles_base", "scope": "map", "suffix": " m"}
      ]
+    },
+    {
+     "name": "Mandelbrot",
+     "only": "mandelbrot",
+     "items": [
+      {"group": "mandelbrot", "id": "palette", "scope": "map"},
+      {"group": "mandelbrot", "id": "color_density", "scope": "map"},
+      {"group": "mandelbrot", "id": "color_speed", "scope": "map"},
+      {"group": "mandelbrot", "id": "filament_glow", "scope": "map"},
+      {"group": "mandelbrot", "id": "smooth_filaments", "scope": "map"},
+      {"group": "mandelbrot", "id": "resolution", "scope": "map"},
+      {"group": "mandelbrot", "id": "auto_resolution", "scope": "map"},
+      {"group": "mandelbrot", "id": "skip_ahead", "scope": "map"}
+     ]
     }
    ]
   },
@@ -523,5 +537,15 @@
   {"id": "tiles_valley", "kind": "float", "name": "Valley Reach", "description": "Auto scale measures the drone's height over the lowest ground around it, out to this many times its height: over a ridge it's sized for the valley beside it. 0: its height over the lowest level everywhere", "default": 2.0, "min": 0.0, "max": 8.0, "precision": 1},
   {"id": "tiles_floor", "kind": "float", "name": "Floor", "description": "How near the ground the drone may come, as a share of how far its lens clip reaches: at 1 or more the ground is never cut away by the clip. 0: no floor", "default": 1.1, "min": 0.0, "max": 4.0, "precision": 2},
   {"id": "tiles_base", "kind": "float", "name": "Lowest Level", "description": "The lowest level the drone's height is measured over (meters over the ellipsoid; the Dead Sea's shore is at -430)", "default": -430.0, "min": -500.0, "max": 9000.0, "precision": 0}
+ ],
+ "mandelbrot": [
+  {"id": "palette", "kind": "enum", "name": "Palette", "description": "The floor's colors: Earth (the set is land, the rest ocean, shallow near the coast and deep far from it) or Rainbow (bands of color by how many iterations a point takes to escape)", "default": "earth", "items": [ [ "earth", "Earth" ], [ "rainbow", "Rainbow" ] ]},
+  {"id": "color_density", "kind": "float", "name": "Color Density", "description": "The rainbow's color cycles an iteration: higher, the bands are narrower", "default": 0.03, "min": 0.001, "max": 1.0, "precision": 3},
+  {"id": "color_speed", "kind": "float", "name": "Color Speed", "description": "How fast the rainbow's colors move through its bands, in palettes a second. 0: still", "default": 0.0, "min": -5.0, "max": 5.0, "precision": 2},
+  {"id": "filament_glow", "kind": "float", "name": "Filament Glow", "description": "The rainbow's color for filaments and bands finer than a pixel: its gray at 0, white at 1", "default": 1.0, "min": 0.0, "max": 1.0, "precision": 2},
+  {"id": "smooth_filaments", "kind": "bool", "name": "Smooth Filaments", "description": "Filaments told by how far a pixel is from the set, which draws them soft and even; a little slower (about a tenth more of the floor's drawing)", "default": false},
+  {"id": "resolution", "kind": "float", "name": "Resolution", "description": "The share of the view's pixels the set is worked out at, then scaled up to the view; with Auto Resolution, the most it may be", "default": 50.0, "min": 5.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0},
+  {"id": "auto_resolution", "kind": "bool", "name": "Auto Resolution", "description": "The resolution lowered while frames miss the display's refresh, and raised again when they keep it", "default": true},
+  {"id": "skip_ahead", "kind": "bool", "name": "Skip Ahead", "description": "Many iterations taken in one jump while a pixel stays close to the reference point's orbit: the same picture, much faster deep down", "default": true}
  ]
 }

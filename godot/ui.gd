@@ -86,6 +86,8 @@ var profile := {"settings": {}, "maps": {}, "devices": {}, "app": {}}
 var widgets: Array[Dictionary] = []
 ## The sections shown by what flies: each one's box and its "only" ("joypad", "gamepad" or "quest")
 var by_input: Array = []
+## The settings groups a kind of map has of its own (its node's; a section "only" for one shows on such a map)
+const OWN_GROUPS := ["earth", "mandelbrot"]
 ## Each setting's layout item ("group.id"), for where it's saved, and the switch it's under ("group.id" -> "group.id")
 var items := {}
 var unders := {}
@@ -155,9 +157,10 @@ func _ready() -> void:
 		if not headset and entry.has("headset_items"):
 			entry["items"] = entry["items"].filter(func(pair: Array) -> bool: return not entry["headset_items"].has(pair[0]))
 		schema.get_or_add("app", {})[entry["id"]] = entry
-	# An Earth map's own settings (ErEarth's "earth" group), described in the layout too
-	for entry in layout.get("earth", []):
-		schema.get_or_add("earth", {})[entry["id"]] = entry
+	# A map's own settings (ErEarth's "earth" group, ErMandelbrot's "mandelbrot"), described in the layout too
+	for group in OWN_GROUPS:
+		for entry in layout.get(group, []):
+			schema.get_or_add(group, {})[entry["id"]] = entry
 	for argument in Args.user():
 		if argument.begins_with("--profile="):
 			profile_path = argument.trim_prefix("--profile=")
@@ -357,8 +360,8 @@ func refresh() -> void:
 	# The sections for what flies
 	var flying := String(app("fly_with"))
 	for pair in by_input:
-		# (a section of an Earth map's own shows only on one)
-		pair[0].visible = settings.has("earth") if pair[1] == "earth" else pair[1] == flying
+		# (a section of a map's own, the Earth's or the Mandelbrot's, shows only on such a map)
+		pair[0].visible = settings.has(pair[1]) if OWN_GROUPS.has(pair[1]) else pair[1] == flying
 	for path in map_cards:
 		(map_cards[path] as Button).set_pressed_no_signal(path == map_path)
 	if device_label != null:

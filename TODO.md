@@ -14,12 +14,13 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [x] Test flights' windows stay out of the way (`tools/godot_test.sh`: the app hidden as a test starts).
 - [x] Fractal maps (Sierpinski, gem galaxy) in Rust and Godot (`<name>.fractal.json`, `tests/fractal_flight.gd`).
 - [x] Mandelbrot: the reference search, the rainbow palette, filaments, color cycling (read from the map file).
-- [ ] Mandelbrot settings in the panel (palette, color density and speed, filament glow, smooth filaments,
-  resolution, skip-ahead), saved per map.
+- [x] Mandelbrot settings in the panel (View tab, on a Mandelbrot map: palette, color density and speed, filament
+  glow, smooth filaments, resolution, skip-ahead), saved per map.
 - [ ] Mandelbrot: the next reference's orbit off the frame's thread or in smaller chunks (deep in a hard dive its
   frames take up to 3.9 ms where 1 ms is the budget).
-- [~] Frames' view reach (arches of every size out to where the camera looks): built, behind a View Reach switch,
-  off by default (12 times the pieces: 54 to 37 frames a second on an M1). To verify on a quiet machine, then commit.
+- [x] Frames' view reach (arches of every size out to where the camera looks): behind a View Reach switch in
+  View > Performance, off by default (some ten times the pieces: 54 to 37 frames a second on an M1 on a Penrose
+  sphere, and on a smooth map two ticks over 50 ms: see item 2).
 - [~] Headset build with all of the above installed (installed: the build through the smooth Darb fix; the fractal
   maps and what follows need a new one).
 - [ ] The smooth maps' dives in the headset read again with it cool (warm, at 48 to 50 C, the headset itself
@@ -34,6 +35,7 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   flight with the pieces' solids replaced by the plainest ones). A piece is 12 to about 110 triangles already, and
   only the finest two or three levels' pieces are small on screen, so the gain has to be shown before it's built.
 - [ ] Levels of detail for the frames' pieces: fewer triangles for pieces small on screen.
+- [ ] View Reach on a smooth map: its ticks over 50 ms found and fixed.
 - [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
   Sierpinski sphere from 67 to 72 frames a second.
 

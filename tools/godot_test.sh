@@ -23,6 +23,8 @@ while (( $# )) && [[ $1 != -- ]]; do
     shift
 done
 (( $# )) && shift
+# (open adds to the files it is given: a folder used again kept the last flight's output above this one's)
+rm -f "$out/log.txt" "$out/errors.txt"
 open -g -n -W -a "$app" --stdout "$out/log.txt" --stderr "$out/errors.txt" --args --path "$project" "${own[@]}" -- "$@" --out="$out"
 code=$?
 [[ -s $out/errors.txt ]] && cat "$out/errors.txt" >> "$out/log.txt"

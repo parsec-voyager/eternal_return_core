@@ -978,7 +978,24 @@ impl ErMandelbrot {
         }
         self.config = data.get("config").filter(|c| c.is_object()).cloned();
         self.config_frame = configs(data.get("configs"));
-        let scene = data.get("scene").filter(|s| s.is_object()).cloned();
+        let mut scene = data.get("scene").filter(|s| s.is_object()).cloned();
+        // The floor's own settings, a group among the scene's (the panel's Mandelbrot section changes them as it does
+        // the flight's: set_setting()); the resolution a percentage there, as the panel's Detail
+        if let Some(groups) = scene.as_mut().and_then(|s| s.as_object_mut()) {
+            groups.insert(
+                "mandelbrot".into(),
+                serde_json::json!({
+                    "palette": if self.look.rainbow { "rainbow" } else { "earth" },
+                    "color_density": self.color_density,
+                    "color_speed": self.color_speed,
+                    "filament_glow": self.filament_glow,
+                    "smooth_filaments": self.look.smooth_filaments,
+                    "resolution": 100.0 * self.resolution,
+                    "auto_resolution": self.auto_resolution,
+                    "skip_ahead": self.skip_ahead,
+                }),
+            );
+        }
         self.live = Live::new(scene, data.get("rig").cloned().unwrap_or(Value::Null), configs(data.get("configs")), true);
         if let Err(problem) = &self.live.flight {
             godot_warn!("ErMandelbrot: no drone to fly ({problem}): free flight only");
@@ -1357,6 +1374,25 @@ impl ErMandelbrot {
         self.skip_ahead = on;
     }
 
+    /// One of the floor's own settings (the settings' "mandelbrot" group) taken up as it is now: only the one that
+    /// changed, so what a test's arguments set stays (--resolution=, --skip-ahead=)
+    fn apply_own(&mut self, prop: &str) {
+        let Some(own) = self.live.settings.get("mandelbrot").cloned() else { return };
+        let number = |name: &str, now: f64| own.get(name).and_then(|x| x.as_f64()).unwrap_or(now);
+        let flag = |name: &str, now: bool| own.get(name).and_then(|x| x.as_bool()).unwrap_or(now);
+        match prop {
+            "palette" => self.look.rainbow = own.get("palette").and_then(|p| p.as_str()).is_some_and(|p| p != "earth"),
+            "color_density" => self.color_density = number("color_density", self.color_density),
+            "color_speed" => self.color_speed = number("color_speed", self.color_speed),
+            "filament_glow" => self.filament_glow = number("filament_glow", self.filament_glow),
+            "smooth_filaments" => self.look.smooth_filaments = flag("smooth_filaments", self.look.smooth_filaments),
+            "resolution" => self.resolution = (number("resolution", 100.0 * self.resolution) / 100.0).clamp(0.05, 1.0),
+            "auto_resolution" => self.auto_resolution = flag("auto_resolution", self.auto_resolution),
+            "skip_ahead" => self.skip_ahead = flag("skip_ahead", self.skip_ahead),
+            _ => {}
+        }
+    }
+
     /// The palette ("earth", or any other name for the rainbow, as the add-on's setting)
     #[func]
     fn set_palette(&mut self, palette: GString) {
@@ -1546,6 +1582,9 @@ impl ErMandelbrot {
         let result = serde_json::from_str(&value.to_string())
             .map_err(|e| e.to_string())
             .and_then(|v| self.live.set(&group.to_string(), &prop.to_string(), v));
+        if result.is_ok() && group.to_string() == "mandelbrot" {
+            self.apply_own(&prop.to_string());
+        }
         GString::from(result.err().unwrap_or_default().as_str())
     }
 
