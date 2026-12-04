@@ -14,7 +14,7 @@ use dashu::integer::IBig;
 
 /// A whole level's radius (cells) for [`Mesh::near`]: past any mesh's own extent, so every point of the level is in
 /// (a whole level is a few thousand points at most: the add-on's LevelLattice); its face grids stop at the faces' sides
-const WHOLE_RADIUS: f64 = 1e9;
+pub(crate) const WHOLE_RADIUS: f64 = 1e9;
 
 /// A level's pieces: posts first (kind 0), then beams (kind 1), each a place, up, size, frame (axes as columns, times
 /// nothing: the size is apart; row-major), how high it reaches (its top, in its sizes) and the point its distance is
