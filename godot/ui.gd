@@ -20,6 +20,8 @@ signal app_changed(id: String, value: Variant)
 ## The Maps tab: a map to fly (the one flown: back to its start), and a new picture of it wanted (main.gd takes it)
 signal map_chosen(path: String)
 signal thumbnail_wanted
+## The panel's X: the panel shut (main.gd's: in the headset the panel's layer goes with it)
+signal shut_wanted
 
 const SCHEMA := "res://settings_schema.json"
 const LAYOUT := "res://ui_layout.json"
@@ -497,11 +499,10 @@ func first_focus(node: Node) -> Control:
 
 # ----- worked by a controller -----
 
-## How far a stick or d-pad is pushed before it moves the panel, and its repeat while held: after NAV_FIRST s, then
-## every NAV_EVERY
-const NAV_PUSH := 0.6
-const NAV_FIRST := 0.35
-const NAV_EVERY := 0.12
+## A stick's or d-pad's repeat while it's held: every NAV_SLOW s just past its deadzone, every NAV_FAST pushed all
+## the way
+const NAV_SLOW := 0.5
+const NAV_FAST := 0.08
 ## The way held and how long till its next step
 var nav_held := Vector2i.ZERO
 var nav_wait := 0.0
@@ -509,45 +510,60 @@ var nav_wait := 0.0
 ## panel shuts or the mouse moves
 var nav_mark: Panel
 var nav_on := false
+## The pages' scroller: it follows the setting a controller is on (its own follow_focus listens to the viewport it
+## was made in, and in the headset the panel is moved to a viewport of its own: there the page never scrolled)
+var page_scroll: ScrollContainer
 
 
 ## The panel worked by a controller that flies (gamepad.gd: a gamepad's d-pad or left stick and buttons, a radio's
-## sticks; on the screen and in the headset, where the panel's viewport gets no controller events of its own): "up"
-## and "down" move between the settings of the tab, "left" and "right" change the one that has the focus (a slider or
-## number a step, a switch off and on, a choice the one before or after), "press" presses a button or switches a
-## switch, "tab_prev" and "tab_next" go to the tab before or after. The setting it's on is marked (nav_mark).
-func nav(action: String) -> void:
+## two sticks; on the screen and in the headset, where the panel's viewport gets no controller events of its own):
+## "up" and "down" move between the tab's settings, and up from its first to the tabs' row; "left" and "right" change
+## the setting that has the focus (a slider or number a step, a switch off and on, a choice the one before or after;
+## right presses a button; on the tabs' row, the tab before or after); "press" presses a button or switches a switch;
+## "tab_prev" and "tab_next" go to the tab before or after. The setting it's on is marked (nav_mark) and scrolled
+## into view. repeat: a held stick's further steps, which only move and change numbers (a button isn't pressed twice).
+func nav(action: String, repeat := false) -> void:
 	if not is_open:
 		return
 	nav_on = true
 	if action in ["tab_prev", "tab_next"]:
-		var tab := posmod(current_tab() + (-1 if action == "tab_prev" else 1), tab_buttons.size())
-		tab_buttons[tab].button_pressed = true
-		var first := first_setting(pages[tab])
-		if first != null:
-			first.grab_focus()
+		go_to_tab(current_tab() + (-1 if action == "tab_prev" else 1), true, false)
 		return
 	var page: Control = pages[current_tab()]
 	var at: Control = get_viewport().gui_get_focus_owner()
-	if at == null or not at.is_visible_in_tree() or not page.is_ancestor_of(at):
-		at = first_setting(page)
-		if at != null:
-			at.grab_focus()
+	# (the tabs' buttons are a list of buttons: asked of anything else, it's an error)
+	var on_tabs := at is Button and tab_buttons.has(at)
+	if at == null or not at.is_visible_in_tree() or not (on_tabs or page.is_ancestor_of(at)):
+		nav_to(first_setting(page))
+		return
+	if on_tabs:
+		match action:
+			"left":
+				go_to_tab(current_tab() - 1, false, true)
+			"right":
+				go_to_tab(current_tab() + 1, false, true)
+			"down":
+				nav_to(first_setting(page))
 		return
 	match action:
 		"up", "down":
-			# The next setting that way (a number's own text is skipped: its slider changes it, and typing takes keys)
+			# The next setting that way (a number's own text is skipped: its slider changes it, and typing takes keys;
+			# a tab's Map Defaults too: a stick doesn't reach what would undo the tab's settings)
 			var to: Control = at
 			for _k in range(64):
 				to = to.find_next_valid_focus() if action == "down" else to.find_prev_valid_focus()
-				if to == null or to == at or not (to is LineEdit):
+				if to == null or to == at or not (to is LineEdit or to.has_meta("no_nav")):
 					break
-			# (within the tab's page: its last setting is the end, not the way round to the tabs)
-			if to != null and page.is_ancestor_of(to):
-				to.grab_focus()
+			if to != null and to != at and page.is_ancestor_of(to) and ((to.global_position.y > at.global_position.y) == (action == "down") or to.global_position.y == at.global_position.y):
+				nav_to(to)
+			elif action == "up":
+				# Past the tab's first setting: the tabs' row
+				nav_to(tab_buttons[current_tab()])
 		"left", "right", "press":
 			var way := -1 if action == "left" else 1
 			if at is OptionButton:
+				if repeat:
+					return
 				var option := at as OptionButton
 				var count := option.item_count
 				if count > 0:
@@ -556,11 +572,12 @@ func nav(action: String) -> void:
 						option.select(to)
 						option.item_selected.emit(to)
 			elif at is BaseButton:
+				if repeat:
+					return
 				var button := at as BaseButton
 				if button.toggle_mode and button.button_group == null:
 					button.button_pressed = (not button.button_pressed) if action == "press" else way > 0
-				elif action == "press":
-					# (a plain button only by a press: a stick held right past Map Defaults would have pressed it)
+				elif action != "left":
 					if button.toggle_mode:
 						button.button_pressed = true
 					else:
@@ -572,6 +589,22 @@ func nav(action: String) -> void:
 				slider.value += way * maxf(step, roundf((slider.max_value - slider.min_value) / 50.0 / step) * step)
 
 
+## The focus given to a setting, scrolled into view
+func nav_to(to: Control) -> void:
+	if to == null:
+		return
+	to.grab_focus()
+	if page_scroll != null and page_scroll.is_ancestor_of(to):
+		page_scroll.ensure_control_visible(to)
+
+
+## The tab so many along shown (none past the ends unless it goes round), the focus on its first setting or its tab
+func go_to_tab(tab: int, around: bool, on_row: bool) -> void:
+	tab = posmod(tab, tab_buttons.size()) if around else clampi(tab, 0, tab_buttons.size() - 1)
+	tab_buttons[tab].button_pressed = true
+	nav_to(tab_buttons[tab] if on_row else first_setting(pages[tab]))
+
+
 ## The first setting of a page to start on: not a plain button (a tab's Map Defaults is its first control)
 func first_setting(page: Node) -> Control:
 	var stack: Array = [page]
@@ -579,7 +612,7 @@ func first_setting(page: Node) -> Control:
 	while not stack.is_empty():
 		var node: Node = stack.pop_front()
 		var control := node as Control
-		if control != null and control.focus_mode != Control.FOCUS_NONE and control.is_visible_in_tree() and not (control is LineEdit):
+		if control != null and control.focus_mode != Control.FOCUS_NONE and control.is_visible_in_tree() and not (control is LineEdit) and not control.has_meta("no_nav"):
 			if control is Button and not (control is OptionButton) and not (control as Button).toggle_mode:
 				plain = control if plain == null else plain
 			else:
@@ -603,25 +636,29 @@ func place_nav_mark() -> void:
 	nav_mark.visible = true
 
 
-## A stick or d-pad's push (x right, y up, each -1 to 1) as steps of nav(): one as it's pushed, more while it's held
-func nav_sticks(x: float, y: float, delta: float) -> void:
+## A stick or d-pad's push (x right, y up, each -1 to 1) as steps of nav(): one as it leaves its deadzone (dead: a
+## share of its travel), more while it's held, the faster the further it's pushed
+func nav_sticks(x: float, y: float, delta: float, dead := 0.5) -> void:
 	var way := Vector2i.ZERO
-	if absf(y) >= NAV_PUSH and absf(y) >= absf(x):
+	var push := 0.0
+	if absf(y) > dead and absf(y) >= absf(x):
 		way = Vector2i(0, 1 if y > 0.0 else -1)
-	elif absf(x) >= NAV_PUSH:
+		push = absf(y)
+	elif absf(x) > dead:
 		way = Vector2i(1 if x > 0.0 else -1, 0)
+		push = absf(x)
 	if way == Vector2i.ZERO:
 		nav_held = way
 		return
-	if way != nav_held:
-		nav_held = way
-		nav_wait = NAV_FIRST
-	else:
+	var every := lerpf(NAV_SLOW, NAV_FAST, clampf((push - dead) / maxf(1.0 - dead, 1e-6), 0.0, 1.0))
+	var again := way == nav_held
+	if again:
 		nav_wait -= delta
 		if nav_wait > 0.0:
 			return
-		nav_wait = NAV_EVERY
-	nav("up" if way.y > 0 else ("down" if way.y < 0 else ("right" if way.x > 0 else "left")))
+	nav_held = way
+	nav_wait = every
+	nav("up" if way.y > 0 else ("down" if way.y < 0 else ("right" if way.x > 0 else "left")), again)
 
 
 # ----- building -----
@@ -647,6 +684,10 @@ func build() -> void:
 	pause_button.tooltip_text = "Stop the flight while you change things (it goes on when the panel closes)"
 	pause_button.toggled.connect(func(on: bool) -> void: get_tree().paused = on)
 	head.add_child(pause_button)
+	var shut := pill("✕", Color(0.9, 0.5, 0.5))
+	shut.tooltip_text = "Close the panel"
+	shut.pressed.connect(func() -> void: shut_wanted.emit())
+	head.add_child(shut)
 	# The tabs, each in its own accent color
 	var bar := HFlowContainer.new()
 	bar.add_theme_constant_override("h_separation", 6)
@@ -656,8 +697,7 @@ func build() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	# (the setting a controller moves to is scrolled into view: nav())
-	scroll.follow_focus = true
+	page_scroll = scroll
 	column.add_child(scroll)
 	var stack := VBoxContainer.new()
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -718,6 +758,7 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 	note.add_child(where)
 	if scopes.has("map"):
 		var back := pill("Map Defaults", accent)
+		back.set_meta("no_nav", true)
 		back.tooltip_text = "Put this tab's settings back to the map's own, as it was made, and forget your changes to them here"
 		back.pressed.connect(func() -> void: map_defaults(page))
 		note.add_child(back)

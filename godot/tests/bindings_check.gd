@@ -151,17 +151,61 @@ func run() -> void:
 	await frames(3)
 	var radio_view: Viewport = main.ui.get_viewport()
 	var before: Control = radio_view.gui_get_focus_owner()
-	main.gamepad.test_sticks = [0.0, -1.0, 0.0, 0.0]
+	# Either stick, from a tenth of its travel: the right one a third of the way down, then the left one
+	main.gamepad.test_sticks = [0.0, -0.3, 0.0, 0.0]
 	await frames(3)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
 	await frames(3)
-	check("the right stick down: the next setting", radio_view.gui_get_focus_owner() != before and radio_view.gui_get_focus_owner() != null, [before, radio_view.gui_get_focus_owner()])
+	var second_setting: Control = radio_view.gui_get_focus_owner()
+	check("the right stick a third down: the next setting", second_setting != before and second_setting != null, [before, second_setting])
+	main.gamepad.test_sticks = [0.0, 0.0, -0.3, 0.0]
+	await frames(3)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	check("the left stick a third down: the one after", radio_view.gui_get_focus_owner() != second_setting and radio_view.gui_get_focus_owner() != null, [second_setting, radio_view.gui_get_focus_owner()])
+	main.gamepad.test_sticks = [0.0, 0.05, 0.0, 0.0]
+	await frames(3)
+	check("a stick inside its deadzone: nothing", radio_view.gui_get_focus_owner() != second_setting and main.ui.nav_held == Vector2i.ZERO, main.ui.nav_held)
+	# Up past the tab's first setting: the tabs' row, where left and right change the tab
+	for _k in range(12):
+		main.gamepad.test_sticks = [0.0, 0.3, 0.0, 0.0]
+		await frames(2)
+		main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+		await frames(2)
+		if (radio_view.gui_get_focus_owner() is Button and main.ui.tab_buttons.has(radio_view.gui_get_focus_owner())):
+			break
+	check("up past the first setting: the tabs' row", (radio_view.gui_get_focus_owner() is Button and main.ui.tab_buttons.has(radio_view.gui_get_focus_owner())), radio_view.gui_get_focus_owner())
 	var radio_tab: int = main.ui.current_tab()
-	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 1.0]
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.3]
 	await frames(3)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
 	await frames(3)
-	check("the left stick right: the next tab", main.ui.current_tab() == radio_tab + 1, main.ui.current_tab())
+	check("on the tabs' row, a stick right: the next tab", main.ui.current_tab() == radio_tab + 1, main.ui.current_tab())
+	main.gamepad.test_sticks = [0.0, -0.3, 0.0, 0.0]
+	await frames(3)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	check("down from the tabs' row: that tab's first setting", main.ui.pages[main.ui.current_tab()].is_ancestor_of(radio_view.gui_get_focus_owner()), radio_view.gui_get_focus_owner())
+	# The page scrolls with the setting the sticks are on (in the headset the panel's own viewport: its scroller is
+	# told, it doesn't follow by itself)
+	for _k in range(30):
+		main.ui.nav("down")
+		await frames(1)
+	check("far down the tab: the page has scrolled", main.ui.page_scroll.scroll_vertical > 0, main.ui.page_scroll.scroll_vertical)
+	var mark: Rect2 = main.ui.nav_mark.get_global_rect()
+	var shown: Rect2 = main.ui.page_scroll.get_global_rect()
+	# (a headless run's window has no height: the panel's page neither)
+	if shown.size.y > 50.0:
+		check("and the setting it's on is in view", main.ui.nav_mark.visible and shown.grow(8.0).encloses(mark), [mark, shown])
+	# The panel's X shuts it too
+	main.ui.shut_wanted.emit()
+	await frames(3)
+	check("the panel's X shuts it", not main.ui.is_open, main.ui.is_open)
+	main.gamepad.test_sticks = [-1.0, -1.0, -1.0, 1.0]
+	await get_tree().create_timer(1.0).timeout
+	check("the stick command opens it again", main.ui.is_open, main.ui.is_open)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
 	main.gamepad.test_sticks = [-1.0, -1.0, -1.0, 1.0]
 	await get_tree().create_timer(1.0).timeout
 	check("the stick command again: the panel shuts", not main.ui.is_open, main.ui.is_open)

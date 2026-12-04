@@ -13,9 +13,9 @@ extends Node
 ## (ui.gd's nav(); its table still shows each control live).
 ##
 ## A radio (Fly With: A radio) works the panel too: its stick command opens and shuts it (the panel's Radio Panel:
-## both sticks held down and inward, as the HUD's gimbals show them, for RADIO_HOLD s), and while it's open the right
-## stick moves through it as a pad's d-pad does, the left stick's left and right change the tab and its push up
-## presses; the sticks fly nothing meanwhile (fly.gd's radio_rests).
+## both sticks held down and inward, as the HUD's gimbals show them, for RADIO_HOLD s), and while it's open either
+## stick moves through it as a pad's d-pad does (radio_panel()); the sticks fly nothing meanwhile (fly.gd's
+## radio_rests).
 ## A press is taken from its event as well as the button's state each frame: a tap shorter than a frame still counts.
 ##
 ## Also says what flies (Fly With) to fly.gd: a radio's axes only while a radio does (joypad_flies).
@@ -32,6 +32,8 @@ const BUTTONS := {"lb": JOY_BUTTON_LEFT_SHOULDER, "rb": JOY_BUTTON_RIGHT_SHOULDE
 ## A radio's stick command: how far each stick is pushed, and for how long (s)
 const RADIO_PUSH := 0.85
 const RADIO_HOLD := 0.7
+## The share of a radio stick's travel round its middle that doesn't move the panel
+const RADIO_DEAD := 0.1
 
 var main
 var binds: RefCounted
@@ -50,6 +52,8 @@ var panel_was := {}
 ## How long a radio's stick command has been held, and whether it has done its work (until the sticks let go)
 var radio_held := 0.0
 var radio_done := false
+## Each radio stick axis ([right x, right y, left y, left x]) once it has been at its middle since the panel opened
+var radio_armed := [false, false, false, false]
 ## A test's radio sticks in place of a radio's ([right x, right y, left y, left x], as the HUD's gimbals)
 var test_sticks := []
 
@@ -114,7 +118,11 @@ func radio_sticks() -> Array:
 	return out
 
 
-## A radio and the panel: its stick command opens and shuts it, and while it's open its sticks work it
+## A radio and the panel: its stick command opens and shuts it, and while it's open either stick works it (up and
+## down between the settings, left and right to change one), from RADIO_DEAD of its travel. A stick's way counts only
+## once it has been at its middle since the panel opened or the command was held: the sticks let go of the command
+## don't work the panel, and a throttle that rests at the bottom of its travel doesn't run through it. With both
+## sticks pushed at once nothing moves (the command's way in)
 func radio_panel(delta: float) -> void:
 	var sticks := radio_sticks()
 	var by_sticks: bool = main.ui.app("radio_panel") == "sticks"
@@ -131,20 +139,20 @@ func radio_panel(delta: float) -> void:
 			main.toggle_panel()
 	else:
 		radio_held = 0.0
-		# (done until every stick has left its corner: the sticks letting go don't work the panel just opened)
-		if absf(sticks[0]) < 0.5 and absf(sticks[1]) < 0.5 and absf(sticks[3]) < 0.5:
-			radio_done = false
-	if main.ui.is_open and not command and not radio_done:
-		main.ui.nav_sticks(sticks[0], sticks[1], delta)
-		var tab: int = (1 if sticks[3] >= RADIO_PUSH else 0) - (1 if sticks[3] <= -RADIO_PUSH else 0)
-		if tab != 0 and panel_was.get("radio_tab", 0) == 0:
-			main.ui.nav("tab_next" if tab > 0 else "tab_prev")
-		panel_was["radio_tab"] = tab
-		# The left stick pushed up presses (a radio has no button to spare)
-		var press: bool = sticks[2] >= RADIO_PUSH and tab == 0
-		if press and not panel_was.get("radio_press", false):
-			main.ui.nav("press")
-		panel_was["radio_press"] = sticks[2] >= RADIO_PUSH
+		radio_done = false
+	if command or radio_done or not main.ui.is_open:
+		radio_armed = [false, false, false, false]
+		return
+	for k in range(4):
+		if absf(sticks[k]) <= RADIO_DEAD:
+			radio_armed[k] = true
+	var of := func(k: int) -> float: return sticks[k] if radio_armed[k] else 0.0
+	var right := Vector2(of.call(0), of.call(1))
+	var left := Vector2(of.call(3), of.call(2))
+	var right_out: bool = maxf(absf(right.x), absf(right.y)) > RADIO_DEAD
+	var left_out: bool = maxf(absf(left.x), absf(left.y)) > RADIO_DEAD
+	var push := Vector2.ZERO if right_out and left_out else (right if right_out else left)
+	main.ui.nav_sticks(push.x, push.y, delta, RADIO_DEAD)
 
 
 func _process(delta: float) -> void:
@@ -173,7 +181,7 @@ func _process(delta: float) -> void:
 	if main.ui.is_open:
 		var x: float = now["dpad_x"] if absf(now["dpad_x"]) > 0.5 else now["left_x"]
 		var y: float = now["dpad_y"] if absf(now["dpad_y"]) > 0.5 else now["left_y"]
-		main.ui.nav_sticks(x, y, delta)
+		main.ui.nav_sticks(x, y, delta, maxf(0.25, float(main.ui.app("pad_deadzone")) / 100.0) if absf(now["dpad_x"]) + absf(now["dpad_y"]) < 0.5 else 0.5)
 		for pair in [["a", "press"], ["lb", "tab_prev"], ["rb", "tab_next"], ["b", "shut"]]:
 			var held: bool = now[pair[0]]
 			if held and not panel_was.get(pair[0], false):

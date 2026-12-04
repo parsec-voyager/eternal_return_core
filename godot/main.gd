@@ -108,6 +108,9 @@ func _ready() -> void:
 	ui.app_changed.connect(app_changed)
 	ui.map_chosen.connect(load_map)
 	ui.thumbnail_wanted.connect(take_thumbnail)
+	ui.shut_wanted.connect(func() -> void:
+		if ui.is_open:
+			toggle_panel())
 	load_map(map_path)
 	var layer := CanvasLayer.new()
 	readout = Label.new()
@@ -361,7 +364,7 @@ func toggle_panel() -> void:
 	if xr != null:
 		xr.set_panel(not ui.is_open)
 		if ui.is_open:
-			ui.nav("up")
+			ui.nav("down")
 	else:
 		ui.toggle(true)
 
