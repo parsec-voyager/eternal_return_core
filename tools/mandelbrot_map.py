@@ -6,8 +6,11 @@ the floor's place and the flight's settings, the latter taken from a map the add
 
 The center is two decimal strings (exact to their last digit), units the complex units a meter, the camera where the
 drone starts in meters from the center (over the floor, z up); it starts DRONE_HEIGHT of its own meters over the floor.
-The add-on's settings of the same names: skip_ahead (many iterations at a jump, deep down), resolution (the share of the
-view's pixels the set is worked out at) and auto_resolution (that share lowered while frames miss the display's refresh).
+The add-on's settings of the same names, at its defaults (mandelbrot.py's DEFAULTS): skip_ahead (many iterations at a
+jump, deep down), resolution (the share of the view's pixels the set is worked out at), auto_resolution (that share
+lowered while frames miss the display's refresh), palette ("earth" or "rainbow"), color_density and color_speed (the
+rainbow's color cycles an iteration and palettes a second), filament_glow (the rainbow's color of filaments and bands
+finer than a pixel, its gray 0 to white 1) and smooth_filaments (those told by the distance estimate).
 """
 
 import json
@@ -24,7 +27,8 @@ def main(flight_from, out):
     data = {
         "format": 1, "name": "mandelbrot", "center": ["-0.5", "0"], "units": 0.001, "camera": [0.0, -1500.0, 2000.0],
         "iterations": 200, "iterations_per_decade": 250, "fog_distance": 23000.0, "fog_color": [0.114, 0.352, 0.913],
-        "skip_ahead": True, "resolution": 0.5, "auto_resolution": True,
+        "skip_ahead": True, "resolution": 0.5, "auto_resolution": True, "palette": "earth", "color_density": 0.03,
+        "color_speed": 0.0, "filament_glow": 1.0, "smooth_filaments": False,
         "config": exported.get("config"), "configs": exported["configs"], "scene": exported["scene"], "rig": rig,
     }
     with open(out, "w") as file:

@@ -17,7 +17,18 @@
 //! Drawing: each pixel's c is a reference point's plus a small offset. The GPU iterates, in float32, only how far the
 //! pixel's orbit is from the reference orbit (perturbation, with Zhuoran's rebasing), and the reference orbit is
 //! iterated here exactly, in fixed point with enough bits for the zoom, ORBIT_STEPS a frame, and handed over as a
-//! float texture a complex number a texel.
+//! float texture a complex number a texel. A search keeps looking for a longer-lived reference near the drone,
+//! SEARCH_STEPS a frame, iterating its candidates as offsets from the current reference (the engine's References: the
+//! add-on's, frame for frame). A reference taken is drawn by a few frames later, once its texture and skip-ahead tables
+//! are made, a piece a frame (the add-on makes them all in the frame it's taken: a few milliseconds of a long orbit's);
+//! the one before is drawn until then, the same picture.
+//!
+//! The map's colors, its settings as the add-on's: palette "earth" (the set is land, the rest ocean, shallow near the
+//! coast and deep far from it) or "rainbow" (bands of color by iteration count, color_density cycles an iteration,
+//! moving color_speed palettes a second); filament_glow the rainbow's color for filaments and bands finer than a pixel,
+//! from its gray (0) to white (1); smooth_filaments telling those filaments by the distance estimate (smooth, more
+//! work an iteration) rather than by how fast the iteration count climbs across a pixel, down to zooms of about 1e28.
+//! Each palette and way of telling filaments is a shader of its own, so a pixel does only its own work.
 //!
 //! Deep down, a pixel's offset from the reference is far smaller than float32's smallest number, about 1e-38: the GPU
 //! gets the offsets in units of about the view's size instead (2^scale_exponent), and keeps each pixel's offset from
@@ -31,16 +42,19 @@
 //! its depth is the floor's. The picture is put on the floor by the floor's own points (where the pass's camera saw
 //! each), so a headset's two eyes share one pass, taken from between them through a lens wide enough for both.
 //!
-//! Left out, all in the add-on: the search for a longer-lived reference near the drone (the reference here is the
-//! point below the drone, iterated again as the drone leaves it or dives), the rainbow palette, the smooth filaments
-//! and the color cycling.
+//! Left out: the add-on's info line in the view's corner (show_info), whose numbers are the readout's stats here, without
+//! its frame time or its word past float64's range (a zoom of about 1e300: climb back up). The map's own settings are
+//! the map file's; the settings panel doesn't show them.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::earth::{HEADSET_HALF_HEIGHT, HEADSET_TANGENTS};
 use crate::map::{Configs, Live, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
-use eternal_return_engine::mandelbrot::{CENTER_MARGIN, Fixed, Mapping, Orbit, SKIP_WIDTH, decimal, frexp, needed_bits, skip_tables};
+use eternal_return_engine::mandelbrot::{
+    CENTER_MARGIN, Fixed, Handover, MAX_ITERATIONS, Mapping, Orbit, References, SKIP_WIDTH, SkipTables, decimal, frexp,
+    skip_tables,
+};
 use eternal_return_engine::numbers::ldexp;
 use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
@@ -54,29 +68,14 @@ use godot::classes::{
 use godot::prelude::*;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Fixed point bits a reference orbit has beyond what the zoom needs (a pixel is about 1/1000 of the view under the
-/// drone), which also covers its rounding errors growing along the orbit
-const ORBIT_MARGIN: i64 = 64;
-/// A reference whose orbit's bits fall within this many of what the zoom needs is replaced at once
-const ORBIT_MIN_MARGIN: i64 = 16;
-/// Reference orbit iterations a frame
-const ORBIT_STEPS: usize = 2000;
 /// The reference orbit is a texture this many texels wide, one complex number a texel
 const ORBIT_WIDTH: usize = 1024;
 /// The fog's per-channel extinction distances, in fog distances: Earth's air
 const EXTINCTION: [f64; 3] = [0.349, 0.256, 0.179];
 /// Fully fogged beyond this many fog distances (red is down to 1e-4 there), so those pixels skip the set
 const FOG_CUTOFF: f64 = 9.0 * 0.349;
-/// A reference further than REFERENCE_NEAR drone heights from the point below the drone gives way to one below it if
-/// that one lives as long, one further than REFERENCE_REACH to any, and one further than REFERENCE_LIMIT is replaced
-/// at once: a pixel's offset from it, in float32, would blur the view
-const REFERENCE_NEAR: f64 = 4.0;
-const REFERENCE_REACH: f64 = 30.0;
-const REFERENCE_LIMIT: f64 = 200.0;
-/// Another try for a reference below the drone only once it has zoomed this many times since the last
-const RETRY_ZOOM: f64 = 2.0;
 /// Offsets are scaled on the GPU while 2^scale_exponent is under 2^SCALED_BELOW (float32 holds down to about 2^-126)
 const SCALED_BELOW: i64 = -96;
 /// Skip-ahead's tables hold for offsets of the pixel's c from the reference's up to SKIP_NEAR drone heights (the floor
@@ -99,7 +98,6 @@ const MIN_RESOLUTION: f64 = 0.2;
 const IN_FLIGHT: f64 = 0.1;
 /// The set is about this wide, for the zoom shown and the iteration limit
 const SET_WIDTH: f64 = 3.0;
-const MAX_ITERATIONS: usize = 50000;
 /// The drone's height is kept between LOW and HIGH map units by scaling the world LOOP times (a dive under LOW) or
 /// 1 / LOOP times (a climb over HIGH) about the point below
 const LOW: f64 = 1.0;
@@ -122,10 +120,11 @@ const EARTH_COLORS: [(&str, [u8; 3]); 7] = [
 
 /// The floor's material (the add-on's FRAGMENT_SOURCE): the mesh is in camera heights about the point below the
 /// camera, so a vertex is its floor point's offset. The palette's colors (linear) and the fog's constants are put
-/// before it (shader_code()). Offsets come in units of a power of two about the view's size under the drone
-/// (2^scale_exponent), so the values handed over are ordinary numbers at any depth. A pixel's own offset is
-/// 2^scale_exponent times them: deep down that's far below float32's smallest numbers, so the loop keeps it scaled,
-/// with an exponent of its own, until it's grown into a float32 (the add-on's scaled offsets).
+/// before it, and which palette and way of telling filaments it draws (RAINBOW, SMOOTH_FILAMENTS: shader_code()).
+/// Offsets come in units of a power of two about the view's size under the drone (2^scale_exponent), so the values
+/// handed over are ordinary numbers at any depth. A pixel's own offset is 2^scale_exponent times them: deep down
+/// that's far below float32's smallest numbers, so the loop keeps it scaled, with an exponent of its own, until it's
+/// grown into a float32 (the add-on's scaled offsets).
 const SHADER: &str = "
 const int ORBIT_WIDTH = 1024;
 // Escaping beyond this radius (squared) rather than 2 makes the smooth iteration count smooth
@@ -149,6 +148,11 @@ uniform float skip_c_max2 = 0.0;
 uniform float skip_max_log_r = -1.0e30;
 uniform float fog_heights = 1000.0;
 uniform vec3 fog_color;
+// The rainbow's: color cycles an iteration, where in its cycle the palette is now, and the color of filaments and
+// bands finer than a pixel (its gray, 0, to white, 1)
+uniform float color_density = 0.03;
+uniform float color_phase = 0.0;
+uniform float filament_glow = 1.0;
 varying vec2 floor_offset;
 
 vec2 cmul(vec2 a, vec2 b) {
@@ -216,6 +220,9 @@ void fragment() {
     int n = 0;
     float r2 = 0.0;
     bool escaped = false;
+#if SMOOTH_FILAMENTS
+    float edge = 1.0e9;        // the distance from the set, in pixels
+#endif
     if (far < fog_heights * FOG_CUTOFF) {
         // The pixel's z minus the reference orbit's, d, in one of two forms. Deep down it starts far below float32's
         // smallest numbers, so it's kept scaled: d = ds 2^(scale_exponent + k), ds renormalized as it grows. Once d
@@ -228,6 +235,9 @@ void fragment() {
         vec2 dc_plain = shifted(dc, scale_exponent);
         vec2 ref_z = vec2(0.0);    // the reference orbit's z at m
         vec2 z = vec2(0.0);
+#if SMOOTH_FILAMENTS
+        vec2 dz = vec2(0.0);       // dz/dc, for the distance estimate (not scaled)
+#endif
         int m = 0;
         // Skip-ahead's tables hold for offsets from the reference up to their c_max (near the camera). A pixel stops
         // trying once its offset is past every jump's radius, until it's rebased.
@@ -273,6 +283,9 @@ void fragment() {
                                 // (the GPU makes those 0), but B can be big enough to make B dc count
                                 d = cmul(ab.xy, d) + shifted(cmul(ab.zw, dc), scale_exponent);
                             }
+#if SMOOTH_FILAMENTS
+                            dz = cmul(ab.xy, dz) + ab.zw;
+#endif
                             steps = 1 << jump;
                         }
                     }
@@ -281,6 +294,9 @@ void fragment() {
                 skip = steps > 0 || log_size < skip_max_log_r;
             }
             if (steps == 0) {
+#if SMOOTH_FILAMENTS
+                dz = 2.0 * cmul(z, dz) + vec2(1.0, 0.0);
+#endif
                 if (scaled) {
                     ds = 2.0 * cmul(ref_z, ds) + shifted(cmul(ds, ds), scale_exponent + k) + shifted(dc, -k);
                 } else {
@@ -319,18 +335,47 @@ void fragment() {
                 skip = skip_levels > 0 && dot(dc, dc) <= skip_c_max2;
             }
         }
+#if SMOOTH_FILAMENTS
+        // The distance estimate, in pixels: dz/dc overflows a float32 deep down, past which filaments are told by
+        // how fast the iteration count climbs, as without it
+        if (escaped && scale_exponent >= SCALED_BELOW) {
+            float pixel_unscaled = pixel * exp2(float(scale_exponent));
+            edge = 0.5 * sqrt(r2) * log(r2) / max(length(dz), 1.0e-30) / max(pixel_unscaled, 1.0e-37);
+        }
+#endif
     }
 
     // The smooth iteration count, continuous from band to band. n counts the iteration that escaped, so it's
     // n - log2(log2 |z|).
     float nu = escaped ? float(n) - log2(0.5 * log(r2) / log(2.0)) : 0.0;
+#if RAINBOW
+    // Where in the palette's cycle, and how many color bands a pixel spans (derivatives before any branching)
+    float t = nu * color_density + color_phase;
+    float bands = fwidth(t);
+#endif
     // Near the set the iteration count climbs steeply: many iterations across a pixel means filaments finer than it
+#if SMOOTH_FILAMENTS
+    float filaments = scale_exponent >= SCALED_BELOW ? exp(-edge) : smoothstep(1.0, 6.0, fwidth(nu));
+#else
     float filaments = smoothstep(1.0, 6.0, fwidth(nu));
+#endif
     // An inside pixel next to escaped ones is most likely a sample that happened to land on a long-lived point among
     // filaments finer than a pixel
     bool inside = !escaped;
     float inside_edge = min(1.0, fwidth(inside ? 1.0 : 0.0));
 
+#if RAINBOW
+    vec3 fine = vec3(0.5 + 0.5 * filament_glow);
+    vec3 shade;
+    if (inside) {
+        shade = mix(INSIDE, fine, inside_edge);
+    } else {
+        shade = 0.5 + 0.5 * cos(6.2831853 * (t + vec3(0.0, 0.33, 0.67)));
+        // Color bands and filaments finer than a pixel would flicker as noise: they fade to one color instead, the
+        // palette's gray average or white (filament_glow)
+        shade = mix(shade, fine, max(smoothstep(0.3, 1.0, bands), filaments));
+    }
+#else
     // The set is land, the rest ocean: deep far from the coast, shallow near it. How far from the coast, in camera
     // heights: about 1 / (ln 2 times how fast the smooth iteration count climbs across the floor), the distance
     // estimate, so the shallows keep their size next to the drone at every depth.
@@ -344,6 +389,7 @@ void fragment() {
     if (inside) {
         shade = mix(LAND, BEACH, inside_edge);
     }
+#endif
     ALBEDO = shade * transmission + fog_color * (1.0 - transmission);
 }
 ";
@@ -381,10 +427,13 @@ fn linear_to_srgb(c: f64) -> f64 {
     if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
-/// The floor's shader: Godot's modes (the colors as they are, both sides), the palette's colors as linear constants
-/// and the fog's, then SHADER
-fn shader_code() -> String {
+/// The floor's shader: Godot's modes (the colors as they are, both sides), which palette (the rainbow's or the
+/// earth's) and way of telling filaments (the distance estimate's or the iteration count's) it draws, the palette's
+/// colors as linear constants and the fog's, then SHADER
+fn shader_code(look: Look) -> String {
     let mut code = String::from("shader_type spatial;\nrender_mode unshaded, cull_disabled;\n");
+    code += &format!("#define RAINBOW {}\n#define SMOOTH_FILAMENTS {}\n", look.rainbow as i32, look.smooth_filaments as i32);
+    code += "const vec3 INSIDE = vec3(0.0, 0.0, 0.0);\n";
     for (name, rgb) in EARTH_COLORS {
         let [r, g, b] = rgb.map(|c| srgb_to_linear(c as f64 / 255.0));
         code += &format!("const vec3 {name} = vec3({r:.7}, {g:.7}, {b:.7});\n");
@@ -395,17 +444,45 @@ fn shader_code() -> String {
     code + SHADER
 }
 
+/// Which of the floor's shaders draws it: the palette (the rainbow's, or the earth's), and how filaments finer than a
+/// pixel are told (by the distance estimate, or by how fast the iteration count climbs)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Look {
+    rainbow: bool,
+    smooth_filaments: bool,
+}
+
 // ----- reference orbits -----
 
-/// A finished reference orbit: its exact c, how long it is and whether it escaped, its values and their texture, and
-/// its skip-ahead tables
-struct Reference {
+/// A reference orbit as the GPU draws by it: its exact c and length (the engine's reference may have moved on to the
+/// next while the next's textures are made), its values' texture, and its skip-ahead tables, with the tables for another
+/// scale being made
+struct Drawn {
     c: Fixed,
     length: usize,
-    escaped: bool,
-    orbit: Vec<[f64; 2]>,
     texture: Option<Gd<ImageTexture>>,
     skip: Option<Skip>,
+    making: Option<Making>,
+}
+
+/// Skip-ahead tables being made a piece a frame (worked out, their factors' texture, their radii's), drawn by once
+/// whole: each piece of a long orbit's takes up to a millisecond or so, all of them at once a few
+struct Making {
+    log2_units_per_height: f64,
+    c_max: f64,
+    tables: Option<Option<SkipTables>>,
+    ab: Option<Option<Gd<ImageTexture>>>,
+}
+
+/// What a call of Drawn::update_skip() did
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tables {
+    /// Nothing: the tables are for this scale (or near enough)
+    Kept,
+    /// A piece made, more to come
+    Making,
+    /// The last piece made: the new tables are drawn by from now
+    Made,
 }
 
 /// A reference's skip-ahead tables (the engine's skip_tables()) as textures: for offsets of c up to c_max, made at a
@@ -434,37 +511,60 @@ fn float_texture(values: &[f32], width: usize, format: Format) -> Option<Gd<Imag
         .and_then(|image| ImageTexture::create_from_image(&image))
 }
 
-impl Reference {
-    fn new(job: Orbit) -> Reference {
-        let length = job.values.len();
-        let rows = length.div_ceil(ORBIT_WIDTH);
-        let mut values: Vec<f32> = job.values.iter().flat_map(|z| [z[0] as f32, z[1] as f32]).collect();
+impl Drawn {
+    fn new(orbit: &Orbit) -> Drawn {
+        let rows = orbit.values.len().div_ceil(ORBIT_WIDTH);
+        let mut values: Vec<f32> = orbit.values.iter().flat_map(|z| [z[0] as f32, z[1] as f32]).collect();
         values.resize(2 * rows * ORBIT_WIDTH, 0.0);
         let texture = float_texture(&values, ORBIT_WIDTH, Format::RGF);
-        Reference { c: job.c, length, escaped: job.escaped, orbit: job.values, texture, skip: None }
+        Drawn { c: orbit.c.clone(), length: orbit.values.len(), texture, skip: None, making: None }
     }
 
-    /// Skip-ahead tables for offsets up to SKIP_NEAR heights at twice this view's scale, rebuilt once the view has
-    /// zoomed a factor of 2 either way (zoomed in, they'd hold, but jump less than they could)
-    fn update_skip(&mut self, log2_units_per_height: f64) {
-        if self.skip.as_ref().is_some_and(|skip| (log2_units_per_height - skip.log2_units_per_height).abs() < 1.0) {
-            return;
+    /// Skip-ahead tables for the orbit (its own values), for offsets up to SKIP_NEAR heights at twice this view's scale,
+    /// remade once the view has zoomed a factor of 2 either way (zoomed in, they'd hold, but jump less than they
+    /// could): a piece a call, or all of them at once. Until they're whole the old ones are drawn by, which hold for
+    /// offsets up to their own c_max (a pixel further out only skips less).
+    fn update_skip(&mut self, orbit: &[[f64; 2]], log2_units_per_height: f64, at_once: bool) -> Tables {
+        let near = |log2: f64| (log2_units_per_height - log2).abs() < 1.0;
+        if self.skip.as_ref().is_some_and(|skip| near(skip.log2_units_per_height)) {
+            self.making = None;
+            return Tables::Kept;
         }
-        let c_max = 2.0 * SKIP_NEAR * 2f64.powf(log2_units_per_height);
-        let tables = if c_max > 0.0 { skip_tables(&self.orbit, c_max) } else { None };
-        self.skip = Some(match tables {
-            Some(tables) => Skip {
-                log2_units_per_height,
-                c_max,
-                levels: tables.levels,
-                count: tables.count,
-                span: tables.span,
-                max_log_r: tables.max_log_r,
-                ab: float_texture(&tables.ab, SKIP_WIDTH, Format::RGBAF),
-                log_r: float_texture(&tables.log_r, SKIP_WIDTH, Format::RF),
-            },
-            None => Skip { log2_units_per_height, c_max, levels: 0, count: 0, span: 0, max_log_r: -1.0e30, ab: None, log_r: None },
-        });
+        if !self.making.as_ref().is_some_and(|making| near(making.log2_units_per_height)) {
+            let c_max = 2.0 * SKIP_NEAR * 2f64.powf(log2_units_per_height);
+            self.making = Some(Making { log2_units_per_height, c_max, tables: None, ab: None });
+        }
+        let making = self.making.as_mut().expect("the tables being made");
+        loop {
+            match (&making.tables, &making.ab) {
+                (None, _) => {
+                    let c_max = making.c_max;
+                    making.tables = Some(if c_max > 0.0 { skip_tables(orbit, c_max) } else { None });
+                }
+                (Some(Some(tables)), None) => making.ab = Some(float_texture(&tables.ab, SKIP_WIDTH, Format::RGBAF)),
+                (Some(tables), ab) => {
+                    let (log2_units_per_height, c_max) = (making.log2_units_per_height, making.c_max);
+                    self.skip = Some(match (tables, ab) {
+                        (Some(tables), Some(ab)) => Skip {
+                            log2_units_per_height,
+                            c_max,
+                            levels: tables.levels,
+                            count: tables.count,
+                            span: tables.span,
+                            max_log_r: tables.max_log_r,
+                            ab: ab.clone(),
+                            log_r: float_texture(&tables.log_r, SKIP_WIDTH, Format::RF),
+                        },
+                        _ => Skip { log2_units_per_height, c_max, levels: 0, count: 0, span: 0, max_log_r: -1.0e30, ab: None, log_r: None },
+                    });
+                    self.making = None;
+                    return Tables::Made;
+                }
+            }
+            if !at_once {
+                return Tables::Making;
+            }
+        }
     }
 }
 
@@ -609,15 +709,25 @@ pub struct ErMandelbrot {
     /// How far you see at scale 1 (drone meters), and the fog's color (linear)
     fog: f64,
     fog_color: [f64; 3],
-    reference: Option<Reference>,
-    /// The next reference's orbit, being iterated
-    job: Option<Orbit>,
-    /// The units a height the last reference below the drone was tried at and not taken
-    tried: Option<f64>,
+    /// The reference, the next one being iterated and the search for a better one (the engine's); the reference drawn
+    /// by, and the next one's drawing while it's made
+    references: References,
+    drawn: Option<Drawn>,
+    next: Option<Next>,
     /// A test's --over=<re>,<im>: the drone is held over that c (moved across the floor onto it every frame)
     over: Option<Fixed>,
     floor: Option<Gd<MeshInstance3D>>,
     material: Option<Gd<ShaderMaterial>>,
+    /// The palette and the way filaments are told (the map's "palette" and "smooth_filaments"), the shader drawn with
+    /// now, and each one made so far
+    look: Look,
+    shown_look: Option<Look>,
+    shaders: Vec<(Look, Gd<Shader>)>,
+    /// The rainbow's color cycles an iteration and palettes a second, and the color of what's finer than a pixel
+    /// (the map's "color_density", "color_speed" and "filament_glow")
+    color_density: f64,
+    color_speed: f64,
+    filament_glow: f64,
     /// Jump many iterations at once while a pixel's orbit stays close to the reference's (the map's "skip_ahead")
     skip_ahead: bool,
     log2_units_per_height: f64,
@@ -639,8 +749,10 @@ pub struct ErMandelbrot {
     low_camera: Option<Gd<Camera3D>>,
     low_floor: Option<Gd<MeshInstance3D>>,
     composite: Option<Gd<ShaderMaterial>>,
-    /// A test's: the drone held where it is, so the same view is drawn every frame
+    /// A test's: the drone held where it is, so the same view is drawn every frame; and the references held as they
+    /// are (no search, no orbit iterated), so a hand-over comes when it's let go
     frozen: bool,
+    references_held: bool,
     config: Option<Value>,
     config_frame: Configs,
     live: Live,
@@ -648,10 +760,64 @@ pub struct ErMandelbrot {
     drone: Drone,
     zoom_log10: f64,
     loops: i64,
-    orbits: u64,
+    /// What the references did (Counts), and the worst times a frame of each kind took
+    counts: Counts,
+    worst: Worst,
     spent: f64,
     ticks: u64,
     base: Base<Node3D>,
+}
+
+/// The next reference's drawing, made a piece a frame after it's taken (the frame it's taken iterated its orbit's last
+/// steps): its orbit's texture, then its skip-ahead tables a piece a frame (from a copy of its values: the engine may
+/// take another meanwhile); drawn by from the frame it's whole, the reference before drawn until then (it still holds:
+/// one that doesn't is replaced at once). One taken meanwhile is made next, so the drawing keeps up however often
+/// references are taken.
+enum Next {
+    Wanted,
+    Making { drawn: Drawn, values: Vec<[f64; 2]>, then: bool },
+}
+
+/// What the references did so far: references made at once (the first, and any too far or imprecise to keep),
+/// finished orbits taken and dropped, searches begun and their finds, and references drawn by (each new drawing)
+#[derive(Default)]
+struct Counts {
+    replaced: u64,
+    taken: u64,
+    dropped: u64,
+    searches: u64,
+    found: u64,
+    drawn: u64,
+}
+
+/// The time the frame's thread spent on a kind of frame: the worst (seconds), how many there were, how many took over a
+/// millisecond
+#[derive(Default, Clone, Copy)]
+struct Timing {
+    worst: f64,
+    frames: u64,
+    over: u64,
+}
+
+impl Timing {
+    fn add(&mut self, seconds: f64) {
+        (self.worst, self.frames, self.over) = (self.worst.max(seconds), self.frames + 1, self.over + u64::from(seconds > 0.001));
+    }
+}
+
+/// The frame's thread's time on the floor: whole ticks, and of the references' a frame that searched, one that
+/// iterated the next orbit (with its last steps, when it was taken or dropped), one that made a reference at once
+/// (after the first: the add-on iterates it all at once), one that made a piece of the next reference's drawing, one
+/// that made a piece of the tables for a new scale, and one that changed the look (its shader made the first time)
+#[derive(Default)]
+struct Worst {
+    tick: Timing,
+    search: Timing,
+    orbit: Timing,
+    replaced: Timing,
+    next: Timing,
+    tables: Timing,
+    look: Timing,
 }
 
 /// What the drone flies over, for the core's features: the floor, the plane z = 0
@@ -690,12 +856,18 @@ impl INode3D for ErMandelbrot {
             max_iterations: 200,
             fog: 23000.0,
             fog_color: [0.114, 0.352, 0.913],
-            reference: None,
-            job: None,
-            tried: None,
+            references: References::default(),
+            drawn: None,
+            next: None,
             over: None,
             floor: None,
             material: None,
+            look: Look { rainbow: false, smooth_filaments: false },
+            shown_look: None,
+            shaders: Vec::new(),
+            color_density: 0.03,
+            color_speed: 0.0,
+            filament_glow: 1.0,
             skip_ahead: true,
             log2_units_per_height: 0.0,
             resolution: 0.5,
@@ -710,6 +882,7 @@ impl INode3D for ErMandelbrot {
             low_floor: None,
             composite: None,
             frozen: false,
+            references_held: false,
             config: None,
             config_frame: configs(None),
             live: Live::none(),
@@ -717,7 +890,8 @@ impl INode3D for ErMandelbrot {
             drone: Drone::default(),
             zoom_log10: 0.0,
             loops: 0,
-            orbits: 0,
+            counts: Counts::default(),
+            worst: Worst::default(),
             spent: 0.0,
             ticks: 0,
             base,
@@ -735,12 +909,15 @@ impl INode3D for ErMandelbrot {
         self.hold_over();
         self.keep_in_range();
         self.update_reference();
-        if self.skip_ahead && let Some(reference) = self.reference.as_mut() {
-            reference.update_skip(self.log2_units_per_height);
-        }
+        self.show_look();
         self.draw();
         self.place_low();
-        self.spent += began.elapsed().as_secs_f64();
+        let spent = began.elapsed().as_secs_f64();
+        self.spent += spent;
+        // (the first ticks make the first reference, all at once, before anything is drawn: the map's load)
+        if self.ticks >= 10 {
+            self.worst.tick.add(spent);
+        }
         self.ticks += 1;
     }
 }
@@ -775,6 +952,12 @@ impl ErMandelbrot {
         self.resolution = number("resolution", 0.5);
         let flag = |name: &str, default: bool| data.get(name).and_then(|x| x.as_bool()).unwrap_or(default);
         (self.skip_ahead, self.auto_resolution) = (flag("skip_ahead", true), flag("auto_resolution", true));
+        // The colors, as the add-on's settings and its DEFAULTS: any palette but "earth" is the rainbow
+        let palette = data.get("palette").and_then(|p| p.as_str()).unwrap_or("earth");
+        self.look = Look { rainbow: palette != "earth", smooth_filaments: flag("smooth_filaments", false) };
+        self.color_density = number("color_density", 0.03);
+        self.color_speed = number("color_speed", 0.0);
+        self.filament_glow = number("filament_glow", 1.0);
         if let Some(color) = data.get("fog_color").and_then(|c| Some([c.get(0)?.as_f64()?, c.get(1)?.as_f64()?, c.get(2)?.as_f64()?])) {
             self.fog_color = color;
         }
@@ -803,12 +986,8 @@ impl ErMandelbrot {
         // The drone sized for its height: DRONE_HEIGHT of its meters over the floor (auto scale keeps it there)
         self.drone = Drone::new(self.live.flight.as_ref().ok(), camera, camera[2] / DRONE_HEIGHT);
         self.drone.set_host_clip_start(self.host_clip_start);
-        let mut shader = Shader::new_gd();
-        shader.set_code(&shader_code());
-        let mut material = ShaderMaterial::new_gd();
-        material.set_shader(&shader);
-        let c = self.fog_color;
-        material.set_shader_parameter("fog_color", &Vector3::new(c[0] as f32, c[1] as f32, c[2] as f32).to_variant());
+        // (its shader the look's: show_look())
+        let material = ShaderMaterial::new_gd();
         let mesh = ring_mesh();
         let mut floor = MeshInstance3D::new_alloc();
         floor.set_mesh(&mesh);
@@ -847,6 +1026,7 @@ impl ErMandelbrot {
         RenderingServer::singleton().connect("frame_pre_draw", &follow);
         (self.floor, self.material) = (Some(floor), Some(material));
         (self.low, self.low_camera, self.low_floor, self.composite) = (Some(low), Some(eye), Some(low_floor), Some(composite));
+        self.show_look();
         godot_print!("ErMandelbrot: {} (center {re} {im}i, {units:e} a meter, drone {:.0} m over it)", self.name, camera[2]);
         Ok(())
     }
@@ -880,8 +1060,12 @@ impl ErMandelbrot {
         self.loops += if s > 1.0 { 1 } else { -1 };
     }
 
-    /// A reference kept near the point below the drone (the add-on's Floor.update() and update_reference(), without
-    /// its search: the candidate is always the point below itself)
+    /// The reference kept near the point below the drone, and a longer-lived one searched for near it (the add-on's
+    /// Floor.update(): the engine's References, frame for frame). The frame's thread does a piece of work a frame: a
+    /// chunk of the search or of the next orbit, then once that's taken its texture, then its skip-ahead tables a
+    /// piece a frame (Next), the reference before drawn by until the new one's drawing is whole, so no frame draws by
+    /// half of each. One made at once (the first, or one replacing a reference that can't be drawn by any more) is
+    /// drawn by at once, its tables made in the same frame, as the add-on's.
     fn update_reference(&mut self) {
         let Some(mapping) = self.mapping.as_ref() else { return };
         let p = self.drone.shown().position;
@@ -889,61 +1073,118 @@ impl ErMandelbrot {
             return;
         }
         let log2_uph = mapping.log2_units() + p[2].log2();
-        let units_per_height = 2f64.powf(log2_uph);
         self.log2_units_per_height = log2_uph;
         self.zoom_log10 = (SET_WIDTH / 2.0).log10() - log2_uph * std::f64::consts::LOG10_2;
         self.max_iterations =
             ((self.iterations as f64 + self.iterations_per_decade * self.zoom_log10.max(0.0)) as usize).min(MAX_ITERATIONS);
-        let below = mapping.c_at([p[0], p[1]]);
-        let precision = needed_bits(log2_uph) + ORBIT_MARGIN;
-        // An orbit good for a decade more of zoom, so a dive asks for another only every decade
-        let limit = (self.max_iterations + self.iterations_per_decade as usize).min(MAX_ITERATIONS);
-        let state = self.reference.as_ref().map(|reference| {
-            let from = below.minus_scaled(&reference.c, 0);
-            let reach = from[0].hypot(from[1]) / units_per_height;
-            (reach, reference.c.bits - needed_bits(log2_uph), reference.escaped, reference.length)
-        });
-        let replace_now = match state {
-            None => true,
-            Some((reach, left, ..)) => reach > REFERENCE_LIMIT || left < ORBIT_MIN_MARGIN,
-        };
-        if replace_now {
-            // Iterated all at once: there's nothing to draw by until it's there
-            let mut job = Orbit::new(&below, precision, limit);
-            job.step(MAX_ITERATIONS + 2);
-            self.reference = Some(Reference::new(job));
-            (self.job, self.tried) = (None, None);
-            self.orbits += 1;
+        // The add-on's units a height: the units a meter times the height, none past float64's range (where it stops
+        // keeping the reference)
+        let units_per_height = ldexp(mapping.mantissa, mapping.exponent) * p[2];
+        if !(units_per_height > 0.0 && units_per_height.is_finite()) || (self.references_held && self.drawn.is_some()) {
             return;
         }
-        let Some((reach, left, escaped, length)) = state else { return };
-        // Too far, too short for the iterations the zoom needs now, or running low on bits: replaced as soon as the
-        // next one is ready
-        let needed = reach > REFERENCE_REACH || left < ORBIT_MARGIN / 2 || (!escaped && length - 1 < self.max_iterations);
-        if let Some(job) = self.job.as_mut() {
-            if job.step(ORBIT_STEPS) {
-                let candidate = Reference::new(self.job.take().expect("the job"));
-                if needed || candidate.length >= length {
-                    self.reference = Some(candidate);
-                    self.tried = None;
-                    self.orbits += 1;
+        let below = mapping.c_at([p[0], p[1]]);
+        let began = Instant::now();
+        let (had_search, had_job) = (self.references.search.is_some(), self.references.job.is_some());
+        let change = self.references.update(&below, units_per_height, self.max_iterations);
+        let Some(reference) = self.references.reference.as_ref() else { return };
+        let (searching, job) = (self.references.search.is_some(), self.references.job.is_some());
+        let (counts, worst) = (&mut self.counts, &mut self.worst);
+        match change {
+            Some(Handover::Replaced) => {
+                let mut drawn = Drawn::new(reference);
+                if self.skip_ahead {
+                    drawn.update_skip(&reference.values, log2_uph, true);
+                }
+                (self.drawn, self.next) = (Some(drawn), None);
+                if counts.replaced > 0 {
+                    worst.replaced.add(began.elapsed().as_secs_f64());
+                }
+                (counts.replaced, counts.drawn) = (counts.replaced + 1, counts.drawn + 1);
+                return;
+            }
+            Some(Handover::Taken) => {
+                // (this frame iterated its orbit's last steps: its drawing begins next frame, or once the one under
+                // way is drawn)
+                match self.next.as_mut() {
+                    Some(Next::Making { then, .. }) => *then = true,
+                    _ => self.next = Some(Next::Wanted),
+                }
+                counts.taken += 1;
+                worst.orbit.add(began.elapsed().as_secs_f64());
+                return;
+            }
+            None if had_job => {
+                counts.dropped += u64::from(!job);
+                worst.orbit.add(began.elapsed().as_secs_f64());
+            }
+            None if had_search || searching || job => {
+                // (a search begun and done in one frame leaves only its orbit)
+                counts.searches += u64::from(!had_search);
+                counts.found += u64::from(job);
+                worst.search.add(began.elapsed().as_secs_f64());
+            }
+            None => {}
+        }
+        // A piece of the next reference's drawing, or else of the tables for a new scale
+        let piece = Instant::now();
+        match self.next.take() {
+            Some(Next::Wanted) => {
+                let (drawn, values) = (Drawn::new(reference), reference.values.clone());
+                self.next = Some(Next::Making { drawn, values, then: false });
+                worst.next.add(piece.elapsed().as_secs_f64());
+            }
+            Some(Next::Making { mut drawn, values, then }) => {
+                if !self.skip_ahead || drawn.update_skip(&values, log2_uph, false) != Tables::Making {
+                    (self.drawn, counts.drawn) = (Some(drawn), counts.drawn + 1);
+                    self.next = then.then_some(Next::Wanted);
                 } else {
-                    self.tried = Some(units_per_height);
+                    self.next = Some(Next::Making { drawn, values, then });
+                }
+                worst.next.add(piece.elapsed().as_secs_f64());
+            }
+            None => {
+                if self.skip_ahead
+                    && let Some(drawn) = self.drawn.as_mut()
+                    && drawn.update_skip(&reference.values, log2_uph, false) != Tables::Kept
+                {
+                    worst.tables.add(piece.elapsed().as_secs_f64());
                 }
             }
+        }
+    }
+
+    /// The shader for the palette and filaments set put on the floor's material (both passes draw with it), made the
+    /// first time it's wanted
+    fn show_look(&mut self) {
+        if self.shown_look == Some(self.look) {
             return;
         }
-        // Off to the side of the drone, a reference gives way to the point below if that one lives as long: tried
-        // again only once the zoom has changed (where it didn't live as long, it won't a little further on either)
-        let retry = self.tried.is_none_or(|u| !(1.0 / RETRY_ZOOM < units_per_height / u && units_per_height / u < RETRY_ZOOM));
-        if needed || (reach > REFERENCE_NEAR && retry) {
-            self.job = Some(Orbit::new(&below, precision, limit));
+        let (look, began) = (self.look, Instant::now());
+        let shader = match self.shaders.iter().find(|(made, _)| *made == look) {
+            Some((_, shader)) => shader.clone(),
+            None => {
+                let mut shader = Shader::new_gd();
+                shader.set_code(&shader_code(look));
+                self.shaders.push((look, shader.clone()));
+                shader
+            }
+        };
+        if let Some(material) = self.material.as_mut() {
+            material.set_shader(&shader);
+            let c = self.fog_color;
+            material.set_shader_parameter("fog_color", &Vector3::new(c[0] as f32, c[1] as f32, c[2] as f32).to_variant());
         }
+        // (the map's own look, at its load, isn't a change)
+        if self.shown_look.is_some() {
+            self.worst.look.add(began.elapsed().as_secs_f64());
+        }
+        self.shown_look = Some(look);
     }
 
     /// The floor placed under the camera shown and its shader's values for this frame
     fn draw(&mut self) {
-        let (Some(mapping), Some(reference)) = (self.mapping.as_ref(), self.reference.as_ref()) else { return };
+        let (Some(mapping), Some(drawn)) = (self.mapping.as_ref(), self.drawn.as_ref()) else { return };
         let pose = self.drone.shown();
         let height = pose.position[2];
         let resolution = self.auto.current(self.resolution, self.auto_resolution);
@@ -976,7 +1217,7 @@ impl ErMandelbrot {
         let exponent = (mapping.log2_units() + height.log2()).floor() as i64;
         let units_scaled = ldexp(mapping.mantissa * height, mapping.exponent - exponent);
         let here = mapping.c_at([pose.position[0], pose.position[1]]);
-        let from_reference = here.minus_scaled(&reference.c, exponent);
+        let from_reference = here.minus_scaled(&drawn.c, exponent);
         let mut set = |name: &str, value: Variant| material.set_shader_parameter(name, &value);
         set("camera_from_reference", Vector2::new(from_reference[0] as f32, from_reference[1] as f32).to_variant());
         set("units_per_height", (units_scaled as f32).to_variant());
@@ -985,8 +1226,8 @@ impl ErMandelbrot {
         set("max_iterations", (self.max_iterations as i32).to_variant());
         set("min_iterations", (self.iterations as i32).to_variant());
         set("iterations_per_decade", (self.iterations_per_decade as f32).to_variant());
-        set("orbit_length", (reference.length as i32).to_variant());
-        let skip = reference.skip.as_ref().filter(|skip| skip_ahead && skip.levels > 0);
+        set("orbit_length", (drawn.length as i32).to_variant());
+        let skip = drawn.skip.as_ref().filter(|skip| skip_ahead && skip.levels > 0);
         set("skip_levels", (skip.map_or(0, |skip| skip.levels) as i32).to_variant());
         if let Some((skip, ab, log_r)) = skip.and_then(|skip| Some((skip, skip.ab.as_ref()?, skip.log_r.as_ref()?))) {
             set("skip_count", (skip.count as i32).to_variant());
@@ -997,9 +1238,14 @@ impl ErMandelbrot {
             set("skip_log_r", log_r.to_variant());
         }
         set("fog_heights", ((self.fog * pose.scale / height) as f32).to_variant());
-        if let Some(texture) = reference.texture.as_ref() {
+        if let Some(texture) = drawn.texture.as_ref() {
             set("orbit", texture.to_variant());
         }
+        // The rainbow's: where in its cycle the palette is now, by the clock as the add-on's (time.time())
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64());
+        set("color_phase", ((now * self.color_speed).rem_euclid(1.0) as f32).to_variant());
+        set("color_density", (self.color_density as f32).to_variant());
+        set("filament_glow", (self.filament_glow as f32).to_variant());
     }
 
     /// The lower resolution pass turned on or off for this frame, its viewport sized for its picture
@@ -1111,6 +1357,52 @@ impl ErMandelbrot {
         self.skip_ahead = on;
     }
 
+    /// The palette ("earth", or any other name for the rainbow, as the add-on's setting)
+    #[func]
+    fn set_palette(&mut self, palette: GString) {
+        self.look.rainbow = palette.to_string() != "earth";
+    }
+
+    /// The rainbow's color of filaments and bands finer than a pixel (its gray, 0, to white, 1), and whether filaments
+    /// are told by the distance estimate
+    #[func]
+    fn set_filaments(&mut self, glow: f64, smooth: bool) {
+        (self.filament_glow, self.look.smooth_filaments) = (glow, smooth);
+    }
+
+    /// The rainbow's color cycles an iteration and palettes a second
+    #[func]
+    fn set_colors(&mut self, density: f64, speed: f64) {
+        (self.color_density, self.color_speed) = (density, speed);
+    }
+
+    /// The references as they are (a test's): what they've done (each count), what's under way, the reference's length
+    /// and bits, and for each kind of frame (Worst) the worst time it took (ms), how many there were and how many took
+    /// over a millisecond
+    #[func]
+    fn reference_state(&self) -> VarDictionary {
+        let mut state = VarDictionary::new();
+        let r = &self.references;
+        let (c, w) = (&self.counts, &self.worst);
+        for (name, count) in [("replaced", c.replaced), ("taken", c.taken), ("dropped", c.dropped), ("searches", c.searches), ("found", c.found), ("drawn", c.drawn)] {
+            state.set(name, count as i64);
+        }
+        state.set("searching", r.search.is_some());
+        state.set("job", r.job.is_some());
+        state.set("job_needed", r.job_needed);
+        if let Some(reference) = r.reference.as_ref() {
+            state.set("length", reference.values.len() as i64);
+            state.set("escaped", reference.escaped);
+            state.set("bits", reference.c.bits);
+        }
+        for (name, timing) in [("tick", w.tick), ("search", w.search), ("orbit", w.orbit), ("replaced", w.replaced), ("next", w.next), ("tables", w.tables), ("look", w.look)] {
+            state.set(format!("worst_{name}_ms").as_str(), 1000.0 * timing.worst);
+            state.set(format!("{name}_frames").as_str(), timing.frames as i64);
+            state.set(format!("{name}_over_1ms").as_str(), timing.over as i64);
+        }
+        state
+    }
+
     /// A test's: the lower resolution pass taken through a lens of its own (the tangents of its half angles across and
     /// up) from a camera aside of the view's (camera heights, along the camera's axes), as a headset's pass is taken
     /// from between its eyes; tangents of 0 for the view's own lens again
@@ -1123,6 +1415,13 @@ impl ErMandelbrot {
     #[func]
     fn set_frozen(&mut self, on: bool) {
         self.frozen = on;
+    }
+
+    /// A test's: the references held as they are (true: no search, no orbit iterated, the reference drawn by kept),
+    /// so the frame a hand-over comes in is known
+    #[func]
+    fn set_references_held(&mut self, on: bool) {
+        self.references_held = on;
     }
 
     /// The click pressed: the floor is all there is to select, its scaling config applied again
@@ -1298,23 +1597,34 @@ impl ErMandelbrot {
     #[func]
     fn stats(&self) -> GString {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
-        let reference = self.reference.as_ref().map_or(String::from("no reference"), |r| {
-            format!("reference {} long{} at {} bits", r.length, if r.escaped { " (escaped)" } else { "" }, r.c.bits)
+        let reference = self.references.reference.as_ref().map_or(String::from("no reference"), |r| {
+            format!("reference {} long{} at {} bits", r.values.len(), if r.escaped { " (escaped)" } else { "" }, r.c.bits)
         });
+        let c = &self.counts;
+        let under_way = match (self.references.search.is_some(), self.references.job.is_some()) {
+            (true, _) => " (searching)",
+            (_, true) => " (one under way)",
+            _ => "",
+        };
         GString::from(
             format!(
-                "zoom 1e{:.1}, {} iterations, resolution {:.2}{}, skip-ahead {}, {reference}, {} orbits{}, {} loops, height {:.3e}, drone x{:.3e}, tick {:.2} ms",
+                "zoom 1e{:.1}, {} iterations, {}{}, resolution {:.2}{}, skip-ahead {}, {reference}, {} orbits ({} at once, {} taken of {} searches){under_way}, {} loops, height {:.3e}, drone x{:.3e}, tick {:.2} ms, worst tick {:.2} ms",
                 self.zoom_log10,
                 self.max_iterations,
+                if self.look.rainbow { "rainbow" } else { "earth" },
+                if self.look.smooth_filaments { " smooth" } else { "" },
                 self.drawn_resolution,
                 if self.auto_resolution { " auto" } else { "" },
-                self.reference.as_ref().and_then(|r| r.skip.as_ref()).filter(|_| self.skip_ahead).map_or(String::from("off"), |s| format!("{} levels", s.levels)),
-                self.orbits,
-                if self.job.is_some() { " (one under way)" } else { "" },
+                self.drawn.as_ref().and_then(|d| d.skip.as_ref()).filter(|_| self.skip_ahead).map_or(String::from("off"), |s| format!("{} levels", s.levels)),
+                c.replaced + c.taken,
+                c.replaced,
+                c.taken,
+                c.searches,
                 self.loops,
                 self.drone.pose.position[2],
                 self.drone.pose.scale,
-                ms
+                ms,
+                1000.0 * self.worst.tick.worst
             )
             .as_str(),
         )
