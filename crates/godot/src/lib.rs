@@ -18,6 +18,7 @@ mod mesh_data;
 mod planet;
 mod scene;
 mod sphere;
+mod window;
 mod workers;
 
 use dashu::integer::IBig;
@@ -58,6 +59,11 @@ unsafe impl ExtensionLibrary for EternalReturn {
         if stage == InitStage::Core && std::env::var_os("SDL_JOYSTICK_MFI").is_none() {
             // SAFETY: Godot's main thread at its first stage: no thread reads the environment yet
             unsafe { std::env::set_var("SDL_JOYSTICK_MFI", "0") };
+        }
+        // A test flight's window out of the way as early as an extension can (window.rs; main.gd hides it again once
+        // the application has finished coming to the front)
+        if stage == InitStage::Scene && window::is_test() {
+            window::hide_app();
         }
     }
 }

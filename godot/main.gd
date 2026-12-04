@@ -68,6 +68,16 @@ func _ready() -> void:
 	for argument in Args.user():
 		if argument.begins_with("--map="):
 			map_path = argument.trim_prefix("--map=")
+		# A test's window is kept out of the way: Godot comes to the front as it starts, over whatever is being typed
+		# in, so a test hides the application (ErWindow: the extension hides it at its start too; here again, after
+		# Godot has finished coming forward). macOS doesn't draw a hidden window, and Godot then draws nothing and
+		# sleeps between frames: told of an output besides the window, it draws every frame all the same
+		if argument.begins_with("--test=") and not Args.user().has("--show"):
+			DisplayServer.register_additional_output(self)
+			OS.low_processor_usage_mode_sleep_usec = 1
+			if ClassDB.class_exists("ErWindow"):
+				for wait in [0.0, 0.3, 1.0, 2.0]:
+					get_tree().create_timer(wait).timeout.connect(func() -> void: ClassDB.class_call_static("ErWindow", "hide_app"))
 	environment = Environment.new()
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = SKY
