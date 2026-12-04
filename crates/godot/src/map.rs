@@ -884,6 +884,29 @@ pub fn ints(value: &Value, name: &str) -> Result<Vec<i64>, String> {
         .collect()
 }
 
+/// The builds' tunables a map's constants hold (the engine's settle::Tunables, in its order: the add-on's schedule.py's
+/// and parts.py's), which a sphere map's frames read too
+pub fn tunables(constants: &Value) -> Result<Tunables, String> {
+    let t = floats(constants, "tunables")?;
+    if t.len() != 12 {
+        return Err("tunables: not twelve".into());
+    }
+    Ok(Tunables {
+        fade_steps: t[0],
+        fade_grain: t[1],
+        fade_hold: t[2],
+        ink: t[3],
+        urgent_share: t[4],
+        refresh: t[5],
+        view_reach: t[6],
+        urgency_time: t[7],
+        build_slack: t[8],
+        overbuilt: t[9],
+        split_follow: t[10],
+        write_faces: t[11] as i64,
+    })
+}
+
 pub fn number(value: &Value, name: &str) -> Result<f64, String> {
     field(value, name)?.as_f64().ok_or_else(|| format!("{name}: not a number"))
 }
@@ -1095,24 +1118,7 @@ impl Map {
             fade: floats(s, "fade")?,
         };
         let k_ = field(&data, "constants")?;
-        let t = floats(k_, "tunables")?;
-        if t.len() != 12 {
-            return Err("tunables: not twelve".into());
-        }
-        let tunables = Tunables {
-            fade_steps: t[0],
-            fade_grain: t[1],
-            fade_hold: t[2],
-            ink: t[3],
-            urgent_share: t[4],
-            refresh: t[5],
-            view_reach: t[6],
-            urgency_time: t[7],
-            build_slack: t[8],
-            overbuilt: t[9],
-            split_follow: t[10],
-            write_faces: t[11] as i64,
-        };
+        let tunables = tunables(k_)?;
         let measures = floats(k_, "measures")?;
         let constants = BuildConstants {
             cell_reach: number(k_, "cell_reach")? as i64,

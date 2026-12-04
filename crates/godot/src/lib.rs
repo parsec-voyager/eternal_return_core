@@ -243,7 +243,7 @@ impl INode3D for ErSurfaceMap {
         self.drone.set_host_clip_start(self.host_clip_start);
         self.surface = Some(self.surface_node(&map));
         if let Some(frames) = map.frames.as_ref() {
-            let made = frames::Frames::new(frames, &mut self.base_mut());
+            let made = frames::Frames::new(frames, &mut self.base_mut(), "ErSurfaceMap");
             self.frames = Some(made);
         }
         self.kept = Arc::new(Levels::default());
@@ -1106,19 +1106,21 @@ impl ErSurfaceMap {
         // The 3D frames, standing on the floor's surface (not pushed)
         if let (Some(frames_map), Some(frames)) = (map.frames.as_ref(), self.frames.as_mut()) {
             let here = frames::Here {
-                map: &map,
-                mesh: &map.mesh,
-                world: &world,
+                on: frames::Lattice::Surface(frames::Surface {
+                    map: &map,
+                    mesh: &map.mesh,
+                    world: &world,
+                    k: map.k,
+                    below: &found,
+                    kept: &kept,
+                    clock: self.clock,
+                }),
                 text: &text,
                 levels: self.levels,
-                k: map.k,
-                below: &found,
                 camera,
                 h: self.height,
                 clip_end,
                 detail: self.detail,
-                kept: &kept,
-                clock: self.clock,
             };
             let part = std::time::Instant::now();
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);

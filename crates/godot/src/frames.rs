@@ -20,6 +20,14 @@
 //! thread (never on the frame's: a level's tiles may wait for a cut), and its giant levels' windows are
 //! sub_giants::build on theirs. The pieces come out as a cells map's, and are instanced and placed the same way.
 //!
+//! A cube sphere map's (ErSphere: the add-on's parts_sphere.py) the same way again, with the engine's calls for the
+//! cube (the third lattice kind, [`Lattice::Sphere`]): a level's cells measured at the anchor in batches and kept by
+//! world text (sphere_pieces::cell_sizes, [`SphereKept`]), its pieces built round the lattice point nearest the point
+//! below the camera (sphere_pieces::build) on the level builder's thread, its giant levels' windows
+//! sphere_giants::build on theirs, each thread with a world of its own made from the text and its placers (the decimal
+//! places a coarse level's point is put at), and a build of another world placed by sphere_pieces::transform: exact
+//! from the two anchors, so a loop or a recenter doesn't move a piece. The pieces come out as a cells map's too.
+//!
 //! Not yet: a fade's sinking, and the view's reach (Blender's needs a map's builds on workers).
 
 use crate::map::Map;
@@ -30,20 +38,24 @@ use eternal_return_engine::chart::{Chart, V3};
 use eternal_return_engine::frames as due;
 use eternal_return_engine::layout::Solids;
 use eternal_return_engine::levels::{self, Levels};
-use eternal_return_engine::mesh::{Mesh, Whole};
+use eternal_return_engine::mesh::{Key, Mesh, Whole};
 use eternal_return_engine::mesh_giants::{self, GiantShape};
 use eternal_return_engine::mesh_pieces::{self, Pieces};
 use eternal_return_engine::motion::Motion;
 use eternal_return_engine::settle;
 use eternal_return_engine::smooth::Stop;
 use eternal_return_engine::solids::{Measures, Piece};
-use eternal_return_engine::{sub_giants, sub_pieces};
+use eternal_return_engine::sphere_pieces::{self, Cube, LazyPlacer};
+use eternal_return_engine::sphere_plan::Below as SphereBelow;
+use eternal_return_engine::sphere_world::{LEVEL_SHIFT, World as SphereWorld};
+use eternal_return_engine::{sphere_giants, sub_giants, sub_pieces};
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node3D, Shader, ShaderMaterial};
 use godot::prelude::*;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
 /// A level's instances in GRID x GRID chunks of each kind across the surface (write())
@@ -253,18 +265,161 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
     }))
 }
 
-/// A level's last build: the pieces (in their own units from the point built round), the world it was built in (and
-/// its levels) and where that world's map is in today's (for today's text: offset, scale)
+/// Levels whose cells are measured at a time going finer (parts.LEVEL_BATCH): a level's size is the same to the last
+/// bits only in the same batch, so the batches are the add-on's
+const LEVEL_BATCH: i64 = 8;
+/// A sphere's level whose cells are more than this many powers of 2 of a unit has no size in floats (the add-on's
+/// cell_sizes() raises): never measured, its cells taken as infinite
+const FLOAT_LEVELS: i64 = 1000;
+/// A sphere's giant level whose window is more than this many of its cells (by the add-on's measure in add_levels(),
+/// from the finest level's cells) isn't asked of sphere_giants: next to a cube corner the chart pinches the finest
+/// level's cells and a coarse level's window came to 1e13 of its cells, a lattice no walk finishes (the add-on's
+/// MemoryError). Its window is taken in with no faces.
+const GIANT_CELLS_MOST: f64 = 64.0;
+
+/// The cube a sphere map's frames stand on, one for the process (it keeps the whole lattices of its coarse levels)
+fn cube() -> &'static Cube {
+    static CUBE: OnceLock<Cube> = OnceLock::new();
+    CUBE.get_or_init(Cube::new)
+}
+
+/// A lattice point's key as the add-on's recorders write it: its kind (0 a mesh corner, 1 on an edge, 2 inside a
+/// face) and its numbers
+fn key_text(key: &Key) -> Vec<String> {
+    match key {
+        Key::Vertex(v) => vec!["0".into(), v.to_string(), "0".into(), "0".into()],
+        Key::Edge(e, t) => vec!["1".into(), e.to_string(), t.to_string(), "0".into()],
+        Key::Face(f, i, j) => vec!["2".into(), f.to_string(), i.to_string(), j.to_string()],
+    }
+}
+
+/// What a sphere map's frames keep on the frame's thread between ticks (the add-on's module-level caches): the world of
+/// the last text asked in (made from the text; its charts filled as they're asked), each level's cells measured in it
+/// (kept as measured: measured again in another batch, a size differs in the last bits), and the clock the drone's
+/// motion over the sphere is timed by. Its own world, not the sphere node's: what it fills is the frames' only.
+pub struct SphereKept {
+    world: RefCell<Option<(String, SphereWorld)>>,
+    sizes: RefCell<(String, BTreeMap<i64, f64>)>,
+    clock: Instant,
+}
+
+impl Default for SphereKept {
+    fn default() -> SphereKept {
+        SphereKept {
+            world: RefCell::new(None),
+            sizes: RefCell::new((String::new(), BTreeMap::new())),
+            clock: Instant::now(),
+        }
+    }
+}
+
+impl SphereKept {
+    /// f of the world of text (made if it's another's than the last), or None if the text isn't a cube sphere's world
+    fn with_world<T>(&self, text: &str, rho: f64, f: impl FnOnce(&mut SphereWorld) -> T) -> Option<T> {
+        let mut kept = self.world.borrow_mut();
+        if kept.as_ref().is_none_or(|(t, _)| t != text) {
+            *kept = Some((text.to_string(), SphereWorld::from_text(text, rho)?));
+        }
+        kept.as_mut().map(|(_, world)| f(world))
+    }
+
+    /// Levels' cells in the world of text measured together, those not yet (sphere_pieces::cell_sizes(); a level past
+    /// a float's range infinite, unmeasured; a batch that can't be placed, each level again alone, NaN if it can't be)
+    fn measure(&self, text: &str, rho: f64, n: i64, levels: &[i64]) {
+        let mut sizes = self.sizes.borrow_mut();
+        if sizes.0 != text {
+            *sizes = (text.to_string(), BTreeMap::new());
+        }
+        let mut batch: Vec<i64> = levels.iter().copied().filter(|l| !sizes.1.contains_key(l)).collect();
+        batch.sort();
+        batch.dedup();
+        for &level in &batch {
+            if n - level > FLOAT_LEVELS || level < 0 {
+                sizes.1.insert(level, f64::INFINITY);
+            }
+        }
+        batch.retain(|l| !sizes.1.contains_key(l));
+        if batch.is_empty() {
+            return;
+        }
+        match self.with_world(text, rho, |world| sphere_pieces::cell_sizes(world, &batch)).flatten() {
+            Some(measured) => sizes.1.extend(batch.iter().copied().zip(measured)),
+            None => {
+                for level in batch {
+                    let alone = self.with_world(text, rho, |world| sphere_pieces::cell_sizes(world, &[level])).flatten();
+                    sizes.1.insert(level, alone.and_then(|s| s.first().copied()).unwrap_or(f64::NAN));
+                }
+            }
+        }
+    }
+
+    /// A level's cells where the drone is (map units), measured if it isn't yet with the LEVEL_BATCH levels from it
+    /// (parts.wanted_levels()'s batches, going finer)
+    fn size(&self, text: &str, rho: f64, n: i64, level: i64) -> f64 {
+        let known = {
+            let sizes = self.sizes.borrow();
+            if sizes.0 == text { sizes.1.get(&level).copied() } else { None }
+        };
+        known.unwrap_or_else(|| {
+            self.measure(text, rho, n, &(level..level + LEVEL_BATCH).collect::<Vec<_>>());
+            self.sizes.borrow().1.get(&level).copied().unwrap_or(f64::NAN)
+        })
+    }
+
+    /// Where the map of the world of text `then` is in today's (text): its origin then and how much bigger map units are
+    /// now (sphere_pieces::transform())
+    pub fn transform(&self, text: &str, rho: f64, then: &str) -> Option<(V3, f64)> {
+        self.with_world(text, rho, |world| sphere_pieces::transform(world, then)).flatten()
+    }
+}
+
+/// A builder thread's sphere world and its placers: the world of the last text asked in (made from it, its charts
+/// filled as they're asked: a thread's own) and its placers by digits (a placer works its directions out once, so
+/// one made for every build would work them out again)
+#[derive(Default)]
+struct SphereWorlds {
+    world: Option<(String, SphereWorld)>,
+    placers: Vec<(usize, LazyPlacer)>,
+}
+
+impl SphereWorlds {
+    /// The world of text and its placer for the drone h map units over the sphere
+    fn get(&mut self, text: &str, rho: f64, h: f64) -> Result<(&mut SphereWorld, &mut LazyPlacer), String> {
+        let SphereWorlds { world, placers } = self;
+        if world.as_ref().is_none_or(|(t, _)| t != text) {
+            let made = SphereWorld::from_text(text, rho).ok_or_else(|| format!("no cube sphere's world in {text:?}"))?;
+            *world = Some((text.to_string(), made));
+            placers.clear();
+        }
+        let (_, world) = world.as_mut().expect("made above");
+        let placer = LazyPlacer::new(world.n, world.rho, h);
+        let at = match placers.iter().position(|(digits, _)| *digits == placer.digits) {
+            Some(at) => at,
+            None => {
+                placers.push((placer.digits, placer));
+                placers.len() - 1
+            }
+        };
+        Ok((world, &mut placers[at].1))
+    }
+}
+
+/// A level's last build: the pieces (in their own units from the point built round), the world it was built in (a
+/// surface map's, and its levels: a sphere's is its text) and where that world's map is in today's (for today's text:
+/// offset, scale)
 struct Built {
     pieces: Pieces,
-    world: Arc<World>,
+    world: Option<Arc<World>>,
     levels: i64,
     placed: Option<(String, V3, f64)>,
     /// What it was built from (drawn()): its world's text, and on a substitution map the drone's foot it was built
-    /// round (map units of that world) and the corner nearest it (its face and ring offset from the face's root)
+    /// round (map units of that world) and the corner nearest it (its face and ring offset from the face's root), on a
+    /// sphere the camera it was asked for (map units of that world) and the lattice point nearest the point below it
     text: String,
     foot: Option<V3>,
     corner: Option<(i64, [i64; 4])>,
+    camera: Option<V3>,
+    key: Option<Vec<String>>,
 }
 
 /// A level object (the add-on's pool of them, "count"): the level it holds, its posts' and beams' instances, its build
@@ -282,6 +437,8 @@ struct Slot {
 /// The map's frames as drawn: the level objects, the boundary between the giant levels and the instanced ones, and the
 /// last tick's numbers (stats())
 pub struct Frames {
+    /// The node's class, which its warnings name
+    host: &'static str,
     slots: Vec<Slot>,
     meshes: Vec<Gd<ArrayMesh>>,
     /// The levels kept whole: their whole lattices, made once (surface.Topology.level_lattice())
@@ -296,11 +453,12 @@ pub struct Frames {
     pub built: usize,
     /// A substitution map's builds that found no corner near the drone (asked again, as the add-on's are)
     pub again: u64,
-    /// The ticks' time (ms): all of them, the most a tick took and the most a build took
+    /// The ticks' time (ms): all of them, the most a tick took, the most a build took and the last tick's
     pub ticks: u64,
     pub total_ms: f64,
     pub most_ms: f64,
     pub most_build_ms: f64,
+    pub last_ms: f64,
     /// The last tick's writes of its instanced levels (ms)
     pub write_ms: f64,
 }
@@ -312,31 +470,65 @@ impl Frames {
     }
 }
 
-/// What the tick needs of the map this frame: its mesh and chart, the world now (its text and levels) and the point
-/// below the camera, the camera (map units), the drone's height over the surface and the clip end (map units)
+/// What the tick needs of the map this frame: what the frames stand on, the world now (its text, and its level: a
+/// surface map's levels, a sphere's n), the camera (map units), the drone's height over the surface and the clip end
+/// (map units)
 pub struct Here<'a> {
-    pub map: &'a Arc<Map>,
-    pub mesh: &'a Mesh,
-    pub world: &'a Arc<World>,
+    pub on: Lattice<'a>,
     pub text: &'a str,
     pub levels: i64,
-    pub k: i64,
-    pub below: &'a Below,
     pub camera: V3,
     pub h: f64,
     pub clip_end: f64,
     /// The host's Detail (a share of 1): each level built out to that share of its cells
     pub detail: f64,
-    /// A substitution map's kept levels (the floor's: its workers', the tick's and the frames' builds' alike), and the
-    /// tick's clock they're told the time by
+}
+
+/// What a map's frames stand on: a surface map's mesh (its cells' lattice, or a substitution rule's tiles) or a cube
+/// sphere's cube (the add-on's surface.MeshLattice and parts_sphere.SphereLattice)
+pub enum Lattice<'a> {
+    Surface(Surface<'a>),
+    Sphere(Sphere<'a>),
+}
+
+/// A surface map's: its mesh and chart, the world now (k x k cells a level) and the point below the camera, a
+/// substitution map's kept levels (the floor's: its workers', the tick's and the frames' builds' alike) and the tick's
+/// clock they're told the time by
+pub struct Surface<'a> {
+    pub map: &'a Arc<Map>,
+    pub mesh: &'a Mesh,
+    pub world: &'a Arc<World>,
+    pub k: i64,
+    pub below: &'a Below,
     pub kept: &'a Arc<Levels>,
     pub clock: Instant,
 }
 
+/// A cube sphere map's: its frames, the map units a unit, what the frame's thread keeps of its worlds, and the point
+/// of the sphere straight below the camera (map units)
+pub struct Sphere<'a> {
+    pub frames: &'a Arc<FramesMap>,
+    pub rho: f64,
+    pub kept: &'a SphereKept,
+    pub below: V3,
+}
+
 impl Here<'_> {
-    /// The world as the kept levels are asked in
-    fn levels_here(&self) -> levels::Here<'_> {
-        levels::Here { text: self.text, world: self.world, levels: self.levels }
+    /// The world as a surface map's kept levels are asked in
+    fn levels_here<'b>(&'b self, surface: &'b Surface) -> levels::Here<'b> {
+        levels::Here { text: self.text, world: surface.world, levels: self.levels }
+    }
+
+    /// Where a build's map is in today's ((offset, scale): its origin here, how much bigger its units are): a surface
+    /// map's from the world it was built in (its levels), a sphere's from its world's text, exactly from the anchors
+    fn place(&self, world: Option<&Arc<World>>, levels: i64, text: &str) -> Option<(V3, f64)> {
+        match &self.on {
+            Lattice::Surface(s) => {
+                let (world, chart) = (world?, s.map.chart());
+                s.map.asked(|| s.world.place_of(&chart, world, s.k, self.levels, levels)).ok()
+            }
+            Lattice::Sphere(s) => s.kept.transform(self.text, s.rho, text),
+        }
     }
 }
 
@@ -363,7 +555,8 @@ impl Frames {
                 Some(serde_json::json!({
                     "level": level, "posts": posts, "beams": p.kinds.len() - posts, "radius": radius,
                     "world": built.text, "levels": built.levels, "foot": built.foot.map(|f| bits(&f)),
-                    "corner": built.corner, "origin": bits(&p.origin), "scale": p.scale.to_bits(),
+                    "corner": built.corner, "camera": built.camera.map(|c| bits(&c)), "key": built.key,
+                    "origin": bits(&p.origin), "scale": p.scale.to_bits(),
                 }))
             })
             .collect();
@@ -381,11 +574,13 @@ impl Frames {
             "shown": shown, "pieces": self.pieces, "giants": giants, "boundary": self.boundary,
             "windows": self.giants.built, "window_most_ms": self.giants.most_ms, "again": self.again,
             "build_most_ms": self.most_build_ms, "tick_most_ms": self.most_ms,
+            "asked": self.builder.as_ref().map_or(0, |b| b.asked.len()), "window_asked": self.giants.pending,
         })
     }
 
-    /// The level objects, made under parent (the map's node: Blender's axes), and the pieces' meshes
-    pub fn new(map: &FramesMap, parent: &mut Gd<Node3D>) -> Frames {
+    /// The level objects, made under parent (the map's node: Blender's axes), and the pieces' meshes; host the node's
+    /// class, which the frames' warnings name
+    pub fn new(map: &FramesMap, parent: &mut Gd<Node3D>, host: &'static str) -> Frames {
         let mut shader = Shader::new_gd();
         shader.set_code(&crate::material_code(SHADER));
         let mut material = ShaderMaterial::new_gd();
@@ -431,6 +626,7 @@ impl Frames {
             .spawn(move || giant_worker(asked, finished))
             .expect("a thread for the giant levels");
         let giants = Giants {
+            host,
             jobs,
             done,
             pending: false,
@@ -448,6 +644,7 @@ impl Frames {
             write_ms: 0.0,
         };
         Frames {
+            host,
             slots,
             meshes,
             wholes: Default::default(),
@@ -462,6 +659,7 @@ impl Frames {
             total_ms: 0.0,
             most_ms: 0.0,
             most_build_ms: 0.0,
+            last_ms: 0.0,
             write_ms: 0.0,
         }
     }
@@ -475,36 +673,48 @@ impl Frames {
         // The giant levels' window builds finished on their thread, taken in first: a level they hand over to the
         // giant levels is hidden in this same tick (sinking)
         let landed = self.giants.land();
-        let (h, k) = (here.h, here.k);
-        let chart = here.map.chart();
+        let h = here.h;
         let window = map.window * here.clip_end;
         let exact_from = exact_ratio(map, window / h);
         // A substitution map's rule: its frames stand on its levels' tiles
-        let rule = here.map.rule_floor.as_ref().map(|floor| floor.rule);
+        let rule = match &here.on {
+            Lattice::Surface(s) => s.map.rule_floor.as_ref().map(|floor| floor.rule),
+            Lattice::Sphere(_) => None,
+        };
         // Each level's cells where the drone is (surface.cell_sizes()): at the anchor where the face folds flat there.
         // A rule's level's, its tiles' edge on the face below (parts_substitution's cell_sizes()), measured from the
         // level whose tiles are about a map unit at the anchor (its unit_level()), a level the rule's loop factor finer
-        // than the next coarser.
-        let (b, w) = (here.below, here.world);
-        let (unit, from, ratio) = match rule {
-            Some(rule) => {
-                let edge = here.map.chart.edge_size(w.face);
+        // than the next coarser. A sphere's measured at the anchor (parts_sphere's cell_sizes(): the chart changes
+        // them smoothly and little between the anchor and the drone, which the anchor follows), from the level whose
+        // cells are about a unit there, measured alone as the add-on's are, 2 times the next finer's.
+        let (from, ratio, size): (i64, f64, Box<dyn Fn(i64) -> f64 + '_>) = match (&here.on, rule) {
+            (Lattice::Surface(s), Some(rule)) => {
+                let (b, w) = (s.below, s.world);
+                let edge = s.map.chart.edge_size(w.face);
                 let level = ((w.rho * edge).ln() + here.levels as f64 * std::f64::consts::LN_2) / rule.log_loop;
-                (here.map.chart.edge_size(b.face), (level.floor() as i64).max(0), rule.loop_factor)
+                let unit = s.map.chart.edge_size(b.face);
+                let (rho, levels) = (w.rho, here.levels);
+                let size = move |level: i64| sub_pieces::cell_size(rule, rho, unit, levels, level);
+                ((level.floor() as i64).max(0), rule.loop_factor, Box::new(size))
             }
-            None => {
-                let mut unit = level_cell(here, b.face, &b.base.0, &b.base.1);
+            (Lattice::Surface(s), None) => {
+                let (b, w) = (s.below, s.world);
+                let mut unit = level_cell(s, b.face, &b.base.0, &b.base.1);
                 if !(unit > 0.0 && unit.is_finite()) {
-                    unit = level_cell(here, w.face, &w.u, &w.v);
+                    unit = level_cell(s, w.face, &w.u, &w.v);
                 }
-                (unit, here.levels, k as f64)
+                let (k, levels) = (s.k as f64, here.levels);
+                (here.levels, k, Box::new(move |level: i64| unit * k.powf((levels - level) as f64)))
+            }
+            (Lattice::Sphere(s), _) => {
+                let unit = here.levels + LEVEL_SHIFT;
+                s.kept.measure(here.text, s.rho, here.levels, &[unit]);
+                let (kept, text, rho, n) = (s.kept, here.text, s.rho, here.levels);
+                (unit, 2.0, Box::new(move |level: i64| kept.size(text, rho, n, level)))
             }
         };
-        let size = |level: i64| match rule {
-            Some(rule) => sub_pieces::cell_size(rule, w.rho, unit, here.levels, level),
-            None => unit * (k as f64).powf((here.levels - level) as f64),
-        };
-        let wanted = wanted_levels(map, &size, from, ratio, h, 2.0 * exact_from * h);
+        let size = &*size;
+        let wanted = wanted_levels(map, size, from, ratio, h, 2.0 * exact_from * h);
         let (first, kept_low) = (map.first, exact_from * h);
         // The boundary (parts.settle()): a level is giant once its cells are 2 exact_from drone heights, instanced again
         // under exact_from, handed over from the boundary down once built
@@ -555,8 +765,8 @@ impl Frames {
                 slot.level = Some(level);
             }
         }
-        // The level builder's builds finished since the last tick, taken in (a smooth map's, a substitution map's):
-        // placed in today's map just below, as any build made in an earlier world
+        // The level builder's builds finished since the last tick, taken in (a smooth map's, a substitution map's, a
+        // sphere's): placed in today's map just below, as any build made in an earlier world
         if let Some(mut builder) = self.builder.take() {
             while let Ok(done) = builder.done.try_recv() {
                 builder.asked.remove(&done.level);
@@ -565,7 +775,7 @@ impl Frames {
                 match done.built {
                     // (a substitution map's level with no corner near the drone: built again, as the add-on's is)
                     Err(error) if error.starts_with(sub_pieces::NO_CORNERS) => self.again += 1,
-                    Ok((pieces, corner, buffers)) => {
+                    Ok((made, buffers)) => {
                         let (kind, units) =
                             if done.radius.is_infinite() { ("parts whole", 1.0) } else { ("parts", done.radius * done.radius) };
                         motion.costs.took(kind, Some(done.ran), units);
@@ -573,19 +783,21 @@ impl Frames {
                         write(slot, &self.meshes, &buffers, map.phase(done.level) * 2);
                         self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                         slot.built = Some(Built {
-                            pieces,
+                            pieces: made.pieces,
                             world: done.world,
                             levels: done.levels,
                             placed: None,
                             text: done.text,
                             foot: done.foot,
-                            corner,
+                            corner: made.corner,
+                            camera: done.camera,
+                            key: made.key,
                         });
                         slot.failed = None;
                         self.built += 1;
                     }
                     Err(error) => {
-                        godot_warn!("ErSurfaceMap: frames level {} failed: {error}", done.level);
+                        godot_warn!("{}: frames level {} failed: {error}", self.host, done.level);
                         slot.failed = Some(done.text);
                     }
                 }
@@ -597,21 +809,35 @@ impl Frames {
             if let Some(built) = slot.built.as_mut()
                 && built.placed.as_ref().is_none_or(|(text, ..)| text != here.text)
             {
-                match here.map.asked(|| here.world.place_of(&chart, &built.world, k, here.levels, built.levels)) {
-                    Ok((offset, scale)) => built.placed = Some((here.text.to_string(), offset, scale)),
-                    Err(_) => {
+                match here.place(built.world.as_ref(), built.levels, &built.text) {
+                    Some((offset, scale)) => built.placed = Some((here.text.to_string(), offset, scale)),
+                    None => {
                         slot.built = None;
                     }
                 }
             }
         }
+        // The drone's motion over the surface, by the point below it: a surface map's floor measures it each tick; a
+        // sphere's frames do. (The add-on's sphere measures the camera, whose offset along the surface is the point
+        // below's while the drone is low; over the globe, radii up, a level's centre half a cell off the point below put
+        // the camera cells off it, and the level was built again every tick.)
+        let ground = match &here.on {
+            Lattice::Surface(s) => s.below.foot.map(|x| x * s.world.rho),
+            Lattice::Sphere(s) => {
+                let now = s.kept.clock.elapsed().as_secs_f64();
+                let placed = |last: &eternal_return_engine::motion::Last| {
+                    s.kept.transform(here.text, s.rho, &last.world).unwrap_or(([f64::NAN; 3], f64::NAN))
+                };
+                motion.velocity(here.text, s.below, h, now, true, placed);
+                s.below
+            }
+        };
         let velocity = motion
             .last
             .as_ref()
             .filter(|last| last.world == here.text)
             .map_or([0.0; 3], |last| last.relative.map(|v| v * h));
         let speed = (velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]).sqrt();
-        let ground = here.below.foot.map(|x| x * here.world.rho);
         let tick = due::Tick {
             h,
             q: here.camera,
@@ -658,20 +884,22 @@ impl Frames {
                         scale: *scale,
                     })
                 });
-                // (the first level's reach: the cells the view needs of it)
+                // (the first level's reach: the cells the view needs of it; a sphere's coarsest whole if it's kept
+                // whole, else out to "build", as the add-on's SphereLattice.first_radius())
                 let cells = window / size(level) + map.margin;
-                let first_radius = match rule {
+                let first_radius = match (&here.on, rule) {
                     _ if level != first => 0.0,
-                    Some(rule) => sub_pieces::first_radius(
+                    (Lattice::Surface(s), Some(rule)) => sub_pieces::first_radius(
                         rule,
                         here.levels,
-                        here.mesh.len(),
+                        s.mesh.len(),
                         level,
                         map.build,
                         cells,
                         map.first_reach,
                     ),
-                    None => self.first_radius(map, here, level, cells),
+                    (Lattice::Surface(s), None) => self.first_radius(map, s, level, cells),
+                    (Lattice::Sphere(_), _) => cube().first_radius(level, tick.build),
                 };
                 Some(due::Level { level, size: size(level), early: None, first_radius, built })
             })
@@ -686,40 +914,57 @@ impl Frames {
                 continue;
             }
             // A substitution map's level is built round the drone's foot (its cells the tiles' edge at the anchor's
-            // face, which the tiles' window is measured by), a cells map's round its lattice point below
-            let round = match rule {
-                Some(rule) => Round::Foot {
-                    foot: here.below.foot.map(|x| x * w.rho),
-                    cell: sub_pieces::cell_size(rule, w.rho, here.map.chart.edge_size(w.face), here.levels, asked.level),
-                    kept: here.kept.clone(),
-                    clock: here.clock,
+            // face, which the tiles' window is measured by), a cells map's round its lattice point below, a sphere's
+            // round the lattice point nearest the point below the camera (found on the builder's thread)
+            let on = match (&here.on, rule) {
+                (Lattice::Surface(s), Some(rule)) => On::Surface {
+                    map: s.map.clone(),
+                    world: s.world.clone(),
+                    round: Round::Foot {
+                        foot: s.below.foot.map(|x| x * s.world.rho),
+                        cell: sub_pieces::cell_size(
+                            rule,
+                            s.world.rho,
+                            s.map.chart.edge_size(s.world.face),
+                            here.levels,
+                            asked.level,
+                        ),
+                        kept: s.kept.clone(),
+                        clock: s.clock,
+                    },
                 },
-                None => {
-                    let Some(point) = mesh_pieces::lattice_point(here.mesh, here.below, here.levels, k, asked.level)
+                (Lattice::Surface(s), None) => {
+                    let Some(point) = mesh_pieces::lattice_point(s.mesh, s.below, here.levels, s.k, asked.level)
                     else {
                         continue;
                     };
-                    Round::Point(point)
+                    On::Surface { map: s.map.clone(), world: s.world.clone(), round: Round::Point(point) }
                 }
+                (Lattice::Sphere(s), _) => On::Sphere { frames: s.frames.clone(), rho: s.rho, q: here.camera, h },
             };
-            if here.map.smooth.is_some() || rule.is_some() {
-                // On a smooth map or a substitution map, asked of the level builder's thread (one ask a level at a time)
+            let threaded = match &here.on {
+                Lattice::Surface(s) => s.map.smooth.is_some() || rule.is_some(),
+                Lattice::Sphere(_) => true,
+            };
+            if threaded {
+                // On a smooth map, a substitution map or a sphere, asked of the level builder's thread (one ask a level
+                // at a time)
                 let builder = self.builder.get_or_insert_with(LevelBuilder::new);
                 if builder.asked.insert(asked.level) {
                     // (a substitution map's need of the level's tiles told the kept levels before the build is queued,
                     // as the add-on's pieces_job() does: a cut of the level is as wide as the builds lately asking want)
-                    if let Round::Foot { foot, cell, kept, clock } = &round {
+                    if let (Lattice::Surface(s), On::Surface { round: Round::Foot { foot, cell, kept, clock }, .. }) =
+                        (&here.on, &on)
+                    {
                         let now = clock.elapsed().as_secs_f64();
-                        sub_pieces::want(kept, &here.levels_here(), asked.level, *foot, asked.radius, *cell, now);
+                        sub_pieces::want(kept, &here.levels_here(s), asked.level, *foot, asked.radius, *cell, now);
                     }
                     let job = LevelJob {
-                        map: here.map.clone(),
-                        world: here.world.clone(),
+                        on,
                         levels: here.levels,
                         text: here.text.to_string(),
                         level: asked.level,
                         radius: asked.radius,
-                        round,
                     };
                     if builder.jobs.send(job).is_err() {
                         builder.asked.remove(&asked.level);
@@ -727,26 +972,30 @@ impl Frames {
                 }
                 continue;
             }
-            let Round::Point(center) = round else { continue };
+            let (Lattice::Surface(s), On::Surface { round: Round::Point(center), .. }) = (&here.on, &on) else {
+                continue;
+            };
+            let chart = s.map.chart();
             let began = Instant::now();
-            if mesh_pieces::is_whole(here.mesh, &center.3, map.global_points) && !self.wholes.contains_key(&asked.level)
-            {
-                match here.map.asked(|| here.mesh.whole(&chart, &center.3)) {
+            if mesh_pieces::is_whole(s.mesh, &center.3, map.global_points) && !self.wholes.contains_key(&asked.level) {
+                match s.map.asked(|| s.mesh.whole(&chart, &center.3)) {
                     Ok(whole) => {
                         self.wholes.insert(asked.level, whole);
                     }
-                    Err(error) => godot_warn!("ErSurfaceMap: frames level {}'s whole lattice: {error:?}", asked.level),
+                    Err(error) => {
+                        godot_warn!("{}: frames level {}'s whole lattice: {error:?}", self.host, asked.level)
+                    }
                 }
             }
-            let built = here.map.asked(|| {
+            let built = s.map.asked(|| {
                 mesh_pieces::build(
-                    here.mesh,
+                    s.mesh,
                     &chart,
-                    here.world,
+                    s.world,
                     here.levels,
-                    k,
+                    s.k,
                     asked.level,
-                    &center,
+                    center,
                     asked.radius,
                     &map.solids,
                     map.posts,
@@ -769,18 +1018,20 @@ impl Frames {
                     self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                     slot.built = Some(Built {
                         pieces,
-                        world: here.world.clone(),
+                        world: Some(s.world.clone()),
                         levels: here.levels,
                         placed: Some((here.text.to_string(), [0.0; 3], 1.0)),
                         text: here.text.to_string(),
                         foot: None,
                         corner: None,
+                        camera: None,
+                        key: None,
                     });
                     slot.failed = None;
                     self.built += 1;
                 }
                 Err(error) => {
-                    godot_warn!("ErSurfaceMap: frames level {} failed: {error:?}", asked.level);
+                    godot_warn!("{}: frames level {} failed: {error:?}", self.host, asked.level);
                     slot.failed = Some(here.text.to_string());
                 }
             }
@@ -798,7 +1049,8 @@ impl Frames {
             boundary -= 1;
         }
         self.boundary = (!wanted.is_empty()).then_some(boundary);
-        // Every built instanced level placed about the camera; a rising one not handed over yet stays hidden
+        // Every built instanced level placed about the camera; a rising one not handed over yet stays hidden, as does
+        // one whose point isn't a number here (a sphere's past a float's range)
         let (mut shown, mut pieces) = (0, 0);
         for slot in &mut self.slots {
             let visible = match (slot.level, slot.built.as_ref()) {
@@ -808,12 +1060,15 @@ impl Frames {
                     let (_, offset, scale) = built.placed.as_ref().expect("placed above");
                     let p = &built.pieces;
                     let at = [0, 1, 2].map(|i| offset[i] + scale * p.origin[i] - here.camera[i]);
-                    let size = (scale * p.scale) as f32;
-                    slot.node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
-                    slot.node.set_scale(Vector3::splat(size));
-                    shown += 1;
-                    pieces += p.kinds.len();
-                    true
+                    let size = scale * p.scale;
+                    let finite = at.iter().all(|x| x.is_finite()) && size.is_finite() && size > 0.0;
+                    if finite {
+                        slot.node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
+                        slot.node.set_scale(Vector3::splat(size as f32));
+                        shown += 1;
+                        pieces += p.kinds.len();
+                    }
+                    finite
                 }
                 _ => false,
             };
@@ -823,18 +1078,19 @@ impl Frames {
         }
         (self.shown, self.pieces) = (shown, pieces);
         let giant = if wanted.is_empty() { 0..0 } else { first..boundary };
-        self.giants.tick(map, here, giant, &size, window, exact_from, motion.descent, landed);
+        self.giants.tick(map, here, giant, size, window, exact_from, motion.descent, landed);
         let took = 1000.0 * start.elapsed().as_secs_f64();
         self.ticks += 1;
         self.total_ms += took;
         self.most_ms = self.most_ms.max(took);
+        self.last_ms = took;
     }
 
-    /// How far the coarsest level is built, in its cells (surface.MeshLattice.first_radius()): whole if it's small,
-    /// else out to what reaches the window (wanted cells), a power of 2 of them, at most FIRST_REACH
-    fn first_radius(&self, map: &FramesMap, here: &Here, level: i64, wanted: f64) -> f64 {
-        let m = dashu::integer::IBig::from(here.k).pow(level.max(0) as usize);
-        if mesh_pieces::is_whole(here.mesh, &m, map.global_points) {
+    /// How far a cells map's coarsest level is built, in its cells (surface.MeshLattice.first_radius()): whole if it's
+    /// small, else out to what reaches the window (wanted cells), a power of 2 of them, at most FIRST_REACH
+    fn first_radius(&self, map: &FramesMap, surface: &Surface, level: i64, wanted: f64) -> f64 {
+        let m = dashu::integer::IBig::from(surface.k).pow(level.max(0) as usize);
+        if mesh_pieces::is_whole(surface.mesh, &m, map.global_points) {
             return f64::INFINITY;
         }
         if wanted <= map.build || wanted.is_nan() {
@@ -931,12 +1187,13 @@ fn wanted_levels(map: &FramesMap, size: &dyn Fn(i64) -> f64, levels: i64, ratio:
         return Vec::new();
     }
     let start = map.first.max(levels - steps.floor() as i64);
-    // Measured from start, finer until a level's cells are under low (and the world's own level)
+    // Measured from start, finer until a level's cells are under low (and the world's own level; a level that can't
+    // be measured, a sphere's whose batch couldn't be placed, ends it too)
     let mut measured: Vec<i64> = Vec::new();
     let mut level = start;
     while measured.len() < 100_000 {
         measured.push(level);
-        if size(level) < low {
+        if !(size(level) >= low) {
             break;
         }
         level += 1;
@@ -953,40 +1210,46 @@ fn wanted_levels(map: &FramesMap, size: &dyn Fn(i64) -> f64, levels: i64, ratio:
     }
 }
 
-/// A giant levels' window build asked of their thread: the map, the world it's for (and its levels and text), a
-/// substitution map's kept levels, the point below and the camera (map units) then, the drone's height, the view's
-/// window and each level's (level, window, its cells' size: map units)
+/// A giant levels' window build asked of their thread: what the frames stand on, the world it's for (its levels and
+/// text), the camera (map units) then, the drone's height, the view's window and each level's (level, window, its
+/// cells' size: map units)
 struct GiantJob {
-    map: Arc<Map>,
-    world: Arc<World>,
+    on: GiantOn,
     levels: i64,
     text: String,
-    kept: Arc<Levels>,
-    below: Below,
     camera: V3,
     h: f64,
     view: f64,
     windows: Vec<(i64, f64, f64)>,
 }
 
-/// A window build finished: what it was asked for, and its levels (or why it failed), each level's faces laid out as
-/// its mesh's surface (on the thread: a giant level is tens of thousands of faces, and laid out on the frame's thread
-/// it was a dive's worst frame), and how long it ran (s)
+/// What a window build's levels stand on: a surface map (its map, the world it's for, a substitution map's kept levels
+/// and the point below then), or a cube sphere (its frames and the map units a unit)
+enum GiantOn {
+    Surface { map: Arc<Map>, world: Arc<World>, kept: Arc<Levels>, below: Below },
+    Sphere { frames: Arc<FramesMap>, rho: f64 },
+}
+
+/// A window build finished: what it was asked for (a surface map's world, its levels and text), and its levels (or
+/// why it failed), each level's faces laid out as its mesh's surface (on the thread: a giant level is tens of
+/// thousands of faces, and laid out on the frame's thread it was a dive's worst frame), and how long it ran (s)
 struct GiantDone {
-    world: Arc<World>,
+    world: Option<Arc<World>>,
     levels: i64,
+    text: String,
     camera: V3,
     view: f64,
     built: Result<(Vec<mesh_giants::Level>, BTreeMap<i64, MeshData>), String>,
     ran: f64,
 }
 
-/// A window build taken in (the add-on's parts.Exact): the world it was built in (and its levels), the camera it
-/// was for (map units then: every face is from it), the view's window then, and each level it built; numbered, for
-/// what its levels' nodes are placed for
+/// A window build taken in (the add-on's parts.Exact): the world it was built in (a surface map's, its levels and its
+/// text), the camera it was for (map units then: every face is from it), the view's window then, and each level it
+/// built; numbered, for what its levels' nodes are placed for
 struct GiantBuild {
-    world: Arc<World>,
+    world: Option<Arc<World>>,
     levels: i64,
+    text: String,
     center: V3,
     view: f64,
     built: BTreeMap<i64, mesh_giants::Level>,
@@ -997,6 +1260,7 @@ struct GiantBuild {
 /// build, a node for each level with faces (under their container, made free when a level has none), where each build
 /// is in today's map, and the builds' numbers
 struct Giants {
+    host: &'static str,
     jobs: mpsc::Sender<GiantJob>,
     done: mpsc::Receiver<GiantDone>,
     pending: bool,
@@ -1022,28 +1286,69 @@ const GIANT_FAILURES: u32 = 3;
 /// A substitution map's window build (sub_giants::build()): the kept levels cut round the foot first (the add-on's
 /// tick does that before it queues the job: here it's off the frame's thread too), then each level's pieces in its
 /// window worked out for the camera, as a cells map's levels come out
-fn rule_giants(job: &GiantJob, frames: &FramesMap) -> Result<Vec<mesh_giants::Level>, String> {
-    let floor = job.map.rule_floor.as_ref().ok_or("not a substitution map")?;
+fn rule_giants(
+    job: &GiantJob,
+    map: &Arc<Map>,
+    world: &Arc<World>,
+    kept: &Arc<Levels>,
+    below: &Below,
+) -> Result<Vec<mesh_giants::Level>, String> {
+    let frames = map.frames.as_ref().ok_or("a map with no frames")?;
+    let floor = map.rule_floor.as_ref().ok_or("not a substitution map")?;
     let lattice = floor.lattice.as_ref().ok_or("a substitution map's frames with no lattice")?;
-    let chart = job.map.chart();
-    let of = job.map.levels_map(&chart).ok_or("not a substitution map")?;
-    let here = levels::Here { text: &job.text, world: &job.world, levels: job.levels };
+    let chart = map.chart();
+    let of = map.levels_map(&chart).ok_or("not a substitution map")?;
+    let here = levels::Here { text: &job.text, world, levels: job.levels };
     let ask = sub_giants::Ask { windows: &job.windows, camera: job.camera, h: job.h, view: job.view };
-    let giants = job
-        .map
-        .asked(|| sub_giants::build(&of, lattice, &job.kept, &here, &job.below, &frames.giant, &ask))
+    let giants = map
+        .asked(|| sub_giants::build(&of, lattice, kept, &here, below, &frames.giant, &ask))
         .map_err(|e| format!("{e:?}"))?;
     Ok(giants.into_iter().map(|giant| giant.level).collect())
 }
 
-/// The giant levels' thread: each window build asked for (mesh_giants::build(), or a substitution map's
-/// rule_giants()), the levels kept whole given their whole lattices (made once here)
+/// A sphere's window build (sphere_giants::build(), in the thread's own world of the job's text with its placer): a
+/// level whose window would be more than GIANT_CELLS_MOST of its cells, by the measure add_levels() takes (the finest
+/// level's cells, twice as big each level up), is taken in with no faces
+fn sphere_giants(
+    job: &GiantJob,
+    frames: &FramesMap,
+    rho: f64,
+    worlds: &mut SphereWorlds,
+) -> Result<Vec<mesh_giants::Level>, String> {
+    let (world, placer) = worlds.get(&job.text, rho, job.h)?;
+    let Some(&(finest, _, finest_size)) = job.windows.last() else { return Ok(Vec::new()) };
+    let (mut asked, mut empty) = (Vec::new(), Vec::new());
+    for &(level, window, size) in &job.windows {
+        let cells = window / (finest_size * 2f64.powi((finest - level).clamp(0, 1100) as i32));
+        if cells > GIANT_CELLS_MOST {
+            empty.push(mesh_giants::Level { level, reach: window, faces: None, size });
+        } else {
+            asked.push((level, window, size));
+        }
+    }
+    let mut levels =
+        sphere_giants::build(cube(), world, job.camera, job.camera, job.h, job.view, &asked, &frames.giant, placer)
+            .map_err(|e| match e {
+                Stop::Bad(why) => why,
+                other => format!("{other:?}"),
+            })?;
+    levels.extend(empty);
+    Ok(levels)
+}
+
+/// The giant levels' thread: each window build asked for (mesh_giants::build(), a substitution map's rule_giants(), a
+/// sphere's sphere_giants()), the levels kept whole given their whole lattices (made once here), a sphere's world and
+/// placers kept by text
 fn giant_worker(jobs: mpsc::Receiver<GiantJob>, done: mpsc::Sender<GiantDone>) {
     let mut wholes: BTreeMap<i64, Arc<Whole>> = BTreeMap::new();
+    let mut worlds = SphereWorlds::default();
     while let Ok(job) = jobs.recv() {
         let began = Instant::now();
         let built = (|| {
-            let frames = job.map.frames.as_ref().ok_or("a map with no frames")?;
+            let frames: &FramesMap = match &job.on {
+                GiantOn::Surface { map, .. } => map.frames.as_ref().ok_or("a map with no frames")?,
+                GiantOn::Sphere { frames, .. } => frames,
+            };
             let meshes = |levels: &[mesh_giants::Level]| -> BTreeMap<i64, MeshData> {
                 levels
                     .iter()
@@ -1053,89 +1358,146 @@ fn giant_worker(jobs: mpsc::Receiver<GiantJob>, done: mpsc::Sender<GiantDone>) {
                     })
                     .collect()
             };
-            if job.map.rule_floor.is_some() {
-                let levels = rule_giants(&job, frames)?;
+            let (map, world, kept, below) = match &job.on {
+                GiantOn::Sphere { rho, .. } => {
+                    let levels = sphere_giants(&job, frames, *rho, &mut worlds)?;
+                    let laid = meshes(&levels);
+                    return Ok((levels, laid));
+                }
+                GiantOn::Surface { map, world, kept, below } => (map, world, kept, below),
+            };
+            if map.rule_floor.is_some() {
+                let levels = rule_giants(&job, map, world, kept, below)?;
                 let laid = meshes(&levels);
                 return Ok((levels, laid));
             }
-            let chart = job.map.chart();
+            let chart = map.chart();
             for &(level, ..) in &job.windows {
-                let m = dashu::integer::IBig::from(job.map.k).pow(level.max(0) as usize);
-                if !wholes.contains_key(&level) && mesh_pieces::is_whole(&job.map.mesh, &m, frames.global_points) {
-                    let whole = job
-                        .map
-                        .asked(|| job.map.mesh.whole(&chart, &m))
+                let m = dashu::integer::IBig::from(map.k).pow(level.max(0) as usize);
+                if !wholes.contains_key(&level) && mesh_pieces::is_whole(&map.mesh, &m, frames.global_points) {
+                    let whole = map
+                        .asked(|| map.mesh.whole(&chart, &m))
                         .map_err(|e| format!("level {level}'s whole lattice: {e:?}"))?;
                     wholes.insert(level, Arc::new(whole));
                 }
             }
             let here = mesh_giants::Here {
-                mesh: &job.map.mesh,
+                mesh: &map.mesh,
                 chart: &chart,
-                world: &job.world,
+                world,
                 levels: job.levels,
-                k: job.map.k,
-                below: &job.below,
+                k: map.k,
+                below,
                 camera: job.camera,
                 h: job.h,
                 view: job.view,
             };
-            let levels = job
-                .map
+            let levels = map
                 .asked(|| mesh_giants::build(&here, &frames.giant, &job.windows, &|level| wholes.get(&level).cloned()))
                 .map_err(|e| format!("{e:?}"))?;
             let laid = meshes(&levels);
             Ok((levels, laid))
         })();
         let ran = began.elapsed().as_secs_f64();
-        let answer = GiantDone { world: job.world, levels: job.levels, camera: job.camera, view: job.view, built, ran };
+        let world = match &job.on {
+            GiantOn::Surface { world, .. } => Some(world.clone()),
+            GiantOn::Sphere { .. } => None,
+        };
+        let answer = GiantDone {
+            world,
+            levels: job.levels,
+            text: job.text,
+            camera: job.camera,
+            view: job.view,
+            built,
+            ran,
+        };
         if done.send(answer).is_err() {
             return;
         }
     }
 }
 
-/// What a level is built round: a cells map's lattice point below the drone (its face, I, J and M), or on a
-/// substitution map the drone's foot (map units) with the level's cells' size at the anchor's face (what its tiles'
-/// window is measured by), the kept levels its tiles come from and the clock they're told the time by
+/// What a cells map's or a substitution map's level is built round: a cells map's lattice point below the drone (its
+/// face, I, J and M), or on a substitution map the drone's foot (map units) with the level's cells' size at the
+/// anchor's face (what its tiles' window is measured by), the kept levels its tiles come from and the clock they're
+/// told the time by
 enum Round {
     Point((usize, dashu::integer::IBig, dashu::integer::IBig, dashu::integer::IBig)),
     Foot { foot: V3, cell: f64, kept: Arc<Levels>, clock: Instant },
 }
 
+/// What a level's build stands on: a surface map (the map, the world asked in, and what it's built round), or a cube
+/// sphere (its frames, the map units a unit, the camera (map units) whose point below's nearest lattice point it's
+/// built round, and the drone's height, which the placer's digits are for)
+enum On {
+    Surface { map: Arc<Map>, world: Arc<World>, round: Round },
+    Sphere { frames: Arc<FramesMap>, rho: f64, q: V3, h: f64 },
+}
+
 /// An instanced level's build asked of the level builder's thread (a smooth map's: its chart's cost, a few
 /// milliseconds a level and half a second a first whole one, off the frame; a substitution map's: its tiles from the
-/// kept levels, which may wait for a cut): the map, the world asked in (its text and levels), the level, how far out
-/// and what it's built round
+/// kept levels, which may wait for a cut; a sphere's: its lattice walked and placed, and the point's decimals when
+/// it's far from the anchor): what it stands on, the world asked in (its text and levels), the level and how far out
 struct LevelJob {
-    map: Arc<Map>,
-    world: Arc<World>,
+    on: On,
     levels: i64,
     text: String,
     level: i64,
     radius: f64,
-    round: Round,
+}
+
+/// A level built: its pieces, and what they're round (a substitution map's corner: its face and ring offset; a
+/// sphere's lattice point, as the add-on writes a key)
+struct Made {
+    pieces: Pieces,
+    corner: Option<(i64, [i64; 4])>,
+    key: Option<Vec<String>>,
 }
 
 impl LevelJob {
     /// The level's pieces: a cells map's (mesh_pieces::build(), a level kept whole given its whole lattice, made once in
     /// wholes), a substitution map's (sub_pieces::build(): round the corner nearest the foot; with no corner near, an
-    /// error beginning sub_pieces::NO_CORNERS), with the corner it's round (its face and ring offset)
-    fn build(&self, wholes: &mut BTreeMap<i64, Whole>) -> Result<(Pieces, Option<(i64, [i64; 4])>), String> {
-        let map = &self.map;
+    /// error beginning sub_pieces::NO_CORNERS), a sphere's (sphere_pieces::build(), in the thread's world of the job's
+    /// text with its placer: round the lattice point nearest the camera's point below)
+    fn build(&self, wholes: &mut BTreeMap<i64, Whole>, worlds: &mut SphereWorlds) -> Result<Made, String> {
+        let (map, world, round) = match &self.on {
+            On::Sphere { frames, rho, q, h } => {
+                let (world, placer) = worlds.get(&self.text, *rho, *h)?;
+                let below = SphereBelow::new(world, *q).ok_or("no point below the drone")?;
+                let center = cube().center(world, &below, self.level).ok_or("no lattice point below the drone")?;
+                let pieces = sphere_pieces::build(
+                    cube(),
+                    world,
+                    self.level,
+                    &center,
+                    self.radius,
+                    &frames.solids,
+                    frames.posts,
+                    frames.beams,
+                    placer,
+                )
+                .map_err(|e| match e {
+                    Stop::Bad(why) => why,
+                    other => format!("{other:?}"),
+                })?;
+                return Ok(Made { pieces: pieces.built, corner: None, key: Some(key_text(&center)) });
+            }
+            On::Surface { map, world, round } => (map, world, round),
+        };
         let frames = map.frames.as_ref().ok_or("a map with no frames")?;
         let chart = map.chart();
-        match &self.round {
+        match round {
             Round::Foot { foot, cell, kept, clock } => {
                 let floor = map.rule_floor.as_ref().ok_or("not a substitution map")?;
                 let lattice = floor.lattice.as_ref().ok_or("a substitution map's frames with no lattice")?;
                 let of = map.levels_map(&chart).ok_or("not a substitution map")?;
-                let here = levels::Here { text: &self.text, world: &self.world, levels: self.levels };
+                let here = levels::Here { text: &self.text, world, levels: self.levels };
                 map.asked(|| {
                     let now = clock.elapsed().as_secs_f64();
                     sub_pieces::build(&of, lattice, kept, &here, &frames.solids, frames.posts, frames.beams, self.level, *foot, self.radius, *cell, now)
                 })
-                .map(|built| (built.pieces, Some(built.corner)))
+                .map(|built| Made { pieces: built.pieces, corner: Some(built.corner), key: None })
                 .map_err(|e| match e {
                     Stop::Bad(why) => why,
                     other => format!("{other:?}"),
@@ -1152,7 +1514,7 @@ impl LevelJob {
                     mesh_pieces::build(
                         &map.mesh,
                         &chart,
-                        &self.world,
+                        world,
                         self.levels,
                         map.k,
                         self.level,
@@ -1164,25 +1526,25 @@ impl LevelJob {
                         wholes.get(&self.level),
                     )
                 })
-                .map(|pieces| (pieces, None))
+                .map(|pieces| Made { pieces, corner: None, key: None })
                 .map_err(|e| format!("{e:?}"))
             }
         }
     }
 }
 
-/// A level's build come back: the world it was built in, the pieces and their instances (or why not), and how long
-/// it ran (s)
+/// A level's build come back: the world it was built in (a surface map's, its levels and text), the level and how
+/// far out, what it was round (a substitution map's foot, a sphere's camera: map units of that world), the pieces and
+/// their instances (or why not), and how long it ran (s)
 struct LevelDone {
-    world: Arc<World>,
+    world: Option<Arc<World>>,
     levels: i64,
     text: String,
     level: i64,
     radius: f64,
-    /// A substitution map's: the foot it was built round
     foot: Option<V3>,
-    /// The pieces, a substitution map's corner they're round, and their instances
-    built: Result<(Pieces, Option<(i64, [i64; 4])>, Vec<Vec<f32>>), String>,
+    camera: Option<V3>,
+    built: Result<(Made, Vec<Vec<f32>>), String>,
     ran: f64,
 }
 
@@ -1198,22 +1560,36 @@ impl LevelBuilder {
         let (jobs, taken) = std::sync::mpsc::channel::<LevelJob>();
         let (answers, done) = std::sync::mpsc::channel::<LevelDone>();
         std::thread::spawn(move || {
-            // The levels kept whole: their whole lattices, made once
+            // The levels kept whole: their whole lattices, made once; a sphere's world and placers, kept by text
             let mut wholes: std::collections::BTreeMap<i64, Whole> = std::collections::BTreeMap::new();
+            let mut worlds = SphereWorlds::default();
             while let Ok(job) = taken.recv() {
                 let began = Instant::now();
-                let built = job.build(&mut wholes);
+                let built = job.build(&mut wholes, &mut worlds);
                 // (the build's own time, what the frames' scheduling rates builds by; the instances made after it)
                 let ran = began.elapsed().as_secs_f64();
-                let built = built.map(|(pieces, corner)| {
-                    let buffers = instances(&pieces);
-                    (pieces, corner, buffers)
+                let built = built.map(|made| {
+                    let buffers = instances(&made.pieces);
+                    (made, buffers)
                 });
-                let foot = match &job.round {
-                    Round::Foot { foot, .. } => Some(*foot),
-                    Round::Point(_) => None,
+                let (world, foot, camera) = match &job.on {
+                    On::Surface { world, round: Round::Foot { foot, .. }, .. } => {
+                        (Some(world.clone()), Some(*foot), None)
+                    }
+                    On::Surface { world, round: Round::Point(_), .. } => (Some(world.clone()), None, None),
+                    On::Sphere { q, .. } => (None, None, Some(*q)),
                 };
-                let answer = LevelDone { world: job.world, levels: job.levels, text: job.text, level: job.level, radius: job.radius, foot, built, ran };
+                let answer = LevelDone {
+                    world,
+                    levels: job.levels,
+                    text: job.text,
+                    level: job.level,
+                    radius: job.radius,
+                    foot,
+                    camera,
+                    built,
+                    ran,
+                };
                 if answers.send(answer).is_err() {
                     return;
                 }
@@ -1227,13 +1603,13 @@ impl LevelBuilder {
 /// smooth map from the chart's frame there (Smooth::frame(): right at an extraordinary corner, where the drone is as
 /// often as not and the surface's own derivatives pinch, the leaf's beside it; taken from the derivatives there, a
 /// smooth Suzanne's cells came out a tenth of their size and no level of frames was wanted at all)
-fn level_cell(here: &Here, f: usize, i: &dashu::integer::IBig, j: &dashu::integer::IBig) -> f64 {
-    match here.map.chart() {
-        Chart::Flat(flat) => mesh_pieces::level_cell(flat, here.world, f, i, j),
+fn level_cell(surface: &Surface, f: usize, i: &dashu::integer::IBig, j: &dashu::integer::IBig) -> f64 {
+    match surface.map.chart() {
+        Chart::Flat(flat) => mesh_pieces::level_cell(flat, surface.world, f, i, j),
         Chart::Smooth(smooth) => {
-            let Ok((a, b, _twist)) = here.map.asked(|| smooth.frame(f, i, j, &here.world.n)) else { return f64::NAN };
+            let Ok((a, b, _twist)) = surface.map.asked(|| smooth.frame(f, i, j, &surface.world.n)) else { return f64::NAN };
             let norm = |d: [f64; 3]| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            here.world.rho * (norm(a) * norm(b)).sqrt()
+            surface.world.rho * (norm(a) * norm(b)).sqrt()
         }
     }
 }
@@ -1254,6 +1630,7 @@ impl Giants {
                     let build = Arc::new(GiantBuild {
                         world: done.world,
                         levels: done.levels,
+                        text: done.text,
                         center: done.camera,
                         view: done.view,
                         built: levels.into_iter().map(|l| (l.level, l)).collect(),
@@ -1266,7 +1643,7 @@ impl Giants {
                 }
                 Err(error) => {
                     self.failures += 1;
-                    godot_warn!("ErSurfaceMap: the giant levels' windows ({} failed): {error}", self.failures);
+                    godot_warn!("{}: the giant levels' windows ({} failed): {error}", self.host, self.failures);
                 }
             }
         }
@@ -1280,9 +1657,7 @@ impl Giants {
         {
             return Some((*offset, *scale));
         }
-        let chart = here.map.chart();
-        let (offset, scale) =
-            here.map.asked(|| here.world.place_of(&chart, &build.world, here.k, here.levels, build.levels)).ok()?;
+        let (offset, scale) = here.place(build.world.as_ref(), build.levels, &build.text)?;
         self.places.insert(build.number, (here.text.to_string(), offset, scale));
         Some((offset, scale))
     }
@@ -1349,13 +1724,19 @@ impl Giants {
                     (level, window.max((map.level_cells * cells).min(views * window)), cells)
                 })
                 .collect();
+            let on = match &here.on {
+                Lattice::Surface(s) => GiantOn::Surface {
+                    map: s.map.clone(),
+                    world: s.world.clone(),
+                    kept: s.kept.clone(),
+                    below: s.below.clone(),
+                },
+                Lattice::Sphere(s) => GiantOn::Sphere { frames: s.frames.clone(), rho: s.rho },
+            };
             let job = GiantJob {
-                map: here.map.clone(),
-                world: here.world.clone(),
+                on,
                 levels: here.levels,
                 text: here.text.to_string(),
-                kept: here.kept.clone(),
-                below: here.below.clone(),
                 camera: here.camera,
                 h: here.h,
                 view: window,

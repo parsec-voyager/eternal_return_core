@@ -58,15 +58,26 @@
 //! (low_pass::AutoResolution) if the map's "auto_resolution" says so, else in a headset only, so a screen draws every
 //! pixel unless asked; the run's --resolution=<share> holds it at that share, a test's set_resolution() too.
 //!
-//! Left out, all in the add-on: a planet's image under the motif, 3D tiles and 3D parts. The fog is the screen's
-//! (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows unset.
+//! The cube's 3D frames (the add-on's parts_sphere.py), if the map has them (its "frames", as a surface map's export
+//! writes them: tools/sphere_map.py carries them over): frames.rs's machinery on its sphere lattice, the level objects
+//! and giant levels under a node of the map's axes (Blender's, as a surface map's node is), ticked once the world is
+//! kept (process()) about the drone's camera, and that node moved right before the frame is drawn by how far the camera
+//! has moved since (sync_view()), so the frames stand where the floor's shader draws the floor's lattice. The
+//! icosahedron's frames aren't drawn yet: its map's are left out (said once).
+//!
+//! Left out, all in the add-on: a planet's image under the motif, 3D tiles, and the icosahedron's 3D parts. The fog is
+//! the screen's (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows
+//! unset.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
+use crate::frames::{self, Frames, FramesMap, Lattice, SphereKept};
 use crate::low_pass::{self, AutoResolution};
 use crate::map::{Configs, Live, Sky, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
+use eternal_return_engine::motion::Motion;
 use eternal_return_engine::numbers::ldexp;
+use eternal_return_engine::settle::Tunables;
 use eternal_return_engine::sphere_ico::{self as ico, IcoPlan, IcoWorld};
 use eternal_return_engine::sphere_plan::{Frame, MAX_LEVELS, Plan, level_buffer, sphere_rows};
 use eternal_return_engine::sphere_sierpinski::{self as sierpinski, Carpet, Gasket, LEVEL_ROWS};
@@ -81,6 +92,7 @@ use godot::classes::{
 use godot::prelude::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// The floor's shaders, one for each layout and motif (the cube's stars and carpet, the icosahedron's stars and
@@ -534,6 +546,20 @@ fn center(world: &Globe) -> Option<V3> {
     c.iter().all(|x| x.abs() <= f32::MAX as f64).then_some(c)
 }
 
+/// The cube's 3D frames (frames.rs's sphere lattice): their settings, the level objects and giant levels (under root,
+/// a node of the map's axes), what the frame's thread keeps of the worlds, the drone's motion over the sphere (which
+/// the builds are scheduled by), the map's builds' tunables, and the world (its text) and camera (map units) the last
+/// tick placed them about
+struct CubeFrames {
+    map: Arc<FramesMap>,
+    frames: Frames,
+    kept: SphereKept,
+    motion: Motion,
+    tunables: Tunables,
+    root: Gd<Node3D>,
+    placed: Option<(String, V3)>,
+}
+
 /// A quad over the whole view drawn with material (the floor's shader puts its corners on the view's), never culled
 fn view_quad(mesh: &Gd<Mesh>, material: &Gd<ShaderMaterial>) -> Gd<MeshInstance3D> {
     let mut quad = MeshInstance3D::new_alloc();
@@ -585,6 +611,10 @@ pub struct ErSphere {
     low_lens: Option<(f64, f64, Vector3)>,
     /// A test's: the drone held where it is, so the same view is drawn every frame
     frozen: bool,
+    /// The cube's 3D frames (None: a map without them, or the icosahedron's), and the host's Detail (a share of 1:
+    /// each level of them built out to that share of its cells)
+    frames: Option<CubeFrames>,
+    detail: f64,
     config: Option<Value>,
     config_frame: Configs,
     live: Live,
@@ -665,6 +695,8 @@ impl INode3D for ErSphere {
             low_read: false,
             low_lens: None,
             frozen: false,
+            frames: None,
+            detail: 1.0,
             config: None,
             config_frame: configs(None),
             live: Live::none(),
@@ -695,6 +727,7 @@ impl INode3D for ErSphere {
             let h = world.height(self.drone.shown().position);
             self.zoom_log10 = world.n() as f64 * std::f64::consts::LOG10_2 + (world.rho() / h).log10();
         }
+        self.tick_frames();
         self.spent += began.elapsed().as_secs_f64();
         self.ticks += 1;
     }
@@ -810,16 +843,45 @@ impl ErSphere {
             material.set_shader_parameter("tileMask", &picture.to_variant());
         }
         self.tiles = Some(PassViewport { viewport, material: tile_material, drawn: None });
+        // The cube's 3D frames, if the map has them (the icosahedron's are left out: said, not warned)
+        if let Some(mut frames_map) = frames::load(&data)? {
+            match &world {
+                Globe::Cube(_) => {
+                    // (level 0, the cube's corners alone, isn't a lattice the chart's domain allows: the coarsest is 1)
+                    frames_map.first = frames_map.first.max(1);
+                    let tunables = crate::map::tunables(field(&data, "constants")?)?;
+                    let mut root = Node3D::new_alloc();
+                    root.set_name("frames");
+                    // (the map's axes are Blender's, z up: turned to Godot's, y up)
+                    root.set_rotation_degrees(Vector3::new(-90.0, 0.0, 0.0));
+                    self.base_mut().add_child(&root);
+                    let made = Frames::new(&frames_map, &mut root, "ErSphere");
+                    self.frames = Some(CubeFrames {
+                        map: Arc::new(frames_map),
+                        frames: made,
+                        kept: SphereKept::default(),
+                        motion: Motion::default(),
+                        tunables,
+                        root,
+                        placed: None,
+                    });
+                }
+                Globe::Ico(_) => {
+                    godot_print!("ErSphere: {}: its frames left out (the icosahedron's aren't drawn yet)", self.name)
+                }
+            }
+        }
         // The view's uniforms set once every node has moved the view's camera (a headset's head too), right before
         // the frame is drawn
         let draw = self.base().callable("sync_view");
         RenderingServer::singleton().connect("frame_pre_draw", &draw);
         godot_print!(
-            "ErSphere: {} ({}, {}, world {state}, rho {rho}, drone {over:.3} map units over the sphere, tile pass {})",
+            "ErSphere: {} ({}, {}, world {state}, rho {rho}, drone {over:.3} map units over the sphere, tile pass {}, {})",
             self.name,
             world.layout(),
             motif.name(),
-            if self.tile_pass { "on" } else { "off" }
+            if self.tile_pass { "on" } else { "off" },
+            if self.frames.is_some() { "frames" } else { "no frames" }
         );
         (self.world, self.motif, self.quad, self.material) = (Some(world), motif, Some(quad), Some(material));
         Ok(())
@@ -838,41 +900,101 @@ impl ErSphere {
     /// drone moved and scaled with the world, so the view is the same
     fn keep_world(&mut self) {
         let power = self.loop_power();
-        let Some(world) = self.world.as_mut() else { return };
-        let factor = ldexp(1.0, power as i64);
-        let high = LOW * factor * factor;
+        let high = LOW * ldexp(1.0, 2 * power as i64);
         for _ in 0..MOST_LOOPS {
-            let p = self.drone.pose.position;
-            let units = world.height(p) / world.rho();
-            if units > 0.0 && units < LOW {
-                // A dive by 2^power about the map's origin, the anchor's point: everything in map units that many
-                // times bigger
-                let n = world.n();
-                world.dive(power);
-                if world.n() == n {
-                    break;
-                }
-                self.drone.rescale(factor, [0.0; 3]);
-                self.dives += 1;
-            } else if units > high && world.n() > 0 && world.can_climb(power.min(world.n() as usize)) {
-                // A climb, as far as the globe: the anchor onto the coarser lattice under the drone first (the map's
-                // origin moves by offset, at the old scale), then everything in map units 2^k times smaller
-                let k = power.min(world.n() as usize);
-                let Some(offset) = world.climb(k, p) else { break };
-                let s = ldexp(1.0, -(k as i64));
-                self.drone.rescale(s, offset.map(|o| -s * o));
-                self.climbs += 1;
+            let Some(world) = self.world.as_ref() else { return };
+            let units = world.height(self.drone.pose.position) / world.rho();
+            let looped = if units > 0.0 && units < LOW {
+                self.dive_loop(power)
             } else {
+                units > high && self.climb_loop(power)
+            };
+            if !looped {
                 break;
             }
         }
-        let p = self.drone.pose.position;
-        let h = world.height(p);
-        let reach = RECENTER_UNITS.max(h.abs() / world.rho() * RECENTER_HEIGHTS);
-        if let Some(offset) = world.recenter(p, reach) {
-            self.drone.rescale(1.0, offset.map(|o| -o));
-            self.recenters += 1;
+        let Some(world) = self.world.as_ref() else { return };
+        let h = world.height(self.drone.pose.position);
+        self.recenter(RECENTER_UNITS.max(h.abs() / world.rho() * RECENTER_HEIGHTS));
+    }
+
+    /// A dive loop by 2^power about the map's origin, the anchor's point: everything in map units that many times
+    /// bigger, the drone with it. Whether the world could.
+    fn dive_loop(&mut self, power: usize) -> bool {
+        let Some(world) = self.world.as_mut() else { return false };
+        let n = world.n();
+        world.dive(power);
+        if world.n() == n {
+            return false;
         }
+        self.drone.rescale(ldexp(1.0, power as i64), [0.0; 3]);
+        self.dives += 1;
+        true
+    }
+
+    /// A climb loop, as far as the globe: the anchor onto the coarser lattice under the drone first (the map's origin
+    /// moves by offset, at the old scale), then everything in map units 2^k times smaller, the drone with it. Whether
+    /// the world could.
+    fn climb_loop(&mut self, power: usize) -> bool {
+        let Some(world) = self.world.as_mut() else { return false };
+        if world.n() <= 0 || !world.can_climb(power.min(world.n() as usize)) {
+            return false;
+        }
+        let k = power.min(world.n() as usize);
+        let Some(offset) = world.climb(k, self.drone.pose.position) else { return false };
+        let s = ldexp(1.0, -(k as i64));
+        self.drone.rescale(s, offset.map(|o| -s * o));
+        self.climbs += 1;
+        true
+    }
+
+    /// The anchor onto the lattice point below the drone if it's more than reach units from it, the map's origin and
+    /// the drone with it. Whether it moved.
+    fn recenter(&mut self, reach: f64) -> bool {
+        let Some(world) = self.world.as_mut() else { return false };
+        let Some(offset) = world.recenter(self.drone.pose.position, reach) else { return false };
+        self.drone.rescale(1.0, offset.map(|o| -o));
+        self.recenters += 1;
+        true
+    }
+
+    /// The cube's frames ticked about the drone's camera (frames.rs's sphere lattice), once the world is kept: their
+    /// node at the camera, which follow_frames() moves by how far the camera goes before the frame is drawn
+    fn tick_frames(&mut self) {
+        let (Some(globe @ Globe::Cube(world)), Some(cube)) = (self.world.as_ref(), self.frames.as_mut()) else { return };
+        let camera = self.drone.shown().position;
+        let Some(below) = point_below(globe, camera) else { return };
+        let text = world.text();
+        let here = frames::Here {
+            on: Lattice::Sphere(frames::Sphere { frames: &cube.map, rho: world.rho, kept: &cube.kept, below }),
+            text: &text,
+            levels: world.n,
+            camera,
+            h: sphere::height(world, camera).abs().max(1e-300),
+            clip_end: self.drone.features.clip_end,
+            detail: self.detail,
+        };
+        cube.frames.tick(&cube.map, &here, &mut cube.motion, &cube.tunables);
+        cube.placed = Some((text, camera));
+    }
+
+    /// The frames' node where the camera the last tick placed them about is now (the fly script may move the drone after
+    /// the node's tick, and a test may loop the world): from the camera now, in the world now, so the frames stand where
+    /// the floor's shader draws the floor this frame
+    fn follow_frames(&mut self) {
+        let (Some(Globe::Cube(world)), Some(cube)) = (self.world.as_ref(), self.frames.as_mut()) else { return };
+        let Some((text, camera)) = cube.placed.as_ref() else { return };
+        let now = world.text();
+        let moved = if *text == now { Some(([0.0; 3], 1.0)) } else { cube.kept.transform(&now, world.rho, text) };
+        let Some((offset, scale)) = moved else {
+            cube.root.set_visible(false);
+            return;
+        };
+        let shown = self.drone.shown().position;
+        let at = [0, 1, 2].map(|i| offset[i] + scale * camera[i] - shown[i]);
+        cube.root.set_position(godot_axes(at));
+        cube.root.set_scale(Vector3::splat(scale as f32));
+        cube.root.set_visible(true);
     }
 
     /// The view drawn: the plan for the camera drawing (the view's middle, between a headset's eyes) and the shader's
@@ -1099,6 +1221,7 @@ impl ErSphere {
     fn sync_view(&mut self) {
         let began = Instant::now();
         self.draw();
+        self.follow_frames();
         self.spent += began.elapsed().as_secs_f64();
     }
 
@@ -1112,6 +1235,45 @@ impl ErSphere {
     /// The Mandelbrot floor's: nothing to skip here
     #[func]
     fn set_skip_ahead(&mut self, _on: bool) {}
+
+    /// The host's Detail (a share of 1, main.gd's: the panel's): each level of the frames built out to that share of its
+    /// cells (the floor's shader draws every level it sees)
+    #[func]
+    fn set_detail(&mut self, share: f64) {
+        self.detail = if share.is_finite() { share.clamp(0.05, 1.0) } else { 1.0 };
+    }
+
+    /// The 3D frames drawn now, as JSON (tests/sphere_frames_flight.gd): ErSurfaceMap.frames_drawn()'s, each instanced
+    /// level with the camera it was built for and the lattice point it's round (its key as the add-on writes keys), and
+    /// the level and window builds asked and not back; null for a map without frames
+    #[func]
+    fn frames_drawn(&self) -> GString {
+        let drawn = self.frames.as_ref().map_or(Value::Null, |f| f.frames.drawn());
+        GString::from(drawn.to_string().as_str())
+    }
+
+    /// The frames' last tick (ms), 0 for a map without frames
+    #[func]
+    fn frames_tick(&self) -> f64 {
+        self.frames.as_ref().map_or(0.0, |f| f.frames.last_ms)
+    }
+
+    /// A test's: the world relabelled where the drone is, the view the same, as a loop or a recenter in flight would
+    /// (none of them undone by the next keep: the drone stays in the loops' window, near the anchor): "loop" a dive by
+    /// the loop's factor L if the drone is under L units over the sphere (then under L^2), else a climb (then from 1 to
+    /// L); "recenter" the anchor onto the lattice point below the drone. Whether the world changed.
+    #[func]
+    fn relabel(&mut self, kind: GString) -> bool {
+        let power = self.loop_power();
+        let Some(world) = self.world.as_ref() else { return false };
+        let units = world.height(self.drone.pose.position) / world.rho();
+        match kind.to_string().as_str() {
+            "loop" if units > 0.0 && units < ldexp(LOW, power as i64) => self.dive_loop(power),
+            "loop" => self.climb_loop(power),
+            "recenter" => self.recenter(0.0),
+            _ => false,
+        }
+    }
 
     /// A test's: the lower resolution pass taken through a lens of its own (the tangents of its half angles across and
     /// up) from a camera aside of the view's (camera heights over the sphere, along the camera's axes), as a headset's
@@ -1331,6 +1493,16 @@ impl ErSphere {
     #[func]
     fn stats(&self) -> GString {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
+        let frames = self.frames.as_ref().map_or(String::new(), |f| {
+            let f = &f.frames;
+            let mean = if f.ticks > 0 { f.total_ms / f.ticks as f64 } else { 0.0 };
+            let giants = f.giant_stats();
+            format!(
+                ", frames {} levels {} pieces, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms, giant levels {} \
+                 ({} windows, most {:.1} ms)",
+                f.shown, f.pieces, f.most_ms, f.most_build_ms, giants.0, giants.1, giants.2
+            )
+        });
         let (n, units) = self.world.as_ref().map_or((-1, f64::NAN), |w| (w.n(), self.height() / w.rho()));
         let levels = self.drawn.as_ref().map_or(String::from("no plan"), |d| {
             let (levels, finest, newton) = d.plan.summary();
@@ -1338,7 +1510,7 @@ impl ErSphere {
         });
         GString::from(
             format!(
-                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}, {} plans (last {:.2} ms), resolution {:.2}{}{}, tile pass {}, height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms",
+                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}, {} plans (last {:.2} ms), resolution {:.2}{}{}, tile pass {}, height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms{frames}",
                 self.zoom_log10,
                 self.dives as i64 - self.climbs as i64,
                 self.dives,

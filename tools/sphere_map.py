@@ -1,12 +1,15 @@
 """A sphere map's map file for the Godot host (ErSphere, crates/godot/src/sphere.rs), the cube's or with ico the
 icosahedron's, its motif the layout's Sierpinski motif (the cube's binary carpet, the icosahedron's Sierpinski globe:
 the add-on's default) or with stars the stars, written by hand: the world, the motif and where the drone starts, the
-flight's settings and the sky taken from a map the add-on exported (its "scene", "rig", "config", "configs" and "sky").
+flight's settings and the sky taken from a map the add-on exported (its "scene", "rig", "config", "configs" and "sky"),
+and its 3D frames if it has them (its "frames", and its "constants" "tunables", which their builds are scheduled by)
+unless --no-frames is given.
 
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube_sierpinski.sphere.json
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico_sierpinski.sphere.json ico
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube.sphere.json cube stars
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico.sphere.json ico stars
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube_bare.sphere.json --no-frames
 
 A map's name is its layout's (sphere_cube, sphere_ico), with _sierpinski after it for the Sierpinski motif's: the file
 names above are the maps' names, as the tests that fly them (godot/tests/sphere_*.gd) take them.
@@ -21,6 +24,11 @@ unit, so the sphere's radius is rho N. The camera is where the drone starts, in 
 units, from the anchor's point on the sphere: the sphere's center is at -rho N n(A)); it starts DRONE_HEIGHT of its own
 meters over the sphere, the same place about the center on both maps. Tidal lock is on (in the scene and the map's
 config): the drone turns with its flight around the globe, as for the other smooth maps.
+
+The frames are the exported map's as they are (its pieces, colors and settings) but for the coarsest level, at least
+FIRST_LEVEL: level 0 is the cube's corners alone, which the sphere's chart has no lattice for. ErSphere draws the
+cube's (frames.rs's sphere lattice) and leaves the icosahedron's out for now; a map without "frames" has none. A map's
+name (its pictures' in the tests) is its layout's and motif's, with frames or without.
 """
 
 import json
@@ -40,9 +48,11 @@ DIRECTION = (0.3, -0.45, 1.0)
 DISTANCE = 3.0
 # The motifs by their names in a map (the add-on's map object's "motif" setting), the first the add-on's default
 MOTIFS = ("sierpinski", "stars")
+# The coarsest level of frames a sphere has (parts_sphere: the cube's level 0 isn't a lattice its chart's domain allows)
+FIRST_LEVEL = 1
 
 
-def main(flight_from, out, layout="cube", motif=MOTIFS[0]):
+def main(flight_from, out, layout="cube", motif=MOTIFS[0], frames=True):
     if motif not in MOTIFS:
         raise SystemExit(f"no motif {motif!r}: one of {', '.join(MOTIFS)}")
     world, name, normal = WORLDS[layout]
@@ -63,9 +73,18 @@ def main(flight_from, out, layout="cube", motif=MOTIFS[0]):
         "format": 1, "name": name, "world": world, "motif": motif, "rho": RHO, "camera": camera,
         "sky": exported.get("sky"), "config": config, "configs": exported["configs"], "scene": scene, "rig": rig,
     }
+    if frames and exported.get("frames"):
+        carried = json.loads(json.dumps(exported["frames"]))
+        settings = carried["settings"]
+        settings["first_level"] = max(float(settings.get("first_level", FIRST_LEVEL)), float(FIRST_LEVEL))
+        data["frames"] = carried
+        data["constants"] = {"tunables": exported["constants"]["tunables"]}
     with open(out, "w") as file:
         json.dump(data, file, indent=1)
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    flags = [a for a in sys.argv[1:] if a.startswith("--")]
+    if any(f != "--no-frames" for f in flags):
+        raise SystemExit(f"unknown {' '.join(flags)}: --no-frames leaves the frames out")
+    main(*[a for a in sys.argv[1:] if not a.startswith("--")][:4], frames="--no-frames" not in flags)
