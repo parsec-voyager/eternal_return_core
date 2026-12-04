@@ -50,6 +50,8 @@
 //!   and whether it is one color over the view, which levels a frame draws, and the rows of its two uniform buffers.
 //! - [`sphere_ico`]: an icosahedron sphere map's world, stars and plan, as the cube's three are: the lattice anchor on a
 //!   face, the nearest lattice point, the rosettes' levels, and the rows of its two uniform buffers.
+//! - [`sub_floor`]: a substitution map's floor level built in one call: its tiles from the kept levels, trimmed and
+//!   re-rooted, their bars, cut near the camera, and the record of what it was built for.
 //! - [`tiling`]: convex polygons kept as padded corner arrays, and cut near the camera for depth precision.
 //! - [`view`]: which of a frames level's pieces are shown: near the point below the camera, or in its view.
 //!
@@ -99,6 +101,7 @@ pub mod sphere_ico;
 pub mod sphere_plan;
 pub mod sphere_sierpinski;
 pub mod sphere_world;
+pub mod sub_floor;
 pub mod subdivide;
 pub mod supply;
 pub mod supply_bounds;

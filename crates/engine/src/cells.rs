@@ -300,17 +300,51 @@ pub fn floor(mesh: &Mesh, chart: &Chart, world: &World, ask: &Ask, floor: &Floor
         face: &found.face, kind: &kind, rot: &rot, mirror: &mirror, rel: &rel, place: &place, ur: &ur, vr: &vr, ev_x: &ev_x,
         ev_y: &ev_y, sigma: &sigma, sigma_hi: &sigma_hi, twist: &twist, sides: None,
     };
-    let plain = bars::level_bars(chart, &tiles, floor.tables, floor.level, floor.outlined, floor.cores, floor.view, floor.measures)?;
-    let bends = twist.iter().any(|&b| b != 0.0);
+    let ask = BarsAsk {
+        tables: floor.tables,
+        level: floor.level,
+        outlined: floor.outlined,
+        cores: floor.cores,
+        view: floor.view,
+        measures: floor.measures,
+        split_middle: floor.split_middle,
+        split_tile: floor.split_tile,
+        split_ratio: floor.split_ratio,
+    };
+    bars_floor(chart, &tiles, &ask)
+}
+
+/// What a floor build's bars are made with once its tiles are found: [`bars::level_bars`]'s tables, level, motif bars,
+/// view and measures, and where bars too big for their distance are cut near (the middle, map units, the cut's tile
+/// and ratio: [`split_near_flat`]). The one tail of a cells map's floor build and of a substitution map's
+/// ([`crate::sub_floor`]).
+pub struct BarsAsk<'a> {
+    pub tables: &'a bars::Tables<'a>,
+    pub level: &'a bars::Level,
+    pub outlined: &'a [bars::Bars<'a>],
+    pub cores: Option<&'a [bars::Bars<'a>]>,
+    pub view: &'a bars::View,
+    pub measures: &'a bars::Measures,
+    pub split_middle: V3,
+    pub split_tile: f64,
+    pub split_ratio: f64,
+}
+
+/// A floor build's tiles drawn (the add-on's built_level() from level_bars() on): their bars ([`bars::level_bars`]),
+/// those too big for their distance cut near the camera ([`split_near_flat`]), and the corners as float32 from the
+/// view's center, which is the precision a host draws at.
+pub fn bars_floor(chart: &Chart, tiles: &bars::Tiles, ask: &BarsAsk) -> Result<Floor, Stop> {
+    let plain = bars::level_bars(chart, tiles, ask.tables, ask.level, ask.outlined, ask.cores, ask.view, ask.measures)?;
+    let bends = tiles.twist.iter().any(|&b| b != 0.0);
     let (corners, sizes, codes) = if plain.sizes.is_empty() {
         (plain.corners, plain.sizes, plain.codes)
     } else {
-        let (corners, sizes, rows) = split_near_flat(&plain.corners, &plain.sizes, 3, floor.split_middle, floor.split_tile, floor.split_ratio)
+        let (corners, sizes, rows) = split_near_flat(&plain.corners, &plain.sizes, 3, ask.split_middle, ask.split_tile, ask.split_ratio)
             .map_err(|error| Stop::Bad(error.0))?;
         let codes = rows.iter().map(|&r| plain.codes[r as usize]).collect();
         (corners, sizes, codes)
     };
-    let c = floor.view.center;
+    let c = ask.view.center;
     let corners = corners.chunks_exact(3).flat_map(|p| [(p[0] - c[0]) as f32, (p[1] - c[1]) as f32, (p[2] - c[2]) as f32]).collect();
     Ok(Floor { corners, sizes, codes, lift: plain.lift, split: plain.split, cover: plain.cover, bends, left: plain.left })
 }

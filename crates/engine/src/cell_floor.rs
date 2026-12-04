@@ -381,19 +381,28 @@ pub fn build(map: &BuildMap, world: &World, levels: i64, k: i64, ask: &BuildAsk)
     if !floor.left.is_empty() {
         return Err(Stop::Bad(format!("{} cells the bars left", floor.left.len())));
     }
+    let built = record(&floor, ask, ask.reach, near, cut_for, c.stale_height);
+    Ok((floor, built))
+}
+
+/// A floor build's record (the add-on's Drawn): the build asked for, the window it holds (`window`, map units of the
+/// level's world: the reach, or less where the level's tiles didn't reach so far), whether outlines were cut for the
+/// camera (`near`) and the drone height the bars were cut for (`cut_for`); the heights it's due again at come from
+/// the bars' lift, and from whether a face bends (`stale_height`: how many times lower than the drone's height a
+/// level that bends is as wrong as missing).
+pub(crate) fn record(floor: &crate::cells::Floor, ask: &BuildAsk, window: f64, near: bool, cut_for: f64, stale_height: f64) -> Built {
     let holds = (floor.lift.is_finite() && ask.height + floor.lift > 0.0).then_some(ask.height + floor.lift);
-    let built = Built {
+    Built {
         center: ask.center,
         camera: near.then_some(ask.camera),
-        window: ask.reach,
+        window,
         shown: 1.0,
         coarse: ask.coarse,
         cover: floor.cover.is_some(),
         empty: ask.coarse && floor.sizes.is_empty(),
         split_height: floor.split.then_some(cut_for),
         holds,
-        urgent: floor.bends.then_some(ask.height / c.stale_height),
+        urgent: floor.bends.then_some(ask.height / stale_height),
         faces: floor.sizes.len() as i64,
-    };
-    Ok((floor, built))
+    }
 }

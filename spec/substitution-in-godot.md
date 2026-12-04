@@ -201,19 +201,42 @@ d in today's world), `covers()`, `want_tiles()`, `wanted_window()`, `let_go()`, 
 - The suite's cost: `tests/levels.rs` runs 24 s unoptimized (the Darb torus's levels of a million tiles), most of
   the engine's tests' time.
 
-### 6. `sub_floor::build`: a level's build in one call (about 220 lines)
+### 6. `sub_floor.rs`: a level's build in one call (DONE, 190 lines + 40 in `cells.rs` / `cell_floor.rs`)
 
-`sub_floor::build(map: &BuildMap, levels: &Levels, world, ask: &cell_floor::BuildAsk) -> Result<(cells::Floor, records::Built), Stop>`.
-- Ports: `SS.built_from_tiles`, `built_level` (trim if overbuilt, `reroot(COARSE_COEF)`, the level's bars,
-  `split_near_flat`, the record), `core_bars` (the arrays `bars::level_bars` takes: `face_params`, `face_sides`,
-  each (kind, mirror)'s bars), `holds`, `urgent_below`, `keep_copy`.
-- The tail (bars -> split near the camera -> `Built`) is `cells::floor`'s and `cell_floor::build`'s already: factor
-  it out of them rather than write it twice.
-- Verified: the add-on's recorded builds (`~/blender_tests/recorded_builds/{plane_penrose_frames,
-  sphere_penrose_frames,darb_torus_frames}{,_deep}`: `built_level` calls sampled over 200 s dives, replayed by
-  `tools/checks/replay_builds.py`). New recorder `tools/record_engine_built.py` cuts a dozen of them to JSON (the
-  surface, the level as it went in, the arguments; corners, sizes, codes and the record out), compared as the
-  add-on's `tools/checks/level_bars.py` compares (polygons as sets by outline).
+`sub_floor::build(map: &BuildMap, levels: &Levels, here: &levels::Here, below: &Below, ask: &cell_floor::BuildAsk, now: f64)
+-> Result<(cells::Floor, records::Built), Stop>`; `BuildMap { levels: &levels::Map, twist (each face's bend: the
+chart's bend_norms()), drawing: &Drawing, constants: &cell_floor::BuildConstants }` (`cell_reach` unused);
+`Drawing::of(rule, &outlined, cores)` = the rule's tables and the motifs' bars of every kind and mirroring
+(`motif::rule_motifs`' pair), made once for the map. `below` is the tick's point below the drone (the trim's `Centers`),
+`now` the clock `Levels::tiles` is told.
+- Ports: `SS.built_from_tiles` (tiles, then the build, then `keep_copy`), `built_level` (trim if overbuilt,
+  `reroot(COARSE_COEF)`, the record's window, the bars, `split_near_flat`, the record), `core_bars` (the tiles'
+  arrays: `face_params`, `face_sides`, each face's frame), `holds`, `urgent_below` (in the record).
+- The tail (bars -> bends -> split near the camera -> corners as float32 from the middle) is `cells::bars_floor`
+  (`cells::floor` calls it now), the record `cell_floor::record` (`pub(crate)`: `cell_floor::build` calls it);
+  `levels::apart` and `levels::under` made `pub(crate)`. No behavior changed.
+- Verified: `tools/record_engine_built.py` -> `vectors/engine/built.json` (150 kB), `tests/built.rs`. NOT the recorded
+  builds' own levels (35,000 tiles each: no room in 600 kB): the recorder takes the recorded call's arguments (world,
+  middle, reach, camera, height, foot, point below), cuts the level anew with the Python's own store
+  (`State`, `tiles()`: held to the engine's by `levels.json`) and gives it to `built_level()` as a build is given it;
+  the test cuts it in Rust, checks it against the Python's (`engine_maps.summary()`) and builds. 32 builds: 25 recorded
+  ones (Penrose plane n 676-946, d 949-1365; Penrose sphere d 0-100, n 0-78; Darb-i Imam torus d 0-48, n 0-141; 11
+  coarse, 14 plain, an empty box, a box with a covering bar, bars cut into pieces) and 7 of levels kept 8-15 times wider
+  than they're wanted (2 of them trimmed first, shallow and deep: a Penrose level is capped at MAX_TILES before it's 4
+  times wider than a build wants). Bars (213,695): their number, each one's corner count and code, exactly (hashes in
+  order; 889 of them, spread through each answer, one by one with all their corners); the record exact (flags, middle,
+  camera, heights); corners: bit for bit in 28 builds, in 4 a float32 step off in 39 of 10,689 sampled, worst 9e-8 of the
+  reach (float64 places far bigger than the reach, a last bit apart: the sides' offsets, kept.rs).
+- Found on the way: a tile's place from its root (`Kept::rel`) is summed left to right in `kept.rs`; the add-on's numpy
+  sums its four terms as two interleaved fused sums (even terms, then odd, added: `fma(c2, b2, c0 b0) + fma(c3, b3,
+  c1 b1)`) on macOS, and that is the same to the last bit in every place checked (2,940 of the Darb torus's). A Darb-i
+  Imam bar lies along its face's side to the last digit, so a last bit decides whether its clip keeps a corner twice:
+  with the left-to-right sum 16 bars of one build had a corner more than the Python's. `sub_floor` sums the build's
+  places in numpy's order (`bar_places`, 8 lines); `Kept::places` still sums left to right (not changed: that module's
+  tests hold). Recommended, for the owner of `kept.rs` to decide: use the same order there, so every place of the
+  engine is the Python's to the bit (the capped levels' windows of piece 5 included), and delete `bar_places`. It is a
+  platform detail of numpy's BLAS (another platform's add-on sums in another order); the engine only needs one fixed
+  order, and this one is also the more exact.
 
 ### 7. `giants.rs` for a rule (about 180 lines)
 
@@ -286,17 +309,16 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts) |
 | 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers, index) | 30 + 220 | done, tested |
 | 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts) |
-| 6 | `sub_floor::build` | 220 | |
+| 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts) |
 | 7 | `giants.rs` for a rule (`inside_bar`) | 180 | |
 | 8 | the tick for a rule (one floor type) | 160 | |
 | 9 | map file: exporter (Python) + loader | 90 + 170 | |
 | 10 | Godot node + workers | 220 | |
 | 11 | frames on substitution maps | 700 + 250 | later |
 
-Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-5, 1,105 lines, are done;
-6 to 10 remain, about 950), plus two recorders still to write (`record_engine_built.py`,
-`record_engine_giants.py`). Pieces 4 and 5 needed no Blender to record, and 6 needn't either (the recorded builds
-carry their worlds, as the recorded calls do); 7 and 8 need headless Blender flights of the add-on.
+Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-6, 1,300 lines, are done;
+7 to 10 remain, about 730), plus the recorder of piece 7 (`record_engine_giants.py`). Pieces 4, 5 and 6 needed no
+Blender to record (the recorded builds and calls carry their worlds); 8 needs headless Blender flights of the add-on.
 
 ## Risks seen while reading
 
@@ -309,7 +331,9 @@ carry their worlds, as the recorded calls do); 7 and 8 need headless Blender fli
 - A tile's place from its root (`rel`) is only as good as its coefficients are small: before a re-root (`COEF_LIMIT`,
   2^40, times the loop factor) it's good to thousandths of a tile, so whatever is decided by places at that size
   (which 60,000 tiles a capped level keeps, the window it says) is the Python's to that, not to the bit (piece 5).
-  Builds of such a level (piece 6) should be compared after the re-root they start with, or by places.
+  Builds of such a level (piece 6) should be compared after the re-root they start with, or by places. (Piece 6's
+  recorded builds are of levels cut anew for the build: none reaches MAX_TILES but the 7 wide ones, whose bars were
+  the same all the way.)
 - `faces.middle` / `radius` (the balls `Faces::near` asks) are not `chart::Bilinear`'s `middle` / `radius` to the
   bit: the exporter (piece 9) must write the Python faces' own, as the test maps' files do.
 - Flat-bars maps only export mirror False bars today; forgetting the mirrored ones draws half of Penrose's tiles

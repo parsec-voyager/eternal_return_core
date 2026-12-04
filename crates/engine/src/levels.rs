@@ -126,7 +126,7 @@ impl Drop for Cutting<'_> {
     }
 }
 
-fn under(below: &Below) -> Under<'_> {
+pub(crate) fn under(below: &Below) -> Under<'_> {
     Under { face: below.face, base: (&below.base.0, &below.base.1), d: below.d, height: below.height, foot: below.foot }
 }
 
@@ -136,7 +136,7 @@ fn tile(map: &Map, here: &Here, below: &Below, d: i64) -> f64 {
 }
 
 /// The distance of two points as numpy's norm of their difference sums it (the squares left to right)
-fn apart(a: V3, b: V3) -> f64 {
+pub(crate) fn apart(a: V3, b: V3) -> f64 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
