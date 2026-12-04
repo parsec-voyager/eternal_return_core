@@ -42,6 +42,9 @@ var extra := {}
 ## (gamepad.gd sets it); and the sticks for the HUD's gimbals while a gamepad flies (the radio's axes 0 to 3; empty:
 ## the controller's own)
 var joypad_flies := true
+## Whether a radio's sticks are the panel's for now (gamepad.gd: the panel opened by its stick command): they fly
+## nothing, every control at rest
+var radio_rests := false
 var shown_sticks := []
 var flown := 0.0
 var printed := 0.0
@@ -77,7 +80,7 @@ func _input(event: InputEvent) -> void:
 
 ## An axis's raw position, NAN until it has reported one (the core takes that as the control at rest)
 func axis(device: int, a: int) -> float:
-	return Input.get_joy_axis(device, a) if reported.has(Vector2i(device, a)) else NAN
+	return Pads.position(device, a) if reported.has(Vector2i(device, a)) else NAN
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -148,7 +151,7 @@ func _process(delta: float) -> void:
 	var flying := drone or (autopilot == 0.0 and not Pads.connected().is_empty())
 	if flying and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
 		var axes := PackedFloat64Array()
-		if joypad_flies and not pads.is_empty() and sticks.is_empty() and held.is_empty():
+		if joypad_flies and not radio_rests and not pads.is_empty() and sticks.is_empty() and held.is_empty():
 			for a in range(8):
 				axes.append(axis(pads[0], a))
 		map.fly_controls(axes, keys(), delta)

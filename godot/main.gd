@@ -337,6 +337,17 @@ func take_thumbnail() -> void:
 		ui.keep_thumbnail(image)
 
 
+## The panel opened or shut by a controller (gamepad.gd: a gamepad's Panel button, a radio's stick command): in the
+## headset where the head looks (xr.gd's), on the screen with the first setting given the focus
+func toggle_panel() -> void:
+	if xr != null:
+		xr.set_panel(not ui.is_open)
+		if ui.is_open:
+			ui.nav("up")
+	else:
+		ui.toggle(true)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F1:
 		ui.change("app", "text", not text_shown)
@@ -377,7 +388,7 @@ func _process(delta: float) -> void:
 	if not pads.is_empty():
 		var axes := []
 		for a in range(8):
-			axes.append("%d:%+.2f" % [a, Input.get_joy_axis(pads[0], a)])
+			axes.append("%d:%+.2f" % [a, Pads.position(pads[0], a)])
 		line = "%s   %s" % [Input.get_joy_name(pads[0]), "  ".join(axes)]
 		for stick in ["throttle", "yaw", "pitch", "roll"]:
 			line += "\n%s on axis %d" % [stick, map.stick_axis(stick)] if stick == "throttle" else ", %s on %d" % [stick, map.stick_axis(stick)]

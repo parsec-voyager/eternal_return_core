@@ -41,7 +41,8 @@
       {"group": "app", "id": "pad_brake", "scope": "user"},
       {"group": "app", "id": "pad_orbit", "scope": "user"},
       {"group": "app", "id": "pad_click", "scope": "user"},
-      {"group": "app", "id": "pad_next_map", "scope": "user"}
+      {"group": "app", "id": "pad_next_map", "scope": "user"},
+      {"group": "app", "id": "pad_panel", "scope": "user"}
      ]
     },
     {
@@ -83,7 +84,8 @@
      "name": "Controller",
      "only": "joypad",
      "items": [
-      {"custom": "device"}
+      {"custom": "device"},
+      {"group": "app", "id": "radio_panel", "scope": "user"}
      ]
     },
     {
@@ -503,6 +505,8 @@
   {"id": "pad_orbit", "kind": "enum", "name": "Orbit", "description": "The button that orbits, on and off as the click: while it's on, the turns turn the drone about the selected object", "default": "b", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
   {"id": "pad_click", "kind": "enum", "name": "Click", "description": "The button that clicks, on and off as the radio's switch: once on, selecting what's in the middle of the view (auto scale into it); again off", "default": "a", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
   {"id": "pad_next_map", "kind": "enum", "name": "Next Map", "description": "The button that flies the next map", "default": "back", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
+  {"id": "pad_panel", "kind": "enum", "name": "Panel", "description": "The button that opens and shuts this panel. While it's open the gamepad works it and flies nothing: the d-pad or left stick up and down between the settings, left and right to change one, A to press or switch it, B to shut the panel, the bumpers to the tab before or after", "default": "menu", "items": [["menu", "Menu / Start"], ["back", "View / Back"], ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["", "None"]]},
+  {"id": "radio_panel", "kind": "enum", "name": "Panel", "description": "How a radio opens and shuts this panel: by a stick command, both sticks held down and toward each other (the HUD's gimbals show them: the left dot in its lower right corner, the right dot in its lower left) for most of a second. While it's open the sticks work it and fly nothing: the right stick up and down between the settings, left and right to change one, the left stick left and right to the tab before or after and up to press a button", "default": "sticks", "items": [["sticks", "Both sticks down and inward"], ["", "None"]]},
   {"id": "quest_deadzone", "kind": "float", "name": "Quest Stick Deadzone", "description": "How far each Quest controller stick moves on an axis before it does anything (a share of its throw, on each axis apart: pushed straight ahead, a stick doesn't roll or yaw)", "default": 20.0, "min": 0.0, "max": 60.0, "subtype": "PERCENTAGE", "precision": 0},
   {"id": "quest_expo", "kind": "float", "name": "Quest Stick Expo", "description": "How much each Quest controller stick's response is softened round its middle, the same at full deflection (RC expo: a short stick is touchier than a radio's long gimbal)", "default": 50.0, "min": 0.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0},
   {"id": "horizon_line", "kind": "bool", "name": "Horizon Line", "description": "The horizon's line, level with down", "default": true},

@@ -182,6 +182,16 @@ func _ready() -> void:
 		profile["app"] = saved.get("app", {})
 	build()
 	build_pad()
+	nav_mark = Panel.new()
+	var outline := StyleBoxFlat.new()
+	outline.bg_color = Color(1.0, 1.0, 1.0, 0.05)
+	outline.set_border_width_all(2)
+	outline.border_color = Color(1.0, 1.0, 1.0, 0.9)
+	outline.set_corner_radius_all(8)
+	nav_mark.add_theme_stylebox_override("panel", outline)
+	nav_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nav_mark.visible = false
+	add_child(nav_mark)
 	get_viewport().size_changed.connect(place)
 	place()
 	panel.visible = false
@@ -334,6 +344,7 @@ func save() -> void:
 
 
 func _process(delta: float) -> void:
+	place_nav_mark()
 	if waiting and is_instance_valid(map) and map.settings_json() != "":
 		attach(map, map_name)
 	# Another controller connected (or the first, found a few frames in): its own settings, else the map's
@@ -393,17 +404,19 @@ func refresh() -> void:
 ## panel goes on while the flight's paused (Pause, Assign); and before its own widgets see them (Tab moves their focus
 ## otherwise) and fly.gd's (Esc frees the mouse in free flight): a child's _input comes before its parent's
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		nav_on = false
 	var key: bool = event is InputEventKey and event.pressed and not event.echo
 	if key and event.keycode == KEY_TAB:
 		toggle()
 	elif key and event.keycode == KEY_ESCAPE and is_open:
 		set_open(false)
+	elif (event is InputEventJoypadButton or event is InputEventJoypadMotion) and app("fly_with") in ["gamepad", "joypad"]:
+		# A gamepad or radio that flies works the panel by its own controls (gamepad.gd: its Panel binding opens it,
+		# then nav()), not by Godot's own way with a controller: the event stops here
+		pass
 	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
 		toggle(true)
-	elif (event is InputEventJoypadButton or event is InputEventJoypadMotion) and app("fly_with") == "gamepad":
-		# A gamepad that flies doesn't work the panel (its A would press what has the focus, its bumpers change the tab,
-		# as they click and throttle): the event stops here
-		pass
 	elif is_open and event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
 		# A gamepad's shoulder buttons: the tab before or after (its d-pad moves between the settings)
 		var step := -1 if event.button_index == JOY_BUTTON_LEFT_SHOULDER else 1
@@ -443,6 +456,7 @@ func set_open(open: bool, by_controller := false) -> void:
 		if learning != "":
 			stop_learn("")
 		pad.visible = false
+		nav_on = false
 		get_viewport().gui_release_focus()
 		tween.tween_property(panel, "position:x", view.x + MARGIN, SLIDE_TIME)
 		tween.tween_callback(func() -> void: panel.visible = is_open)
@@ -481,6 +495,135 @@ func first_focus(node: Node) -> Control:
 	return null
 
 
+# ----- worked by a controller -----
+
+## How far a stick or d-pad is pushed before it moves the panel, and its repeat while held: after NAV_FIRST s, then
+## every NAV_EVERY
+const NAV_PUSH := 0.6
+const NAV_FIRST := 0.35
+const NAV_EVERY := 0.12
+## The way held and how long till its next step
+var nav_held := Vector2i.ZERO
+var nav_wait := 0.0
+## The mark round the setting a controller is on (an outline over the panel), shown from the first nav() until the
+## panel shuts or the mouse moves
+var nav_mark: Panel
+var nav_on := false
+
+
+## The panel worked by a controller that flies (gamepad.gd: a gamepad's d-pad or left stick and buttons, a radio's
+## sticks; on the screen and in the headset, where the panel's viewport gets no controller events of its own): "up"
+## and "down" move between the settings of the tab, "left" and "right" change the one that has the focus (a slider or
+## number a step, a switch off and on, a choice the one before or after), "press" presses a button or switches a
+## switch, "tab_prev" and "tab_next" go to the tab before or after. The setting it's on is marked (nav_mark).
+func nav(action: String) -> void:
+	if not is_open:
+		return
+	nav_on = true
+	if action in ["tab_prev", "tab_next"]:
+		var tab := posmod(current_tab() + (-1 if action == "tab_prev" else 1), tab_buttons.size())
+		tab_buttons[tab].button_pressed = true
+		var first := first_setting(pages[tab])
+		if first != null:
+			first.grab_focus()
+		return
+	var page: Control = pages[current_tab()]
+	var at: Control = get_viewport().gui_get_focus_owner()
+	if at == null or not at.is_visible_in_tree() or not page.is_ancestor_of(at):
+		at = first_setting(page)
+		if at != null:
+			at.grab_focus()
+		return
+	match action:
+		"up", "down":
+			# The next setting that way (a number's own text is skipped: its slider changes it, and typing takes keys)
+			var to: Control = at
+			for _k in range(64):
+				to = to.find_next_valid_focus() if action == "down" else to.find_prev_valid_focus()
+				if to == null or to == at or not (to is LineEdit):
+					break
+			# (within the tab's page: its last setting is the end, not the way round to the tabs)
+			if to != null and page.is_ancestor_of(to):
+				to.grab_focus()
+		"left", "right", "press":
+			var way := -1 if action == "left" else 1
+			if at is OptionButton:
+				var option := at as OptionButton
+				var count := option.item_count
+				if count > 0:
+					var to: int = posmod(option.selected + way, count) if action == "press" else clampi(option.selected + way, 0, count - 1)
+					if to != option.selected:
+						option.select(to)
+						option.item_selected.emit(to)
+			elif at is BaseButton:
+				var button := at as BaseButton
+				if button.toggle_mode and button.button_group == null:
+					button.button_pressed = (not button.button_pressed) if action == "press" else way > 0
+				elif action == "press":
+					# (a plain button only by a press: a stick held right past Map Defaults would have pressed it)
+					if button.toggle_mode:
+						button.button_pressed = true
+					else:
+						button.pressed.emit()
+			elif at is Range and action != "press":
+				# A fiftieth of a slider's travel, a whole number of its own steps
+				var slider := at as Range
+				var step := maxf(slider.step, 1e-9)
+				slider.value += way * maxf(step, roundf((slider.max_value - slider.min_value) / 50.0 / step) * step)
+
+
+## The first setting of a page to start on: not a plain button (a tab's Map Defaults is its first control)
+func first_setting(page: Node) -> Control:
+	var stack: Array = [page]
+	var plain: Control = null
+	while not stack.is_empty():
+		var node: Node = stack.pop_front()
+		var control := node as Control
+		if control != null and control.focus_mode != Control.FOCUS_NONE and control.is_visible_in_tree() and not (control is LineEdit):
+			if control is Button and not (control is OptionButton) and not (control as Button).toggle_mode:
+				plain = control if plain == null else plain
+			else:
+				return control
+		var children := node.get_children()
+		for k in range(children.size()):
+			stack.insert(k, children[k])
+	return plain
+
+
+## The mark kept round the setting that has the focus while a controller works the panel
+func place_nav_mark() -> void:
+	var at: Control = get_viewport().gui_get_focus_owner() if is_open and nav_on else null
+	if at == null or not at.is_visible_in_tree() or not panel.is_ancestor_of(at):
+		nav_mark.visible = false
+		return
+	# (the widget's rectangle in the viewport, in this layer's units)
+	var rect := at.get_global_rect()
+	nav_mark.position = rect.position - Vector2(6.0, 4.0)
+	nav_mark.size = rect.size + Vector2(12.0, 8.0)
+	nav_mark.visible = true
+
+
+## A stick or d-pad's push (x right, y up, each -1 to 1) as steps of nav(): one as it's pushed, more while it's held
+func nav_sticks(x: float, y: float, delta: float) -> void:
+	var way := Vector2i.ZERO
+	if absf(y) >= NAV_PUSH and absf(y) >= absf(x):
+		way = Vector2i(0, 1 if y > 0.0 else -1)
+	elif absf(x) >= NAV_PUSH:
+		way = Vector2i(1 if x > 0.0 else -1, 0)
+	if way == Vector2i.ZERO:
+		nav_held = way
+		return
+	if way != nav_held:
+		nav_held = way
+		nav_wait = NAV_FIRST
+	else:
+		nav_wait -= delta
+		if nav_wait > 0.0:
+			return
+		nav_wait = NAV_EVERY
+	nav("up" if way.y > 0 else ("down" if way.y < 0 else ("right" if way.x > 0 else "left")))
+
+
 # ----- building -----
 
 func build() -> void:
@@ -513,6 +656,8 @@ func build() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# (the setting a controller moves to is scrolled into view: nav())
+	scroll.follow_focus = true
 	column.add_child(scroll)
 	var stack := VBoxContainer.new()
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -881,7 +1026,7 @@ func raw_axis(a: int) -> float:
 	if test_device != "":
 		return test_axes[a] if a >= 0 and a < test_axes.size() else 0.0
 	var pads := Pads.connected()
-	return Input.get_joy_axis(pads[0], a) if not pads.is_empty() and a >= 0 else 0.0
+	return Pads.position(pads[0], a) if not pads.is_empty() and a >= 0 else 0.0
 
 
 ## The controller's own settings applied (scope device): those kept for it, the map's own for the rest (a controller

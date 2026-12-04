@@ -1,7 +1,8 @@
 extends Node
 ## The bindings flown (main.gd --test=res://tests/bindings_check.gd, headless, with --profile=user://test_profile.json):
 ## a gamepad's (gamepad.gd fed a test's controls in place of a pad's: the throttle's switch by the bumpers and what the
-## triggers add, the sticks, the D-pad, the click's and orbit's switches, the pad flying on while the panel's open, what
+## triggers add, the sticks, the D-pad, the click's and orbit's switches, the panel opened by the pad's button and worked by it (the pad at rest meanwhile), a
+## radio's stick command and its sticks in the panel, what
 ## flies by Fly With) and the Quest controllers' (bindings.gd by itself, a frame's controls into its effects). Prints
 ## BINDINGS PASS, or what's wrong and BINDINGS FAIL.
 
@@ -97,21 +98,77 @@ func run() -> void:
 	await tap("a")
 	check("A again: the click off", not main.gamepad.binds.clicked, main.gamepad.binds.clicked)
 	check("the HUD's gimbals take the pad's sticks", main.camera.shown_sticks.size() == 4, main.camera.shown_sticks)
-	# The panel open: the pad flies on, its switches too (the table shows them live)
+	# The panel: the pad's Panel button (Menu / Start) opens it, and while it's open the pad works it and flies nothing
 	await tap("rb")
-	main.ui.set_open(true)
-	await frames(3)
-	check("the panel open: the throttle stays on", near(main.camera.extra.get("throttle"), 1.0 / 3.0), main.camera.extra)
+	await tap("menu")
+	check("Menu opens the panel", main.ui.is_open, main.ui.is_open)
+	check("the panel open: the pad flies nothing", main.camera.extra.is_empty(), main.camera.extra)
+	var view: Viewport = main.ui.get_viewport()
+	var first: Control = view.gui_get_focus_owner()
+	check("the panel open: a setting has the focus", first != null, first)
+	await hold("dpad_y", -1.0)
+	await hold("dpad_y", 0.0)
+	var second: Control = view.gui_get_focus_owner()
+	check("D-pad down: the next setting", second != null and second != first, [first, second])
+	var tab: int = main.ui.current_tab()
+	await tap("rb")
+	check("RB: the next tab", main.ui.current_tab() == tab + 1, main.ui.current_tab())
+	await tap("lb")
+	check("LB: the tab before", main.ui.current_tab() == tab, main.ui.current_tab())
+	# (the Flight tab's first setting is its mode, a choice: right takes the next one, A the one after)
+	await tap("rb")
+	var choice := view.gui_get_focus_owner() as OptionButton
+	if choice != null:
+		var chosen := choice.selected
+		await hold("left_x", 1.0)
+		await hold("left_x", 0.0)
+		check("left stick right: the next choice", choice.selected == mini(chosen + 1, choice.item_count - 1), [chosen, choice.selected])
+		await hold("left_x", -1.0)
+		await hold("left_x", 0.0)
+		check("left stick left: back", choice.selected == chosen, [chosen, choice.selected])
+	else:
+		print("BINDINGS: the Flight tab's first setting isn't a choice (%s): its left and right not tried" % view.gui_get_focus_owner())
+	await tap("lb")
 	await tap("b")
-	check("the panel open: B turns orbit on, the table's state with it", near(main.camera.extra.get("orbit"), 1.0) and main.ui.pad_state.get("orbit", false), [main.camera.extra, main.ui.pad_state.get("orbit")])
-	await tap("b")
-	main.ui.set_open(false)
-	await frames(3)
+	check("B shuts the panel", not main.ui.is_open, main.ui.is_open)
+	check("and isn't a press of orbit the frame after", not main.camera.extra.has("orbit"), main.camera.extra)
+	check("the throttle is on as it was", near(main.camera.extra.get("throttle"), 1.0 / 3.0), main.camera.extra)
+	await tap("rb")
 	# A radio flying: the pad's effects taken back, fly.gd reads the radio
 	main.ui.change("app", "fly_with", "joypad")
 	await frames(3)
 	check("Fly With a radio: the pad flies nothing, fly.gd reads the radio's axes", main.camera.extra.is_empty() and main.camera.joypad_flies and main.camera.shown_sticks.is_empty(), [main.camera.extra, main.camera.joypad_flies])
 	main.gamepad.test_inputs = {}
+	# A radio's stick command: both sticks down and inward ([right x, right y, left y, left x]) held opens the panel,
+	# its sticks then work it and fly nothing; the command again shuts it
+	main.gamepad.test_sticks = [-1.0, -1.0, -1.0, 1.0]
+	await get_tree().create_timer(0.3).timeout
+	check("a radio's stick command held a moment: nothing yet", not main.ui.is_open, main.ui.is_open)
+	await get_tree().create_timer(0.7).timeout
+	check("held: the panel opens", main.ui.is_open, main.ui.is_open)
+	check("the panel open: the radio's sticks fly nothing", main.camera.radio_rests, main.camera.radio_rests)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	var radio_view: Viewport = main.ui.get_viewport()
+	var before: Control = radio_view.gui_get_focus_owner()
+	main.gamepad.test_sticks = [0.0, -1.0, 0.0, 0.0]
+	await frames(3)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	check("the right stick down: the next setting", radio_view.gui_get_focus_owner() != before and radio_view.gui_get_focus_owner() != null, [before, radio_view.gui_get_focus_owner()])
+	var radio_tab: int = main.ui.current_tab()
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 1.0]
+	await frames(3)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	check("the left stick right: the next tab", main.ui.current_tab() == radio_tab + 1, main.ui.current_tab())
+	main.gamepad.test_sticks = [-1.0, -1.0, -1.0, 1.0]
+	await get_tree().create_timer(1.0).timeout
+	check("the stick command again: the panel shuts", not main.ui.is_open, main.ui.is_open)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	check("shut: the radio flies again", not main.camera.radio_rests, main.camera.radio_rests)
+	main.gamepad.test_sticks = []
 	# The Quest controllers' bindings, a frame's controls into effects
 	var quest := Bindings.new(main, "quest_", QUEST)
 	var controls := {}

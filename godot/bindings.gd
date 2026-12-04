@@ -52,6 +52,14 @@ func just_pressed(action: String, inputs: Dictionary) -> bool:
 	return now and not was
 
 
+## Each action's button taken as it is now, nothing done: while the panel has the controller, so a button held as
+## it shuts isn't a press the frame after
+func rest(inputs: Dictionary) -> void:
+	for key in ["orbit", "click", "next_map", "throttle_forward", "throttle_back", "panel"]:
+		var id := bound(key)
+		button_was[key] = id != "" and bool(inputs.get(id, false))
+
+
 ## The flight's effects from the controls: the throttle as given (each controller's own), the stick axes' actions each
 ## through the deadzone and expo (inverted as the panel has it; a control that's taken, as the panel's own while it's
 ## open, flies nothing), the brake by how far its control goes (a button: all of it), and orbit while its switch is on
