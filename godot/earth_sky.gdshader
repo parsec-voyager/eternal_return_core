@@ -1,5 +1,11 @@
-shader_type sky;
-// The sky over the Earth (ErEarth: the add-on's space.py), from the ground up into space with stars. Its brightness
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, fog_disabled, shadows_disabled;
+// The sky over the Earth (ErEarth: the add-on's space.py), from the ground up into space with stars. Drawn on a
+// quad over the whole view at the far plane (main.gd's), not as Godot's sky: a sky shader isn't told which of a
+// headset's eyes it draws for, and this sky is the planet's own shape, seen from where the eye is. High up the drone
+// is the size of a continent and its eyes thousands of kilometers apart: worked out from one point for both, the
+// planet's disc stood beside the tiles' globe, a different way for each eye. Here each eye's own height, distance
+// from the center and way up are taken from the air's (worked out for the point between the eyes) by its offset. Its brightness
 // along a view ray is how much clear air the ray passes through to space, counted in the sea-level zenith's columns (air
 // mass, m): the sky is the air's color times 1 - e^(-K m), so on the ground, where every direction looks through at
 // least a column of air, it's that color everywhere, and climbing out of the air, the zenith darkens first, through deep
@@ -18,6 +24,8 @@ shader_type sky;
 
 // Radians a pixel spans (a star's spot is STAR_SIZE pixels)
 uniform float pixel_angle = 0.001;
+// A test's (main.gd --sky-one-eye): 1 takes both eyes' sky from the point between them, as a sky shader had to
+uniform float one_eye = 0.0;
 
 const float SKY_K = 4.0;
 const float STAR_SIZE = 0.65;
@@ -84,12 +92,30 @@ vec3 star_layer(vec3 d, float cells, float chance, float brightest, float layer)
 	return color * brightest * pow(hash(seed + 51.0), 3.0) * spot;
 }
 
-void sky() {
-	vec3 dir = normalize(EYEDIR);
-	float mu = dot(dir, er_air_up);
-	// The camera's height and its distance from the center, in the clear air's scale heights
+void vertex() {
+	// The whole view, whatever the camera, a hair nearer than the far plane (the depth is reversed: 0 is the far
+	// plane, and what's drawn at the clip end is some 1e-5): behind everything drawn
+	POSITION = vec4(VERTEX.xy, 1.0e-7, 1.0);
+}
+
+void fragment() {
+	// The way this pixel looks from its eye, and the eye from the point between the eyes (the view's origin: one
+	// eye's offset is zero on the screen), in the world's axes
+	vec4 near = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, 1.0, 1.0);
+	vec3 dir = normalize((INV_VIEW_MATRIX * vec4(near.xyz / near.w - EYE_OFFSET, 0.0)).xyz);
+	vec3 eye = (1.0 - one_eye) * (INV_VIEW_MATRIX * vec4(EYE_OFFSET, 0.0)).xyz;
+	// The eye's own distance from the center, height and way up: |c up + e| = c sqrt(1 + rise), its height the
+	// air's plus c rise / (sqrt(1 + rise) + 1), without cancellation however far the center is (air.gdshaderinc)
+	float c = max(er_air.y, 1.0e-30);
+	vec3 off = eye / c;
+	float rise = 2.0 * dot(er_air_up, off) + dot(off, off);
+	float grow = sqrt(max(0.0, 1.0 + rise));
+	float height = er_air.x + c * rise / (grow + 1.0);
+	vec3 up = (er_air_up + off) / max(grow, 1.0e-30);
+	float mu = dot(dir, up);
+	// The eye's height and its distance from the center, in the clear air's scale heights
 	float H = max(er_air_clear.w, 1.0e-30);
-	float m = air_mass(clamp(er_air.x / H, -1.0e30, 1.0e30), min(er_air.y / H, 1.0e30), mu);
+	float m = air_mass(clamp(height / H, -1.0e30, 1.0e30), min(c * grow / H, 1.0e30), mu);
 	float light = clamp((1.0 - exp(-SKY_K * m)) / (1.0 - exp(-SKY_K)), 0.0, 1.0);
 	vec3 color = er_air_color * light;
 	if (light < 0.999) {
@@ -99,5 +125,7 @@ void sky() {
 				+ star_layer(d, 320.0, 0.004, 0.3, 2.0);
 		color += stars * (1.0 - light);
 	}
-	COLOR = color;
+	ALBEDO = color;
+	// (drawn with what's see-through, after everything solid: only the pixels nothing else covers are worked out)
+	ALPHA = 1.0;
 }

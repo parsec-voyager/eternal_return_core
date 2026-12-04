@@ -55,6 +55,8 @@ var render_scale := 1.0
 ## The Earth's sky's material (its stars' size follows the view's pixels), and the line Google's terms require of a map
 ## of its tiles (ErEarth.attribution()), at the bottom left
 var sky_material: ShaderMaterial
+## The Earth's sky's quad (earth_sky.gdshader), while an Earth map is flown
+var earth_sky: MeshInstance3D
 var sky_pixel_angle := 0.0
 var attribution: Label
 
@@ -222,6 +224,9 @@ func load_map(path: String) -> void:
 		add_child(map)
 	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one
 	var sky: Dictionary = map.sky() if map.has_method("sky") else {}
+	if earth_sky != null:
+		earth_sky.queue_free()
+		earth_sky = null
 	if sky.is_empty():
 		environment.background_mode = Environment.BG_COLOR
 		environment.background_color = map.background() if map.has_method("background") else SKY
@@ -237,17 +242,30 @@ func load_map(path: String) -> void:
 			material.set_shader_parameter("sun_color", Vector3(sun.r, sun.g, sun.b))
 			for name in ["whole", "starts", "brightness", "glow_strength", "glow_width"]:
 				material.set_shader_parameter(name, sky[name])
-		var whole_sky := Sky.new()
 		if sky.has("earth"):
-			# (the background is drawn by the shader itself every frame, the air's uniforms as they are then; nothing
-			# of the Earth is lit by the sky, so its radiance map is left as first made)
+			# The Earth's sky on a quad over the whole view at the far plane (earth_sky.gdshader says why: each of a
+			# headset's eyes its own), the air's uniforms as they are each frame; nothing of the Earth is lit by a sky
 			sky_material = material
 			sky_pixel_angle = 0.0
+			material.set_shader_parameter("one_eye", 1.0 if "--sky-one-eye" in Args.user() else 0.0)
+			earth_sky = MeshInstance3D.new()
+			var quad := QuadMesh.new()
+			quad.size = Vector2(2.0, 2.0)
+			earth_sky.mesh = quad
+			earth_sky.material_override = material
+			# (never culled: its vertices are put on the view by the shader, wherever the node is, and on the Earth a
+			# drone the size of a continent has its clip start tens of kilometers out)
+			earth_sky.custom_aabb = AABB(Vector3.ONE * -1.0e15, Vector3.ONE * 2.0e15)
+			earth_sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			camera.add_child(earth_sky)
+			environment.background_mode = Environment.BG_COLOR
+			environment.background_color = Color.BLACK
 		else:
 			sky_material = null
-		whole_sky.sky_material = material
-		environment.sky = whole_sky
-		environment.background_mode = Environment.BG_SKY
+			var whole_sky := Sky.new()
+			whole_sky.sky_material = material
+			environment.sky = whole_sky
+			environment.background_mode = Environment.BG_SKY
 	# Its fog, as Blender's Rendered viewport has it
 	if fog == null:
 		fog = MeshInstance3D.new()
