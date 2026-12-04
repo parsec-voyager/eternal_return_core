@@ -3,7 +3,10 @@ draw the point below is in), with the engine's giants::Giants walk on them (answ
 (surface_substitution.inside_bar(), giant_answer(), the edge loop of FloorTick._take() and giant_tint()) on the worlds
 of calls recorded in flight (the add-on's tools/probes/record_calls.py), as record_engine_levels.py has them.
 
-    <Blender's python> -I tools/record_engine_giants.py vectors/engine/giants.json <a built core's folder> [<the recorded calls' folder>]
+    <Blender's python> -I tools/record_engine_giants.py [--smooth] vectors/engine/giants.json <a built core's folder> [<the recorded calls' folder>]
+
+With --smooth, the runs of the smooth monkey (vectors/engine/giants_smooth.json, on the map map_monkey_penrose.json), the same
+script in three pairs of its deep worlds.
 
 No Blender. The maps are the whole surfaces tools/record_engine_levels.py wrote beside levels.json (map_<name>.json).
 Runs, each a fresh store walked through ticks in two worlds of a map (a loop or a recenter apart): kept levels
@@ -21,6 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
+SMOOTH = sys.argv[1] == "--smooth"
+if SMOOTH:
+    del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
 recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_calls")
 bg, SS, surface = engine_maps.load(core_folder)
@@ -29,9 +35,11 @@ bg, SS, surface = engine_maps.load(core_folder)
 RUNS = [("plane_penrose", "plane_penrose_frames", [(694, 706), (706, 715)]),
         ("sphere_penrose", "sphere_penrose_frames", [(18, 24), (24, 33)]),
         ("darb_torus", "darb_torus_frames_deep", [(30, 66)])]
+if SMOOTH:
+    RUNS = [("monkey_penrose", "keep_tile_monkey_penrose", [(27, 42), (60, 75), (87, 93)])]
 # How far the sight round the drone reaches, as a share of the recorded call's window: a giant level's bars are huge, and
 # an answer holds until the drone is that far from where it was worked out
-SIGHTS = {"plane_penrose": 0.02, "sphere_penrose": 0.02, "darb_torus": 0.02}
+SIGHTS = {"plane_penrose": 0.02, "sphere_penrose": 0.02, "darb_torus": 0.02, "monkey_penrose": 0.02}
 
 # tiles() reads the clock for the builds' needs; the script's own
 CLOCK = [0.0]

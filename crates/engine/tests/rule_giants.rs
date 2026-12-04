@@ -5,6 +5,11 @@
 //! (kept while it holds, taken from the last walk where it still does, placed in another world after a loop), and
 //! single answers. What's held: every answer worked out (which level, whether it found a bar and which kind, the
 //! clearance, in the Python's order: so which answers were kept and which asked again), and what each call returns.
+//!
+//! giants_smooth.json: the same script on the smooth monkey (a Penrose map on a subdivision surface: its chart made from
+//! the mesh by the supplier, and each call made again whole at a `Stop::Need` with the supplier's answer given, the
+//! answers worked out so far still logged once: a call that stops keeps what it worked out). Held the same way, the
+//! clearances within the same slack of the places they come from.
 
 mod common;
 #[path = "common/sub_map.rs"]
@@ -99,16 +104,35 @@ fn same_calls(got: &[(i64, i64, f64)], wanted: &[(i64, i64, f64, f64)], what: &s
 
 #[test]
 fn the_giant_levels_answers_are_pythons_edge_tint_and_all() {
-    let data = read("giants.json");
+    let counted = replay("giants.json", 4);
+    assert!(counted.ticks >= 30 && counted.tints >= 10 && counted.strips >= 3 && counted.bars >= 3);
+}
+
+#[test]
+fn the_giant_levels_answers_on_a_smooth_chart_are_pythons_edge_tint_and_all() {
+    let counted = replay("giants_smooth.json", 3);
+    assert!(counted.ticks >= 20 && counted.tints >= 10 && counted.strips >= 3 && counted.bars >= 3);
+}
+
+struct Counted {
+    ticks: usize,
+    tints: usize,
+    strips: usize,
+    bars: usize,
+}
+
+/// A file of runs, each a fresh store walked through ticks in two worlds of a map, every answer held to the Python's
+fn replay(file: &str, least_runs: usize) -> Counted {
+    let data = read(file);
     let runs = data["runs"].as_array().unwrap();
-    assert!(runs.len() >= 4);
+    assert!(runs.len() >= least_runs);
     let style = data["hankin"]["style"].as_str().unwrap();
     let mut maps: BTreeMap<String, SubMap> = BTreeMap::new();
     let (mut worked, mut strips, mut bars, mut ticks, mut tints, mut edges, mut answers, mut apart) = (0, 0, 0, 0, 0, 0, 0, 0usize);
     for (number, run) in runs.iter().enumerate() {
         let name = run["map"].as_str().unwrap();
         let map: &SubMap = maps.entry(name.to_owned()).or_insert_with(|| sub_map(name));
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let of = Map { rule: map.rule, mesh: &map.mesh, chart: &chart, search: &map.search, faces: &map.faces, corner_edges: &map.corner_edges, overbuilt: OVERBUILT };
         let (outlined, _cores) = rule_motifs(map.rule, style, float(&data["hankin"]["half_width"]), float(&data["hankin"]["outline"])).unwrap();
         let bar_sets = outlined.inside();
@@ -137,7 +161,7 @@ fn the_giant_levels_answers_are_pythons_edge_tint_and_all() {
             };
             if kind == "levels" {
                 let need = need_of(&op["need"]);
-                store.kept_levels(&of, &here, &below, op["finest"].as_i64().unwrap(), point(&op["center"]), &need, op["lowest"].as_i64()).unwrap();
+                map.asked(|| store.kept_levels(&of, &here, &below, op["finest"].as_i64().unwrap(), point(&op["center"]), &need, op["lowest"].as_i64())).unwrap();
                 continue;
             }
             let (foot, sight) = (point(&op["foot"]), float(&op["sight"]));
@@ -161,8 +185,12 @@ fn the_giant_levels_answers_are_pythons_edge_tint_and_all() {
                 "answer" => {
                     let mut calls = Vec::new();
                     let nothing = |_: i64| 0.0;
-                    let mut source = Logged { inner: RuleSource::new(&of, &store, here, &below, &bar_sets, foot, sight, foot, &nothing), calls: &mut calls };
-                    let (found, left) = giants.answer_with(&mut places, &gh, op["d"].as_i64().unwrap(), &mut source).unwrap();
+                    let (found, left) = map
+                        .asked(|| {
+                            let mut source = Logged { inner: RuleSource::new(&of, &store, here, &below, &bar_sets, foot, sight, foot, &nothing), calls: &mut calls };
+                            giants.answer_with(&mut places, &gh, op["d"].as_i64().unwrap(), &mut source)
+                        })
+                        .unwrap();
                     same_calls(&calls, &logged(&op["calls"]), &what, &mut held, &mut apart);
                     // (the level it was asked of is the Python's: its tiles, and its window as near as the run allows)
                     let level = store.get(op["d"].as_i64().unwrap());
@@ -187,17 +215,21 @@ fn the_giant_levels_answers_are_pythons_edge_tint_and_all() {
                     let need = need_of(&op["need"]);
                     let drawn: Vec<i64> = op["drawn"].as_array().unwrap().iter().map(|d| d.as_i64().unwrap()).collect();
                     let mut edge_calls = Vec::new();
-                    let edge_out = {
-                        let mut source = Logged { inner: RuleSource::new(&of, &store, here, &below, &bar_sets, foot, sight, point(&op["foot_soon"]), &need), calls: &mut edge_calls };
-                        giants.edge_with(&mut places, &gh, op["drawable"].as_i64().unwrap(), |d| drawn.contains(&d), &mut source).unwrap()
-                    };
+                    let edge_out = map
+                        .asked(|| {
+                            let mut source = Logged { inner: RuleSource::new(&of, &store, here, &below, &bar_sets, foot, sight, point(&op["foot_soon"]), &need), calls: &mut edge_calls };
+                            giants.edge_with(&mut places, &gh, op["drawable"].as_i64().unwrap(), |d| drawn.contains(&d), &mut source)
+                        })
+                        .unwrap();
                     same_calls(&edge_calls, &logged(&op["edge_calls"]), &format!("{what}, the edge"), &mut held, &mut apart);
                     assert_eq!(edge_out, op["edge_out"].as_i64().unwrap(), "{what}: the coarsest level drawn");
                     let mut tint_calls = Vec::new();
-                    let tint = {
-                        let mut source = Logged { inner: RuleSource::new(&of, &store, here, &below, &bar_sets, foot, sight, point(&op["foot_soon"]), &need), calls: &mut tint_calls };
-                        giants.tint_with(&mut places, &gh, op["top"].as_i64().unwrap(), &mut source).unwrap()
-                    };
+                    let tint = map
+                        .asked(|| {
+                            let mut source = Logged { inner: RuleSource::new(&of, &store, here, &below, &bar_sets, foot, sight, point(&op["foot_soon"]), &need), calls: &mut tint_calls };
+                            giants.tint_with(&mut places, &gh, op["top"].as_i64().unwrap(), &mut source)
+                        })
+                        .unwrap();
                     same_calls(&tint_calls, &logged(&op["tint_calls"]), &format!("{what}, the tint"), &mut held, &mut apart);
                     let wanted = &op["tint_out"];
                     let wanted = if wanted.is_null() { None } else { Some((wanted[0].as_i64().unwrap(), (wanted[1].as_bool().unwrap(), 0))) };
@@ -216,5 +248,5 @@ fn the_giant_levels_answers_are_pythons_edge_tint_and_all() {
         }
     }
     println!("{} runs: {ticks} ticks ({tints} with a tint, {edges} drawing a giant level), {answers} single answers; {worked} answers worked out ({strips} in an outline strip, {bars} in another bar); {apart} not to the bit", runs.len());
-    assert!(ticks >= 30 && tints >= 10 && strips >= 3 && bars >= 3);
+    Counted { ticks, tints, strips, bars }
 }
