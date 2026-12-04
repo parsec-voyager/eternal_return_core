@@ -21,7 +21,7 @@ use crate::drone::{Drone, godot_axes, map_axes, overrides};
 use crate::map::{Configs, Live, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_earth::content::Content;
-use eternal_return_earth::flight::{Ground, Settings};
+use eternal_return_earth::flight::{BASE_LEAST, Ground, Settings};
 use eternal_return_earth::geo::{V3, add, length, sub, times, unit, up_and_height};
 use eternal_return_earth::tileset::{GOOGLE, Limits, MAX_HOLES, Tileset, View};
 use godot::classes::image::Format;
@@ -117,6 +117,9 @@ pub struct ErEarth {
     /// The tiles' screen-space error (pixels), and whether the view's motion counts
     error: f64,
     motion: bool,
+    /// Auto scale by how far the nearest ground is (the settings' Scale By "surface"), else by the height over the
+    /// valley level
+    by_surface: bool,
     air: Air,
     stage: Option<Gd<Node3D>>,
     shown: HashMap<usize, Shown>,
@@ -138,6 +141,8 @@ pub struct ErEarth {
     /// The view's pixels per unit of its tangent (the screen-space error's scale), and the error the tiles are selected
     /// for there (the setting's; the headset's HEADSET_ERROR times it)
     pixels: f64,
+    /// The headset's eyes off the drone's camera (the map's axes and units: set_eyes()); zero on the screen
+    eyes: V3,
     target: f64,
     attribution: String,
     /// Which selection the Earth is to the flight's features (look_from() makes it another: a jump)
@@ -156,16 +161,26 @@ struct Around<'a> {
     ground: &'a mut Ground,
     clip_reach: f64,
     selection: u64,
+    /// Whether auto scale measures how far the nearest ground is (the map's Scale By), not the height over the valley
+    by_surface: bool,
 }
 
 impl Surroundings for Around<'_> {
     /// The Earth from p: its center (zoom and orbit turn about it), and what auto scale, tidal lock, gravity and the
-    /// horizon measure to: the point straight below as far as p is over the valley level
+    /// horizon measure to: the point straight below, as far below as the nearest ground is from p whichever way it
+    /// lies (Scale By's "surface": the distance auto scale's Mesh measures on any map; BASE_LEAST at least, and the
+    /// height over the valley level where no ground is loaded), or as far as p is over the valley level ("valley").
+    /// Straight below either way, so down stays the Earth's for the horizon, tidal lock and gravity.
     fn measure(&mut self, p: V3) -> Option<Target> {
         let up = up_and_height(p).0;
+        let far = match self.by_surface {
+            true => self.ground.surface_distance(self.tiles, p).map(|d| d.max(BASE_LEAST)),
+            false => None,
+        }
+        .unwrap_or_else(|| self.ground.base_height(p));
         Some(Target {
             origin: [0.0; 3],
-            nearest: Some(sub(p, times(up, self.ground.base_height(p)))),
+            nearest: Some(sub(p, times(up, far))),
             surface_only: true,
             rotation: [1.0, 0.0, 0.0, 0.0],
             selection: self.selection,
@@ -207,6 +222,7 @@ impl INode3D for ErEarth {
             ground: Ground::new(Settings::default()),
             error: 16.0,
             motion: true,
+            by_surface: true,
             air: Air {
                 color: [0.114, 0.352, 0.913],
                 distance: 23000.0,
@@ -230,6 +246,7 @@ impl INode3D for ErEarth {
             drone: Drone::default(),
             corner: 2.3,
             pixels: 800.0,
+            eyes: [0.0; 3],
             target: 16.0,
             attribution: String::new(),
             selection: 0,
@@ -298,6 +315,7 @@ impl ErEarth {
         let earth = serde_json::json!({
             "tiles_error": number("earth", "error", 16.0),
             "tiles_motion": data.pointer("/earth/motion").and_then(|m| m.as_bool()).unwrap_or(true),
+            "tiles_scale_by": data.pointer("/earth/scale_by").and_then(|m| m.as_str()).unwrap_or("surface"),
             "tiles_valley": number("earth", "valley", 2.0),
             "tiles_floor": number("earth", "floor", 1.1),
             "tiles_base": number("earth", "base", -430.0),
@@ -390,6 +408,7 @@ impl ErEarth {
         let number = |name: &str, default: f64| earth.get(name).and_then(|x| x.as_f64()).unwrap_or(default);
         self.error = number("tiles_error", 16.0).clamp(1.0, 1024.0);
         self.motion = earth.get("tiles_motion").and_then(|m| m.as_bool()).unwrap_or(true);
+        self.by_surface = earth.get("tiles_scale_by").and_then(|m| m.as_str()) != Some("valley");
         self.ground.settings = Settings {
             base: number("tiles_base", -430.0),
             valley: number("tiles_valley", 2.0),
@@ -629,7 +648,10 @@ impl ErEarth {
     /// thins it all away.
     fn set_air(&mut self) {
         let per_meter = self.base().get_scale().x as f64;
-        let camera = self.drone.shown().position;
+        // From the eyes, not the drone's camera: a head a step off the camera is thousands of kilometers off it once
+        // the drone is the size of a continent, and the sky's planet (the rays that meet the ground: earth_sky.gdshader)
+        // stood a whole disc beside the tiles' globe
+        let camera = add(self.drone.shown().position, self.eyes);
         let (up, height) = up_and_height(camera);
         let mut server = RenderingServer::singleton();
         let fit = |x: f64| x.clamp(-1e30, 1e30) as f32;
@@ -660,7 +682,8 @@ impl ErEarth {
         let (Ok(flight), Some(tiles)) = (self.live.flight.as_ref(), self.tiles.as_mut()) else { return };
         self.ground.follow_base(tiles, self.drone.pose.position);
         let clip_reach = self.drone.features.clip_start * self.corner;
-        let mut around = Around { tiles, ground: &mut self.ground, clip_reach, selection: self.selection };
+        let mut around =
+            Around { tiles, ground: &mut self.ground, clip_reach, selection: self.selection, by_surface: self.by_surface };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 }
@@ -815,6 +838,14 @@ impl ErEarth {
     #[func]
     fn horizon_down(&self) -> Vector3 {
         self.horizon_down_from(Vector3::ZERO)
+    }
+
+    /// Where the headset's eyes are off the drone's camera (meters, Godot's axes; xr.gd's, each frame): the air and the
+    /// sky are worked out from there (set_air())
+    #[func]
+    fn set_eyes(&mut self, eyes: Vector3) {
+        let e = map_axes(eyes);
+        self.eyes = if e.iter().all(|x| x.is_finite()) { e } else { [0.0; 3] };
     }
 
     /// The horizon's down from the camera moved by eyes (meters, Godot's axes: the headset's eyes off the drone's

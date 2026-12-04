@@ -615,6 +615,9 @@ func draw_hud() -> void:
 	# Toward the pivot from the eyes (off the drone's camera by however the head leans), in world units (the map is drawn
 	# at render_scale about the camera)
 	var eyes: Vector3 = (head.global_transform.origin - main.camera.global_transform.origin) / main.render_scale
+	# (the Earth's air and sky are worked out from the eyes too: high up, a head's step is a continent's)
+	if main.map.has_method("set_eyes"):
+		main.map.set_eyes(eyes)
 	var down: Vector3 = Vector3.ZERO
 	if not settings.is_empty():
 		down = main.map.horizon_down_from(eyes) if main.map.has_method("horizon_down_from") else main.map.horizon_down()

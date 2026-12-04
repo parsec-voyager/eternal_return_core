@@ -436,7 +436,8 @@
      "items": [
       {"group": "earth", "id": "tiles_error", "scope": "map", "suffix": " px"},
       {"group": "earth", "id": "tiles_motion", "scope": "map"},
-      {"group": "earth", "id": "tiles_valley", "scope": "map"},
+      {"group": "earth", "id": "tiles_scale_by", "scope": "map"},
+      {"group": "earth", "id": "tiles_valley", "scope": "map", "under": "tiles_scale_by", "when": [ "valley" ]},
       {"group": "earth", "id": "tiles_floor", "scope": "map"},
       {"group": "earth", "id": "tiles_base", "scope": "map", "suffix": " m"}
      ]
@@ -534,6 +535,7 @@
  "earth": [
   {"id": "tiles_error", "kind": "float", "name": "Tile Error", "description": "How coarse the Earth's tiles may look before finer ones are loaded: their error on screen, in pixels. Lower is sharper and loads more; higher is faster", "default": 16.0, "min": 4.0, "max": 64.0, "precision": 0},
   {"id": "tiles_motion", "kind": "bool", "name": "Wait for Motion", "description": "Detail the view's motion would smear (ground streaking past) isn't loaded until it slows, so what the flight is headed for comes first", "default": true},
+  {"id": "tiles_scale_by", "kind": "enum", "name": "Scale By", "description": "What auto scale sizes the drone by over the Earth. Nearest Surface: how far the nearest ground or building is, whichever way it lies, as on every other map. Valley Height: the drone's height over the lowest ground around it, so buildings and ridges passed close by don't shrink it", "default": "surface", "items": [ [ "surface", "Nearest Surface" ], [ "valley", "Valley Height" ] ]},
   {"id": "tiles_valley", "kind": "float", "name": "Valley Reach", "description": "Auto scale measures the drone's height over the lowest ground around it, out to this many times its height: over a ridge it's sized for the valley beside it. 0: its height over the lowest level everywhere", "default": 2.0, "min": 0.0, "max": 8.0, "precision": 1},
   {"id": "tiles_floor", "kind": "float", "name": "Floor", "description": "How near the ground the drone may come, as a share of how far its lens clip reaches: at 1 or more the ground is never cut away by the clip. 0: no floor", "default": 1.1, "min": 0.0, "max": 4.0, "precision": 2},
   {"id": "tiles_base", "kind": "float", "name": "Lowest Level", "description": "The lowest level the drone's height is measured over (meters over the ellipsoid; the Dead Sea's shore is at -430)", "default": -430.0, "min": -500.0, "max": 9000.0, "precision": 0}
