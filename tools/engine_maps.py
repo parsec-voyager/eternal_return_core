@@ -1,0 +1,125 @@
+"""What the engine's recorders of whole substitution maps share (record_engine_levels.py, record_engine_built.py): the
+add-on's Python loaded outside Blender, the calls recorded in flight read back (the add-on's
+tools/probes/record_calls.py: each carries its world and the map's faces), a map's whole surface written as the
+engine's tests read it (vectors/engine/map_<name>.json, crates/engine/tests/common/sub_map.rs), and a level's summary
+with a hash of its tiles and roots that the tests work out again.
+
+A map's file: its rule's name, rho, the mesh (positions, each face's corners), each vertex's tile edge
+(corner_edges), each face's bend (the chart's bend_norms()) and the rule's frame on it: sigma and sigma_hi a face,
+the rest (ev_x, ev_y, q_ev_x, q_ev_y, and cut to its faces polygon, side_normals, side_lengths) as the distinct
+"shapes" and each face's ("shape_of"), its level 0 tiles the same way ("tile_sets", "tiles_of"), and the
+ball round each face (middle, radius: the faces' own, a rounding off the chart's). Floats as their 64 bits, whole
+numbers of any size in decimal, fractions as [numerator,
+denominator].
+"""
+import importlib, json, os, pickle, struct, sys, types
+from fractions import Fraction
+import numpy as np
+
+bits = lambda x: struct.unpack("<Q", struct.pack("<d", float(x)))[0]
+B = lambda a: [bits(x) for x in np.asarray(a, dtype=float).ravel()]
+I = lambda x: str(int(x))
+F = lambda f: [str(Fraction(f).numerator), str(Fraction(f).denominator)]
+Q = lambda pair: [F(pair[0]), F(pair[1])]
+MASK = (1 << 64) - 1
+
+
+def load(core_folder):
+    """The add-on's modules, outside Blender: (background, surface_substitution, surface)"""
+    sys.path.insert(1, core_folder)
+    package = types.ModuleType("eternal_return")
+    package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+    sys.modules["eternal_return"] = package
+    return tuple(importlib.import_module(f"eternal_return.{name}") for name in ("background", "surface_substitution", "surface"))
+
+
+def calls(bg, folder, prefix):
+    """A folder of recorded calls: what its builds share put back, then each call named prefix..., in order, as
+    (name, the call)"""
+    for name in sorted(os.listdir(folder)):
+        if name.startswith("shared_"):
+            key, module, cls, data = pickle.load(open(f"{folder}/{name}", "rb"))
+            bg.share(getattr(importlib.import_module(f"eternal_return.{module}"), cls).from_shared(data), key)
+    for name in sorted(os.listdir(folder)):
+        if name.startswith(prefix):
+            yield name, pickle.load(open(os.path.join(folder, name), "rb"))
+
+
+def hash_words(words):
+    """A hash of whole numbers in order (each under 2^64), cheap in numpy and in Rust alike: each mixed with its place,
+    all summed, wrapping"""
+    w = np.array(words, dtype=np.uint64)
+    return int(np.add.reduce(mixed(w ^ (np.arange(len(w), dtype=np.uint64) * np.uint64(0x9E3779B97F4A7C15))), dtype=np.uint64))
+
+
+def whole(a):
+    return np.ascontiguousarray(a, dtype=np.int64).ravel().view(np.uint64).tolist()
+
+
+def mixed(x):
+    x = x * np.uint64(0xBF58476D1CE4E5B9)
+    x = x ^ (x >> np.uint64(29))
+    x = x * np.uint64(0x94D049BB133111EB)
+    return x ^ (x >> np.uint64(32))
+
+
+def tiles_sum(level):
+    """A level's tiles as one number whatever their order: each tile's eight numbers (face, kind, rot, mirror, its
+    four coefficients) hashed as hash_words() would, that mixed again, all summed, wrapping"""
+    count = len(level.face)
+    if not count:
+        return 0
+    column = lambda a: np.ascontiguousarray(a, dtype=np.int64).reshape(count, -1).view(np.uint64)
+    w = np.concatenate([column(level.face), column(level.kind), column(level.rot), column(level.mirror), column(level.coef)], axis=1)
+    each = np.add.reduce(mixed(w ^ (np.arange(8, dtype=np.uint64) * np.uint64(0x9E3779B97F4A7C15))), axis=1, dtype=np.uint64)
+    return int(np.add.reduce(mixed(each), dtype=np.uint64))
+
+
+def level_hash(level, ordered=True):
+    """A level but for its window as one number: its center and scale, its tiles (their arrays in order; or, not
+    ordered, tiles_sum()), then its roots by face (each coefficient's low 64 bits, length in bits and sign)"""
+    words = B(level.center) + [bits(level.scale), len(level.face)]
+    if ordered:
+        words += whole(level.face) + whole(level.kind) + whole(level.rot) + whole(level.mirror) + whole(level.coef)
+    else:
+        words.append(tiles_sum(level))
+    words.append(len(level.roots))
+    for f in sorted(level.roots):
+        words.append(int(f))
+        for c in level.roots[f][0]:
+            c = int(c)
+            words += [abs(c) & MASK, abs(c).bit_length(), int(c < 0)]
+    return hash_words(words)
+
+
+def summary(level):
+    """A level as the tests hold it: [its world's text, d, how many tiles and roots, its window, center and scale, its
+    hash, and its hash whatever its tiles' order]"""
+    return [level.world_text, int(level.d), len(level.face), len(level.roots), bits(level.window), B(level.center), bits(level.scale),
+            level_hash(level), level_hash(level, False)]
+
+
+def write_map(SS, path, world, faces, more=None):
+    """The whole surface of a map (see the module's notes); more: what else a recorder's tests read of it"""
+    top = world.topology
+    assert top.chart_name == "bilinear", "a smooth chart's map isn't written yet"
+    count = len(top.corners)
+    shapes, shape_of, tile_sets, tiles_of = {}, [], {}, []
+    for f in range(count):
+        shape = {"ev_x": bits(faces.ev_x[f]), "ev_y": bits(faces.ev_y[f]), "q_ev_x": Q(faces.q_ev_x[f]), "q_ev_y": Q(faces.q_ev_y[f])}
+        if faces.clip:
+            shape.update(polygon=[[I(c) for c in corner] for corner in faces.polygon[f]], side_normals=B(faces.side_normals[f]),
+                         side_lengths=B(faces.side_lengths[f]))
+        shape_of.append(shapes.setdefault(json.dumps(shape), len(shapes)))
+        tiles = [[int(k), int(r), bool(m), [I(c) for c in tau]] for k, r, m, tau in faces.tiles[f]]
+        tiles_of.append(tile_sets.setdefault(json.dumps(tiles), len(tile_sets)))
+    data = {"about": "A substitution map's whole surface for the engine's tests (tools/engine_maps.py). Floats as their 64 bits, whole "
+                     "numbers in decimal, fractions as [numerator, denominator].",
+            "rule": faces.rule.name, "rho": bits(world.rho), "positions": B(top.positions), "faces": [[int(v) for v in c] for c in top.corners],
+            "corner_edges": B(SS.corner_edges(top)), "bend": B(top.chart.bend_norms()), "clip": bool(faces.clip),
+            "sigma": B(faces.sigma), "sigma_hi": B(faces.sigma_hi), "shapes": [json.loads(s) for s in shapes], "shape_of": shape_of,
+            "tile_sets": [json.loads(s) for s in tile_sets], "tiles_of": tiles_of,
+            "middle": B(faces.middle), "radius": B(faces.radius)}
+    data.update(more or {})
+    json.dump(data, open(path, "w"), separators=(",", ":"))
+    print(os.path.basename(path), count, "faces,", len(shapes), "shapes,", len(tile_sets), "tile sets,", os.path.getsize(path) // 1024, "KB")

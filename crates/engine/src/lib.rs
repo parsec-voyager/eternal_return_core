@@ -19,6 +19,7 @@
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`mandelbrot`]: a Mandelbrot floor's exact numbers: where it is in the complex plane, reference orbits in fixed
 //!   point, the skip-ahead tables made from one.
+//! - [`levels`]: a substitution map's kept levels: each cut from the one above it once, shared by the tick and the builds.
 //! - [`mesh`]: a mesh's lattice near a point, face by face: what a surface map's frames stand on.
 //! - [`mesh_giants`]: a surface map's giant frames levels: the pieces reaching a window round the camera, exactly.
 //! - [`mesh_pieces`]: a surface map's frames level built round a lattice point: its lattice, pieces and place.
@@ -73,6 +74,7 @@ pub mod inside;
 pub mod hash;
 pub mod keep;
 pub mod kept;
+pub mod levels;
 pub mod layout;
 pub mod level;
 pub mod mandelbrot;

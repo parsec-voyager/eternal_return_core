@@ -104,7 +104,7 @@ takes its faces' tiles in it, so `Kept::zero(.., near = &centers.order, ..)`), `
   `Chart::point_q5` (`smooth.json`) and `Chart::derivatives`. A `Stop::Need` restarts the whole call (nothing is
   kept between). Piece 5's Blender recordings should include the monkey.
 
-### 4. The kept level's float half (DONE, 30 + 190 lines, in `kept.rs`)
+### 4. The kept level's float half (DONE, 30 + 220 lines, in `kept.rs`)
 
 `Kept::keep_near(rule, chart, faces, world: &keep::World, seen: &BTreeMap<i64, keep::Center>, window, center)`
 (calls `keep::keep_near`, then `take`, drops roots of faces left without tiles, sets `center` / `window`,
@@ -125,8 +125,8 @@ The rest, as built:
   face a call; the Python's `_face_sides` cache across calls has no counterpart: a build asks once and keeps the
   arrays).
 - `Kept::rebased(rule, world: &In, offset, scale)`, `Kept::placed_at(offset, scale)`, `Kept::covers(offset, scale,
-  center, window)`: the (offset, scale) are `below::Places::place`'s (the store of piece 5 asks them: a level doesn't
-  keep `_at`, `Places` keeps each world's once). `covers` is `settle::py_dist`'s distance, as the Python's math.dist.
+  center, window)`: the (offset, scale) are `below::World::place_of`'s (the store of piece 5 asks them: a level doesn't
+  keep `_at`, the store keeps each pair of worlds' once). `covers` is `settle::py_dist`'s distance, as the Python's math.dist.
 - `Kept.tiles` and `Kept.rel` are `Arc`s: a clone (the Python's `Level.copy()`) and `rebased()` share them, and
   `take()` / `reroot()` give the level arrays of its own only when they change something (`Arc::make_mut`). `take()`
   of every row in order and a `reroot()` that moves nothing leave them shared. `Kept::same_tiles(&other)` is the
@@ -150,20 +150,56 @@ The rest, as built:
   asked about, re-rooted by a coarse build and kept (`keep_copy()`), answers the tint from places measured from the
   old root while `inside_bar()` measures the point from the new one. Here a re-root starts a new grid.
 
-### 5. `levels.rs`: the map's kept levels (about 380 lines)
+### 5. `levels.rs`: the map's kept levels (DONE, 435 lines)
 
-`levels::Levels` (a `Mutex` over `BTreeMap<i64, Arc<Kept>>`, the builds' needs, and the levels being cut with a
-`Condvar`): `cut_levels()`, `kept_levels()`, `tiles()`, `kept()`, `parent_of()`, `want_tiles()`,
-`wanted_window()`, `keep_copy()`, `let_go()`; constants `SLACK`, `SLACK_TILES`, `KEPT_ASKED`, `NEED_TIME`,
+`levels::Levels` (a `Mutex` over the levels (`BTreeMap<i64, Arc<Kept>>`: never changed, only replaced), the builds'
+needs, the levels being cut and the worlds' places, with a `Condvar` for the cuts): `kept_levels(map, here, below,
+finest, center, need, lowest)`, `tiles(map, here, d, center, window, now) -> Taken` (the build's own copy and what
+it's a copy of), `keep_copy(taken)`, `kept()`, `level()` (the add-on's `parent_of()`, and what the tint reads: level
+d in today's world), `covers()`, `want_tiles()`, `wanted_window()`, `let_go()`, `get()`, `all()`; the free
+`cut_levels()`; `levels::Map` (rule, mesh, chart, the point below's search, faces, corner_edges, `overbuilt`) and
+`levels::Here` (text, `below::World`, levels); constants `SLACK`, `SLACK_TILES`, `KEPT_ASKED`, `NEED_TIME`,
 `NEED_MOST`, `PAD_STRETCH`, `TRIM_MIN`.
 - Ports: `SS.State` (levels, needs, cutting, lock), `SS.cut_levels`, `kept_levels`, `tiles`, `kept`, `parent_of`,
-  `want_tiles`, `wanted_window`, `keep_copy`, `for_build`, `let_go`. (`background.waiting()` / `give_way()` have no
-  counterpart: no interpreter lock.)
-- Verified: no vectors exist for the store. New recorder `tools/record_engine_levels.py`, run under Blender headless
-  on a map (`Blender -b plane_penrose_frames.blend --python ...`, in the style of the add-on's `tools/checks`):
-  a fixed list of (world, center, d, window) asks through `SS.tiles()` and `SS.kept_levels()` on a fresh `State`,
-  recording each returned level (`state()` of `record_engine_kept.py`) and its window. Plus a property test in Rust:
-  shallow, the tiles a descent keeps are those `keep_near` keeps of the whole level.
+  `want_tiles`, `wanted_window`, `keep_copy`, `let_go`. (`background.waiting()` / `give_way()` have no counterpart:
+  no interpreter lock. `for_build` neither: a `Taken`'s level is its own.)
+- Where it isn't the Python's shape: the clock is the caller's (`now`, as `want_tiles()` is told it; the Python's
+  `tiles()` reads `time.perf_counter()`). `OVERBUILT` is the host's tunable (`Map::overbuilt`, the one
+  `settle::Tunables` has), not a second constant. Where a world's map is in today's is kept by the pair of texts in
+  the store (the Python's `surface._transforms`), not on each level (`_at`, `transform`). A cut's marks go by a guard
+  when it ends however it ends (the Python's `finally`); a build waiting for another's cut looks again once any cut
+  ends.
+- Verified: `tools/record_engine_levels.py` -> `vectors/engine/levels.json` and each map's whole surface beside it
+  (`vectors/engine/map_{plane_penrose,sphere_penrose,darb_torus}.json`, written by `tools/engine_maps.py`, read by
+  `crates/engine/tests/common/sub_map.rs`: piece 6's recorder and tests use the same). NOT under Blender, as first
+  planned: the store touches none of it, and the calls recorded in flight (`~/blender_tests/recorded_calls`) carry
+  their worlds and the map's faces, so the recorder is plain Python like the others. 7 runs (Penrose plane n 694 ->
+  706 and 706 -> 715, a recenter; Penrose sphere n 3 -> 9, 18 -> 24 (levels cut in floats, asked for exactly), 24 ->
+  33; Darb-i Imam torus n 6 -> 9 and 30 -> 66), each a fresh store through 23 asks in two worlds: the tick's giant
+  levels from the faces down, a build's level and finer ones (another build's need of one, live and lapsed), a
+  build's copy re-rooted and kept and a trimmed one not, wider needs round another point, levels let go and asked by
+  default, then the same point a loop or a recenter on (the level made that world's: `rebased`, the store's
+  `covers`; finer levels cut from it; the giant levels asked there). `tests/levels.rs` replays them: after each of
+  the 161 asks the level returned and every level of the store the Python's (2,367 levels cut or changed, up to
+  1,023 a cut; 46,623 comparisons): world, how many tiles, center, scale, roots and tiles by a hash of them in
+  order, the window to the bit. The point below each of the 42 `tiles()` asks' middles (`below::below`) is the
+  Python's to the bit too.
+- Not to the bit, and why: a level that keeps `MAX_TILES` (the Darb torus's finer levels: 60,000 of up to 2.3
+  million) keeps the nearest and covers as far as the nearest left out. Those distances come from `rel`, four
+  coefficients (up to `COEF_LIMIT` times the loop factor before a re-root: 8.8e12 there) times the basis, which
+  cancel to the hundreds: good to some 0.004 of a tile, in numpy's order and in ours, each its own way. So 11
+  windows are within 5.3e-6 of the Python's (allowed: 1e-4, only in a run that has had such a level; 1e-12
+  otherwise, never needed), and 10 levels have the Python's tiles in another order (held by a hash that doesn't
+  mind the order). Shown, not guessed: the Python's own kernel given `rel` summed left to right returns this
+  engine's window to the bit.
+- `tests/levels.rs` also: four threads asking for a level not kept get one cut (`two_builds_cut_a_level_once`), a
+  first copy kept replaces the level and a second copy of the old one doesn't.
+- Not done: the Rust property test first planned (a descent's tiles against `keep_near` of the whole level): the
+  whole maps against the Python hold more. A smooth chart (`keep_tile_monkey_penrose`): `engine_maps.write_map()`
+  refuses one; it needs the chart made from the mesh in the test (`supply`) and the retry at `Stop::Need`. The
+  store's calls are safe to make again (nothing is kept half done: a cut's marks go, the roots placed stay).
+- The suite's cost: `tests/levels.rs` runs 24 s unoptimized (the Darb torus's levels of a million tiles), most of
+  the engine's tests' time.
 
 ### 6. `sub_floor::build`: a level's build in one call (about 220 lines)
 
@@ -248,8 +284,8 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
 | 2 | `faces.rs` + `keep::World::of` + `keep::exact_offset` | 115 | done, tested |
 | 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts) |
-| 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers, index) | 30 + 190 | done, tested |
-| 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 380 | |
+| 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers, index) | 30 + 220 | done, tested |
+| 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts) |
 | 6 | `sub_floor::build` | 220 | |
 | 7 | `giants.rs` for a rule (`inside_bar`) | 180 | |
 | 8 | the tick for a rule (one floor type) | 160 | |
@@ -257,10 +293,10 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 10 | Godot node + workers | 220 | |
 | 11 | frames on substitution maps | 700 + 250 | later |
 
-Floors flying in Godot: pieces 1-10, about 2,100 lines of Rust and 90 of Python (pieces 1-3 and
-piece 4's `keep_near`, 450 lines, are done; the rest of 4 to 10 remain, about 1,620), plus three recorders still to write (`record_engine_levels.py`,
-`record_engine_built.py`, `record_engine_giants.py`; `record_engine_centers.py` is there). Piece 4 needs no
-Blender to record; 5-8 need headless Blender flights of the add-on.
+Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-5, 1,105 lines, are done;
+6 to 10 remain, about 950), plus two recorders still to write (`record_engine_built.py`,
+`record_engine_giants.py`). Pieces 4 and 5 needed no Blender to record, and 6 needn't either (the recorded builds
+carry their worlds, as the recorded calls do); 7 and 8 need headless Blender flights of the add-on.
 
 ## Risks seen while reading
 
@@ -270,6 +306,12 @@ Blender to record; 5-8 need headless Blender flights of the add-on.
 - `Kept::reroot` picks the tile nearest the middle by floats; `kept.json` shows the same picks as numpy's on every
   root it moves, but a near-tie can go the other way. Both picks are valid roots (only the coefficients differ), so
   recordings downstream of a reroot should compare places, not coefficients.
+- A tile's place from its root (`rel`) is only as good as its coefficients are small: before a re-root (`COEF_LIMIT`,
+  2^40, times the loop factor) it's good to thousandths of a tile, so whatever is decided by places at that size
+  (which 60,000 tiles a capped level keeps, the window it says) is the Python's to that, not to the bit (piece 5).
+  Builds of such a level (piece 6) should be compared after the re-root they start with, or by places.
+- `faces.middle` / `radius` (the balls `Faces::near` asks) are not `chart::Bilinear`'s `middle` / `radius` to the
+  bit: the exporter (piece 9) must write the Python faces' own, as the test maps' files do.
 - Flat-bars maps only export mirror False bars today; forgetting the mirrored ones draws half of Penrose's tiles
   with the wrong bars, silently.
 - The record of `tools/record_engine_kept.py`'s children is the installed core's `level_children` (the add-on has
