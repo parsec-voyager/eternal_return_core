@@ -48,9 +48,13 @@ here.
   Valley Height still there).
 - [x] The fractal maps' jitter in flight: a rebuilt level's cells flashed out of place for a frame, some ten times
   a second (its nodes were placed a frame late); a sphere map's frames stood a frame behind its floor the same way.
-- [ ] The panel worked by a gamepad that flies (while it's open, the pad works the panel) and by a radio (a switch
-  opens it, the sticks move through it, the momentary button presses; a binding for Next Map). Offered, not asked for
-  yet.
+- [x] The panel worked by a gamepad or a radio that flies: a gamepad's Panel button (Menu / Start), then the d-pad
+  or left stick, A, B and the bumpers; a radio's stick command (both sticks held down and inward), then the right
+  stick, the left stick's left and right for the tabs and its push up to press.
+- [x] A radio's channel given as 0 to 1 on the headset (Android's throttle axis: Lens Clip on axis 6 went one way)
+  stretched to its whole travel.
+- [ ] Both of those tried with the radio on the headset (it takes the headset's only socket, so they were tested on
+  the Mac and by the device's own list of axes; what the radio reports is kept in the app's `controllers.txt`).
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
