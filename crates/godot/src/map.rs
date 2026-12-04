@@ -1,6 +1,7 @@
-//! A surface map as the add-on's tools/export_map.py writes it, loaded: what the engine's floor needs and never
-//! changes in flight. A cells map (format 1: flat-faced or smooth, its chart made from the mesh), or a substitution
-//! rule's (format 2: Penrose, Darb-i Imam; flat-faced), whose rule, faces and motif are its [`RuleFloor`].
+//! A surface map as the add-on's tools/export_map.py writes it, loaded: what the engine's floor and frames need and
+//! never change in flight. A cells map (format 1: flat-faced or smooth, its chart made from the mesh), or a
+//! substitution rule's (format 2: Penrose, Darb-i Imam; flat-faced), whose rule, faces, motif and the lattice its
+//! frames stand on are its [`RuleFloor`].
 
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
@@ -15,13 +16,16 @@ use eternal_return_engine::chart::{Bilinear, Chart, V3};
 use eternal_return_engine::faces::Faces;
 use eternal_return_engine::inside::{Bars as Pieces, CellMotif};
 use eternal_return_engine::keep::Frames;
+use eternal_return_engine::levels;
 use eternal_return_engine::mesh::Mesh;
 use eternal_return_engine::motif::rule_motifs;
+use eternal_return_engine::near;
 use eternal_return_engine::numbers::{Element, Q5};
 use eternal_return_engine::rule::{Rule, Tile};
 use eternal_return_engine::settle::Tunables;
 use eternal_return_engine::smooth::{Smooth, Stop};
 use eternal_return_engine::sub_floor::Drawing;
+use eternal_return_engine::sub_pieces::{self, Labels};
 use eternal_return_engine::supply::Supplier;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -684,11 +688,18 @@ pub fn sky(value: &Value) -> Option<Sky> {
 /// bars a kind, which a giant level's bar under the drone is looked for among. The motifs are made here from the map's
 /// settings (style, half width, outline: the engine's motif.rs, held to the add-on's), not read from the file: they're
 /// the same on every map of a rule and those settings, and a rule's mirrored tiles have bars of their own.
+///
+/// A map with 3D frames also has the lattice they stand on (`lattice`: [`sub_pieces::lattice`], the tables
+/// `near::lattice_near` needs of the mesh), made once here and read by the frames' threads: a rhomb mesh's sides, or
+/// where the rule's tiles are cut to the faces (a girih mesh) the faces joined into frames of the tiling's plane by
+/// their `labels` (the file's "turn" and "first").
 pub struct RuleFloor {
     pub rule: &'static Rule,
     pub faces: Faces,
     pub drawing: Drawing,
     pub inside: BTreeMap<i64, Pieces>,
+    pub labels: Option<Labels>,
+    pub lattice: Option<near::Mesh>,
 }
 
 fn whole(value: &Value) -> Result<IBig, String> {
@@ -714,8 +725,8 @@ fn q5(value: &Value) -> Result<Q5, String> {
 }
 
 /// A substitution map's floor from its file (format 2): its rule by name, its faces (as tools/export_map.py's
-/// rule_faces() writes them: each face's frame and tiles as one of the distinct shapes and tile sets), and its motif's
-/// settings
+/// rule_faces() writes them: each face's frame and tiles as one of the distinct shapes and tile sets, and where the
+/// tiles are cut to the faces, each face's frame's turn and first corner's label), and its motif's settings
 fn rule_floor(name: &str, faces: &Value, motif: &Value, count: usize) -> Result<RuleFloor, String> {
     let rule = Rule::shared(name).ok_or_else(|| format!("the rule {name}: not one this host has (penrose, darb_imam)"))?;
     let clip = field(faces, "clip")?.as_bool().ok_or("clip: not true or false")?;
@@ -766,6 +777,14 @@ fn rule_floor(name: &str, faces: &Value, motif: &Value, count: usize) -> Result<
         .into_iter()
         .map(|s| sets.get(s as usize).and_then(|set| set.as_array()).ok_or("a face's tile set")?.iter().map(tile).collect())
         .collect::<Result<Vec<Vec<Tile>>, String>>()?;
+    // (a file exported before the labels were has none: its floor flies, but frames can't stand on its girih mesh)
+    let labels = match (clip, faces.get("turn"), faces.get("first")) {
+        (true, Some(_), Some(first)) => Some(Labels {
+            turn: ints(faces, "turn")?,
+            first: first.as_array().ok_or("first: not a list")?.iter().map(element).collect::<Result<_, _>>()?,
+        }),
+        _ => None,
+    };
     let faces = Faces { frames, tiles, middle: triples(&floats(faces, "middle")?), radius: floats(faces, "radius")? };
     let f = &faces.frames;
     let mut sizes = vec![f.ev_x.len(), f.ev_y.len(), f.q_ev_x.len(), f.q_ev_y.len(), f.sigma.len(), f.sigma_hi.len()];
@@ -780,7 +799,14 @@ fn rule_floor(name: &str, faces: &Value, motif: &Value, count: usize) -> Result<
     let (half_width, outline) = (number(motif, "half_width")?, number(motif, "outline")?);
     let (outlined, cores) = rule_motifs(rule, style, half_width, outline)
         .ok_or_else(|| format!("no {style} motif on the rule {name} (half width {half_width}, outline {outline})"))?;
-    Ok(RuleFloor { rule, faces, drawing: Drawing::of(rule, &outlined, cores.as_ref()), inside: outlined.inside() })
+    Ok(RuleFloor {
+        rule,
+        faces,
+        drawing: Drawing::of(rule, &outlined, cores.as_ref()),
+        inside: outlined.inside(),
+        labels,
+        lattice: None,
+    })
 }
 
 pub struct Map {
@@ -929,6 +955,20 @@ impl Map {
         }
     }
 
+    /// What a substitution map's kept levels, builds and frames read of the map, with the chart it's flown on (None: a
+    /// cells map)
+    pub fn levels_map<'a>(&'a self, chart: &'a Chart<'a>) -> Option<levels::Map<'a>> {
+        self.rule_floor.as_ref().map(|floor| levels::Map {
+            rule: floor.rule,
+            mesh: &self.mesh,
+            chart,
+            search: &self.search,
+            faces: &floor.faces,
+            corner_edges: &self.corner_edges,
+            overbuilt: self.tunables.overbuilt,
+        })
+    }
+
     /// A question of the chart asked until it's answered: what a smooth chart's trees lack (Stop::Need) given by the
     /// supplier, and the question asked again (a flat map's chart never asks)
     pub fn asked<T>(&self, mut ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
@@ -1001,7 +1041,7 @@ impl Map {
         let faces = field(&data, "faces")?;
         let rule = field(&data, "rule")?;
         // A substitution rule's map (its rule by name): its own faces and motif; no cells' tables, bars or pieces
-        let rule_floor = match rule.get("name").and_then(|n| n.as_str()) {
+        let mut rule_floor = match rule.get("name").and_then(|n| n.as_str()) {
             Some(name) => Some(rule_floor(name, faces, field(&data, "motif")?, corners.len())?),
             None => None,
         };
@@ -1086,6 +1126,14 @@ impl Map {
             stale_height: number(k_, "stale_height")?,
         };
         let camera = field(&data, "camera")?;
+        let mut frames = crate::frames::load(&data)?;
+        // A rule's map with frames: the lattice they stand on, made once, and the levels that have them
+        if let (Some(floor), Some(frames)) = (rule_floor.as_mut(), frames.as_mut()) {
+            let made = sub_pieces::lattice(floor.rule, &mesh, &floor.faces, floor.labels.as_ref())
+                .map_err(|e| format!("the frames' lattice: {}", e.0))?;
+            floor.lattice = Some(made);
+            frames.step = sub_pieces::level_step(floor.rule);
+        }
         Ok(Map {
             name: field(&data, "name")?.as_str().unwrap_or("map").to_string(),
             corners,
@@ -1121,8 +1169,7 @@ impl Map {
             sky: data.get("sky").and_then(sky),
             config: data.get("config").filter(|c| c.is_object()).cloned(),
             configs: configs(data.get("configs")),
-            // (a rule's map's 3D frames aren't flown here yet: its floor alone)
-            frames: if cells { crate::frames::load(&data)? } else { None },
+            frames,
             rule_floor,
             scene: data.get("scene").filter(|s| s.is_object()).cloned(),
             rig: data.get("rig").cloned().unwrap_or(Value::Null),

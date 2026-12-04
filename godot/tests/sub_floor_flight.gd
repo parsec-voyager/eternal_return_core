@@ -10,9 +10,13 @@ extends Node
 ## top) the drone is held (the camera's speed 0) until its floor has settled (no build waiting or under way, at most
 ## HOLD_LIMIT s), and the view saved (<map>_<name>.png), checked not to be one flat color, with the levels drawn there
 ## (<map>_<name>.json: levels_drawn(), what each level was built from, which the add-on's tools/sub_floor_compare.py
-## builds again with its Python). Then FLOOR PASS, or FLOOR FAIL for an error of the node, a tick over TICK_MOST ms
-## after the first second, a second with no level drawn, or a picture of one flat color; and quits. Its ticks are
-## measured as tests/dive_cost.gd's (the mesh layout checked first: see _ready()).
+## builds again with its Python). A map with 3D frames in its file (frames_drawn() not null) also has its frames
+## printed each second (the instanced levels shown, their range and pieces, the giant levels drawn and their faces) and
+## saved with each picture (<map>_<name>_frames.json). Then FLOOR PASS, or FLOOR FAIL for an error of the node, a tick
+## over TICK_MOST ms after the first second, a second with no level drawn, a picture of one flat color (on a map with
+## frames only reported: the drone may be inside a giant post), or on a map with frames a frames tick over TICK_MOST
+## ms after the first second or a second after FRAMES_GRACE with no frames level shown (instanced or giant); and quits. Its ticks are measured as tests/dive_cost.gd's (the mesh layout checked
+## first: see _ready()).
 
 const Args := preload("res://args.gd")
 
@@ -28,8 +32,10 @@ const SHOTS := [0.0, 10.0, 20.0, 30.0]
 ## A held drone's floor is taken as settled once no build waits or is under way for SETTLE frames, or after HOLD_LIMIT s
 const SETTLE := 8
 const HOLD_LIMIT := 4.0
-## The longest tick allowed after the first second (ms)
+## The longest tick allowed after the first second (ms), the whole tick's and the frames' part of it
 const TICK_MOST := 50.0
+## A map with frames shows a level of them (instanced or giant) every second after so many seconds
+const FRAMES_GRACE := 3.0
 ## A picture is one flat color if its most common color covers more than FLAT of it, or it has fewer than COLORS colors
 ## (6 bits a channel, every STRIDE-th pixel)
 const FLAT := 0.9
@@ -73,6 +79,12 @@ var worst_at := 0.0
 var second := {"ticks": 0, "sum": 0.0, "worst": 0.0}
 var printed := 0.0
 var bare := 0
+## A map with frames: whether it has them, its frames ticks over TICK_MOST after the first second and the worst, and the
+## seconds after FRAMES_GRACE with no frames level shown
+var has_frames := false
+var frames_over := 0
+var frames_worst := 0.0
+var frames_bare := 0
 
 
 func _ready() -> void:
@@ -112,6 +124,34 @@ func drawn() -> Dictionary:
 	return parsed if parsed is Dictionary else {}
 
 
+## The frames drawn now (frames_drawn()), parsed ({} for a map with none)
+func frames_now() -> Dictionary:
+	if not main.map.has_method("frames_drawn"):
+		return {}
+	var parsed = JSON.parse_string(main.map.frames_drawn())
+	return parsed if parsed is Dictionary else {}
+
+
+## The frames drawn in a line: the instanced levels shown (how many, their range, their pieces), the giant levels
+## drawn (how many, their range, their faces), the window builds and the builds asked again
+func frames_line(frames: Dictionary) -> String:
+	var shown := []
+	for level in frames.get("shown", []):
+		shown.append(int(level["level"]))
+	var giants := []
+	var faces := 0
+	for level in frames.get("giants", []):
+		giants.append(int(level["level"]))
+		faces += int(level["faces"])
+	var text := "%d levels shown" % shown.size()
+	if not shown.is_empty():
+		text += " (%d..%d)" % [shown.min(), shown.max()]
+	text += ", %d pieces; %d giant levels" % [int(frames.get("pieces", 0)), giants.size()]
+	if not giants.is_empty():
+		text += " (%d..%d), %d faces" % [giants.min(), giants.max(), faces]
+	return text + "; %d windows, %d asked again" % [int(frames.get("windows", 0)), int(frames.get("again", 0))]
+
+
 ## The levels drawn in a line: how many with an object, their d range, each one's bars
 func levels_line(levels: Dictionary) -> String:
 	var ds := []
@@ -142,7 +182,8 @@ func run() -> void:
 		await get_tree().process_frame
 	var start_depth := depth()
 	var start_height: float = map.height()
-	print("FLOOR start: %s, world n %d, height %s: %s" % [name_, start_depth, String.num_scientific(start_height), map.stats()])
+	has_frames = not frames_now().is_empty()
+	print("FLOOR start: %s, world n %d, height %s, %s: %s" % [name_, start_depth, String.num_scientific(start_height), "with frames" if has_frames else "no frames", map.stats()])
 	camera.look = DIVE_LOOK
 	camera.dive = dive
 	var shots := SHOTS.duplicate()
@@ -201,6 +242,12 @@ func frame() -> float:
 		if flown > 1.0 and line == "no level drawn":
 			bare += 1
 			check(false, "t %.0f: no level drawn" % flown)
+		if has_frames:
+			var frames := frames_now()
+			print("FRAMES t %.0f: %s" % [flown, frames_line(frames)])
+			if flown > FRAMES_GRACE and frames.get("shown", []).is_empty() and frames.get("giants", []).is_empty():
+				frames_bare += 1
+				check(false, "t %.0f: no frames level shown" % flown)
 	return step
 
 
@@ -219,12 +266,17 @@ func watch_tick() -> void:
 		if tick > TICK_MOST:
 			over += 1
 			print("FLOOR t %.2f: a tick of %.1f ms (%s)" % [flown, tick, main.map.tick_cost()])
+		var frames_tick: float = cost.get("frames", 0.0)
+		frames_worst = maxf(frames_worst, frames_tick)
+		if has_frames and frames_tick > TICK_MOST:
+			frames_over += 1
+			print("FRAMES t %.2f: a frames tick of %.1f ms" % [flown, frames_tick])
 
 
 ## A tick's parts of a tenth of a ms or more (tick_cost()), in a few words
 func parts(cost: Dictionary) -> String:
 	var out := []
-	for part in ["below", "decide", "finish", "surface", "world", "writes", "upload", "upload_take"]:
+	for part in ["below", "decide", "finish", "surface", "world", "writes", "frames", "upload", "upload_take"]:
 		if cost.get(part, 0.0) >= 0.1:
 			out.append("%s %.2f" % [part, cost[part]])
 	return ", ".join(out)
@@ -263,14 +315,27 @@ func shoot(title: String) -> void:
 	var share := float(most) / float(maxi(counted, 1))
 	var levels_json: String = map.levels_drawn()
 	var levels = JSON.parse_string(levels_json)
-	check(share <= FLAT and colors.size() >= COLORS, "%s (held %.1f s%s): %d colors, the most common on %.1f%% of the view; n %d, %s" % [
-			title, held, "" if quiet >= SETTLE else ", not settled", colors.size(), 100.0 * share, depth(), levels_line(levels if levels is Dictionary else {})])
+	var flat := not (share <= FLAT and colors.size() >= COLORS)
+	var line := "%s (held %.1f s%s): %d colors, the most common on %.1f%% of the view; n %d, %s" % [
+			title, held, "" if quiet >= SETTLE else ", not settled", colors.size(), 100.0 * share, depth(), levels_line(levels if levels is Dictionary else {})]
+	if flat and has_frames:
+		# (with frames, a flat view is the drone inside a giant piece, its walls all round: a dive that comes down onto
+		# a corner of the mesh is inside that corner's post at every coarser level. Reported, not failed.)
+		print("FLOOR %s (flat: inside a piece of the frames)" % line)
+	else:
+		check(not flat, line)
 	if out != "":
 		DirAccess.make_dir_recursive_absolute(out)
 		image.save_png(out.path_join("%s_%s.png" % [name_, title]))
 		var file := FileAccess.open(out.path_join("%s_%s.json" % [name_, title]), FileAccess.WRITE)
 		file.store_string(levels_json)
 		file.close()
+		if has_frames:
+			file = FileAccess.open(out.path_join("%s_%s_frames.json" % [name_, title]), FileAccess.WRITE)
+			file.store_string(map.frames_drawn())
+			file.close()
+	if has_frames:
+		print("FRAMES %s: %s" % [title, frames_line(frames_now())])
 	main.show_text(shown[0])
 	main.hud.visible = shown[1]
 	camera.speed = speed
@@ -285,6 +350,9 @@ func finish() -> void:
 	check(logged.is_empty(), "%d errors logged" % logged.size())
 	check(over == 0, "%d ticks over %.0f ms after the first second (worst %.2f ms at %.1f s)" % [over, TICK_MOST, worst, worst_at])
 	check(bare == 0, "%d seconds with no level drawn" % bare)
+	if has_frames:
+		check(frames_over == 0, "%d frames ticks over %.0f ms after the first second (worst %.2f ms)" % [frames_over, TICK_MOST, frames_worst])
+		check(frames_bare == 0, "%d seconds after %.0f s with no frames level shown" % [frames_bare, FRAMES_GRACE])
 	print("FLOOR %s" % ("FAIL" if failed else "PASS"))
 	OS.remove_logger(errors)
 	get_tree().quit(1 if failed else 0)

@@ -25,7 +25,7 @@ use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, BuildAsk, Finished, Ticked};
 use eternal_return_engine::chart::{Chart, V3};
-use eternal_return_engine::levels::{self, Here, Levels};
+use eternal_return_engine::levels::{Here, Levels};
 use eternal_return_engine::mesh::Key;
 use eternal_return_engine::motion::Motion;
 use eternal_return_engine::settle::Action;
@@ -617,6 +617,18 @@ impl ErSurfaceMap {
         ).as_str())
     }
 
+    /// The 3D frames drawn now, as JSON (tests/sub_floor_flight.gd): each instanced level shown (its posts, beams and
+    /// reach in cells: null if whole; what it was built from: its world, on a substitution map the drone's foot and the
+    /// corner nearest it, and where it stands: floats as their 64 bits, which tools/sub_frames_compare.py builds again
+    /// with the add-on's Python), each giant level drawn (its faces), the boundary between them, and the builds' numbers
+    /// (window builds taken in, a substitution map's builds that found no corner near and are asked again, the longest
+    /// build and tick in ms); null for a map with no frames
+    #[func]
+    fn frames_drawn(&self) -> GString {
+        let drawn = self.frames.as_ref().map_or(serde_json::Value::Null, |f| f.drawn());
+        GString::from(drawn.to_string().as_str())
+    }
+
     /// The levels drawn now, as JSON (tests/sub_floor_flight.gd): the world (its text and levels), the camera and its
     /// height (map units), the clip end (map units: the sight is the map's window of it) and the Detail, the builds
     /// waiting and under way, and each level drawn, coarsest first: whether it has an object, how much of its colors it
@@ -897,15 +909,7 @@ impl ErSurfaceMap {
         };
         // A substitution map's view of the world now: what its kept levels read of the map, the world and the point
         // below, and the outlined motif's bars a kind (a giant level's bar under the drone)
-        let rule_map = map.rule_floor.as_ref().map(|floor| levels::Map {
-            rule: floor.rule,
-            mesh: &map.mesh,
-            chart: &chart,
-            search: &map.search,
-            faces: &floor.faces,
-            corner_edges: &map.corner_edges,
-            overbuilt: map.tunables.overbuilt,
-        });
+        let rule_map = map.levels_map(&chart);
         let sub = map.rule_floor.as_ref().zip(rule_map.as_ref()).map(|(floor, of)| SubMap {
             map: of,
             rule: floor.rule,
@@ -1113,6 +1117,8 @@ impl ErSurfaceMap {
                 h: self.height,
                 clip_end,
                 detail: self.detail,
+                kept: &kept,
+                clock: self.clock,
             };
             let part = std::time::Instant::now();
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);

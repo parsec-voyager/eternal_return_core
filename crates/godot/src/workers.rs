@@ -10,7 +10,7 @@ use eternal_return_engine::below::{Below, World};
 use eternal_return_engine::cell_floor::{BuildAsk, BuildMap, build};
 use eternal_return_engine::cells::Floor;
 use eternal_return_engine::chart::V3;
-use eternal_return_engine::levels::{self, Here, Levels};
+use eternal_return_engine::levels::{Here, Levels};
 use eternal_return_engine::records::Built;
 use eternal_return_engine::sub_floor;
 use std::collections::BTreeSet;
@@ -93,15 +93,7 @@ fn run_rule(map: &Map, kept: &Levels, clock: Instant, job: &Job) -> Result<(Floo
     let floor = map.rule_floor.as_ref().ok_or("not a substitution map")?;
     let below = job.below.as_ref().ok_or("a substitution map's build without the point below")?;
     let chart = map.chart();
-    let of = levels::Map {
-        rule: floor.rule,
-        mesh: &map.mesh,
-        chart: &chart,
-        search: &map.search,
-        faces: &floor.faces,
-        corner_edges: &map.corner_edges,
-        overbuilt: map.tunables.overbuilt,
-    };
+    let of = map.levels_map(&chart).ok_or("not a substitution map")?;
     let at = sub_floor::BuildMap { levels: &of, twist: &map.twist, drawing: &floor.drawing, constants: &map.constants };
     let here = Here { text: &job.text, world: &job.world, levels: job.levels };
     map.asked(|| sub_floor::build(&at, kept, &here, below, &job.ask, clock.elapsed().as_secs_f64())).map_err(|e| format!("{e:?}"))
