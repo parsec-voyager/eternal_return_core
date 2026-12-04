@@ -47,7 +47,7 @@ pub const PAD_STRETCH: f64 = 4.0;
 /// work than it saves
 pub const TRIM_MIN: usize = 4000;
 /// A rule's map's faces split 2 x 2 a level of its world
-const K: i64 = 2;
+pub(crate) const K: i64 = 2;
 /// How many pairs of worlds' places are kept
 const PLACES_KEPT: usize = 256;
 

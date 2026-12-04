@@ -114,12 +114,46 @@ pub struct CellFloor {
     pub records: Records,
     /// The builds under way, in the order they were first asked for (settle::decide() cancels in that order)
     pub jobs: Vec<(i64, Job)>,
-    giants: Giants,
-    places: Places,
+    pub(crate) giants: Giants,
+    pub(crate) places: Places,
     /// The last tick's foot, sight and coarsest level drawn (finish() works from them)
-    last: Option<(V3, f64, i64)>,
+    pub(crate) last: Option<(V3, f64, i64)>,
     /// The last tick's measures (a host's builds are asked from them: build_ask())
-    measured: Option<Measured<'static>>,
+    pub(crate) measured: Option<Measured<'static>>,
+}
+
+/// What a tick hands settle::decide(): the tick measured, the drone's velocity and how far it flies in a build's wait,
+/// the map's descent and what a build costs (learned: Motion), over the levels from `drawable` to the finest. The same
+/// for a cells map's floor and a substitution map's ([`crate::sub_tick`]).
+pub(crate) fn settle_tick(m: &Measured, settings: &Settings, motion: &Motion, velocity: V3, flown: f64, floor_wait: f64, drawable: i64) -> settle::Tick {
+    let levels = drawable..=m.finest;
+    let cost = |kind: &str| motion.costs.guess(kind, 1.0, COST_FIRST);
+    settle::Tick {
+        height: m.height,
+        foot: m.foot,
+        foot_soon: m.foot_soon,
+        camera_soon: m.camera_soon,
+        velocity,
+        speed: m.speed,
+        flown,
+        descent: motion.descent,
+        floor_wait,
+        sight: m.sight,
+        sight_ahead: m.sight_ahead,
+        radius: settings.radius,
+        tile0: m.tile0,
+        px0: m.px0,
+        finest: m.finest,
+        plain: m.plain,
+        drawable,
+        first_level: drawable,
+        shrink: levels.clone().map(|d| m.shrink(d)).collect(),
+        outline_within: levels.map(|d| m.outline_within(d)).collect(),
+        fade: settings.fade.clone(),
+        min_bar_px: settings.min_bar_px,
+        cost_coarse: cost("floor coarse"),
+        cost_plain: cost("floor plain"),
+    }
 }
 
 impl CellFloor {
@@ -162,36 +196,16 @@ impl CellFloor {
         if first || !workers {
             return Ok(Ticked::Start);
         }
-        let levels = drawable..=m.finest;
-        let cost = |kind: &str| motion.costs.guess(kind, 1.0, COST_FIRST);
-        let tick = settle::Tick {
-            height: m.height,
-            foot: m.foot,
-            foot_soon: m.foot_soon,
-            camera_soon: m.camera_soon,
-            velocity,
-            speed: m.speed,
-            flown,
-            descent: motion.descent,
-            floor_wait,
-            sight: m.sight,
-            sight_ahead: m.sight_ahead,
-            radius: settings.radius,
-            tile0: m.tile0,
-            px0: m.px0,
-            finest: m.finest,
-            plain: m.plain,
-            drawable,
-            first_level: drawable,
-            shrink: levels.clone().map(|d| m.shrink(d)).collect(),
-            outline_within: levels.map(|d| m.outline_within(d)).collect(),
-            fade: settings.fade.clone(),
-            min_bar_px: settings.min_bar_px,
-            cost_coarse: cost("floor coarse"),
-            cost_plain: cost("floor plain"),
-        };
+        let tick = settle_tick(&m, &settings, motion, velocity, flown, floor_wait, drawable);
         let jobs: Vec<i64> = self.jobs.iter().map(|(d, _)| *d).collect();
         let decided = self.records.decide(&mut self.places, map.mesh, map.chart, map.k, map.text, map.world, &tick, tunables, &jobs)?;
+        self.apply(&decided);
+        Ok(Ticked::Flight(decided))
+    }
+
+    /// The tick's decisions carried out on the records and jobs (what's the host's, the objects and workers, is not
+    /// done here: its Asks are left to it)
+    pub(crate) fn apply(&mut self, decided: &settle::Decided) {
         for action in &decided.actions {
             match *action {
                 Action::Write { d, shown } => {
@@ -204,13 +218,12 @@ impl CellFloor {
                 Action::Ask { .. } => {}
             }
         }
-        Ok(Ticked::Flight(decided))
     }
 
     /// The builds finished since the last tick taken in (the add-on's collect()): each build's job done; a built
     /// one's record kept to write, what it cost (the workers' time, by kind) and, if it was wanted by when it could
     /// land, how long it took to (collected_at less when it was asked: the floor's latency)
-    fn collect(&mut self, motion: &mut Motion, finished: Vec<Finished>, collected_at: f64) {
+    pub(crate) fn collect(&mut self, motion: &mut Motion, finished: Vec<Finished>, collected_at: f64) {
         for done in finished {
             match done {
                 Finished::Failed { d } => self.forget_job(d),
@@ -266,18 +279,26 @@ impl CellFloor {
     /// holds the view; the map as the tick had it): see Finish
     pub fn finish(&mut self, map: &Map, wanted: &[(i64, f64, bool)], covered: bool) -> Result<Finish, Stop> {
         let Some((foot, sight, drawable)) = self.last else { return Err(Stop::Bad("finish() before a tick".into())) };
-        let (drawn, _ready) = self.records.placed(&mut self.places, map.mesh, map.chart, map.k, map.text, map.world)?;
+        let places = self.placed_wanted(map.mesh, map.chart, map.k, map.text, map.world, wanted)?;
+        let top = drawable.max(self.records.coarsest_drawn().unwrap_or(drawable));
+        let tint = if covered { None } else { self.giants.tint(&mut self.places, &map.here(foot, sight), top)? };
+        Ok(Finish { places, tint, pushed: self.records.with_objects() })
+    }
+}
+
+impl CellFloor {
+    /// Each level wanted that has an object, placed in today's map (its middle, how much bigger map units are than
+    /// when it was built), in the order wanted: what finish() hands the host to place its objects by
+    pub(crate) fn placed_wanted(&mut self, mesh: &Mesh, chart: &Chart, k: i64, text: &str, world: &World, wanted: &[(i64, f64, bool)]) -> Result<Vec<(i64, V3, f64)>, Stop> {
+        let (drawn, _ready) = self.records.placed(&mut self.places, mesh, chart, k, text, world)?;
         let drawn: BTreeMap<i64, (bool, V3, f64)> = drawn.into_iter().map(|(d, has_object, r)| (d, (has_object, r.center, r.scale))).collect();
-        let places = wanted
+        Ok(wanted
             .iter()
             .filter_map(|&(d, _, _)| match drawn.get(&d) {
                 Some(&(true, center, scale)) => Some((d, center, scale)),
                 _ => None,
             })
-            .collect();
-        let top = drawable.max(self.records.coarsest_drawn().unwrap_or(drawable));
-        let tint = if covered { None } else { self.giants.tint(&mut self.places, &map.here(foot, sight), top)? };
-        Ok(Finish { places, tint, pushed: self.records.with_objects() })
+            .collect())
     }
 }
 

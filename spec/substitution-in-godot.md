@@ -55,7 +55,8 @@ giant levels' answers from tiles, the tick, the map file and the node.
   the caller's: `near_faces()` shallow, `Centers.uv`'s deep); `SS.level_below` (roots LAMBDA times the parent's).
 - Verified: `tools/record_engine_kept.py` -> `vectors/engine/kept.json` (4 walks, Penrose flat and curved roots,
   Darb-i Imam with its straddling children; 12,000 tiles, the roots moved at limits of 1 to 5); `tests/kept.rs` to the last digit
-  (places to a last bit: numpy's BLAS order).
+  (places to a last bit of their size, 24,040 of them: 51 off, all an x, by 0.34 of that at most; the sum is in numpy's order
+  since the engine has one order for it, see piece 6).
 
 ### 2. `faces.rs`: a labeled mesh's faces (DONE, 70 lines + 45 in `keep.rs` / `below.rs`)
 
@@ -187,11 +188,12 @@ d in today's world), `covers()`, `want_tiles()`, `wanted_window()`, `let_go()`, 
 - Not to the bit, and why: a level that keeps `MAX_TILES` (the Darb torus's finer levels: 60,000 of up to 2.3
   million) keeps the nearest and covers as far as the nearest left out. Those distances come from `rel`, four
   coefficients (up to `COEF_LIMIT` times the loop factor before a re-root: 8.8e12 there) times the basis, which
-  cancel to the hundreds: good to some 0.004 of a tile, in numpy's order and in ours, each its own way. So 11
-  windows are within 5.3e-6 of the Python's (allowed: 1e-4, only in a run that has had such a level; 1e-12
-  otherwise, never needed), and 10 levels have the Python's tiles in another order (held by a hash that doesn't
-  mind the order). Shown, not guessed: the Python's own kernel given `rel` summed left to right returns this
-  engine's window to the bit.
+  cancel to the hundreds: good to some 0.004 of a tile, so the last bit of the sum's order shows. With the places
+  summed left to right 11 windows were within 5.3e-6 of the Python's; in numpy's order (`kept::places`, since the
+  engine has one order) every one of the 46,623 windows is the Python's to the bit, and 10 levels still have the
+  Python's tiles in another order (held by a hash that doesn't mind the order, at most 1 in 1,000 levels): the
+  few places (about 1 in 5,000) where numpy's own BLAS rounds a sum another way than any one order of the four
+  products.
 - `tests/levels.rs` also: four threads asking for a level not kept get one cut (`two_builds_cut_a_level_once`), a
   first copy kept replaces the level and a second copy of the old one doesn't.
 - Not done: the Rust property test first planned (a descent's tiles against `keep_near` of the whole level): the
@@ -227,16 +229,15 @@ chart's bend_norms()), drawing: &Drawing, constants: &cell_floor::BuildConstants
   order; 889 of them, spread through each answer, one by one with all their corners); the record exact (flags, middle,
   camera, heights); corners: bit for bit in 28 builds, in 4 a float32 step off in 39 of 10,689 sampled, worst 9e-8 of the
   reach (float64 places far bigger than the reach, a last bit apart: the sides' offsets, kept.rs).
-- Found on the way: a tile's place from its root (`Kept::rel`) is summed left to right in `kept.rs`; the add-on's numpy
-  sums its four terms as two interleaved fused sums (even terms, then odd, added: `fma(c2, b2, c0 b0) + fma(c3, b3,
-  c1 b1)`) on macOS, and that is the same to the last bit in every place checked (2,940 of the Darb torus's). A Darb-i
-  Imam bar lies along its face's side to the last digit, so a last bit decides whether its clip keeps a corner twice:
-  with the left-to-right sum 16 bars of one build had a corner more than the Python's. `sub_floor` sums the build's
-  places in numpy's order (`bar_places`, 8 lines); `Kept::places` still sums left to right (not changed: that module's
-  tests hold). Recommended, for the owner of `kept.rs` to decide: use the same order there, so every place of the
-  engine is the Python's to the bit (the capped levels' windows of piece 5 included), and delete `bar_places`. It is a
-  platform detail of numpy's BLAS (another platform's add-on sums in another order); the engine only needs one fixed
-  order, and this one is also the more exact.
+- Found on the way: a tile's place from its root was summed left to right in `kept.rs`; the add-on's numpy sums its
+  four terms as two interleaved fused sums (even terms, then odd, added: `fma(c2, b2, c0 b0) + fma(c3, b3, c1 b1)`) on
+  macOS, and that is the same to the last bit in every place checked (2,940 of the Darb torus's). A Darb-i Imam bar
+  lies along its face's side to the last digit, so a last bit decides whether its clip keeps a corner twice: with the
+  left-to-right sum 16 bars of one build had a corner more than the Python's. The owner decided the engine has one
+  order, numpy's: `kept::places` has it now (left to right matched 20,895 of the 24,040 places of `kept.json`, this
+  order 23,989), `sub_floor` takes its places from it (its own `bar_places` is gone), and the windows of piece 5 and the
+  clearances of piece 7 are tighter for it. It is a platform detail of numpy's BLAS (another platform's add-on sums in
+  another order); the engine only needs one fixed order, and this one is also the more exact.
 
 ### 7. `rule_giants.rs`, and `giants.rs` with a source of answers (DONE, 135 + 45 lines)
 
@@ -268,23 +269,58 @@ level not kept; its `answer` takes the level from `Levels::level()`, made today'
   places they come from. 19 answers found a bar (13 strips, 6 others: a giant level's bars are a thin share of the
   plane).
 - Found on the way: a deep level's tiles are 1e10 and more units of the tile from their root (a root is moved only at
-  2^40), so the clearance of an answer is good only to a few last bits of that. The Python's clearance and the engine's
-  differ there (526 of the 1,209 clearances not to the bit) from `Kept::rel`'s order of summing
-  (see piece 6: `sub_floor::bar_places`); the test allows each answer 16 last bits of the point's place times the map units
-  of a level unit, both logged by the recorder, and a cached answer's `left` that of the answer it was worked out as.
-  With `Kept::places` in numpy's order they would be bit for bit (not tried: that module is not changed here).
+  2^40), so the clearance of an answer is good only to a few last bits of that. With the places summed left to right
+  (the engine's order then) 526 of the 1,209 clearances were not the Python's to the bit and the test allowed 16 last
+  bits; in numpy's order (`kept::places`, piece 6) 233 are not, by 0.08 of the 16 at most, and the test allows 2 last
+  bits of the point's place times the map units of a level unit (both logged by the recorder), and a cached answer's
+  `left` that of the answer it was worked out as. The capped levels' windows are exact, so the 1e-4 they needed is gone.
 
-### 8. The tick for a rule (about 160 lines changed)
+### 8. The tick for a rule (DONE, 190 lines + 60 changed in `cell_floor.rs`)
 
-`cell_floor::CellFloor` becomes the floor of either kind: `cell_floor::Map` gains
-`lattice: Lattice::{Cells { k, motif }, Rule { rule, faces, levels, bars }}`; `tick()` measures with
-`Shrink::Rule`, keeps the giant levels (`kept_levels`, `let_go(finest + 2)`), and `build_ask()`'s caller tells
-`Levels::want_tiles("floor", d, center, reach * BOX_CORNER or 1)`. Everything else in `tick`, `collect`, `finish`,
-the jobs and `Records` is the same code: one type, not a copy.
-- Ports: `SS.FloorTick.of`, `_take`, `_plan`, `build`, `finish` (their substitution branches).
-- Verified: `tests/tick.rs`, `tests/cell_floor.rs` hold cells flights; record a Penrose plane and a Darb torus
-  flight the same way (the add-on's `tools/probes/measure_check.py`, `cell_floor_check.py` extended to rule maps:
-  each tick's inputs and its decisions).
+`sub_tick::SubFloor { floor: CellFloor }` with `tick(motion, map: &SubMap, levels: &Levels, camera, settings, tunables,
+now, collected_at, start, workers, finished) -> Result<Ticked, Stop>`, `want(..)`, `finish(map, levels, wanted,
+covered)`, `measured()`, `drawable()`; `SubMap { map: &levels::Map, rule: &'static Rule, here: levels::Here, below:
+&Below, bars (the outlined motif's, `Motif::inside()`), box_corner }`. The tick measures with `Shrink::Rule`; keeps the
+giant levels round where the drone will be (`kept_levels(.., drawable - 1, foot_soon, reach, lowest = drawable - 1)`
+when `drawable > 0`, `reach(d)` = the build's reach plus how far its middle is put ahead of the drone: its own
+function, `settle.rs`'s plan only knows the levels from `drawable` on); runs the giants' edge with a `RuleSource`
+(which keeps a level it finds not kept: the edge loop's `kept_levels(.., lowest = d)`); lets go the levels finer than
+`finest + 2`; and in flight decides with `Records::decide`, carries the decisions out on its records and jobs and
+registers each Ask with the kept levels (`Levels::want_tiles("floor", d, text, center, reach * BOX_CORNER if coarse)`,
+what the add-on's `build()` does before it asks a worker). `finish` places the levels wanted, tints with a
+`RuleSource` and lists the levels with objects.
+- Ports: `SS.FloorTick.of`, `_take`, `_plan` (the reach), `build` (its `want_tiles`), `finish` (their substitution
+  branches).
+- Spec corrected: the plan was one `CellFloor` for both kinds, `cell_floor::Map` gaining a `lattice` enum. As built,
+  `SubFloor` holds a `CellFloor` (its records, jobs, giants, places, last measures) and the two ticks share what's
+  the same by functions, not by a type: `cell_floor::settle_tick` (the tick handed to `settle::decide`),
+  `CellFloor::apply` (the decisions carried out on the records and jobs), `collect`, `placed_wanted`, `build_ask`,
+  `submitted`, `rerated`, `forget_job`. `cell_floor::Map` and `CellFloor::tick` are as they were (the Godot and Python
+  crates build against them), `levels::K` made `pub(crate)`. A rule map's Start (nothing drawn, or no workers): the
+  tick returns `Ticked::Start` as for cells, after measuring, keeping the giant levels and the edge; the host builds
+  each level wanted itself (`SubFloor::want` first, then `sub_floor::build`, as the add-on's `build_here()`).
+- What stays the host's (piece 10): asking a worker (`CellFloor::submitted`, or `rerated` if a build still waiting has
+  its middle within `FRESH` (0.25) of its reach of the new one: the add-on's `build_level()`; the engine leaves the
+  rule to the host as it does for cells), and running `sub_floor::build` on the worker.
+- Verified: `tools/record_engine_sub_tick.py` -> `vectors/engine/sub_tick.json` (440 kB), `tests/sub_tick.rs`. NOT headless
+  Blender flights, as first planned: `FloorTick._take()` runs outside Blender on a stand-in map object (its settings,
+  faces and state handed to it; the worker threads and level objects stood in for), `floor_decide(given())` and
+  `carry_out()` are the add-on's own, over the worlds of the calls recorded in flight (`tools/engine_maps.py`) and a
+  script that dives the drone over the surface with a drift along it, climbs back and goes on in the next world. The
+  builds are stood in for (the engine's builds are held by `built.json`): a build asked lands 2 ticks later as a
+  record of what was asked, varying in what a real one varies in by its level (empty, a bar holding the view, the
+  heights it's due again below, faces), so the decisions have every kind of record to work from. 3 runs (Penrose plane
+  n 694 -> 706 at level 977, Penrose sphere 51 -> 63, Darb-i Imam torus 66 -> 93), 42 ticks (3 starts), 1,187 asks,
+  306 writes, 4 recolors, 69 levels let go, 66 builds cancelled, 309 builds landed, 3 ticks with a bar holding the view,
+  11 tinted. Held to the bit, every tick: the measures (r, tile0, px0, height, foot, speed, foot_soon, camera_soon,
+  sight ahead, finest, plain, drawable after the edge), the kept levels (count, range and one hash of each level's
+  tiles, roots, window and scale: 922 levels kept on the plane), the actions in order with every number, the levels
+  wanted, whether a bar holds the view, the width each Ask's level's tiles are wanted out to (the registered needs),
+  each level placed, the tint and the levels with objects. No tolerance was needed anywhere.
+- Not held: a tick whose edge draws a giant level (no flight here comes within a sight of a giant level's bar: such a
+  tick needs the drone on a bar's edge to a sight, which a recorded world's fixed point never is; `rule_giants.rs`
+  holds the edge on 8 ticks that do, and this tick calls it as the add-on does), the start tick's builds (the host's),
+  a smooth chart (as piece 5), and a build that failed.
 
 ### 9. The map file: exporter and loader (about 90 lines Python, 170 lines Rust)
 
@@ -336,14 +372,14 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts) |
 | 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts) |
 | 7 | `rule_giants.rs` + `giants::Source` | 135 + 45 | done, tested (flat charts) |
-| 8 | the tick for a rule (one floor type) | 160 | |
+| 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts) |
 | 9 | map file: exporter (Python) + loader | 90 + 170 | |
 | 10 | Godot node + workers | 220 | |
 | 11 | frames on substitution maps | 700 + 250 | later |
 
-Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-7, 1,450 lines, are done;
-8 to 10 remain, about 600). Pieces 4 to 7 needed no Blender to record (the recorded builds and calls carry their
-worlds); 8 needs headless Blender flights of the add-on.
+Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-8, 1,700 lines, are done;
+9 and 10 remain, about 450). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
+worlds, and the add-on's tick runs on a stand-in map object).
 
 ## Risks seen while reading
 
@@ -355,7 +391,7 @@ worlds); 8 needs headless Blender flights of the add-on.
   recordings downstream of a reroot should compare places, not coefficients.
 - A tile's place from its root (`rel`) is only as good as its coefficients are small: before a re-root (`COEF_LIMIT`,
   2^40, times the loop factor) it's good to thousandths of a tile, so whatever is decided by places at that size
-  (which 60,000 tiles a capped level keeps, the window it says) is the Python's to that, not to the bit (piece 5).
+  (which 60,000 tiles a capped level keeps, the window it says) is the Python's to the bit with the places in numpy's order, but its tiles may come in another order (piece 5).
   Builds of such a level (piece 6) should be compared after the re-root they start with, or by places. (Piece 6's
   recorded builds are of levels cut anew for the build: none reaches MAX_TILES but the 7 wide ones, whose bars were
   the same all the way.)
