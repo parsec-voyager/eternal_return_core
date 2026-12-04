@@ -200,7 +200,7 @@ func load_map(path: String) -> void:
 		if map != null:
 			map.queue_free()
 		map_path = path
-		map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSurfaceMap")
+		map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSphere" if path.ends_with(".sphere.json") else "ErSurfaceMap")
 		map.map_path = path
 		add_child(map)
 	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one

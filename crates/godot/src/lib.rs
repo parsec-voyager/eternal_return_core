@@ -13,6 +13,7 @@ mod frames;
 mod mandelbrot;
 mod map;
 mod scene;
+mod sphere;
 mod workers;
 
 use dashu::integer::IBig;
