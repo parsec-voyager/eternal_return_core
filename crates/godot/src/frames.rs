@@ -30,12 +30,18 @@
 //! decimal places a coarse level's point is put at), and a build of another world placed by its layout's transform:
 //! exact from the two anchors, so a loop or a recenter doesn't move a piece. The pieces come out as a cells map's too.
 //!
-//! Not yet: a fade's sinking, and the view's reach (Blender's needs a map's builds on workers).
+//! A worker's builds (a substitution map's, a smooth map's: the add-on's too) are led as the add-on's: round where the
+//! drone will be when the build lands (its wait, measured asked to taken) and on along its flight as far as the camera
+//! looks that way; and with the host's View Reach on, built out to the map's "ahead" cells in place of "build" (the
+//! add-on's view reach, there always on: its aim() shows of them what the camera sees, here the view culls the
+//! level's chunks).
+//!
+//! Not yet: a fade's sinking; a waiting build asked again round a newer point (the add-on's replace).
 
 use crate::map::Map;
 use crate::map::{field, number};
 use crate::mesh_data::{MeshBuilder, MeshData};
-use eternal_return_engine::below::{Below, World};
+use eternal_return_engine::below::{Below, World, below};
 use eternal_return_engine::chart::{Chart, V3};
 use eternal_return_engine::frames as due;
 use eternal_return_engine::layout::Solids;
@@ -653,10 +659,14 @@ pub struct Here<'a> {
     pub text: &'a str,
     pub levels: i64,
     pub camera: V3,
+    /// The way the camera looks (a unit vector, the map's axes): what a build's lead along the flight goes by
+    pub forward: V3,
     pub h: f64,
     pub clip_end: f64,
     /// The host's Detail (a share of 1): each level built out to that share of its cells
     pub detail: f64,
+    /// The host's View Reach: whether a worker's levels are built out to the map's "ahead" (the add-on's view reach)
+    pub reach: bool,
 }
 
 /// What a map's frames stand on: a surface map's mesh (its cells' lattice, or a substitution rule's tiles) or a
@@ -945,6 +955,9 @@ impl Frames {
         if let Some(mut builder) = self.builder.take() {
             while let Ok(done) = builder.done.try_recv() {
                 builder.asked.remove(&done.level);
+                if let Some(since) = builder.since.remove(&done.level) {
+                    motion.took("parts", since.elapsed().as_secs_f64());
+                }
                 self.most_build_ms = self.most_build_ms.max(1000.0 * done.ran);
                 let Some(slot) = self.slots.iter_mut().find(|s| s.level == Some(done.level)) else { continue };
                 match done.built {
@@ -1013,21 +1026,42 @@ impl Frames {
             .filter(|last| last.world == here.text)
             .map_or([0.0; 3], |last| last.relative.map(|v| v * h));
         let speed = (velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]).sqrt();
+        // Whether the levels' builds are asked of the level builder's thread, and whether they are the add-on's worker
+        // builds (a substitution map's, a smooth map's: a sphere's levels the add-on builds in its tick). A worker's
+        // build lands a wait after it's asked: built round where the drone will be then (gone), and further along its
+        // flight as far as the view looks that way (facing: drifting backward or sideways, or looking straight down,
+        // the drone sees round itself)
+        let threaded = match &here.on {
+            Lattice::Surface(s) => s.map.smooth.is_some() || rule.is_some(),
+            Lattice::Sphere(_) => true,
+        };
+        let worker = threaded && matches!(here.on, Lattice::Surface(_));
+        let wait = if worker { motion.wait("parts") } else { 0.0 };
+        let gone = velocity.map(|v| v * motion.travel(wait));
+        let facing = if worker && speed > 0.0 {
+            ((here.forward[0] * velocity[0] + here.forward[1] * velocity[1] + here.forward[2] * velocity[2]) / speed).max(0.0)
+        } else {
+            0.0
+        };
         let tick = due::Tick {
             h,
             q: here.camera,
-            soon: ground,
+            soon: [0, 1, 2].map(|i| ground[i] + gone[i]),
             velocity,
             speed,
-            facing: 0.0,
+            facing,
             descent: motion.descent,
             n: here.levels,
             margin: map.margin,
             build: map.build * here.detail,
             ahead: map.ahead * here.detail,
             first,
-            in_view: false,
-            wait: 0.0,
+            // The view's reach: with no fade, a worker's level (but the coarsest, which has its own reach) is built out
+            // to "ahead" of its cells; what of it the camera doesn't see, the view culls by the level's chunks (the
+            // add-on's aim() shows a piece or hides it). The host's to switch (here.reach): a Penrose sphere's dive
+            // drew 177,000 pieces for 14,000, at 37 frames a second for 54 on an M1
+            in_view: here.reach && worker && map.fade.is_none() && map.ahead > map.build,
+            wait,
             cost_cells: motion.costs.guess("parts", 1.0, map.cost_first),
             cost_whole: motion.costs.guess("parts whole", 1.0, map.cost_first),
         };
@@ -1088,6 +1122,31 @@ impl Frames {
             if slot.failed.as_deref() == Some(here.text) {
                 continue;
             }
+            // (one ask a level at a time of the level builder's thread)
+            if threaded && self.builder.as_ref().is_some_and(|b| b.asked.contains(&asked.level)) {
+                continue;
+            }
+            // A worker's build is round where the drone will be when it lands, two leads on along its flight (the
+            // add-on's LEAD_MOST): the point below there, found here as the add-on finds it (once a build asked)
+            let ahead = if wait > 0.0 || facing > 0.0 {
+                let k = if facing > 0.0 {
+                    facing * (asked.led * size(asked.level)).min(speed * map.lead_most) / speed
+                } else {
+                    0.0
+                };
+                [0, 1, 2].map(|i| gone[i] + 2.0 * velocity[i] * k)
+            } else {
+                [0.0; 3]
+            };
+            let led: Option<Below> = match &here.on {
+                Lattice::Surface(s) if ahead.iter().any(|&x| x != 0.0) => {
+                    let chart = s.map.chart();
+                    let start = Some((s.below.face, s.below.base.0.clone(), s.below.base.1.clone()));
+                    let p = [0, 1, 2].map(|i| here.camera[i] + ahead[i]);
+                    s.map.asked(|| below(&s.map.mesh, &chart, &s.map.search, s.world, p, start.clone())).ok()
+                }
+                _ => None,
+            };
             // A substitution map's level is built round the drone's foot (its cells the tiles' edge at the anchor's
             // face, which the tiles' window is measured by), a cells map's round its lattice point below, a sphere's
             // round the lattice point nearest the point below the camera (found on the builder's thread)
@@ -1096,7 +1155,7 @@ impl Frames {
                     map: s.map.clone(),
                     world: s.world.clone(),
                     round: Round::Foot {
-                        foot: s.below.foot.map(|x| x * s.world.rho),
+                        foot: led.as_ref().unwrap_or(s.below).foot.map(|x| x * s.world.rho),
                         cell: sub_pieces::cell_size(
                             rule,
                             s.world.rho,
@@ -1109,17 +1168,14 @@ impl Frames {
                     },
                 },
                 (Lattice::Surface(s), None) => {
-                    let Some(point) = mesh_pieces::lattice_point(s.mesh, s.below, here.levels, s.k, asked.level)
+                    let under = led.as_ref().unwrap_or(s.below);
+                    let Some(point) = mesh_pieces::lattice_point(s.mesh, under, here.levels, s.k, asked.level)
                     else {
                         continue;
                     };
                     On::Surface { map: s.map.clone(), world: s.world.clone(), round: Round::Point(point) }
                 }
                 (Lattice::Sphere(s), _) => On::Sphere { frames: s.frames.clone(), rho: s.rho, q: here.camera, h },
-            };
-            let threaded = match &here.on {
-                Lattice::Surface(s) => s.map.smooth.is_some() || rule.is_some(),
-                Lattice::Sphere(_) => true,
             };
             if threaded {
                 // On a smooth map, a substitution map or a sphere, asked of the level builder's thread (one ask a level
@@ -1143,6 +1199,8 @@ impl Frames {
                     };
                     if builder.jobs.send(job).is_err() {
                         builder.asked.remove(&asked.level);
+                    } else {
+                        builder.since.insert(asked.level, Instant::now());
                     }
                 }
                 continue;
@@ -1707,6 +1765,8 @@ struct LevelBuilder {
     jobs: std::sync::mpsc::Sender<LevelJob>,
     done: std::sync::mpsc::Receiver<LevelDone>,
     asked: std::collections::BTreeSet<i64>,
+    /// When each level asked was (its wait, asked to taken, is what the next builds are led by: Motion::took())
+    since: BTreeMap<i64, Instant>,
 }
 
 impl LevelBuilder {
@@ -1749,7 +1809,7 @@ impl LevelBuilder {
                 }
             }
         });
-        LevelBuilder { jobs, done, asked: std::collections::BTreeSet::new() }
+        LevelBuilder { jobs, done, asked: std::collections::BTreeSet::new(), since: BTreeMap::new() }
     }
 }
 

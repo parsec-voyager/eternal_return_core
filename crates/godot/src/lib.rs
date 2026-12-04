@@ -138,6 +138,7 @@ pub struct ErSurfaceMap {
     /// The host's Detail (main.gd's, a share of 1): each level of the floor and of the frames drawn out to that share
     /// of its cells
     detail: f64,
+    view_reach: bool,
     /// The drone as the core flies it (its place is the camera's)
     drone: Drone,
     workers: Option<Workers>,
@@ -198,6 +199,7 @@ impl INode3D for ErSurfaceMap {
             motion: Motion::default(),
             host_clip_start: None,
             detail: 1.0,
+            view_reach: false,
             drone: Drone::default(),
             workers: None,
             started: false,
@@ -517,6 +519,14 @@ impl ErSurfaceMap {
     #[func]
     fn set_detail(&mut self, share: f64) {
         self.detail = if share.is_finite() { share.clamp(0.05, 1.0) } else { 1.0 };
+    }
+
+    /// The host's View Reach (main.gd's: the panel's): a Penrose, Darb-i Imam or smooth map's frames built out to the
+    /// map's "ahead" cells where they're built to "build" (the add-on's view reach: each level's pieces as far as the
+    /// camera sees them, some ten times as many)
+    #[func]
+    fn set_view_reach(&mut self, on: bool) {
+        self.view_reach = on;
     }
 
     #[func]
@@ -1126,9 +1136,11 @@ impl ErSurfaceMap {
                 text: &text,
                 levels: self.levels,
                 camera,
+                forward: self.drone.view(self.live.flight.as_ref().ok()),
                 h: self.height,
                 clip_end,
                 detail: self.detail,
+                reach: self.view_reach,
             };
             let part = std::time::Instant::now();
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);

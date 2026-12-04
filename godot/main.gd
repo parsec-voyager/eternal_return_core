@@ -196,6 +196,9 @@ func app_changed(id: String, value: Variant) -> void:
 		"detail":
 			if map != null and map.has_method("set_detail"):
 				map.set_detail(float(value) / 100.0)
+		"view_reach":
+			if map != null and map.has_method("set_view_reach"):
+				map.set_view_reach(bool(value))
 		"fps":
 			hud.show_fps = value
 		"fog":
@@ -291,6 +294,10 @@ func load_map(path: String) -> void:
 			if argument.begins_with("--detail="):
 				detail = float(argument.trim_prefix("--detail="))
 		map.set_detail(detail / 100.0)
+	# And its View Reach: a Penrose, Darb-i Imam or smooth map's frames as far as the camera sees them
+	# (a test's --view-reach in place of the panel's)
+	if map.has_method("set_view_reach"):
+		map.set_view_reach(bool(ui.app("view_reach")) or "--view-reach" in Args.user())
 
 
 ## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn

@@ -1123,9 +1123,11 @@ impl ErSphere {
             text: &text,
             levels: world.n(),
             camera,
+            forward: self.drone.view(self.live.flight.as_ref().ok()),
             h: world.height(camera).abs().max(1e-300),
             clip_end: self.drone.features.clip_end,
             detail: self.detail,
+            reach: false,
         };
         frames.frames.tick(&frames.map, &here, &mut frames.motion, &frames.tunables);
         frames.placed = Some((text, camera));

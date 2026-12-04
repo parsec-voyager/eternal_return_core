@@ -426,7 +426,8 @@
     {
      "name": "Performance",
      "items": [
-      {"group": "app", "id": "detail", "scope": "user"}
+      {"group": "app", "id": "detail", "scope": "user"},
+      {"group": "app", "id": "view_reach", "scope": "user"}
      ]
     },
     {
@@ -494,6 +495,7 @@
   {"id": "horizon_rings", "kind": "bool", "name": "45° Rings", "description": "The rings halfway between the horizon and the dots, 45 degrees above and below it", "default": true},
   {"id": "clip_start", "kind": "float", "name": "Clip Start", "description": "How near the view starts, in drone lengths, on every map; the clip end stays the map's. 0.1 on the screen (its depth buffer tells apart surfaces a millionth of their distance apart), 0.5 in the headset: the Quest's depth buffer is coarser, and at 0.1 it couldn't tell apart surfaces 1% of their distance apart 30 km out (tests/xr_depth.gd)", "default": 0.1, "min": 0.01, "max": 10.0, "precision": 2, "headset_default": 0.5},
   {"id": "detail", "kind": "float", "name": "Detail", "description": "How much of a map is drawn: at 100% each level of the floor and of the frames reaches as far as the map gives it; lower, every level reaches that share as far (what's drawn falls as its square), and the Earth's tiles are that much coarser. Less to draw where the frame rate matters more: 70% in the headset, where a dive on a surface map then holds its 72 frames a second (at 100% about 55)", "default": 100.0, "min": 20.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0, "headset_default": 70.0},
+  {"id": "view_reach", "kind": "bool", "name": "View Reach", "description": "On a Penrose, a Darb-i Imam or a smooth map, each level of the frames reaches about three times as far where the camera looks, as in Blender: in a fast low flight the arches of every size stand out to the horizon, where off the finer ones stand only round the drone. Some ten times the pieces: a Penrose sphere's dive flew at 37 frames a second for 54 on an M1", "default": false},
   {"id": "quest_throttle_forward", "kind": "enum", "name": "Forward Throttle", "description": "The control that throttles forward: squeezed fully, a third of the throttle; the analog controls bound to neither throttle add a third each", "default": "right_grip", "items": [ [ "right_grip", "Right grip" ], [ "left_grip", "Left grip" ], [ "right_trigger", "Right trigger" ], [ "left_trigger", "Left trigger" ], [ "", "None" ] ]},
   {"id": "quest_throttle_back", "kind": "enum", "name": "Back Throttle", "description": "The control that throttles back (reverse thrust: 3D flight mode's): squeezed fully, a third", "default": "left_grip", "items": [ [ "right_grip", "Right grip" ], [ "left_grip", "Left grip" ], [ "right_trigger", "Right trigger" ], [ "left_trigger", "Left trigger" ], [ "", "None" ] ]},
   {"id": "quest_scale", "kind": "enum", "name": "Scale", "description": "The stick axis that scales the drone (up: grows it), as the radio's throttle stick does", "default": "left_y", "items": [ [ "left_y", "Left stick up / down" ], [ "left_x", "Left stick left / right" ], [ "right_y", "Right stick up / down" ], [ "right_x", "Right stick left / right" ], [ "", "None" ] ]},
