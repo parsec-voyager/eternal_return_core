@@ -54,6 +54,8 @@
 //!   face, the nearest lattice point, the rosettes' levels, and the rows of its two uniform buffers.
 //! - [`sub_floor`]: a substitution map's floor level built in one call: its tiles from the kept levels, trimmed and
 //!   re-rooted, their bars, cut near the camera, and the record of what it was built for.
+//! - [`sub_giants`]: a substitution map's giant frames levels: the pieces reaching a window round the camera, worked out
+//!   for it (in floats where they're enough, exactly past that) and cut to it.
 //! - [`sub_pieces`]: a substitution map's frames level built in one call: its tiles from the kept levels, the corners and
 //!   edges near the drone, the posts and beams laid out on them, round the lattice point below.
 //! - [`sub_tick`]: a substitution map's floor kept from tick to tick: the tick measured with the rule's levels, the kept
@@ -109,6 +111,7 @@ pub mod sphere_plan;
 pub mod sphere_sierpinski;
 pub mod sphere_world;
 pub mod sub_floor;
+pub mod sub_giants;
 pub mod sub_pieces;
 pub mod sub_tick;
 pub mod subdivide;

@@ -13,8 +13,10 @@ use eternal_return_engine::faces::Faces;
 use eternal_return_engine::keep::Frames;
 use eternal_return_engine::kept::Kept;
 use eternal_return_engine::mesh::Mesh;
+use eternal_return_engine::near;
 use eternal_return_engine::numbers::Q5;
 use eternal_return_engine::rule::{Rule, Tile};
+use eternal_return_engine::sub_pieces::{self, Labels};
 use serde_json::Value;
 
 pub fn float(value: &Value) -> f64 {
@@ -177,4 +179,15 @@ pub fn sub_map(name: &str) -> SubMap {
     let faces = Faces { frames, tiles, middle, radius: floats(&data["radius"]) };
     let search = Search { middle: chart.middle.clone(), radius: chart.radius.clone(), order: 0, patches: None };
     SubMap { rule, rho: float(&data["rho"]), chart, mesh, search, faces, corner_edges: floats(&data["corner_edges"]), bend, data }
+}
+
+/// A clipped map's faces' frames' turns and first corners' labels, as its file has them (None for a rhomb map's)
+pub fn labels_of(map: &SubMap) -> Option<Labels> {
+    let turn = map.data.get("turn")?;
+    Some(Labels { turn: ints(turn), first: map.data["first"].as_array().unwrap().iter().map(element).collect() })
+}
+
+/// The lattice tables the frames' corners and edges stand on, made from the map as its file has it
+pub fn lattice_of(map: &SubMap) -> near::Mesh {
+    sub_pieces::lattice(map.rule, &map.mesh, &map.faces, labels_of(map).as_ref()).unwrap()
 }

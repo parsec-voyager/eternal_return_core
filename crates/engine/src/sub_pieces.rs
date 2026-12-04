@@ -37,6 +37,10 @@ pub const FRAME_SPACING: f64 = 2.5;
 /// A level 0 a frames map shows whole has at most this many corners (the add-on's WHOLE_POINTS)
 pub const WHOLE_POINTS: f64 = 20000.0;
 
+/// What a build's error begins with where the level has no corner near the point (the add-on raises: its giant levels
+/// leave such a level out, its instanced ones are built again)
+pub const NO_CORNERS: &str = "no corners near the drone";
+
 /// What a girih mesh's faces need to be joined into frames of the tiling's plane: each face's frame's turn there and
 /// its first corner's label (a ring point). A face's corners' labels are its frame's polygon ([`keep::Frames::polygon`])
 /// turned by it and put at the first one: `z -> zeta^turn z + first`.
@@ -228,6 +232,8 @@ pub fn first_radius(rule: &Rule, levels: i64, faces: usize, level: i64, build: f
 #[derive(Debug, Clone)]
 pub struct Laid {
     pub near: Near,
+    /// Each beam's ends' posts' sizes over its length
+    pub edge_scales: Vec<[f64; 2]>,
     pub inner: Vec<usize>,
     pub edges: Vec<[usize; 2]>,
     pub posts: usize,
@@ -284,7 +290,7 @@ pub fn lay(
         found?
     };
     if found.places.is_empty() {
-        return Err(Stop::Bad(format!("no corners near the drone (level {}, {} tiles, radius {radius} cells of {})", level.d, level.tiles.len(), level.scale)));
+        return Err(Stop::Bad(format!("{NO_CORNERS} (level {}, {} tiles, radius {radius} cells of {})", level.d, level.tiles.len(), level.scale)));
     }
     // (A giant level's far tiles are further than a float's square holds: infinitely far, for finding the nearest)
     let away: Vec<f64> = found.places.iter().map(|p| norm3([p[0] - center[0], p[1] - center[1], p[2] - center[2]])).collect();
@@ -346,7 +352,8 @@ pub fn lay(
     }
     let corner = (found.copy_face[middle], found.copy_rel[middle]);
     let posts_made = if posts { inner.len() } else { 0 };
-    Ok(Built { pieces: out, laid: Laid { near: found, inner, edges, posts: posts_made, points, middle }, corner })
+    let edge_scales = laid.edge_scales;
+    Ok(Built { pieces: out, laid: Laid { near: found, edge_scales, inner, edges, posts: posts_made, points, middle }, corner })
 }
 
 /// Level `d` whole: every face's tiles at level 0, each level down from the one above (the add-on's level_zero() and

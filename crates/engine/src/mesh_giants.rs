@@ -33,6 +33,8 @@ pub struct GiantShape {
     pub solids: Solids,
     pub plan: [f64; 2],
     pub floor: [f64; 2],
+    /// How far any corner of each kind is from where its distance is measured (a post's vertex, a beam's middle)
+    pub reach: [f64; 2],
     pub past: f64,
     pub core: Option<(f64, f64, f64)>,
     pub posts: bool,
@@ -48,6 +50,7 @@ impl GiantShape {
             solids: measures.solids(),
             plan: measures.plan,
             floor: measures.floors,
+            reach: measures.reach,
             past: measures.past,
             core: measures.core,
             posts: pieces.iter().any(|p| p.kind == 0),
@@ -163,10 +166,16 @@ fn camera_from(here: &Here, f: usize, i: &IBig, j: &IBig, m: &IBig) -> Result<V3
     Ok(out)
 }
 
+/// How far float64's rounding could take a piece's distance from the camera, in the level's own units: a piece's place
+/// and size and the camera local (all from the vertex laid out round), FLOAT_ERROR of how far each is (parts.window_rows())
+pub(crate) fn window_tolerance(place: V3, size: f64, local: V3) -> f64 {
+    let norm = |v: V3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    FLOAT_ERROR * (norm(place) + size + norm(local))
+}
+
 /// Which of a level's laid-out pieces are within window (map units) of the camera (parts.window_rows()): the camera
 /// local (the level's own units from the point laid out round) against each piece's solids, in its own units
-fn window_rows(shape: &Shape, pieces: &Pieces, local: V3, window: f64) -> Vec<usize> {
-    let norm = |v: V3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+pub(crate) fn window_rows(shape: &Shape, pieces: &Pieces, local: V3, window: f64) -> Vec<usize> {
     let mut rows = Vec::new();
     for (n, &kind) in pieces.kinds.iter().enumerate() {
         let (f, size, place) = (pieces.frames[n], pieces.sizes[n], pieces.places[n]);
@@ -190,7 +199,7 @@ fn window_rows(shape: &Shape, pieces: &Pieces, local: V3, window: f64) -> Vec<us
         } else {
             f64::INFINITY
         };
-        let tolerance = FLOAT_ERROR * (norm(place) + size + norm(local));
+        let tolerance = window_tolerance(place, size, local);
         if distance.abs() <= window / pieces.scale + tolerance {
             rows.push(n);
         }

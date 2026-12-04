@@ -26,26 +26,16 @@ use eternal_return_engine::chart::Chart;
 use eternal_return_engine::layout::Solids;
 use eternal_return_engine::levels::{Here, Levels, Map};
 use eternal_return_engine::near::Mesh;
-use eternal_return_engine::numbers::Element;
-use eternal_return_engine::sub_pieces::{self, Labels, lattice};
+use eternal_return_engine::sub_pieces::{self, lattice};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use sub_map::{SubMap, big, float, floats, hash_words, ints, point, read, sub_map, summary};
+use sub_map::{SubMap, float, floats, hash_words, ints, labels_of, lattice_of, point, read, sub_map, summary};
 
 /// Each sum to this share of the sum of the numbers' absolute values (numpy sums a column pairwise)
 const SUM_SHARE: f64 = 1e-9;
 /// Each sampled number to this much of 1 and its own size (the lattice's places are sums of products, in numpy's order
 /// in the Python's)
 const SAMPLE_SHARE: f64 = 1e-12;
-
-fn element(value: &Value) -> Element {
-    std::array::from_fn(|k| big(&value[k]))
-}
-
-fn labels_of(map: &SubMap) -> Option<Labels> {
-    let turn = map.data.get("turn")?;
-    Some(Labels { turn: ints(turn), first: map.data["first"].as_array().unwrap().iter().map(element).collect() })
-}
 
 fn words(values: impl IntoIterator<Item = i64>) -> Vec<u64> {
     values.into_iter().map(|v| v as u64).collect()
@@ -108,7 +98,7 @@ fn a_maps_lattice_tables_are_pythons() {
     let mut kinds = Vec::new();
     for (name, wanted) in data["maps"].as_object().unwrap() {
         let map = sub_map(name);
-        let made = lattice(map.rule, &map.mesh, &map.faces, labels_of(&map).as_ref()).unwrap();
+        let made = lattice_of(&map);
         let (kind, hashes) = lattice_hashes(&made);
         assert_eq!(kind, wanted["kind"].as_str().unwrap(), "{name}: the kind of mesh");
         for (table, hash) in &hashes {
@@ -169,7 +159,7 @@ fn a_levels_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
         assert_eq!(levels_n, case["levels"].as_i64().unwrap(), "{what}: the world's levels");
         let here = Here { text, world: &world, levels: levels_n };
         let of = Map { rule: map.rule, mesh: &map.mesh, chart: &chart, search: &map.search, faces: &map.faces, corner_edges: &map.corner_edges, overbuilt };
-        let mesh = lattice(map.rule, &map.mesh, &map.faces, labels_of(map).as_ref()).unwrap();
+        let mesh = lattice_of(map);
         let d = case["d"].as_i64().unwrap();
         let center = point(&case["center"]);
         let radius = if case["radius"] == "inf" { f64::INFINITY } else { float(&case["radius"]) };
