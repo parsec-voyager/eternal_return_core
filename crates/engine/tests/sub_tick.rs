@@ -125,6 +125,15 @@ fn a_substitution_floors_tick_on_a_smooth_chart_is_pythons() {
     assert!(found.ticks >= 50 && found.asks >= 500 && found.writes >= 50 && found.recolors >= 1 && found.tints >= 5 && found.landed >= 100);
 }
 
+/// sub_tick_smooth_darb.json: the same script on the smooth Darb torus (Loop's chart on triangles, tiles cut to the faces; 4
+/// runs, n 0 to 117)
+#[test]
+fn a_substitution_floors_tick_on_the_smooth_darb_torus_is_pythons() {
+    let found = replay("sub_tick_smooth_darb.json", 4, true);
+    // (these runs recolor nothing and tint nothing; what they hold is the asks, writes and builds landed)
+    assert!(found.ticks >= 50 && found.asks >= 300 && found.writes >= 100 && found.landed >= 100, "{} ticks, {} asks, {} writes, {} landed", found.ticks, found.asks, found.writes, found.landed);
+}
+
 struct Counted {
     ticks: usize,
     asks: usize,

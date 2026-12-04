@@ -34,7 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
-SMOOTH = sys.argv[1] == "--smooth"
+SMOOTH = sys.argv[1] in ("--smooth", "--smooth-darb")
+DARB = sys.argv[1] == "--smooth-darb"   # the smooth Darb torus (Loop's chart on triangles) in place of the monkey
 if SMOOTH:
     del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
@@ -48,6 +49,8 @@ RUNS = [("plane_penrose", "plane_penrose_frames", [(694, 706)]),
         ("darb_torus", "darb_torus_frames_deep", [(66, 93)])]
 if SMOOTH:
     RUNS = [("monkey_penrose", "keep_tile_monkey_penrose", [(0, 9), (27, 42), (60, 75), (87, 93)])]
+if DARB:
+    RUNS = [("darb_torus_smooth", "darb_torus_smooth_frames", [(0, 6), (30, 42), (66, 78), (105, 117)])]
 # The map's settings (the add-on's defaults, but a map's own would do the same), and the sight a tick has round the drone
 # as a multiple of its height
 SETTINGS = {"window": 1.0, "focal": 1000.0, "half_width": 0.007, "radius": 12.0, "min_bar_px": 0.3, "fade": [0.3, 1.5], "outline": 0.25}
