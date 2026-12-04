@@ -21,6 +21,7 @@
 use crate::chart::V3;
 use crate::mesh::Key;
 use crate::mesh_giants::{GiantShape, Level, QUICK_LIMIT, piece_distance, window_tolerance};
+use crate::mesh_pieces;
 use crate::numbers::ldexp;
 use crate::pieces::{self, BadPiece, Camera, Number, Stands, Shape, inverse, window_faces};
 use crate::smooth::Stop;
@@ -46,10 +47,10 @@ thread_local! {
 }
 
 /// A precision set for a scope (Python's `with decimal.localcontext(prec=digits)`): put back as it was when dropped
-struct Context(usize);
+pub(crate) struct Context(usize);
 
 impl Context {
-    fn set(digits: usize) -> Context {
+    pub(crate) fn set(digits: usize) -> Context {
         Context(DIGITS.with(|d| d.replace(digits)))
     }
 }
@@ -60,14 +61,14 @@ impl Drop for Context {
     }
 }
 
-fn digits() -> Digits {
+pub(crate) fn digits() -> Digits {
     Digits(DIGITS.with(Cell::get))
 }
 
 /// A decimal as the pieces' cut takes numbers (parts.cut_to_window() and window_faces() in Decimals): every operation at
 /// the precision [`Context`] set
 #[derive(Clone)]
-struct Dec(Decimal);
+pub(crate) struct Dec(Decimal);
 
 impl Number for Dec {
     fn of(x: f64) -> Result<Dec, BadPiece> {
@@ -207,7 +208,7 @@ pub struct Piece {
     pub faces: Option<Faces>,
 }
 
-fn faces_of(found: Vec<(Vec<V3>, i64)>) -> Option<Faces> {
+pub(crate) fn faces_of(found: Vec<(Vec<V3>, i64)>) -> Option<Faces> {
     if found.is_empty() {
         return None;
     }
@@ -218,6 +219,91 @@ fn faces_of(found: Vec<(Vec<V3>, i64)>) -> Option<Faces> {
         out.corners.extend(corners.into_iter().flatten());
     }
     Some(out)
+}
+
+/// A piece worked out in floats from its lattice points on the sphere and their normals in the pieces' own units
+/// (`local`: the camera there, `scale` map units to one of them): its faces if any reaches the window (map units)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn float_faces(
+    kind: usize,
+    points: &[V3],
+    normals: &[V3],
+    scales: Option<[f64; 2]>,
+    local: V3,
+    scale: f64,
+    window: f64,
+    shape: &Shape,
+) -> Result<Option<Faces>, Stop> {
+    let stands = Stands { kind, points, normals, stretch: None, scales };
+    let camera = Camera::Float { relative: local, scale };
+    let built = pieces::giant_piece(shape, &stands, &camera, window).map_err(|e| Stop::Bad(e.0))?;
+    Ok(built.and_then(|b| faces_of(b.faces)))
+}
+
+/// A piece worked out exactly (parts.exact_piece() with a placer): its lattice points placed with `digits` digits in
+/// the placer's frame (`points`, `normals`), the camera in the piece's own units and its faces cut to the window all
+/// in decimals, every corner then in floats from the camera in map units. A placer that works in a frame of its own
+/// gives its `turn` (from the map's axes, floats, irrational: so only the camera, near the anchor, and the faces, a
+/// window across, are turned, never the far points); a turn that mirrors mirrors the frame's y = z x x too, which is
+/// put right so the faces aren't the piece's mirror image.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exact_faces(
+    kind: usize,
+    points: &[D3],
+    normals: &[D3],
+    scales: Option<[f64; 2]>,
+    camera: V3,
+    window: f64,
+    shape: &Shape,
+    digits_used: usize,
+    turn: Option<&[V3; 3]>,
+) -> Result<Option<Faces>, Stop> {
+    let _context = Context::set(digits_used);
+    let k = digits();
+    let bad = |e: BadPiece| Stop::Bad(e.0);
+    let meet = Decimal::of_float(shape.meet);
+    let scales = scales.map(|[a, b]| [Decimal::of_float(a), Decimal::of_float(b)]);
+    let (place, size, mut axes) = piece_axes(kind, points, normals, &meet, scales).map_err(bad)?;
+    let seen = match turn {
+        Some(t) => [0, 1, 2].map(|r| t[r][0] * camera[0] + t[r][1] * camera[1] + t[r][2] * camera[2]),
+        None => camera,
+    };
+    if let Some(t) = turn {
+        let det = t[0][0] * (t[1][1] * t[2][2] - t[1][2] * t[2][1]) - t[0][1] * (t[1][0] * t[2][2] - t[1][2] * t[2][0])
+            + t[0][2] * (t[1][0] * t[2][1] - t[1][1] * t[2][0]);
+        if det < 0.0 {
+            axes[1] = axes[1].clone().map(|c| c.neg());
+        }
+    }
+    let rows = [0, 1, 2].map(|i| [Dec(axes[0][i].clone()), Dec(axes[1][i].clone()), Dec(axes[2][i].clone())]);
+    let back = inverse::<Dec>(&rows);
+    let relative = [0, 1, 2].map(|c| Dec(k.sub(&Decimal::of_float(seen[c]), &place[c])));
+    let size = Dec(size);
+    let u = [0, 1, 2].map(|c| {
+        let row = &back[c];
+        row[0].times(&relative[0]).plus(&row[1].times(&relative[1])).plus(&row[2].times(&relative[2])).over(&size)
+    });
+    let half = Dec(Decimal::of_float(window)).over(&size);
+    let found = window_faces::<Dec>(&shape.kinds[kind], &u, &half, &size).map_err(bad)?;
+    // Each face from the piece's axes (as floats) to the map's (or the placer's frame, then turned back)
+    let frame = [0, 1, 2].map(|i| [axes[0][i].float(), axes[1][i].float(), axes[2][i].float()]);
+    let faces = found
+        .into_iter()
+        .map(|(corners, index)| {
+            let corners = corners
+                .iter()
+                .map(|p| {
+                    let v = [0, 1, 2].map(|i| p[0] * frame[i][0] + p[1] * frame[i][1] + p[2] * frame[i][2]);
+                    match turn {
+                        Some(t) => [0, 1, 2].map(|c| v[0] * t[0][c] + v[1] * t[1][c] + v[2] * t[2][c]),
+                        None => v,
+                    }
+                })
+                .collect::<Vec<V3>>();
+            (corners, index)
+        })
+        .collect();
+    Ok(faces_of(faces))
 }
 
 /// A giant level's piece (row of its pieces) worked out for the window (map units, a cube round the camera), as the
@@ -239,42 +325,15 @@ pub fn exact_piece(
     let kind = pieces.built.kinds[row] as usize;
     let rows = pieces.piece_rows(row);
     let scales = (kind == 1).then(|| pieces.edge_scales[row - pieces.laid.posts]);
-    let bad = |e: BadPiece| Stop::Bad(e.0);
     match placer {
         None => {
             let points: Vec<V3> = rows.iter().map(|&r| pieces.points[r]).collect();
             let normals: Vec<V3> = rows.iter().map(|&r| pieces.normals[r]).collect();
-            let stands = Stands { kind, points: &points, normals: &normals, stretch: None, scales };
-            let camera = Camera::Float { relative: local, scale: pieces.scale() };
-            let built = pieces::giant_piece(shape, &stands, &camera, window).map_err(bad)?;
-            Ok(built.and_then(|b| faces_of(b.faces)))
+            float_faces(kind, &points, &normals, scales, local, pieces.scale(), window, shape)
         }
         Some(placer) => {
             let (points, normals) = pieces.exact_placed(cube, world, placer, &rows)?;
-            let _context = Context::set(placer.digits);
-            let k = digits();
-            let meet = Decimal::of_float(shape.meet);
-            let scales = scales.map(|[a, b]| [Decimal::of_float(a), Decimal::of_float(b)]);
-            let (place, size, axes) = piece_axes(kind, &points, &normals, &meet, scales).map_err(bad)?;
-            let rows = [0, 1, 2].map(|i| [Dec(axes[0][i].clone()), Dec(axes[1][i].clone()), Dec(axes[2][i].clone())]);
-            let back = inverse::<Dec>(&rows);
-            let relative = [0, 1, 2].map(|c| Dec(k.sub(&Decimal::of_float(camera[c]), &place[c])));
-            let size = Dec(size);
-            let u = [0, 1, 2].map(|c| {
-                let row = &back[c];
-                row[0].times(&relative[0]).plus(&row[1].times(&relative[1])).plus(&row[2].times(&relative[2])).over(&size)
-            });
-            let half = Dec(Decimal::of_float(window)).over(&size);
-            let found = window_faces::<Dec>(&shape.kinds[kind], &u, &half, &size).map_err(bad)?;
-            // Each face from the piece's axes (as floats) to the map's
-            let frame = [0, 1, 2].map(|i| [axes[0][i].float(), axes[1][i].float(), axes[2][i].float()]);
-            let faces = found
-                .into_iter()
-                .map(|(corners, index)| {
-                    (corners.iter().map(|p| [0, 1, 2].map(|i| p[0] * frame[i][0] + p[1] * frame[i][1] + p[2] * frame[i][2])).collect::<Vec<V3>>(), index)
-                })
-                .collect();
-            Ok(faces_of(faces))
+            exact_faces(kind, &points, &normals, scales, camera, window, shape, placer.digits, None)
         }
     }
 }
@@ -284,9 +343,7 @@ pub fn exact_piece(
 /// Which of a level's laid-out pieces are within the window (map units) of the camera, there `local` in their own
 /// units, float64's rounding of their point's place `rounding` (parts.window_rows()): (rows, each piece's distance
 /// outside it in its own units, negative inside, and how far float64's rounding could take that)
-fn window_rows(giant: &GiantShape, pieces: &Pieces, local: V3, rounding: f64, window: f64) -> (Vec<usize>, Vec<f64>, Vec<f64>) {
-    let b = &pieces.built;
-    let scale = pieces.scale();
+pub(crate) fn window_rows(giant: &GiantShape, b: &mesh_pieces::Pieces, scale: f64, local: V3, rounding: f64, window: f64) -> (Vec<usize>, Vec<f64>, Vec<f64>) {
     let (mut rows, mut distances, mut tolerances) = (Vec::new(), Vec::with_capacity(b.kinds.len()), Vec::with_capacity(b.kinds.len()));
     for (n, &kind) in b.kinds.iter().enumerate() {
         let distance = piece_distance(&giant.shape, kind, b.frames[n], b.sizes[n], b.places[n], local);
@@ -374,7 +431,7 @@ pub fn add_levels(
         // In the pieces' own units (their level's world), which stay floats however deep
         let (local, rounding) = pieces.camera(world, camera, placer)?;
         let scale = pieces.scale();
-        let (rows, distances, tolerance) = window_rows(giant, &pieces, local, rounding, window);
+        let (rows, distances, tolerance) = window_rows(giant, &pieces.built, scale, local, rounding, window);
         for &row in &rows {
             // float64 is enough while its rounding is well under the drone's height
             let exact = !(tolerance[row] * scale < EXACT_SHARE * h);

@@ -61,6 +61,9 @@
 //!   face, the nearest lattice point, the rosettes' levels, and the rows of its two uniform buffers.
 //! - [`sphere_ico_pieces`]: the icosahedron sphere map's 3D frames level built round a lattice point: its 20 triangles
 //!   walked, points placed from their weights through the chart's walls, in floats or decimals, the pieces laid out.
+//! - [`sphere_ico_giants`]: the icosahedron sphere map's giant frames levels, as the cube's: the pieces reaching a window
+//!   round the camera, in floats or with digits in the placer's folded frame (the fold's turn applied to the camera and the
+//!   faces only), and cut to it.
 //! - [`sub_floor`]: a substitution map's floor level built in one call: its tiles from the kept levels, trimmed and
 //!   re-rooted, their bars, cut near the camera, and the record of what it was built for.
 //! - [`sub_giants`]: a substitution map's giant frames levels: the pieces reaching a window round the camera, worked out
@@ -117,6 +120,7 @@ pub mod sphere_chart;
 pub mod sphere_exact;
 pub mod sphere_giants;
 pub mod sphere_ico;
+pub mod sphere_ico_giants;
 pub mod sphere_ico_pieces;
 pub mod sphere_pieces;
 pub mod sphere_plan;
