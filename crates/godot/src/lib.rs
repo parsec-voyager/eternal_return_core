@@ -15,6 +15,7 @@ mod low_pass;
 mod mandelbrot;
 mod map;
 mod mesh_data;
+mod planet;
 mod scene;
 mod sphere;
 mod workers;

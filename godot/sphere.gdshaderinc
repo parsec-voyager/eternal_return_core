@@ -12,8 +12,9 @@
 // uniforms, which it lists, the shared defines and SHADER_HEAD) and sphere_helpers.gdshaderinc (SHADER_HELPERS);
 // sphere_ico.gdshaderinc is the icosahedron's layout.
 //
-// Left out: the planet's image under the motif (planet.py's planetColor()), the lower resolution pass scaled up
-// (COMPOSITE) and the Earth's air (tiles3d.FOG_SOURCE's fogged(): the pass's fog is fog.gdshaderinc's).
+// The planet's image under the motif (planet.py's planetColor()) is sphere_planet.gdshaderinc's, which
+// sphere_main.gdshaderinc includes for both layouts. Left out: the lower resolution pass scaled up (COMPOSITE) and the
+// Earth's air (tiles3d.FOG_SOURCE's fogged(): the pass's fog is fog.gdshaderinc's).
 //
 // The cube's rows of the uniforms (a level's rows are its motif's: its include says what they hold):
 //   uRefA0..4, uRefC0..4  reference_rows() of a Reference: (z0.re, z0.im, Z0.re, Z0.im), (v0.re, v0.im, w0.re, w0.im),

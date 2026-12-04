@@ -65,21 +65,32 @@
 //! about the drone's camera, and that node moved right before the frame is drawn by how far the camera has moved since
 //! (sync_view()), so the frames stand where the floor's shader draws the floor's lattice.
 //!
-//! Left out, all in the add-on: a planet's image under the motif and 3D tiles. The fog is
-//! the screen's (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows
-//! unset.
+//! A planet under the motif (the add-on's planet.py), if the map names a tile pyramid's folder ("planet": a path, "~/"
+//! for the home folder's, else from the map file's folder): the planet's image drawn as the sphere's surface where it
+//! has detail (sphere_planet.gdshaderinc's planetColor(), from floorColor() in every pass that paints), the motif's
+//! levels starting where its finest texels are "planet_handoff" (2) of a cell across (the engine's plans'
+//! with_planet()), so from far away the planet is all there is and diving gives way to the motif level by level. Its
+//! tiles: planet.rs's, the view's found by the engine's planet::view_tiles() for each eye the tile pass works out
+//! (tile_views()), at the level whose texels are a pixel, "planet_level_bias" (0.5) levels coarser, as the add-on's
+//! settings; read and decoded on workers, put in the atlas within a small budget a frame. Its credit is the node's
+//! attribution().
+//!
+//! Left out, in the add-on: 3D tiles. The fog is the screen's (fog.gdshader, from the sphere's depth) and the
+//! headset's (fog.gdshaderinc), the add-on's fog rows unset.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::frames::{self, Frames, FramesMap, Lattice, SphereKept};
 use crate::low_pass::{self, AutoResolution};
 use crate::map::{Configs, Live, Sky, configs, field, floats};
+use crate::planet::{self, Planet};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::motion::Motion;
 use eternal_return_engine::numbers::ldexp;
+use eternal_return_engine::planet::{GRID, Handoff, Key, planet_rows, view_tiles};
 use eternal_return_engine::settle::Tunables;
-use eternal_return_engine::sphere_ico::{self as ico, IcoPlan, IcoWorld};
-use eternal_return_engine::sphere_plan::{Frame, MAX_LEVELS, Plan, level_buffer, sphere_rows};
+use eternal_return_engine::sphere_ico::{self as ico, IcoPlan, IcoStars, IcoWorld};
+use eternal_return_engine::sphere_plan::{CubeStars, Frame, MAX_LEVELS, Plan, clamp32, level_buffer, sphere_rows};
 use eternal_return_engine::sphere_sierpinski::{self as sierpinski, Carpet, Gasket, LEVEL_ROWS};
 use eternal_return_engine::sphere_world::{self as sphere, World};
 use godot::classes::camera_3d::KeepAspect;
@@ -148,6 +159,11 @@ const TILE: f32 = 8.0;
 const TILE_ROWS: usize = 6;
 const TILE_VIEWS: usize = 2;
 const TILES_ROW: usize = 22;
+/// uPlanet's row in the sphere's rows (uPlanetGrid's the next), and the planet's settings without the map's (the
+/// add-on's DEFAULTS' planet_handoff and planet_level_bias)
+const PLANET_ROW: usize = 24;
+const PLANET_HANDOFF: f64 = 2.0;
+const PLANET_LEVEL_BIAS: f64 = 0.5;
 /// The lower resolution pass's share of the view's pixels in a headset without the map's (the Mandelbrot floor's, at
 /// which a Quest 3 holds its 72 fps there); a screen's is 1, every pixel
 const HEADSET_RESOLUTION: f64 = 0.5;
@@ -234,6 +250,14 @@ impl Globe {
         }
     }
 
+    /// 1 / R in map units (0 once below any float)
+    fn kappa(&self) -> f64 {
+        match self {
+            Globe::Cube(w) => w.kappa(),
+            Globe::Ico(w) => w.kappa(),
+        }
+    }
+
     /// n(A), the anchor's normal in map axes
     fn normal(&self) -> V3 {
         match self {
@@ -298,28 +322,36 @@ impl Globe {
         }
     }
 
-    /// The plan of a motif for a camera at map point camera (Plan::new() and Plan::<Carpet>::with_motif(),
-    /// IcoPlan::new() and IcoPlan::<Gasket>::with_motif()) and its level rows (level_buffer()), or None where the
-    /// add-on raises
-    fn plan(&mut self, motif: Motif, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<(Planned, Vec<[f32; 4]>)> {
+    /// The plan of a motif for a camera at map point camera, over a planet if there's one (Plan::with_planet() of the
+    /// stars or the carpet, IcoPlan::with_planet() of the stars or the gasket: without a planet, Plan::new() and
+    /// Plan::<Carpet>::with_motif(), IcoPlan::new() and IcoPlan::<Gasket>::with_motif()) and its level rows
+    /// (level_buffer()), or None where the add-on raises
+    fn plan(
+        &mut self,
+        motif: Motif,
+        camera: V3,
+        pixel_angle: f64,
+        clip_end: f64,
+        planet: Option<&Handoff>,
+    ) -> Option<(Planned, Vec<[f32; 4]>)> {
         match (self, motif) {
             (Globe::Cube(w), Motif::Stars) => {
-                let plan = Plan::new(w, camera, pixel_angle, clip_end)?;
+                let plan = Plan::<CubeStars>::with_planet(w, camera, pixel_angle, clip_end, planet)?;
                 let rows = level_buffer(&plan)?;
                 Some((Planned::Cube(plan), rows))
             }
             (Globe::Cube(w), Motif::Sierpinski) => {
-                let plan = Plan::<Carpet>::with_motif(w, camera, pixel_angle, clip_end)?;
+                let plan = Plan::<Carpet>::with_planet(w, camera, pixel_angle, clip_end, planet)?;
                 let rows = level_buffer(&plan)?;
                 Some((Planned::Carpet(plan), rows))
             }
             (Globe::Ico(w), Motif::Stars) => {
-                let plan = IcoPlan::new(w, camera, pixel_angle, clip_end)?;
+                let plan = IcoPlan::<IcoStars>::with_planet(w, camera, pixel_angle, clip_end, planet)?;
                 let rows = ico::level_buffer(&plan)?;
                 Some((Planned::Ico(plan), rows))
             }
             (Globe::Ico(w), Motif::Sierpinski) => {
-                let plan = IcoPlan::<Gasket>::with_motif(w, camera, pixel_angle, clip_end)?;
+                let plan = IcoPlan::<Gasket>::with_planet(w, camera, pixel_angle, clip_end, planet)?;
                 let rows = ico::level_buffer(&plan)?;
                 Some((Planned::Gasket(plan), rows))
             }
@@ -357,6 +389,17 @@ impl Planned {
         }
     }
 
+    /// Whether the planet is under the levels drawn (none of the motif's covers the view), and the first level walked
+    /// (the motif's first, or the planet's handoff)
+    fn planet(&self) -> (bool, i64) {
+        match self {
+            Planned::Cube(plan) => (plan.on_planet, plan.first),
+            Planned::Carpet(plan) => (plan.on_planet, plan.first),
+            Planned::Ico(plan) => (plan.on_planet, plan.first),
+            Planned::Gasket(plan) => (plan.on_planet, plan.first),
+        }
+    }
+
     /// The levels drawn, the finest level and the Newton steps of the anchor's and the corner's inverses
     fn summary(&self) -> (usize, i64, (usize, usize)) {
         match self {
@@ -370,9 +413,9 @@ impl Planned {
 
 /// A frame's plan and its level rows (the shader's whole array, zero-padded), and what it was made for: the world (its
 /// text), the camera's height and place in steps of PLAN_MOVE, the pixel's angle and the clip end in eighths of an
-/// octave
+/// octave, and whether over the planet
 struct Drawn {
-    key: (String, i64, [i64; 3], i64, i64),
+    key: (String, i64, [i64; 3], i64, i64, bool),
     plan: Planned,
     levels: PackedVector4Array,
 }
@@ -485,6 +528,70 @@ fn tile_rows(views: &[TileView]) -> Option<PackedVector4Array> {
         }
     }
     Some(PackedVector4Array::from(rows.as_slice()))
+}
+
+/// The planet's tiles the view needs (the add-on's Floor.planet_tiles()): the engine's view_tiles() for each of the
+/// view's eyes (the tile pass's views: the screen's camera, a headset's eyes), coarse levels first, each tile once.
+/// Kept while the world, the pixel's size and the bias are the same, the camera within VIEW_MOVE of its height h of
+/// where they were found and each eye's rays within VIEW_TURN of theirs (about that many radians).
+#[allow(clippy::too_many_arguments)]
+fn planet_tiles(
+    planet: &mut Planet,
+    world: &Globe,
+    eyes: &[TileView],
+    camera: V3,
+    h: f64,
+    pixel_size: [f64; 2],
+    bias: f64,
+) -> Vec<Key> {
+    let text = world.text();
+    let rays: Vec<[[f64; 3]; 3]> = eyes.iter().map(|eye| eye.rays).collect();
+    if let Some(view) = planet.view.as_ref() {
+        let largest = rays.iter().flatten().flatten().fold(0.0f64, |m, x| m.max(x.abs()));
+        let turned = view.rays.len() == rays.len()
+            && view.rays.iter().zip(&rays).all(|(a, b)| {
+                a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() < planet::VIEW_TURN * largest)
+            });
+        let moved = (0..3).all(|i| (view.camera[i] - camera[i]).abs() < planet::VIEW_MOVE * h.max(1e-300));
+        if view.text == text && view.pixel_size == pixel_size && view.bias == bias && turned && moved {
+            return view.tiles.clone();
+        }
+    }
+    let grid = planet.pyramid.grid;
+    let (normal, kappa, rho, n) = (world.normal(), world.kappa(), world.rho(), world.n());
+    let mut tiles: Vec<Key> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for eye in eyes {
+        let from = [0, 1, 2].map(|i| camera[i] + eye.eye[i]);
+        for key in view_tiles(&grid, from, normal, kappa, rho, n, &eye.rays, pixel_size, bias, GRID) {
+            if seen.insert(key) {
+                tiles.push(key);
+            }
+        }
+    }
+    // (every eye's coarse levels first: the sort keeps each level's order)
+    tiles.sort_by_key(|key| key.0);
+    planet.view = Some(planet::View { text, camera, rays, pixel_size, bias, tiles: tiles.clone() });
+    tiles
+}
+
+/// A planet's folder as a map names it ("planet"): "~/" the home folder's, res:// and user:// the project's and the
+/// user's data, an absolute path as it is, anything else from the map file's folder
+fn planet_folder(named: &str, map_path: &str) -> std::path::PathBuf {
+    use godot::classes::ProjectSettings;
+    let globalize = |path: &str| ProjectSettings::singleton().globalize_path(path).to_string();
+    if let Some(rest) = named.strip_prefix("~/") {
+        return std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest);
+    }
+    if named.starts_with("res://") || named.starts_with("user://") {
+        return std::path::PathBuf::from(globalize(named));
+    }
+    let path = std::path::PathBuf::from(named);
+    if path.is_absolute() {
+        return path;
+    }
+    let map = std::path::PathBuf::from(globalize(map_path));
+    map.parent().map_or(path.clone(), |folder| folder.join(&path))
 }
 
 /// A pass drawn before the view into a SubViewport of its own, whose picture the main pass reads, and the material it's
@@ -615,6 +722,17 @@ pub struct ErSphere {
     /// that share of its cells)
     frames: Option<SphereFrames>,
     detail: f64,
+    /// The planet under the motif (None: a map without one, or one that couldn't be read), whether it's shown (a test's
+    /// set_planet()), its handoff and level bias (the map's "planet_handoff" and "planet_level_bias"), and the frame's
+    /// plan's say: whether it's under the levels drawn, and the first level walked
+    planet: Option<Planet>,
+    planet_shown: bool,
+    planet_handoff: f64,
+    planet_bias: f64,
+    planet_under: (bool, i64),
+    /// The view the planet was last drawn for: the world's text, the camera (map units) and the first eye's rays (map
+    /// axes, by columns)
+    planet_drawn: Option<(String, V3, [[f64; 3]; 3])>,
     config: Option<Value>,
     config_frame: Configs,
     live: Live,
@@ -697,6 +815,12 @@ impl INode3D for ErSphere {
             frozen: false,
             frames: None,
             detail: 1.0,
+            planet: None,
+            planet_shown: true,
+            planet_handoff: PLANET_HANDOFF,
+            planet_bias: PLANET_LEVEL_BIAS,
+            planet_under: (false, 0),
+            planet_drawn: None,
             config: None,
             config_frame: configs(None),
             live: Live::none(),
@@ -843,6 +967,41 @@ impl ErSphere {
             material.set_shader_parameter("tileMask", &picture.to_variant());
         }
         self.tiles = Some(PassViewport { viewport, material: tile_material, drawn: None });
+        // The planet, if the map names one (a map whose planet can't be read is flown without it, as the add-on's)
+        self.planet_handoff = data
+            .get("planet_handoff")
+            .and_then(Value::as_f64)
+            .filter(|x| *x > 0.0 && x.is_finite())
+            .unwrap_or(PLANET_HANDOFF);
+        self.planet_bias = data
+            .get("planet_level_bias")
+            .and_then(Value::as_f64)
+            .filter(|x| x.is_finite())
+            .unwrap_or(PLANET_LEVEL_BIAS);
+        if let Some(named) = data.get("planet").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            let folder = planet_folder(named, &path);
+            let began = Instant::now();
+            match Planet::open(&folder) {
+                Ok(planet) => {
+                    // (the main pass's and the lower resolution pass's: the tile pass paints nothing)
+                    let low = self.low.as_ref().map(|low| low.material.clone());
+                    for mut pass in std::iter::once(material.clone()).chain(low) {
+                        pass.set_shader_parameter("planetAtlas", &planet.atlas.to_variant());
+                        pass.set_shader_parameter("planetPages", &planet.pages.to_variant());
+                    }
+                    godot_print!(
+                        "ErSphere: the planet {} ({}: {} levels of {}-texel tiles, level 0 in {:.0} ms)",
+                        planet.pyramid.name,
+                        folder.display(),
+                        planet.pyramid.grid.levels,
+                        planet.pyramid.grid.tile,
+                        1000.0 * began.elapsed().as_secs_f64()
+                    );
+                    self.planet = Some(planet);
+                }
+                Err(error) => godot_warn!("ErSphere: no planet from {} ({error}): the motif alone", folder.display()),
+            }
+        }
         // The 3D frames, if the map has them
         if let Some(mut frames_map) = frames::load(&data)? {
             // (level 0, the cube's corners alone or the icosahedron's 12, isn't a lattice the chart's domain allows: the
@@ -1018,14 +1177,14 @@ impl ErSphere {
         // The map's units and axes from the world's: the node is drawn about the drone's camera, at the headset's scale
         let to_map = self.base().get_global_transform().affine_inverse();
         // (world directions to map directions by rows, map_axes() of to_map's: for the tile pass's views, which are
-        // left out under the lower resolution pass)
+        // left out under the lower resolution pass, and the planet's tiles, which are found for the same eyes)
         let b = basis_rows(&to_map.basis);
-        let views = if self.tile_pass && low_view.is_none() {
-            tile_views(&camera, &[b[0], b[2].map(|x| -x), b[1]], size)
-        } else {
-            None
-        };
-        let tile_rows = views.as_deref().and_then(tile_rows);
+        let tile_pass = self.tile_pass && low_view.is_none();
+        let planet_on = self.planet_shown && self.planet.is_some();
+        let eyes =
+            if tile_pass || planet_on { tile_views(&camera, &[b[0], b[2].map(|x| -x), b[1]], size) } else { None };
+        let views = eyes.as_ref().filter(|_| tile_pass);
+        let tile_rows = views.and_then(|views| tile_rows(views));
         let column = |v: Vector3| {
             let m = map_axes(v);
             Vector3::new(m[0] as f32, m[1] as f32, m[2] as f32)
@@ -1051,10 +1210,17 @@ impl ErSphere {
             at.map(|c| (c / step).round() as i64),
             octaves(pixel_angle),
             octaves(clip_end),
+            planet_on,
         );
+        // The plan over the planet hands the motif over at its finest texels
+        let handoff = self
+            .planet
+            .as_ref()
+            .filter(|_| planet_on)
+            .map(|p| Handoff { finest_texel: p.pyramid.grid.finest_texel(), handoff: self.planet_handoff });
         if self.drawn.as_ref().is_none_or(|drawn| drawn.key != key) {
             let began = Instant::now();
-            let made = world.plan(motif, at, pixel_angle, clip_end);
+            let made = world.plan(motif, at, pixel_angle, clip_end, handoff.as_ref());
             self.plan_ms = 1000.0 * began.elapsed().as_secs_f64();
             self.drawn = match made {
                 Some((plan, rows)) => {
@@ -1086,7 +1252,7 @@ impl ErSphere {
         let (across, up) = ((size.x / TILE).ceil(), (size.y / TILE).ceil());
         let mut tiles = [width, tall, 0.0, 0.0];
         let mut ready = false;
-        match (self.tiles.as_mut(), views.as_ref(), tile_rows.as_ref()) {
+        match (self.tiles.as_mut(), views, tile_rows.as_ref()) {
             (Some(pass), Some(views), Some(_)) => {
                 tiles = [width, tall, across as f64, up as f64];
                 ready = pass.run(Vector2i::new(views.len() as i32 * across as i32, up as i32));
@@ -1102,7 +1268,36 @@ impl ErSphere {
             tiles,
             behind: false,
         };
-        let rows: Vec<Vector4> = drawn.plan.rows(&frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect();
+        // The planet: the tiles the view needs loaded as far as this frame's budget goes (none while a coarser level of
+        // the motif covers the view), and its rows (uPlanet, uPlanetGrid) in place of the rows without one
+        self.planet_under = drawn.plan.planet();
+        let planet_rows = match self.planet.as_mut().filter(|_| planet_on) {
+            Some(planet) => {
+                let under = self.planet_under.0;
+                let needed = match (under, eyes.as_deref()) {
+                    (true, Some(eyes)) => planet_tiles(planet, world, eyes, at, h, frame.pixel_size, self.planet_bias),
+                    _ => Vec::new(),
+                };
+                planet.update(&needed);
+                // (what the tests draw the same view with in the add-on from: the world, the camera, the eye's rays)
+                self.planet_drawn =
+                    eyes.as_deref().and_then(|eyes| eyes.first()).map(|eye| (world.text(), at, eye.rays));
+                let grid = planet.pyramid.grid;
+                let rows = planet_rows(&grid, under, world.n(), self.planet_bias, planet::SLOTS);
+                Some(rows.map(|r| {
+                    Vector4::new(clamp32(r[0]) as f32, clamp32(r[1]) as f32, clamp32(r[2]) as f32, clamp32(r[3]) as f32)
+                }))
+            }
+            None => None,
+        };
+        let with_planet = |mut rows: Vec<Vector4>| {
+            if let Some(planet) = planet_rows {
+                rows[PLANET_ROW..PLANET_ROW + 2].copy_from_slice(&planet);
+            }
+            rows
+        };
+        let rows: Vec<Vector4> =
+            with_planet(drawn.plan.rows(&frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect());
         let g = drawn.plan.fold();
         // (by rows in the plan, a Basis is made of its columns)
         let fold = Basis::from_cols(
@@ -1150,8 +1345,9 @@ impl ErSphere {
                     main_rows.clone()
                 } else {
                     let frame = Frame { camera: [0, 1, 2].map(|i| at[i] + aside[i]), ..frame };
-                    let rows: Vec<Vector4> =
-                        drawn.plan.rows(&frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect();
+                    let rows: Vec<Vector4> = with_planet(
+                        drawn.plan.rows(&frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect(),
+                    );
                     PackedVector4Array::from(rows.as_slice()).to_variant()
                 };
                 let pass = &mut low.material;
@@ -1250,6 +1446,61 @@ impl ErSphere {
     #[func]
     fn frames_tick(&self) -> f64 {
         self.frames.as_ref().map_or(0.0, |f| f.frames.last_ms)
+    }
+
+    /// Whose the planet's image is (its pyramid's credit, else its name), while it's shown; empty without one (main.gd
+    /// shows it at the bottom left)
+    #[func]
+    fn attribution(&self) -> GString {
+        let Some(planet) = self.planet.as_ref().filter(|_| self.planet_shown) else { return GString::new() };
+        let p = &planet.pyramid;
+        GString::from(if p.credit.is_empty() { p.name.as_str() } else { p.credit.as_str() })
+    }
+
+    /// Whether the view has all it needs: the planet's tiles in view all in (always, without a planet shown); main.gd
+    /// takes a map's picture once it has
+    #[func]
+    fn settled(&self) -> bool {
+        self.planet.as_ref().filter(|_| self.planet_shown).is_none_or(|p| p.missing == 0 && p.in_flight() == 0)
+    }
+
+    /// The planet shown or not (a test's: the same map's frames with it and without, back to back); without one,
+    /// nothing
+    #[func]
+    fn set_planet(&mut self, on: bool) {
+        self.planet_shown = on;
+    }
+
+    /// The planet's loading, for the tests (empty without a planet): whether it's shown and under the levels drawn, the
+    /// first level the plan walks, the tiles in view, in, still to load and asked of the workers, how many were loaded
+    /// and couldn't be read (and the first one's error), and the last frame's update (ms); and the view it was last
+    /// drawn for (the world's text, the camera's place in map units and the first eye's rays by columns, nine numbers),
+    /// as the add-on would be given it (tools/sphere_planet_reference.py)
+    #[func]
+    fn planet_state(&self) -> VarDictionary {
+        let mut state = VarDictionary::new();
+        let Some(planet) = self.planet.as_ref() else { return state };
+        if let Some((text, camera, rays)) = self.planet_drawn.as_ref() {
+            state.set("text", text.as_str());
+            state.set("camera", &PackedFloat64Array::from(camera.as_slice()));
+            state.set(
+                "rays",
+                &PackedFloat64Array::from(rays.iter().flatten().copied().collect::<Vec<f64>>().as_slice()),
+            );
+        }
+        state.set("shown", self.planet_shown);
+        state.set("under", self.planet_under.0);
+        state.set("first", self.planet_under.1);
+        state.set("needed", planet.view.as_ref().filter(|_| self.planet_under.0).map_or(0, |v| v.tiles.len()) as i64);
+        state.set("in", planet.slots.count() as i64);
+        state.set("missing", planet.missing as i64);
+        state.set("in_flight", planet.in_flight() as i64);
+        state.set("loads", planet.slots.loads as i64);
+        state.set("failures", planet.failures as i64);
+        state.set("error", planet.error.clone().unwrap_or_default().as_str());
+        state.set("update_ms", planet.update_ms);
+        state.set("levels", planet.pyramid.grid.levels);
+        state
     }
 
     /// A test's: the world relabelled where the drone is, the view the same, as a loop or a recenter in flight would
@@ -1502,9 +1753,18 @@ impl ErSphere {
             let (levels, finest, newton) = d.plan.summary();
             format!("{levels} levels to {finest} (newton {}/{})", newton.0, newton.1)
         });
+        let planet = self.planet.as_ref().filter(|_| self.planet_shown).map_or(String::new(), |p| {
+            let (under, first) = self.planet_under;
+            format!(
+                ", planet {} (motif from {first}), {} tiles in, {} to load",
+                if under { "under" } else { "covered" },
+                p.slots.count(),
+                p.missing
+            )
+        });
         GString::from(
             format!(
-                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}, {} plans (last {:.2} ms), resolution {:.2}{}{}, tile pass {}, height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms{frames}",
+                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}{planet}, {} plans (last {:.2} ms), resolution {:.2}{}{}, tile pass {}, height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms{frames}",
                 self.zoom_log10,
                 self.dives as i64 - self.climbs as i64,
                 self.dives,

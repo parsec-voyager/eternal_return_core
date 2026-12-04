@@ -3,16 +3,27 @@ icosahedron's, its motif the layout's Sierpinski motif (the cube's binary carpet
 the add-on's default) or with stars the stars, written by hand: the world, the motif and where the drone starts, the
 flight's settings and the sky taken from a map the add-on exported (its "scene", "rig", "config", "configs" and "sky"),
 and its 3D frames if it has them (its "frames", and its "constants" "tunables", which their builds are scheduled by)
-unless --no-frames is given.
+unless --no-frames is given; with --planet=<folder>, a planet under the motif (the add-on's "planet" setting: a tile
+pyramid made by the add-on's tools/make_planet.py, read in place, so the folder is written as given: "~/" for the home
+folder's, or a path from the map file's folder), its handoff and level bias the add-on's defaults unless
+--planet-handoff=<texels> or --planet-level-bias=<levels> say.
 
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube_sierpinski.sphere.json
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico_sierpinski.sphere.json ico
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube.sphere.json cube stars
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico.sphere.json ico stars
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube_bare.sphere.json --no-frames
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube_sierpinski_planet.sphere.json \
+        --no-frames --planet=~/blender_tests/sphere/earth/bmng_07
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico_sierpinski_planet.sphere.json \
+        ico --no-frames --planet=~/blender_tests/sphere/earth/bmng_07
 
-A map's name is its layout's (sphere_cube, sphere_ico), with _sierpinski after it for the Sierpinski motif's: the file
-names above are the maps' names, as the tests that fly them (godot/tests/sphere_*.gd) take them.
+A map's name is its layout's (sphere_cube, sphere_ico), with _sierpinski after it for the Sierpinski motif's and
+_planet after that for a map with a planet: the file names above are the maps' names, as the tests that fly them
+(godot/tests/sphere_*.gd) take them.
+
+The planet's map: the map's axes are the planet's, as Earth's are in ECEF coordinates (+z the north pole, +x longitude
+0 on the equator), and the sphere's radius is the planet's; the map's own start, sky and settings are kept.
 
 The world is the add-on's World.text(). The cube's: n (N = 2^n), then the anchor's three numbers in hexadecimal, a point
 of the cube's surface (its largest number N); "0 0 0 1" is the globe (N = 1, the top: nothing coarser to climb into)
@@ -51,14 +62,21 @@ MOTIFS = ("sierpinski", "stars")
 # The coarsest level of frames a sphere has (parts_sphere: level 0, the polyhedron's corners alone, isn't a lattice its
 # chart's domain allows)
 FIRST_LEVEL = 1
+# A planet's settings without the command line's (the add-on's DEFAULTS: the coarsest motif level drawn over the planet
+# has cells this many of its finest texels across; the planet is drawn this many levels coarser than a texel a pixel)
+PLANET_HANDOFF = 2.0
+PLANET_LEVEL_BIAS = 0.5
 
 
-def main(flight_from, out, layout="cube", motif=MOTIFS[0], frames=True):
+def main(flight_from, out, layout="cube", motif=MOTIFS[0], frames=True, planet=None, handoff=PLANET_HANDOFF,
+         level_bias=PLANET_LEVEL_BIAS):
     if motif not in MOTIFS:
         raise SystemExit(f"no motif {motif!r}: one of {', '.join(MOTIFS)}")
     world, name, normal = WORLDS[layout]
     if motif != "stars":
         name += "_" + motif
+    if planet:
+        name += "_planet"
     with open(flight_from) as file:
         exported = json.load(file)
     rig = dict(exported["rig"], drone_scale=1.0)
@@ -80,12 +98,18 @@ def main(flight_from, out, layout="cube", motif=MOTIFS[0], frames=True):
         settings["first_level"] = max(float(settings.get("first_level", FIRST_LEVEL)), float(FIRST_LEVEL))
         data["frames"] = carried
         data["constants"] = {"tunables": exported["constants"]["tunables"]}
+    if planet:
+        data.update(planet=planet, planet_handoff=float(handoff), planet_level_bias=float(level_bias))
     with open(out, "w") as file:
         json.dump(data, file, indent=1)
 
 
 if __name__ == "__main__":
-    flags = [a for a in sys.argv[1:] if a.startswith("--")]
-    if any(f != "--no-frames" for f in flags):
-        raise SystemExit(f"unknown {' '.join(flags)}: --no-frames leaves the frames out")
-    main(*[a for a in sys.argv[1:] if not a.startswith("--")][:4], frames="--no-frames" not in flags)
+    flags = dict(a[2:].split("=", 1) if "=" in a else (a[2:], "") for a in sys.argv[1:] if a.startswith("--"))
+    unknown = set(flags) - {"no-frames", "planet", "planet-handoff", "planet-level-bias"}
+    if unknown:
+        raise SystemExit(f"unknown --{', --'.join(sorted(unknown))}: --no-frames leaves the frames out, "
+                         "--planet=<folder> puts a planet under the motif (--planet-handoff=, --planet-level-bias=)")
+    main(*[a for a in sys.argv[1:] if not a.startswith("--")][:4], frames="no-frames" not in flags,
+         planet=flags.get("planet"), handoff=float(flags.get("planet-handoff", PLANET_HANDOFF)),
+         level_bias=float(flags.get("planet-level-bias", PLANET_LEVEL_BIAS)))

@@ -36,7 +36,9 @@
 //                       (0, 0 without a tile pass: every level is walked for every pixel)
 //     23 uMotif         Plan.base_cuts (the carpet's count: 0 for the stars and the gasket), 1 (OPAQUE_ONE), 1 for the
 //                       sphere's depth behind everything else 0, 0
-//     24..25 uPlanet, uPlanetGrid   the planet's rows: not read here
+//     24..25 uPlanet, uPlanetGrid   the planet's rows (the engine's planet::planet_rows(), zeros and ones without a
+//                       planet: sphere_planet.gdshaderinc says what they hold), with its samplers planetAtlas and
+//                       planetPages
 //
 //   er_level_rows[LEVEL_ROWS * MAX_LEVELS], level_buffer(): LEVEL_ROWS (6) rows a level drawn, coarse to fine, the
 //   motif's level_rows() (the motif's include says what they hold), the first row's x and y kappa from the anchor and
@@ -92,6 +94,8 @@ uniform float er_low_fine = 1.0;
 #define uSun er_sphere_rows[20]
 #define uTiles er_sphere_rows[22]
 #define uMotif er_sphere_rows[23]
+#define uPlanet er_sphere_rows[24]
+#define uPlanetGrid er_sphere_rows[25]
 // A uniform 1 (see cellOffset())
 #define OPAQUE_ONE uMotif.y
 

@@ -21,6 +21,11 @@
 //   turned a little after the host looked.
 // - tileMain() spreads a tile's footprints by the layout's FOLD_SPREAD too: a fold across one of the icosahedron's
 //   walls turns a pixel's steps by 60 degrees, more than SPREAD allows for (the cube's folds don't).
+// - Under the motif, a planet's image where the map has one (sphere_planet.gdshaderinc's planetColor(), the add-on's
+//   PLANET source, which its shader compiles only into the passes that paint: here every pass has it, and a map
+//   without a planet never calls it).
+
+#include "res://sphere_planet.gdshaderinc"
 
 // ----- SHADER_MAIN -----
 
@@ -276,15 +281,16 @@ bool tileHas(uvec4 words, int i) {
 
 // The floor's color at a pixel the view's ray hit (the add-on's main(), from its surfaceOffset() to its sunlight):
 // every level the tile pass left it (words: its tile's bits, see tileHas(); every: no tile pass, every level walked)
-// painted over uBase, coarse to fine, then a little sunlight, so the globe reads as round. m, dm1, dm2 and nn are
-// surfaceOffset()'s.
+// painted over uBase, or over the planet where it's under the levels drawn (uPlanet.x), coarse to fine, then a little
+// sunlight, so the globe reads as round. m, dm1, dm2 and nn are surfaceOffset()'s. The planet's level is the view's
+// pixel's (the lower resolution pass's pixel's steps times er_low_fine): the tiles loaded are the view's.
 vec3 floorColor(vec3 m, vec3 dm1, vec3 dm2, vec3 nn, uvec4 words, bool every) {
 	vec2 g1, g2;
 	bool useCorner;
 	vec4 info;
 	vec3 mf;
 	vec2 dz = chartOf(m, dm1, dm2, g1, g2, useCorner, info, mf);
-	vec3 color = uBase.rgb;
+	vec3 color = uPlanet.x > 0.5 ? planetColor(nn, dm1 * er_low_fine, dm2 * er_low_fine) : uBase.rgb;
 	// The times the pixel's been cut out above the levels drawn (a Sierpinski motif's count, Plan.base_cuts): a level
 	// the tile pass leaves out cuts out none of its pixels
 	float cuts = uMotif.x;

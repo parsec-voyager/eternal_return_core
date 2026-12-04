@@ -15,8 +15,8 @@
 // sphere.gdshaderinc is the cube's layout.
 //
 // The defines (sphere_ico.chart_defines(), the engine's sphere_ico::chart_defines(), the same numbers bit for bit) are
-// written here as constants, each the add-on's repr(), as its make_shader() puts them in its source. Left out: the
-// planet's image under the motif.
+// written here as constants, each the add-on's repr(), as its make_shader() puts them in its source. The planet's
+// image under the motif is sphere_planet.gdshaderinc's, as on the cube.
 //
 // Where the add-on's GLSL had to change for Godot's language (everything else is token for token):
 // - the series' table a constant array (SERIES, as the cube's), not SERIES_TABLE's chain of ifs

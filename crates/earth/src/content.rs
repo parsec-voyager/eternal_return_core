@@ -266,6 +266,13 @@ fn with_mipmaps(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
 
 /// A JPEG's pixels (RGBA8, rows top down) with their smaller copies
 pub fn decode_image(data: &[u8]) -> Result<Pixels, String> {
+    let Pixels { width, height, rgba } = decode_jpeg(data)?;
+    Ok(Pixels { width, height, rgba: with_mipmaps(rgba, width, height) })
+}
+
+/// A JPEG's pixels alone (RGBA8, rows top down): a sphere map's planet's tiles (the Godot host's planet.rs), which are
+/// drawn without smaller copies, the level of a tile pyramid being picked per pixel instead
+pub fn decode_jpeg(data: &[u8]) -> Result<Pixels, String> {
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     use zune_jpeg::zune_core::options::DecoderOptions;
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
@@ -276,7 +283,7 @@ pub fn decode_image(data: &[u8]) -> Result<Pixels, String> {
     if rgba.len() != (width * height * 4) as usize {
         return Err("a tile's texture of another size than it says".into());
     }
-    Ok(Pixels { width, height, rgba: with_mipmaps(rgba, width, height) })
+    Ok(Pixels { width, height, rgba })
 }
 
 /// A tile's glTF (glb or b3dm) as Content; transform: its node's in the tileset, if it has one
