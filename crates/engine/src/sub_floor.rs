@@ -15,6 +15,7 @@ use crate::below::Below;
 use crate::cell_floor::{BuildAsk, BuildConstants, record};
 use crate::cells::{BarsAsk, Floor, bars_floor};
 use crate::centers::centers;
+use crate::chart::Chart;
 use crate::keep::{self, FLOAT_N};
 use crate::kept::places;
 use crate::levels::{Here, Levels, Map, SLACK, TRIM_MIN, apart, under};
@@ -95,7 +96,14 @@ pub fn build(map: &BuildMap, levels: &Levels, here: &Here, below: &Below, ask: &
     // A level kept far wider than this build wants (cut when the drone was bigger) is cut down first: kept, it held
     // every tile it had when it was small on screen, and coarse builds went through tens of thousands of them deep down
     let keep = (ask.reach + apart(ask.center, ask.foot)) * SLACK;
-    if level.window > m.overbuilt * keep && level.tiles.len() > TRIM_MIN {
+    // (A few tiles' trim is more work than it saves, but not on a smooth chart deep down: there every kept tile is
+    // placed exactly from its face's root, a walk of that face's own exact tree as deep as where the tile's middle
+    // is by an extraordinary vertex. Level 0 kept from the start world holds every face of the mesh, and a level 0
+    // tile's middle is often a face's corner a float's rounding off: on the smooth Darb-i Imam torus a coarse level
+    // 0 thirty-three levels down walked a tree fifty levels deep for face after face, and minutes later failed on a
+    // face across the torus, for a build that draws the few tiles round the drone. Trimmed, it's built in 50 ms.)
+    let exact = here.levels >= FLOAT_N && matches!(m.chart, Chart::Smooth(_));
+    if level.window > m.overbuilt * keep && (level.tiles.len() > TRIM_MIN || exact) {
         let seen = if here.levels >= FLOAT_N { Some(centers(m.mesh, m.chart, m.faces, &world, &under(below), ask.foot, keep)?) } else { None };
         let none = BTreeMap::new();
         level.keep_near(rule, m.chart, m.faces, &world, seen.as_ref().map_or(&none, |found| &found.seen), keep, ask.foot)?;

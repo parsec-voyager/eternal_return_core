@@ -454,6 +454,32 @@ impl Smooth {
         Ok(())
     }
 
+    // ----- what's been given (for the supplier's giving ahead: supply::Supplier::give_ahead) -----
+
+    /// Face's root's shape, if its root has been given
+    pub(crate) fn root_shape(&self, face: usize) -> Option<usize> {
+        self.trees.read().unwrap().roots.get(&face).map(|(root, _)| root.shape)
+    }
+
+    /// A shape's child as given: None while it hasn't been, Some(None) if it can't be worked out, else its shape
+    pub(crate) fn child_given(&self, shape: usize, child: usize) -> Option<Option<usize>> {
+        match self.trees.read().unwrap().shapes.get(shape)?.children.get(child)? {
+            Child::Unknown => None,
+            Child::None => Some(None),
+            Child::Is { shape, .. } => Some(Some(*shape)),
+        }
+    }
+
+    /// Whether a shape's limit masks have been given
+    pub(crate) fn has_limits(&self, shape: usize) -> bool {
+        self.trees.read().unwrap().shapes.get(shape).is_some_and(|s| s.limits.is_some())
+    }
+
+    /// The node down face's path in its exact tree as given: None while it hasn't been, else whether it's a split
+    pub(crate) fn exact_split(&self, face: usize, path: &[u8]) -> Option<bool> {
+        self.trees.read().unwrap().exact.get(&(face, path.to_vec())).map(|node| matches!(node, ExactNode::Split(_)))
+    }
+
     // ----- the trees -----
 
     fn patch_of(&self, face: usize) -> Result<&Patch, Stop> {

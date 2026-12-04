@@ -346,7 +346,133 @@ impl Supplier {
             }
         }
     }
+
+    /// What the chart's trees asked for, given with what they will ask for next ([`Supplier::give`] gives only what
+    /// was asked). A call that stops at a need is made again from its start, so each need costs the call's work up to
+    /// it once more: a level's build on a cold chart asks for some 7,000 nodes of its float trees one at a time, and
+    /// went over the same tiles 7,000 times (half a minute, then more for the next level). Given ahead:
+    ///
+    /// - a float tree's root: every irregular face's float tree, all at once ([`Supplier::give_floats`]): what the
+    ///   add-on's chart has once it has sampled its faces for the search's polynomials, which a host's chart is given
+    ///   made;
+    /// - a shape's child or limit masks: those of every irregular shape below it;
+    /// - a node of an irregular face's exact tree, with no border: the splits under it down to twice its depth (and
+    ///   [`AHEAD_LEAST`] levels at least), each split's four children: only a piece by an extraordinary vertex is a
+    ///   split, so that is one chain of them a vertex, and a walk down 200 levels toward a point by one asks 7 times,
+    ///   not 200 (by a border every piece along it is a split: there only what was asked).
+    ///
+    /// Each answer is the one [`Supplier::give`] makes when it's asked, to the bit: what a call never walks to costs
+    /// the giving only.
+    pub fn give_ahead(&mut self, chart: &Smooth, need: &Need) -> Result<(), Stop> {
+        match need {
+            Need::Root(_) => {
+                self.give(chart, need)?;
+                self.give_floats(chart)
+            }
+            Need::Child(shape, _) | Need::Limits(shape) => {
+                self.give(chart, need)?;
+                self.give_shapes(chart, vec![*shape])
+            }
+            Need::Node(f, path) => {
+                self.give(chart, need)?;
+                if !self.border() {
+                    self.nodes_ahead(chart, *f, path);
+                }
+                Ok(())
+            }
+            _ => self.give(chart, need),
+        }
+    }
+
+    /// Every irregular face's float tree as deep as a walk goes, given at once: each one's root, and from the roots'
+    /// shapes on, every irregular shape's children and limit masks ([`Supplier::give_shapes`]): on the smooth Darb-i
+    /// Imam torus 1,976 roots and 5,101 shapes in a second, the smooth Penrose monkey's in 40 ms. A host gives them
+    /// where it makes the chart, so that no call of its asks for them one at a time. A face whose root can't be worked
+    /// out is left for a walk to ask for, if one ever does (and hear why then).
+    pub fn give_floats(&mut self, chart: &Smooth) -> Result<(), Stop> {
+        let mut shapes = Vec::new();
+        for f in 0..self.loops.len() {
+            if self.controls[f].is_some() {
+                continue;
+            }
+            if let Some(shape) = chart.root_shape(f) {
+                shapes.push(shape);
+                continue;
+            }
+            let Ok((shape, points, regular)) = self.root(f, Some(chart)) else { continue };
+            chart.set_root(f, shape, points, regular)?;
+            shapes.push(shape);
+        }
+        self.give_shapes(chart, shapes)
+    }
+
+    /// The shapes below these given: every irregular one's children and its limit masks, down to the shapes that
+    /// are regular (a leaf: no walk asks for anything below one). An irregular piece's children by an extraordinary
+    /// vertex are that vertex's own pattern a level or two down, so the shapes come to an end; MOST_SHAPE_LEVELS
+    /// levels down at most, past the deepest a float walk goes.
+    fn give_shapes(&mut self, chart: &Smooth, mut level: Vec<usize>) -> Result<(), Stop> {
+        let mut seen: std::collections::HashSet<usize> = level.iter().copied().collect();
+        for _ in 0..MOST_SHAPE_LEVELS {
+            if level.is_empty() {
+                break;
+            }
+            let mut next = Vec::new();
+            for shape in level {
+                if self.shapes[shape].control.is_some() {
+                    continue;
+                }
+                if !chart.has_limits(shape) {
+                    chart.set_limits(shape, self.limits(shape)?)?;
+                }
+                for c in 0..4 {
+                    let child = match chart.child_given(shape, c) {
+                        Some(given) => given,
+                        None => {
+                            let found = self.child(shape, c, Some(chart))?;
+                            let to = found.as_ref().map(|(to, _)| *to);
+                            chart.set_child(shape, c, found)?;
+                            to
+                        }
+                    };
+                    if let Some(to) = child.filter(|to| seen.insert(*to)) {
+                        next.push(to);
+                    }
+                }
+            }
+            level = next;
+        }
+        Ok(())
+    }
+
+    /// The splits of face f's exact tree under the node down path, given ahead: each split's four children, down to
+    /// twice the path's depth (AHEAD_LEAST levels at least). What can't be worked out is left for the walk to ask
+    /// for, if it ever does (and hear why then).
+    fn nodes_ahead(&mut self, chart: &Smooth, f: usize, path: &[u8]) {
+        let deepest = (2 * path.len()).max(path.len() + AHEAD_LEAST);
+        let mut splits = vec![path.to_vec()];
+        while let Some(at) = splits.pop() {
+            if at.len() >= deepest || chart.exact_split(f, &at) != Some(true) {
+                continue;
+            }
+            for c in 0..4u8 {
+                let mut down = at.clone();
+                down.push(c);
+                if chart.exact_split(f, &down).is_none() {
+                    let Ok((leaf, corner)) = self.at_node(f, &down) else { continue };
+                    if chart.set_node(f, &down, leaf, corner).is_err() {
+                        continue;
+                    }
+                }
+                splits.push(down);
+            }
+        }
+    }
 }
+
+/// How many levels of a face's exact tree are given ahead of the node a walk asked for, at least
+const AHEAD_LEAST: usize = 4;
+/// How many levels of shapes below the roots' are given ahead at most: past the deepest a float walk goes (60)
+const MOST_SHAPE_LEVELS: usize = 64;
 
 /// How far off an extraordinary corner a normal is taken, as a share of the face: at a corner of fewer faces than
 /// regular (or on a rim), where the derivatives go to 0; and at one of more, where they grow and the faces' normals
