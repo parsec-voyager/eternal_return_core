@@ -993,7 +993,9 @@ impl Map {
     }
 
     /// A question of the chart asked until it's answered: what a smooth chart's trees lack (Stop::Need) given by the
-    /// supplier, and the question asked again (a flat map's chart never asks)
+    /// supplier with what they'll ask for next (Supplier::give_ahead(): the question starts over at each need, and
+    /// given one need at a time, a build started over thousands of times), and the question asked again (a flat map's
+    /// chart never asks)
     pub fn asked<T>(&self, mut ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
         loop {
             match ask() {
@@ -1002,7 +1004,7 @@ impl Map {
                     let began = std::time::Instant::now();
                     let mut supplier = smooth.supplier.lock().unwrap_or_else(|e| e.into_inner());
                     let locked = began.elapsed().as_secs_f64();
-                    supplier.give(&smooth.chart, &need)?;
+                    supplier.give_ahead(&smooth.chart, &need)?;
                     ASKED.with(|a| {
                         let mut tally = a.get();
                         tally.retries += 1;
@@ -1044,8 +1046,13 @@ impl Map {
         let smooth = match m.get("chart").and_then(|c| c.as_str()).unwrap_or("bilinear") {
             "bilinear" => None,
             _ => {
-                let supplier = Supplier::new(positions.clone(), corners.clone())?;
+                let mut supplier = Supplier::new(positions.clone(), corners.clone())?;
                 let chart = supplier.chart().map_err(|e| format!("the smooth chart: {e:?}"))?;
+                // Its float trees given whole here, with the map, as the add-on's chart has them once made (it samples
+                // its faces): asked for as the tick and the builds walk them, the first tick's point below took a
+                // second giving them (the smooth Darb-i Imam torus's 1,976 roots and their shapes) and each build
+                // started over at every one (a level's build on a cold chart: 7,000 times, half a minute)
+                supplier.give_floats(&chart).map_err(|e| format!("the smooth chart's trees: {e:?}"))?;
                 Some(SmoothChart { chart, supplier: Mutex::new(supplier) })
             }
         };
