@@ -694,6 +694,18 @@ Found on it, and what it was (no engine bug: the engine's calls came out the Pyt
   file only. It is also the first trimmed build any smooth map has here (the monkey's has none).
 - Not a mistake of the engine but one of the harness: the add-on's builds run in build processes only in a flight started with
   `--realtime`; without it no build is recorded by `record_builds.py`, and the frames' builds likewise.
+- HOST, fixed: in the Godot host no level of this map was ever drawn, its builds running for minutes. Two causes, both
+  measured. (1) The host's chart is made from the mesh alone (the search's polynomials come with the map: nothing samples
+  the faces), so its float trees started empty, and a call stopped at each of their nodes and started over: the first
+  build (level 0 at the start world) asked some 7,000 times and went over its tiles as often; replayed on such a chart a
+  need at a time, recorded build 0 was 10,000 asks in after four minutes. `Supplier::give_ahead()` gives what a need will
+  lead to (a root: every face's float tree, `give_floats()`; an exact node: its splits to twice its depth) and the host
+  gives the float trees with the map (1,976 roots and 5,101 shapes, 1.0 s): the 19 recorded builds on a cold chart ask 6
+  times in all (`cold_chart.rs`). (2) Level 0 kept from the start world holds all 1,980 faces, under `TRIM_MIN`, so a
+  coarse level 0 thirty-three levels down placed every face's tile exactly, its middle a face's corner a float's rounding
+  off (a 50-level walk of that face's own exact tree each), and failed minutes later on a face across the torus ("a point
+  past its sides too far to place"). `sub_floor::build` trims a level on a smooth chart deep down whatever its count
+  (`cold_chart.rs` holds that build: 50 ms). No recording's answer moved.
 
 Found on the monkey, and what it was:
 - ENGINE, fixed: a smooth chart's cells are sized by its limit surface's corners (the add-on's
