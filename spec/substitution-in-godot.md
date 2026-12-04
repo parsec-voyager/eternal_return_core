@@ -343,6 +343,30 @@ beyond a cells map's:
 - `"world"`: `k` is 2; `"frames"`: `parts_substitution`'s settings (piece 11), null until then.
 - `"format": 2` so an old host refuses the file plainly.
 
+DONE (the add-on's `tools/export_map.py`, about 50 lines; `crates/godot/src/map.rs`: `RuleFloor`, `rule_floor()`, about
+120 lines). As built, the file holds less than the list above, and the host makes the rest:
+- `"rule": {"name"}` only. The tables are the engine's (`Rule::shared`). No `"data"`: every rule the add-on has is
+  built into the engine, so the exporter refuses another (by name) rather than writing a path nothing reads.
+- `"faces"`: `rule_faces()` writes `sigma`, `sigma_hi`, `clip`, each face's frame (`ev_x`, `ev_y`, `q_ev_x`, `q_ev_y`,
+  and if clipped `polygon`, `side_normals`, `side_lengths`) as the distinct `"shapes"` and each face's `"shape_of"`, its
+  level 0 tiles as `"tile_sets"` and `"tiles_of"` (the shape `tools/engine_maps.py` writes for the engine's tests, so
+  the loader is that one's), and the Python faces' own `middle` and `radius` (the Risks' point). Floats as JSON numbers
+  like the rest of the file (serde_json's default parse: within a last bit of the add-on's).
+- `"motif": {style, half_width, outline}` in place of `"bars"` and `"inside"` (both null, as `"pieces"`). The host makes
+  the motifs (`motif::rule_motifs`), every kind's bars in both mirrorings (`sub_floor::Drawing::of`) and the outlined
+  motif's `inside()` once at load. Why: they are the same on every map of a rule with those settings, the engine's are
+  held to the add-on's (`motif.json`, and through `built.json` / `sub_tick.json` the bars themselves), and the mirrored
+  bars can't be left out by a forgotten flag (the Risks' point). The giant levels'
+  reach is `rule_giants::inside_reach(rule)`, the engine's.
+- `"constants"` gains `"fresh"` (the add-on's `FRESH`, the host's rule for a waiting build: piece 10); nothing else new.
+- `"frames": null` for a rule's map whatever the .blend has (piece 11), and the loader ignores any.
+- The exporter refuses a substitution map on a smooth chart (the engine's pieces 3-8 are held on flat charts only).
+- A cells map's file is as it was but for `"motif": null` and `"fresh"` (format 1).
+
+Exported: `~/blender_tests/penrose_surface/sphere_penrose.blend` (890 faces, 333 kB), `torus_penrose.blend` (1,990 faces,
+733 kB), `~/blender_tests/darb_surface/darb_torus.blend` (1,980 faces, 609 kB), `darb_sphere.blend` (2,000 faces, 625 kB):
+`Blender -b <map.blend> --python tools/export_map.py -- godot/maps/<name>.json`.
+
 ### 10. The Godot node (about 220 lines)
 
 `ErSurfaceMap` (`lib.rs`) keeps the one floor type of piece 8 and an `Arc<Levels>`; `workers.rs::run()` calls
@@ -352,6 +376,53 @@ same). The plain surface under the floor (`World::face_about`) and the world's l
 Checked by flying: export `plane_penrose_frames`, `sphere_penrose_frames`, `darb_torus_frames` (their floors), dive
 and climb on the desktop, compare the levels drawn (count, d range, bars a level) with the add-on's flight harness
 at the same spots; then the headset.
+
+DONE (`lib.rs`, `workers.rs`: about 150 lines). As built:
+- `ErSurfaceMap.floor` is a `SubFloor` for every map: a cells map ticks and finishes the `CellFloor` inside it
+  (`floor.floor`, the same calls as before), a rule's map ticks and finishes the `SubFloor` with a `SubMap` made each
+  tick (the kept levels' `levels::Map`, the world, the point below, the outlined motif's bars, `BOX_CORNER`) and the
+  node's `Arc<Levels>` (made anew with the map, shared with the workers).
+- `workers.rs`: a rule's map's job carries the tick's point below; `run_rule()` is `sub_floor::build` on the map's
+  `RuleFloor`, its clock the tick's (`Workers::new` takes the node's `Instant`: `Levels::tiles` and `want_tiles` are
+  told the same time). `level_mesh()`, the uploads, `Map::level_colors()` and the tint's colors are unchanged.
+- The add-on's rule for a waiting build (`build_level()`), a rule's map only: an Ask for a level whose build still waits,
+  in the same world, coarse if the new one is, its middle within `FRESH` (0.25, the file's) of the new reach, only
+  rates it again where it waits (`Workers::rate`, `CellFloor::rerated`); otherwise it's handed in in its place. A cells
+  map's Asks are handed in as before.
+- `ErSurfaceMap.levels_drawn()` (JSON): each level drawn with its bars and what it was built from (the ask, its world,
+  the camera when asked), floats as their 64 bits: what the test writes where it holds the drone, and what the add-on's
+  `tools/sub_floor_compare.py` builds again.
+- Not done here: 3D frames (piece 11: a rule's map has `frames: None`), smooth charts (the exporter refuses them).
+- Verified by flying, `godot/tests/sub_floor_flight.gd` (a free flight autopilot dive of 30 s at 0.8 heights a second,
+  the climb back to the world it started in, pictures at 0, 10, 20 and 30 s and on the climb with the drone held till
+  its floor settles), on this Mac, Forward+ and Mobile, all FLOOR PASS (no error, no second without a level drawn, no
+  flat picture): `sphere_penrose` (to world n 46, Penrose levels d 39..72 drawn at the bottom, 31-35 at once), worst
+  tick 2.8 ms (Forward+) and 3.1 ms (Mobile); `torus_penrose` (n 44, 34-36 levels), 3.3 and 2.5 ms; `darb_torus`
+  (n 44, 6-8 levels: a Darb-i Imam level is 2.5 Penrose levels), 1.7 and 2.3 ms; `darb_sphere` (Forward+ only), 1.5
+  ms; 59-60 fps throughout (the display's sync on). The pictures: Penrose's Hankin strapwork and the Darb-i Imam
+  girih (decagonal stars and their pentagons) at every depth, a finer level's on a coarser's, the drone inside a
+  coarse level's band on the climbs, no holes.
+- The levels drawn against the add-on's (its `tools/sub_floor_compare.py` in headless Blender on the .blend, the spots
+  the test held at: dive 10, 20, 30 s and the climb's middle). The levels a start there draws (`FloorTick._take()`,
+  `decide_here()`): the same d range as the host's at 11 of 12 spots and the same count at 8 (the host's flight kept 1
+  to 3 more coarse levels between them, or on the Darb torus at 20 s two coarser ones, d 3 and 4, that a start's
+  covering bar leaves out). Each level the host drew, built again by the add-on's `built_from_tiles()` from what the
+  host built it from (its world, ask, camera) with a fresh store of kept levels: the Darb-i Imam torus's 29 to the
+  bar, the Penrose torus's 106 of 127 and the sphere's 90 of 128; the rest coarse levels but two, off by a few bars on
+  the big ones and up to five times on the smallest (22 bars against 108). The same levels built again in the host
+  with a fresh store (a probe, not kept) are off from what the host drew by the same amounts, and the add-on's fresh
+  builds are the host's fresh builds in 111 of 125 levels (the sphere's), the rest within 6 bars (0.33% at most): the
+  bigger part is what the kept levels held
+  when the build was asked (cut for other builds round other middles, in earlier worlds, re-rooted copies), which a
+  fresh store doesn't have; the engine's store is held to the add-on's for the same history by `levels.json` and
+  `sub_tick.json`. Not traced further: the last few bars; a candidate is that the map file's floats are parsed within
+  a last bit (serde_json's default parse rounds about 12% of these files' numbers a bit off; a cells map's alike).
+- Cells maps unchanged: `tests/dive_cost.gd` (30 s at 0.5) with main's library and this one back to back:
+  `torus_strapwork` tick mean 0.43 / 0.43 ms, worst 5.97 / 5.35 (the frames' writes), 13.1 levels written a second
+  both; `monkey_smooth` 0.60 / 0.57, worst 3.83 / 1.81 (an upload), 25.5 / 26.8 levels a second.
+- Seen on the way (not changed here): without `mesh_data::check()` first (`ErSurfaceMap.check_mesh_data()`, which
+  `dive_cost.gd` and this test run at the start), every surface the host uploads waits for the renderer, 10 to 24 ms
+  of the tick on this Mac, on a cells map as on a rule's: main.gd doesn't run it, so a flight there pays it.
 
 ### 11. Frames on substitution maps (about 700 lines engine, 250 Godot): after the floors fly
 
@@ -373,12 +444,13 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts) |
 | 7 | `rule_giants.rs` + `giants::Source` | 135 + 45 | done, tested (flat charts) |
 | 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts) |
-| 9 | map file: exporter (Python) + loader | 90 + 170 | |
-| 10 | Godot node + workers | 220 | |
+| 9 | map file: exporter (Python) + loader | 50 + 120 | done, flown |
+| 10 | Godot node + workers | 150 | done, flown (flat charts) |
 | 11 | frames on substitution maps | 700 + 250 | later |
 
-Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-8, 1,700 lines, are done;
-9 and 10 remain, about 450). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
+Floors flying in Godot: pieces 1-10, about 1,970 lines of Rust and 50 of Python, all done: the Penrose and Darb-i
+Imam maps' floors fly in the Godot host on flat charts (their 3D frames are piece 11; smooth charts wait on recordings
+of their own). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
 worlds, and the add-on's tick runs on a stand-in map object).
 
 ## Risks seen while reading

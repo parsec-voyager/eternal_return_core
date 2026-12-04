@@ -1,6 +1,7 @@
 //! A surface map's floor flown in Godot (gdext): the engine's floor (cell_floor::CellFloor: the point below, the tick,
-//! the giant levels, the builds) with Godot drawing it. The node, ErSurfaceMap, loads a map the add-on exported
-//! (tools/export_map.py), keeps the camera's place in map units as f64 and draws everything about it (the camera stays
+//! the giant levels, the builds; on a substitution rule's map, sub_tick::SubFloor round it, its levels' tiles kept by
+//! levels::Levels for the tick and the builds alike) with Godot drawing it. The node, ErSurfaceMap, loads a map the
+//! add-on exported (tools/export_map.py), keeps the camera's place in map units as f64 and draws everything about it (the camera stays
 //! at the origin: a float32 scene however deep the drone flies), builds levels on worker threads of its own, and each
 //! frame carries out the floor's decisions: a level written as a mesh, its fade a shader parameter (its colors are the
 //! floor's mixed with its own by how much it shows: one uniform, not its colors rewritten), let go, placed, pushed
@@ -22,11 +23,13 @@ use dashu::integer::IBig;
 use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
-use eternal_return_engine::cell_floor::{self, CellFloor, Finished, Ticked};
+use eternal_return_engine::cell_floor::{self, BuildAsk, Finished, Ticked};
 use eternal_return_engine::chart::{Chart, V3};
+use eternal_return_engine::levels::{self, Here, Levels};
 use eternal_return_engine::mesh::Key;
 use eternal_return_engine::motion::Motion;
 use eternal_return_engine::settle::Action;
+use eternal_return_engine::sub_tick::{SubFloor, SubMap};
 use eternal_return_engine::tick;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, INode3D, MeshInstance3D, Node3D, Shader, ShaderMaterial, XrServer};
@@ -117,7 +120,10 @@ pub struct ErSurfaceMap {
     levels: i64,
     loops: i64,
     recenters: i64,
-    floor: CellFloor,
+    /// The floor: a cells map's is the CellFloor inside (floor.floor), ticked as a cells floor; a substitution map's
+    /// is ticked whole, with the map's kept levels (shared with the workers' builds)
+    floor: SubFloor,
+    kept: Arc<Levels>,
     motion: Motion,
     /// The host's clip start (drone meters; None: the scene's: set_clip_start())
     host_clip_start: Option<f64>,
@@ -137,8 +143,11 @@ pub struct ErSurfaceMap {
     selected: bool,
     below: Option<Below>,
     height: f64,
-    /// Finished builds' meshes (uploaded: None if empty) and their triangles, until they're written
-    ready: BTreeMap<i64, (Option<Gd<ArrayMesh>>, usize)>,
+    /// Finished builds' meshes (uploaded: None if empty) and their triangles, until they're written, and what they were
+    /// built from
+    ready: BTreeMap<i64, (Option<Gd<ArrayMesh>>, usize, BuiltFrom)>,
+    /// What each level written was built from (levels_drawn())
+    built_from: BTreeMap<i64, BuiltFrom>,
     /// Finished builds in the order they finished, their meshes being uploaded, till they're handed to the floor
     uploads: std::collections::VecDeque<Pending>,
     nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
@@ -176,7 +185,8 @@ impl INode3D for ErSurfaceMap {
             levels: 0,
             loops: 0,
             recenters: 0,
-            floor: CellFloor::default(),
+            floor: SubFloor::default(),
+            kept: Arc::new(Levels::default()),
             motion: Motion::default(),
             host_clip_start: None,
             detail: 1.0,
@@ -189,6 +199,7 @@ impl INode3D for ErSurfaceMap {
             below: None,
             height: 1.0,
             ready: BTreeMap::new(),
+            built_from: BTreeMap::new(),
             uploads: Default::default(),
             nodes: BTreeMap::new(),
             surface: None,
@@ -216,7 +227,8 @@ impl INode3D for ErSurfaceMap {
                 return;
             }
         };
-        godot_print!("ErSurfaceMap: {} ({} faces, world {}, k {})", map.name, map.corners.len(), map.text, map.k);
+        let kind = map.rule_floor.as_ref().map_or("cells".to_string(), |floor| format!("rule {}", floor.rule.name));
+        godot_print!("ErSurfaceMap: {} ({kind}, {} faces, world {}, k {})", map.name, map.corners.len(), map.text, map.k);
         self.live = map.live();
         if let Err(problem) = &self.live.flight {
             godot_warn!("ErSurfaceMap: no drone to fly ({problem}): free flight only");
@@ -233,7 +245,8 @@ impl INode3D for ErSurfaceMap {
             let made = frames::Frames::new(frames, &mut self.base_mut());
             self.frames = Some(made);
         }
-        self.workers = Some(Workers::new(map.clone(), WORKERS));
+        self.kept = Arc::new(Levels::default());
+        self.workers = Some(Workers::new(map.clone(), self.kept.clone(), self.clock, WORKERS));
         let Some((levels, world)) = World::from_text(&map.text, map.rho, map.k, &map.mesh) else { return };
         (self.world, self.text, self.levels) = (Some(Arc::new(world)), map.text.clone(), levels);
         self.map = Some(map);
@@ -570,7 +583,7 @@ impl ErSurfaceMap {
     /// A line of what the floor is doing: levels drawn and waiting, builds waiting and under way, the tick's mean ms
     #[func]
     fn stats(&self) -> GString {
-        let (drawn, ready) = self.floor.records.summary();
+        let (drawn, ready) = self.floor.floor.records.summary();
         let (waiting, running) = self.workers.as_ref().map(|w| w.load()).unwrap_or((0, 0));
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
         let frames = self.frames.as_ref().map_or(String::new(), |f| {
@@ -602,20 +615,70 @@ impl ErSurfaceMap {
             1000.0 * self.parts[5] / self.ticks.max(1) as f64
         ).as_str())
     }
+
+    /// The levels drawn now, as JSON (tests/sub_floor_flight.gd): the world (its text and levels), the camera and its
+    /// height (map units), the clip end (map units: the sight is the map's window of it) and the Detail, the builds
+    /// waiting and under way, and each level drawn, coarsest first: whether it has an object, how much of its colors it
+    /// shows, how many bars and triangles it drew, and what it was built from (its world's text, coarse or not, its
+    /// middle and reach, the drone's height and foot, the camera it was cut for and the camera when it was asked, its
+    /// outline reach). Floats as their 64 bits: the add-on's tools/sub_floor_compare.py builds the same levels again
+    /// from them with its Python.
+    #[func]
+    fn levels_drawn(&self) -> GString {
+        let bits = |p: &[f64]| p.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+        let (drawn, _ready) = self.floor.floor.records.summary();
+        let (waiting, running) = self.workers.as_ref().map(|w| w.load()).unwrap_or((0, 0));
+        let levels: Vec<serde_json::Value> = drawn
+            .iter()
+            .map(|(d, object, world, shown)| {
+                let mut level = serde_json::json!({"d": d, "object": object, "world": world, "shown": shown});
+                if let Some(from) = self.built_from.get(d) {
+                    let a = &from.ask;
+                    level["bars"] = from.bars.into();
+                    level["triangles"] = from.triangles.into();
+                    level["built"] = serde_json::json!({
+                        "world": from.text, "coarse": a.coarse, "center": bits(&a.center), "reach": a.reach.to_bits(),
+                        "height": a.height.to_bits(), "foot": bits(&a.foot), "camera": bits(&a.camera),
+                        "asked_camera": bits(&from.camera), "outline_within": a.outline_within.to_bits(),
+                    });
+                }
+                level
+            })
+            .collect();
+        let camera = self.drone.shown().position;
+        let out = serde_json::json!({
+            "world": self.text, "levels": self.levels, "camera": bits(&camera), "height": self.height,
+            "clip_end": self.drone.features.clip_end.to_bits(), "detail": self.detail,
+            "waiting": waiting, "running": running, "drawn": levels,
+        });
+        GString::from(out.to_string().as_str())
+    }
 }
 
 /// A finished build on its way to the floor: its level, the world it was built in (its text), how long it ran (s),
-/// and its mesh being uploaded (None if the floor no longer waits for it) and record, or its failure
+/// and its mesh being uploaded (None if the floor no longer waits for it), record and what it was built from, or its
+/// failure
 struct Pending {
     d: i64,
     text: String,
     ran: f64,
-    result: Result<(Option<Upload>, eternal_return_engine::records::Built), ()>,
+    result: Result<(Option<Upload>, eternal_return_engine::records::Built, BuiltFrom), ()>,
+}
+
+/// What a level written was built from (levels_drawn()): the build asked, the world it was built in (its text), the
+/// camera when it was asked (map units then), and how many bars and triangles it drew
+#[derive(Clone)]
+struct BuiltFrom {
+    ask: BuildAsk,
+    text: String,
+    camera: V3,
+    bars: usize,
+    triangles: usize,
 }
 
 impl Pending {
     fn upload(&self) -> Option<&Upload> {
-        self.result.as_ref().ok().and_then(|(upload, _)| upload.as_ref())
+        self.result.as_ref().ok().and_then(|(upload, _, _)| upload.as_ref())
     }
 }
 
@@ -700,10 +763,13 @@ impl ErSurfaceMap {
     /// uploaded whole in one tick was 2 to 13 ms of it on this Mac), in the order they finished, a level's never
     /// before an earlier one of its own; those the floor still waits for (it takes in only those) kept to write
     fn take_builds(&mut self) -> Vec<Finished> {
-        let jobs: Vec<i64> = self.floor.jobs.iter().map(|(d, _)| *d).collect();
+        let jobs: Vec<i64> = self.floor.floor.jobs.iter().map(|(d, _)| *d).collect();
         for done in self.workers.as_ref().map(|w| w.finished()).unwrap_or_default() {
             let result = match done.result {
-                Ok((mesh, built)) => Ok((jobs.contains(&done.d).then(|| Upload::new(mesh)), built)),
+                Ok((mesh, built, bars)) => {
+                    let from = BuiltFrom { ask: done.ask, text: done.text.clone(), camera: done.camera, bars, triangles: 0 };
+                    Ok((jobs.contains(&done.d).then(|| Upload::new(mesh)), built, from))
+                }
                 Err(error) => {
                     godot_warn!("ErSurfaceMap: level {} failed: {error}", done.d);
                     Err(())
@@ -717,7 +783,7 @@ impl ErSurfaceMap {
         let budget = mesh_data::CHUNK.max(waiting / UPLOAD_TICKS);
         let mut uploaded = 0;
         for pending in self.uploads.iter_mut() {
-            let Ok((Some(upload), _)) = &mut pending.result else { continue };
+            let Ok((Some(upload), _, _)) = &mut pending.result else { continue };
             while uploaded < budget {
                 let (corners, copied, taken) = upload.step();
                 if corners == 0 {
@@ -743,11 +809,12 @@ impl ErSurfaceMap {
                 continue;
             }
             match pending.result {
-                Ok((upload, built)) => {
+                Ok((upload, built, from)) => {
                     if let Some(upload) = upload
                         && jobs.contains(&pending.d)
                     {
-                        self.ready.insert(pending.d, (upload.finished().flatten(), upload.triangles()));
+                        let triangles = upload.triangles();
+                        self.ready.insert(pending.d, (upload.finished().flatten(), triangles, BuiltFrom { triangles, ..from }));
                     }
                     finished.push(Finished::Built { d: pending.d, world: pending.text, built, ran: Some(pending.ran) });
                 }
@@ -827,10 +894,31 @@ impl ErSurfaceMap {
             height: found.height,
             foot: found.foot,
         };
+        // A substitution map's view of the world now: what its kept levels read of the map, the world and the point
+        // below, and the outlined motif's bars a kind (a giant level's bar under the drone)
+        let rule_map = map.rule_floor.as_ref().map(|floor| levels::Map {
+            rule: floor.rule,
+            mesh: &map.mesh,
+            chart: &chart,
+            search: &map.search,
+            faces: &floor.faces,
+            corner_edges: &map.corner_edges,
+            overbuilt: map.tunables.overbuilt,
+        });
+        let sub = map.rule_floor.as_ref().zip(rule_map.as_ref()).map(|(floor, of)| SubMap {
+            map: of,
+            rule: floor.rule,
+            here: Here { text: &text, world: &world, levels: self.levels },
+            below: &found,
+            bars: &floor.inside,
+            box_corner: map.constants.box_corner,
+        });
+        let kept = self.kept.clone();
         // (asked again if a smooth chart's trees lacked something: the builds finished kept for it)
         let part = std::time::Instant::now();
-        let decided = match map.asked(|| {
-            self.floor.tick(&mut self.motion, &at, camera, settings.clone(), &map.tunables, now, now, false, true, finished.clone())
+        let decided = match map.asked(|| match sub.as_ref() {
+            Some(sub) => self.floor.tick(&mut self.motion, sub, &kept, camera, settings.clone(), &map.tunables, now, now, false, true, finished.clone()),
+            None => self.floor.floor.tick(&mut self.motion, &at, camera, settings.clone(), &map.tunables, now, now, false, true, finished.clone()),
         }) {
             Ok(Ticked::Flight(decided)) => decided,
             Ok(Ticked::Start) => {
@@ -847,28 +935,41 @@ impl ErSurfaceMap {
         for action in &decided.actions {
             match action {
                 Action::Write { d, shown } => {
-                    if let Some((mesh, triangles)) = self.ready.remove(d) {
+                    if let Some((mesh, triangles, from)) = self.ready.remove(d) {
                         self.write_level(&map, *d, mesh, triangles, *shown);
+                        self.built_from.insert(*d, from);
                     }
                 }
                 Action::Drop { d } => {
                     self.ready.remove(d);
                 }
                 Action::Recolor { d, shown } => self.set_shown(*d, *shown),
-                Action::Ask { d, priority, urgent, coarse, center, .. } => {
-                    let (Some(ask), Some(workers)) = (self.floor.build_ask(action), self.workers.as_ref()) else {
+                Action::Ask { d, priority, urgent, coarse, center, reach, .. } => {
+                    let (Some(ask), Some(workers)) = (self.floor.floor.build_ask(action), self.workers.as_ref()) else {
                         continue;
                     };
                     // (a build whose mesh is being uploaded is still under way to the floor)
                     let uploading = self.uploads.iter().any(|p| p.d == *d && p.result.is_ok());
+                    // A substitution map's build still waiting is only rated again, not handed in again, while its
+                    // middle is within FRESH of its reach of the new one, in the same world, and it's coarse if this one
+                    // is (the add-on's build_level()): handed in again it went to the back of its level's work, and in
+                    // a glide asked anew every tick it would wait for ever
+                    let fresh = sub.is_some()
+                        && self.floor.floor.jobs.iter().any(|(e, job)| {
+                            let apart = (0..3).map(|a| (job.center[a] - center[a]).powi(2)).sum::<f64>().sqrt();
+                            e == d && job.world == text && (job.coarse || !*coarse) && apart < map.fresh * reach
+                        });
                     let asked = if uploading {
                         Asked::Running
+                    } else if let Some(rated) = fresh.then(|| workers.rate(*d, *priority)).flatten() {
+                        rated
                     } else {
                         let (world, text, levels) = (world.clone(), text.clone(), self.levels);
-                        workers.ask(Job { d: *d, priority: *priority, ask, world, text, levels })
+                        let below = sub.is_some().then(|| found.clone());
+                        workers.ask(Job { d: *d, priority: *priority, ask, world, text, levels, camera, below })
                     };
                     match asked {
-                        Asked::Submitted => self.floor.submitted(
+                        Asked::Submitted => self.floor.floor.submitted(
                             *d,
                             cell_floor::Job {
                                 asked: now,
@@ -879,13 +980,14 @@ impl ErSurfaceMap {
                                 urgent: *urgent,
                             },
                         ),
-                        Asked::Running => self.floor.rerated(*d, *priority, *urgent),
+                        Asked::Running | Asked::Rated => self.floor.floor.rerated(*d, *priority, *urgent),
                     }
                 }
                 Action::Free { d } => {
                     if let Some(mut node) = self.nodes.remove(d) {
                         node.queue_free();
                     }
+                    self.built_from.remove(d);
                 }
                 Action::Cancel { d } => {
                     if let Some(workers) = self.workers.as_ref() {
@@ -896,7 +998,10 @@ impl ErSurfaceMap {
         }
         self.part(5, acting);
         let part = std::time::Instant::now();
-        let done = match map.asked(|| self.floor.finish(&at, &decided.wanted, decided.covered)) {
+        let done = match map.asked(|| match sub.as_ref() {
+            Some(sub) => self.floor.finish(sub, &kept, &decided.wanted, decided.covered),
+            None => self.floor.floor.finish(&at, &decided.wanted, decided.covered),
+        }) {
             Ok(done) => done,
             Err(error) => {
                 godot_warn!("ErSurfaceMap: the finish: {error:?}");

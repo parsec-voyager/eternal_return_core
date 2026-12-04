@@ -1,6 +1,9 @@
-//! A surface map as the add-on's tools/export_map.py writes it (R7a's first cut), loaded: what the engine's floor
-//! needs and never changes in flight. A flat-faced cells map for now (its chart the mesh's own).
+//! A surface map as the add-on's tools/export_map.py writes it, loaded: what the engine's floor needs and never
+//! changes in flight. A cells map (format 1: flat-faced or smooth, its chart made from the mesh), or a substitution
+//! rule's (format 2: Penrose, Darb-i Imam; flat-faced), whose rule, faces and motif are its [`RuleFloor`].
 
+use dashu::integer::{IBig, UBig};
+use dashu::rational::RBig;
 use eternal_return_core::Quat;
 use eternal_return_core::features::{OrbitAxes, SplitAxes, Wrap};
 use eternal_return_core::physics::{quat_from_euler_xyz, quat_multiply};
@@ -9,13 +12,24 @@ use eternal_return_engine::bars::Bars;
 use eternal_return_engine::below::{Search, World};
 use eternal_return_engine::cell_floor::BuildConstants;
 use eternal_return_engine::chart::{Bilinear, Chart, V3};
+use eternal_return_engine::faces::Faces;
 use eternal_return_engine::inside::{Bars as Pieces, CellMotif};
+use eternal_return_engine::keep::Frames;
 use eternal_return_engine::mesh::Mesh;
+use eternal_return_engine::motif::rule_motifs;
+use eternal_return_engine::numbers::{Element, Q5};
+use eternal_return_engine::rule::{Rule, Tile};
 use eternal_return_engine::settle::Tunables;
 use eternal_return_engine::smooth::{Smooth, Stop};
+use eternal_return_engine::sub_floor::Drawing;
 use eternal_return_engine::supply::Supplier;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::Mutex;
+
+/// A build still waiting is handed in again round its new middle only once that has moved this share of its reach,
+/// else it's rated again where it waits (the add-on's surface_substitution.FRESH, for a map exported before it was)
+pub const FRESH: f64 = 0.25;
 
 /// A kind's bars as the floor's builds take them (bars::Bars), owned
 pub struct OwnedBars {
@@ -664,6 +678,111 @@ pub fn sky(value: &Value) -> Option<Sky> {
     Some(Sky { color: three(value.get("color")?)?, sun, fog })
 }
 
+/// A substitution map's floor as its builds and tick read it, never changed in flight: its rule (one the engine has
+/// built in, by name), its faces as the rule sees them (each face's frame, level 0 tiles and ball), how its levels are
+/// drawn (the rule's tables and its motif's bars of every kind and mirroring: [`Drawing`]) and the outlined motif's
+/// bars a kind, which a giant level's bar under the drone is looked for among. The motifs are made here from the map's
+/// settings (style, half width, outline: the engine's motif.rs, held to the add-on's), not read from the file: they're
+/// the same on every map of a rule and those settings, and a rule's mirrored tiles have bars of their own.
+pub struct RuleFloor {
+    pub rule: &'static Rule,
+    pub faces: Faces,
+    pub drawing: Drawing,
+    pub inside: BTreeMap<i64, Pieces>,
+}
+
+fn whole(value: &Value) -> Result<IBig, String> {
+    value.as_str().and_then(|s| s.parse().ok()).ok_or_else(|| format!("a whole number: {value}"))
+}
+
+/// A ring point (four whole numbers)
+fn element(value: &Value) -> Result<Element, String> {
+    let c = value.as_array().filter(|c| c.len() == 4).ok_or("a ring point: not four numbers")?;
+    Ok([whole(&c[0])?, whole(&c[1])?, whole(&c[2])?, whole(&c[3])?])
+}
+
+/// A Q(sqrt 5) pair of fractions ([numerator, denominator] each)
+fn q5(value: &Value) -> Result<Q5, String> {
+    let fraction = |v: &Value| -> Result<RBig, String> {
+        let denominator: UBig = v[1].as_str().and_then(|s| s.parse().ok()).ok_or("a fraction's denominator")?;
+        if denominator == UBig::ZERO {
+            return Err("a fraction over 0".into());
+        }
+        Ok(RBig::from_parts(whole(&v[0])?, denominator))
+    };
+    Ok(Q5::new(fraction(&value[0])?, fraction(&value[1])?))
+}
+
+/// A substitution map's floor from its file (format 2): its rule by name, its faces (as tools/export_map.py's
+/// rule_faces() writes them: each face's frame and tiles as one of the distinct shapes and tile sets), and its motif's
+/// settings
+fn rule_floor(name: &str, faces: &Value, motif: &Value, count: usize) -> Result<RuleFloor, String> {
+    let rule = Rule::shared(name).ok_or_else(|| format!("the rule {name}: not one this host has (penrose, darb_imam)"))?;
+    let clip = field(faces, "clip")?.as_bool().ok_or("clip: not true or false")?;
+    let shapes = field(faces, "shapes")?.as_array().ok_or("shapes: not a list")?;
+    let of = ints(faces, "shape_of")?
+        .into_iter()
+        .map(|s| shapes.get(s as usize).ok_or_else(|| format!("a face's shape {s} of {}", shapes.len())))
+        .collect::<Result<Vec<&Value>, String>>()?;
+    let pairs = |values: Vec<f64>, name: &str| -> Result<[[f64; 2]; 4], String> {
+        let v: [f64; 8] = values.try_into().map_err(|_| format!("{name}: not eight numbers"))?;
+        Ok([[v[0], v[1]], [v[2], v[3]], [v[4], v[5]], [v[6], v[7]]])
+    };
+    let frames = Frames {
+        clip,
+        ev_x: of.iter().map(|s| number(s, "ev_x")).collect::<Result<_, _>>()?,
+        ev_y: of.iter().map(|s| number(s, "ev_y")).collect::<Result<_, _>>()?,
+        q_ev_x: of.iter().map(|s| q5(field(s, "q_ev_x")?)).collect::<Result<_, _>>()?,
+        q_ev_y: of.iter().map(|s| q5(field(s, "q_ev_y")?)).collect::<Result<_, _>>()?,
+        sigma: floats(faces, "sigma")?,
+        sigma_hi: floats(faces, "sigma_hi")?,
+        polygon: if clip {
+            of.iter()
+                .map(|s| field(s, "polygon")?.as_array().ok_or("polygon: not a list")?.iter().map(element).collect())
+                .collect::<Result<_, String>>()?
+        } else {
+            Vec::new()
+        },
+        side_normals: if clip {
+            of.iter().map(|s| pairs(floats(s, "side_normals")?, "side_normals")).collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        },
+        side_lengths: if clip {
+            of.iter()
+                .map(|s| floats(s, "side_lengths")?.try_into().map_err(|_| "side_lengths: not four numbers".to_string()))
+                .collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        },
+    };
+    let sets = field(faces, "tile_sets")?.as_array().ok_or("tile_sets: not a list")?;
+    let tile = |t: &Value| -> Result<Tile, String> {
+        let kind = t[0].as_u64().filter(|&k| (k as usize) < rule.kinds).ok_or("a tile's kind")? as usize;
+        let rot = t[1].as_u64().filter(|&r| r < 256).ok_or("a tile's turn")? as u8;
+        Ok(Tile { kind, rot, mirror: t[2].as_bool().ok_or("a tile's mirror")?, tau: element(&t[3])? })
+    };
+    let tiles = ints(faces, "tiles_of")?
+        .into_iter()
+        .map(|s| sets.get(s as usize).and_then(|set| set.as_array()).ok_or("a face's tile set")?.iter().map(tile).collect())
+        .collect::<Result<Vec<Vec<Tile>>, String>>()?;
+    let faces = Faces { frames, tiles, middle: triples(&floats(faces, "middle")?), radius: floats(faces, "radius")? };
+    let f = &faces.frames;
+    let mut sizes = vec![f.ev_x.len(), f.ev_y.len(), f.q_ev_x.len(), f.q_ev_y.len(), f.sigma.len(), f.sigma_hi.len()];
+    sizes.extend([faces.tiles.len(), faces.middle.len(), faces.radius.len()]);
+    if clip {
+        sizes.extend([f.polygon.len(), f.side_normals.len(), f.side_lengths.len()]);
+    }
+    if sizes.iter().any(|&n| n != count) {
+        return Err(format!("the rule's faces: not one each of the mesh's {count} faces ({sizes:?})"));
+    }
+    let style = field(motif, "style")?.as_str().ok_or("the motif's style")?;
+    let (half_width, outline) = (number(motif, "half_width")?, number(motif, "outline")?);
+    let (outlined, cores) = rule_motifs(rule, style, half_width, outline)
+        .ok_or_else(|| format!("no {style} motif on the rule {name} (half width {half_width}, outline {outline})"))?;
+    Ok(RuleFloor { rule, faces, drawing: Drawing::of(rule, &outlined, cores.as_ref()), inside: outlined.inside() })
+}
+
 pub struct Map {
     pub name: String,
     pub corners: Vec<Vec<usize>>,
@@ -681,6 +800,7 @@ pub struct Map {
     pub sigma: Vec<f64>,
     pub sigma_hi: Vec<f64>,
     pub twist: Vec<f64>,
+    /// A cells map's rule tables, motif's bars and pieces (empty on a substitution map: its rule_floor has its own)
     pub kinds: Vec<i64>,
     pub orient: Vec<f64>,
     pub middles: Vec<f64>,
@@ -688,6 +808,11 @@ pub struct Map {
     pub outlined: Vec<OwnedBars>,
     pub cores: Option<Vec<OwnedBars>>,
     pub motif: CellMotif,
+    /// A substitution rule's map: its floor's rule, faces and motif (None: a cells map)
+    pub rule_floor: Option<RuleFloor>,
+    /// A substitution map's builds still waiting are rated again, not handed in again, while their middle is within this
+    /// share of their reach of the new one ([`FRESH`])
+    pub fresh: f64,
     pub colors: Colors,
     pub settings: Settings,
     pub tunables: Tunables,
@@ -833,6 +958,10 @@ impl Map {
     pub fn load(path: &str) -> Result<Map, String> {
         let text = String::from_utf8(crate::read_file(path)?).map_err(|e| format!("{path}: {e}"))?;
         let data: Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+        let format = data.get("format").and_then(|f| f.as_i64()).unwrap_or(1);
+        if !(1..=2).contains(&format) {
+            return Err(format!("{path}: a map of format {format} (this host reads 1 and 2)"));
+        }
         let m = field(&data, "mesh")?;
         let corners: Vec<Vec<usize>> = field(m, "corners")?
             .as_array()
@@ -871,10 +1000,17 @@ impl Map {
         World::from_text(&world_text, rho, k, &mesh).ok_or("a world the mesh can't make")?;
         let faces = field(&data, "faces")?;
         let rule = field(&data, "rule")?;
-        let b = field(&data, "bars")?;
-        let cores = field(b, "cores")?;
+        // A substitution rule's map (its rule by name): its own faces and motif; no cells' tables, bars or pieces
+        let rule_floor = match rule.get("name").and_then(|n| n.as_str()) {
+            Some(name) => Some(rule_floor(name, faces, field(&data, "motif")?, corners.len())?),
+            None => None,
+        };
+        let cells = rule_floor.is_none();
+        let none = Value::Null;
+        let b = if cells { field(&data, "bars")? } else { &none };
+        let cores = if cells { field(b, "cores")? } else { &none };
         let mut motif = CellMotif::default();
-        for item in field(&data, "pieces")?.as_array().ok_or("pieces: not a list")? {
+        for item in if cells { field(&data, "pieces")?.as_array().ok_or("pieces: not a list")?.as_slice() } else { &[] } {
             let kind = number(item, "kind")? as i64;
             motif.bars.insert(
                 kind,
@@ -964,13 +1100,14 @@ impl Map {
             sigma: floats(faces, "sigma")?,
             sigma_hi: floats(faces, "sigma_hi")?,
             twist: floats(m, "bend")?,
-            kinds: ints(rule, "kinds")?,
-            orient: floats(rule, "orient")?,
-            middles: floats(rule, "middles")?,
-            radii: floats(rule, "radii")?,
-            outlined: bars(field(b, "outlined")?)?,
+            kinds: if cells { ints(rule, "kinds")? } else { Vec::new() },
+            orient: if cells { floats(rule, "orient")? } else { Vec::new() },
+            middles: if cells { floats(rule, "middles")? } else { Vec::new() },
+            radii: if cells { floats(rule, "radii")? } else { Vec::new() },
+            outlined: if cells { bars(field(b, "outlined")?)? } else { Vec::new() },
             cores: if cores.is_null() { None } else { Some(bars(cores)?) },
             motif,
+            fresh: k_.get("fresh").and_then(|f| f.as_f64()).unwrap_or(FRESH),
             colors,
             settings,
             tunables,
@@ -984,7 +1121,9 @@ impl Map {
             sky: data.get("sky").and_then(sky),
             config: data.get("config").filter(|c| c.is_object()).cloned(),
             configs: configs(data.get("configs")),
-            frames: crate::frames::load(&data)?,
+            // (a rule's map's 3D frames aren't flown here yet: its floor alone)
+            frames: if cells { crate::frames::load(&data)? } else { None },
+            rule_floor,
             scene: data.get("scene").filter(|s| s.is_object()).cloned(),
             rig: data.get("rig").cloned().unwrap_or(Value::Null),
         })
