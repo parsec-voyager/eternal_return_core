@@ -30,7 +30,7 @@ const BUTTONS := {"lb": JOY_BUTTON_LEFT_SHOULDER, "rb": JOY_BUTTON_RIGHT_SHOULDE
 	"x": JOY_BUTTON_X, "y": JOY_BUTTON_Y, "left_stick": JOY_BUTTON_LEFT_STICK, "right_stick": JOY_BUTTON_RIGHT_STICK,
 	"back": JOY_BUTTON_BACK, "menu": JOY_BUTTON_START}
 ## A radio's stick command: how far each stick is pushed, and for how long (s)
-const RADIO_PUSH := 0.85
+const RADIO_PUSH := 0.75
 const RADIO_HOLD := 0.7
 ## The share of a radio stick's travel round its middle that doesn't move the panel (and that a stick without a
 ## spring is moved for a step), how far off its middle a stick may rest and still be one that springs back, and how
@@ -64,6 +64,10 @@ var radio_since := 0.0
 var radio_clicked := false
 ## A test's radio click in place of a radio's (null: the radio's own)
 var test_click = null
+## radio_note()'s lines so far this run, and the wait till its next
+const RADIO_NOTES := 120
+var radio_notes := 0
+var radio_note_wait := 0.0
 ## A test's radio sticks in place of a radio's ([right x, right y, left y, left x], as the HUD's gimbals)
 var test_sticks := []
 
@@ -144,8 +148,12 @@ func radio_panel(delta: float) -> void:
 	if sticks.is_empty() or not by_sticks:
 		radio_held = 0.0
 		return
-	# Both sticks down and inward: the left one down and right, the right one down and left
-	var command: bool = sticks[2] <= -RADIO_PUSH and sticks[3] >= RADIO_PUSH and sticks[1] <= -RADIO_PUSH and sticks[0] <= -RADIO_PUSH
+	# Both sticks down and inward: the left one down and right, the right one down and left. Taken whichever way the
+	# radio's axes count (one whose sticks read up or left as the greater asks nothing different of the hands): both
+	# sticks all the way to a corner, the same way up or down, opposite ways across
+	var command: bool = (absf(sticks[0]) >= RADIO_PUSH and absf(sticks[1]) >= RADIO_PUSH and absf(sticks[2]) >= RADIO_PUSH
+		and absf(sticks[3]) >= RADIO_PUSH and sticks[1] * sticks[2] > 0.0 and sticks[0] * sticks[3] < 0.0)
+	radio_note(sticks, command)
 	if command:
 		radio_held += delta
 		if radio_held >= RADIO_HOLD and not radio_done:
@@ -187,6 +195,26 @@ func radio_panel(delta: float) -> void:
 	var left_out: bool = maxf(absf(left.x), absf(left.y)) > RADIO_DEAD
 	var push := Vector2.ZERO if right_out and left_out else (right if right_out else left)
 	main.ui.nav_sticks(push.x, push.y, delta, RADIO_DEAD)
+
+
+## What the radio's sticks read while both are well off their middles, kept in the app's data (user://radio_panel.txt,
+## a few lines a second, RADIO_NOTES at most a run): what a stick command that doesn't come was made of (a test can
+## move a joystick's axes, not say which way a radio's own count)
+func radio_note(sticks: Array, command: bool) -> void:
+	radio_note_wait -= get_process_delta_time()
+	if radio_notes >= RADIO_NOTES or radio_note_wait > 0.0 or not test_sticks.is_empty():
+		return
+	if minf(maxf(absf(sticks[0]), absf(sticks[1])), maxf(absf(sticks[2]), absf(sticks[3]))) < 0.5:
+		return
+	radio_note_wait = 0.25
+	radio_notes += 1
+	var path := "user://radio_panel.txt"
+	var file := FileAccess.open(path, FileAccess.READ_WRITE if FileAccess.file_exists(path) else FileAccess.WRITE)
+	if file != null:
+		file.seek_end()
+		file.store_line("%s: right stick (%.2f, %.2f), left stick (%.2f, %.2f): the command %s, held %.2f s, the panel %s" % [
+			Time.get_datetime_string_from_system(), sticks[0], sticks[1], sticks[3], sticks[2], "met" if command else "not met",
+			radio_held, "open" if main.ui.is_open else "shut"])
 
 
 ## Whether a radio's click is pressed (the flight's click control, by its own axis, invert and deadzone)

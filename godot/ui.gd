@@ -601,13 +601,12 @@ func nav_press(at: Control) -> void:
 			option.select(to)
 			option.item_selected.emit(to)
 	elif at is BaseButton:
+		# As a click does it: a button that stays down or up changed (one of a group: down), then its press told (a
+		# map's card is one that stays down, and flies its map on the press: changed alone, nothing flew)
 		var button := at as BaseButton
-		if button.toggle_mode and button.button_group == null:
-			button.button_pressed = not button.button_pressed
-		elif button.toggle_mode:
-			button.button_pressed = true
-		else:
-			button.pressed.emit()
+		if button.toggle_mode:
+			button.button_pressed = true if button.button_group != null else not button.button_pressed
+		button.pressed.emit()
 	elif at.has_meta("pad"):
 		# A number (its slider, or a vector's own box): typed on the number pad, back here when it shuts
 		var of: Array = at.get_meta("pad")
