@@ -7,27 +7,36 @@
 # A test's app is then restarted plain (the log before that is in <out>/all.txt): left running, the user flew on in it
 # with the test's args, a test profile among them, and what they set there went into that, not their own.
 # Off a face (its proximity sensor's last event PROX_OFF: on a table, no one need wear it) the headset is woken and held
-# awake as if worn, and its boundary paused, for the test only: lying still it never starts tracking, so it has no
-# boundary, and the boundary's setup screen blocks every launch ("a Guardian dialog is currently showing"). Both are
-# undone when this ends, however it ends but a kill -9: the headset then sleeps. Worn, it is left as it is.
+# awake as if worn for the test; under a session's hold (quest_hold.sh) it is already awake and stays held. Lying still
+# since it woke, it never starts tracking (its log says "Device is static" each second), so it has no boundary, and the
+# boundary's setup screen blocks every launch ("a Guardian dialog is currently showing"): then the boundary is paused
+# for the test. Tracking (worn, or put down after), it is left on. All undone when this ends, however it ends but a
+# kill -9: a headset this woke then sleeps. (Held, the headset no longer says whether it is worn: tracking tells.)
 A=~/Library/Android/sdk/platform-tools/adb
 P=org.eternalreturn.flight
 out=$1; limit=$2; shift 2
 mkdir -p $out
-if $A shell dumpsys vrpowermanager | grep -q "LastEvent: PROX_OFF"; then
-  paused=$($A shell getprop debug.oculus.guardian_pause | tr -d '\r')
-  restore() {
-    $A shell setprop debug.oculus.guardian_pause ${paused:-0}
-    $A shell am broadcast -a com.oculus.vrpowermanager.automation_disable > /dev/null
-    echo "headset: boundary back as it was, left to sleep"
-  }
-  trap restore EXIT
-  trap 'exit 1' INT TERM HUP
-  $A shell setprop debug.oculus.guardian_pause 1
+held=0; woke=0; paused=-
+restore() {
+  [[ $paused != - ]] && $A shell setprop debug.oculus.guardian_pause ${paused:-0}
+  (( woke )) && $A shell am broadcast -a com.oculus.vrpowermanager.automation_disable > /dev/null
+  (( woke || held )) && echo "headset: $( [[ $paused != - ]] && echo "boundary back as it was, " )$( (( held )) && echo "still held" || echo "left to sleep")"
+  true
+}
+trap restore EXIT
+trap 'exit 1' INT TERM HUP
+[[ $(${0:A:h}/quest_hold.sh status 2>/dev/null) == held* ]] && held=1
+if (( ! held )) && $A shell dumpsys vrpowermanager | grep -q "LastEvent: PROX_OFF"; then
+  woke=1
   $A shell input keyevent KEYCODE_WAKEUP
   $A shell am broadcast -a com.oculus.vrpowermanager.prox_close > /dev/null
-  echo "headset off a face: woken, held awake, its boundary paused for the test"
 fi
+now=$($A shell 'date +"%m-%d %H:%M:%S.000"' | tr -d '\r')
+if timeout 4 $A logcat -T "$now" -e "Device is static" -m 1 > /dev/null 2>&1; then
+  paused=$($A shell getprop debug.oculus.guardian_pause | tr -d '\r')
+  $A shell setprop debug.oculus.guardian_pause 1
+fi
+(( woke || held )) && echo "headset: $( (( held )) && echo "held (quest_hold.sh)" || echo "woken, held awake"), $( [[ $paused != - ]] && echo "lying still: its boundary paused for the test" || echo "tracking: its boundary left on")"
 follow=0
 if [[ $1 == --follow ]]; then
   follow=1
