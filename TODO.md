@@ -54,8 +54,11 @@ here.
   stick, the left stick's left and right for the tabs and its push up to press.
 - [x] A radio's channel given as 0 to 1 on the headset (Android's throttle axis: Lens Clip on axis 6 went one way)
   stretched to its whole travel.
-- [ ] Both of those tried with the radio on the headset (it takes the headset's only socket, so they were tested on
-  the Mac and by the device's own list of axes; what the radio reports is kept in the app's `controllers.txt`).
+- [x] The radio's panel control after the first try in the headset: the page scrolls with the setting it's on,
+  either stick works it from a tenth of its travel, the tabs are the row above a tab's first setting, and an X
+  beside Pause shuts the panel.
+- [ ] Lens Clip on the radio's axis 6 tried in the headset (the radio's own report confirms the cause: that axis
+  runs 0 to 1 there, the other seven -1 to 1), and the reworked panel control.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
