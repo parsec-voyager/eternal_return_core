@@ -96,6 +96,15 @@ fn the_kept_levels_on_a_smooth_chart_are_pythons_ask_by_ask() {
     assert!(counts.points >= 15);
 }
 
+/// levels_smooth_darb.json: the same asks on the smooth Darb torus (Loop's chart on 1,980 triangles, tiles cut to the
+/// faces; 5 runs, n 0 to 204): the tolerances are the monkey's
+#[test]
+fn the_kept_levels_on_the_smooth_darb_torus_are_pythons_ask_by_ask() {
+    let counts = replay("levels_smooth_darb.json", 5, DARB_WINDOW);
+    assert!(counts.asks >= 100 && counts.cut >= 100 && counts.rebased >= 5 && counts.kept_copies >= 2 && counts.shallow >= 1 && counts.deep >= 8);
+    assert!(counts.points >= 15);
+}
+
 /// What a smooth chart's point below may be off the add-on's (see its use), as a share of its own size or of 1: the
 /// worst seen is 2.2e-16 (a last bit), the two charts' patches differing by the rounding of their coefficients (the
 /// supplier's and the add-on's are 6e-13 of a face apart at worst, supply_bounds.rs, on the search's fitted
@@ -105,6 +114,10 @@ const SMOOTH_POINT: f64 = 1e-14;
 /// cut by the faces' places as the point below sees them, which smooth_centers.rs holds to 1.4e-14 of the window at
 /// worst; the levels' windows are 3.7e-16 off at worst (two last bits), the tolerance leaves for another platform's
 const SMOOTH_WINDOW: f64 = 1e-14;
+/// The smooth Darb torus's: its deep levels' windows are cut by the places of faces reached through corners where Loop's
+/// parametrization is singular (smooth_centers.rs), which the two charts agree on to a millionth of their own size and no
+/// better; the windows come out 6e-13 of their size apart at worst, and the tiles in them the same
+const DARB_WINDOW: f64 = 1e-11;
 
 struct Counts {
     asks: usize,

@@ -6,7 +6,8 @@ the map's faces, a window and the point below). No Blender: the store touches no
     <Blender's python> -I tools/record_engine_levels.py [--smooth] vectors/engine/levels.json <a built core's folder> [<the recorded calls' folder>]
 
 With --smooth, the runs of the smooth monkey (levels_smooth.json; its map is vectors/engine/map_monkey_penrose.json, written by
-engine_maps.py) and nothing else: the other files are the flat runs', which this doesn't write.
+engine_maps.py) and nothing else: the other files are the flat runs', which this doesn't write. With --smooth-darb, the
+runs of the smooth Darb torus (levels_smooth_darb.json; its map is map_darb_torus_smooth.json) the same way.
 
 Writes each map's whole surface beside it (map_<name>.json: tools/engine_maps.py) and levels.json: runs, each a fresh
 store walked through a script of asks in two of a map's worlds (the first of them the recorded call's own level,
@@ -24,7 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
-SMOOTH = sys.argv[1] == "--smooth"
+SMOOTH = sys.argv[1] in ("--smooth", "--smooth-darb")
+DARB = sys.argv[1] == "--smooth-darb"   # the smooth Darb torus (Loop's chart on triangles) in place of the monkey
 if SMOOTH:
     del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
@@ -38,6 +40,9 @@ RUNS = [("plane_penrose", "plane_penrose_frames", [(694, 706), (706, 715)]),
         ("darb_torus", "darb_torus_frames_deep", [(30, 66)])]
 if SMOOTH:
     RUNS = [("monkey_penrose", "keep_tile_monkey_penrose", [(0, 9), (9, 27), (42, 60), (75, 87), (87, 93)])]
+if DARB:
+    # (the smooth Darb torus: Loop's chart on triangles, a rule whose tiles are cut to the faces; worlds of one flight, n 0 to 408)
+    RUNS = [("darb_torus_smooth", "darb_torus_smooth_frames", [(0, 6), (12, 30), (42, 66), (90, 117), (180, 204)])]
 # The script's finer levels' windows, as a share of what it asks elsewhere: a shallow Darb-i Imam level two down is
 # millions of tiles in a window that wide (72 times as many a level)
 FINE = {"darb_torus_frames": 0.3}
@@ -176,7 +181,8 @@ for name, folder, pairs in RUNS:
             written.add(name)
             engine_maps.write_map(SS, os.path.join(os.path.dirname(os.path.abspath(out)), f"map_{name}.json"), worlds[n][0], worlds[n][1])
         run = Run(name, worlds[n][1])
-        script(run, worlds[n], worlds[then], FINE.get(folder, 1.0))
+        # (a shallow Darb level's windows are narrow, as the flat torus's: 0.3)
+        script(run, worlds[n], worlds[then], 0.3 if DARB and n < 24 else FINE.get(folder, 1.0))
         runs.append({"map": name, "from": folder, "worlds": run.texts, "ops": run.ops})
         print(name, "n", n, "then", then, "d", worlds[n][4], [(op["op"], len(op["store"]["changed"]), len(op["store"]["gone"])) for op in run.ops], flush=True)
 import json
