@@ -12,8 +12,9 @@ extends Node
 ## right (on a slider, left and right change its number), A to press or switch it, B to shut the panel, the bumpers
 ## to the tab before or after (ui.gd's nav(); its table still shows each control live).
 ##
-## A radio (Fly With: A radio) works the panel too: its stick command opens and shuts it (the panel's Radio Panel:
-## both sticks held down and inward, as the HUD's gimbals show them, for RADIO_HOLD s), and while it's open either
+## A radio (Fly With: A radio) works the panel too: a switch or button of its own opens and shuts it (the panel's
+## Radio Panel and its Assign: a radio sends its first eight channels as axes and the rest as buttons), or its stick
+## command (both sticks held down and inward, as the HUD's gimbals show them, for RADIO_HOLD s), and while it's open either
 ## stick moves through it and its click presses (radio_panel()); the sticks and the click fly nothing meanwhile
 ## (fly.gd's radio_rests).
 ## A press is taken from its event as well as the button's state each frame: a tap shorter than a frame still counts.
@@ -32,6 +33,8 @@ const BUTTONS := {"lb": JOY_BUTTON_LEFT_SHOULDER, "rb": JOY_BUTTON_RIGHT_SHOULDE
 ## A radio's stick command: how far each stick is pushed, and for how long (s)
 const RADIO_PUSH := 0.75
 const RADIO_HOLD := 0.7
+## A radio's panel button held this long (s) is a switch: let go, it shuts the panel
+const RADIO_SWITCH := 0.8
 ## The share of a radio stick's travel round its middle that doesn't move the panel (and that a stick without a
 ## spring is moved for a step), how far off its middle a stick may rest and still be one that springs back, and how
 ## long after the panel opens the sticks' rests are taken (s)
@@ -64,8 +67,15 @@ var radio_since := 0.0
 var radio_clicked := false
 ## A test's radio click in place of a radio's (null: the radio's own)
 var test_click = null
+## The radio's panel button as it was last frame (null: not seen yet), how long it has been down, and a test's in its
+## place
+var radio_button_was = null
+var radio_button_since := 0.0
+var test_button = null
 ## radio_note()'s lines so far this run, and the wait till its next
 const RADIO_NOTES := 120
+## Whether this run is a test's (main.gd --test=)
+var testing := false
 var radio_notes := 0
 var radio_note_wait := 0.0
 ## A test's radio sticks in place of a radio's ([right x, right y, left y, left x], as the HUD's gimbals)
@@ -77,6 +87,9 @@ func start(owner_main) -> void:
 	# After xr.gd's controls (-10: it clears the effects while the Quest controllers don't fly), before fly.gd reads them
 	process_priority = -9
 	binds = Bindings.new(main, "pad_", CONTROLS)
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--test="):
+			testing = true
 
 
 ## The pad that flies: the first Godot knows as a gamepad (a radio connected too is a joystick it doesn't), else the
@@ -143,15 +156,29 @@ func radio_sticks() -> Array:
 ## been open RADIO_SETTLE s) moves it a step for every RADIO_DEAD of its travel it's moved, either way.
 func radio_panel(delta: float) -> void:
 	var sticks := radio_sticks()
-	var by_sticks: bool = main.ui.app("radio_panel") == "sticks"
-	main.camera.radio_rests = main.ui.is_open and by_sticks and not sticks.is_empty()
-	if sticks.is_empty() or not by_sticks:
+	var way := String(main.ui.app("radio_panel"))
+	main.camera.radio_rests = main.ui.is_open and way != "" and not sticks.is_empty()
+	if sticks.is_empty() or way == "":
 		radio_held = 0.0
 		return
+	# The radio's panel button (the panel's Radio Panel: a switch or button, learned by its Assign): its press opens
+	# the panel and the next shuts it; let go after RADIO_SWITCH s or more, it was a switch flipped back, and the panel
+	# shuts with it (a switch: on is open, off is shut; a button: each press the other)
+	var down := radio_button() if way == "button" else false
+	if radio_button_was == null:
+		radio_button_was = down
+	if down and not radio_button_was:
+		radio_button_since = 0.0
+		main.toggle_panel()
+	elif down:
+		radio_button_since += delta
+	elif radio_button_was and radio_button_since >= RADIO_SWITCH and main.ui.is_open:
+		main.toggle_panel()
+	radio_button_was = down
 	# Both sticks down and inward: the left one down and right, the right one down and left. Taken whichever way the
 	# radio's axes count (one whose sticks read up or left as the greater asks nothing different of the hands): both
 	# sticks all the way to a corner, the same way up or down, opposite ways across
-	var command: bool = (absf(sticks[0]) >= RADIO_PUSH and absf(sticks[1]) >= RADIO_PUSH and absf(sticks[2]) >= RADIO_PUSH
+	var command: bool = way == "sticks" and (absf(sticks[0]) >= RADIO_PUSH and absf(sticks[1]) >= RADIO_PUSH and absf(sticks[2]) >= RADIO_PUSH
 		and absf(sticks[3]) >= RADIO_PUSH and sticks[1] * sticks[2] > 0.0 and sticks[0] * sticks[3] < 0.0)
 	radio_note(sticks, command)
 	if command:
@@ -202,7 +229,8 @@ func radio_panel(delta: float) -> void:
 ## move a joystick's axes, not say which way a radio's own count)
 func radio_note(sticks: Array, command: bool) -> void:
 	radio_note_wait -= get_process_delta_time()
-	if radio_notes >= RADIO_NOTES or radio_note_wait > 0.0 or not test_sticks.is_empty():
+	# (not in a test's run: its made-up sticks aren't the radio's)
+	if radio_notes >= RADIO_NOTES or radio_note_wait > 0.0 or not test_sticks.is_empty() or testing:
 		return
 	if minf(maxf(absf(sticks[0]), absf(sticks[1])), maxf(absf(sticks[2]), absf(sticks[3]))) < 0.5:
 		return
@@ -215,6 +243,16 @@ func radio_note(sticks: Array, command: bool) -> void:
 		file.store_line("%s: right stick (%.2f, %.2f), left stick (%.2f, %.2f): the command %s, held %.2f s, the panel %s" % [
 			Time.get_datetime_string_from_system(), sticks[0], sticks[1], sticks[3], sticks[2], "met" if command else "not met",
 			radio_held, "open" if main.ui.is_open else "shut"])
+
+
+## Whether the radio's panel button is down (the app's radio_panel_button: one of the buttons a radio sends its
+## channels 9 and up as)
+func radio_button() -> bool:
+	if test_button != null:
+		return bool(test_button)
+	var pads := Pads.connected()
+	var button := int(main.ui.app("radio_panel_button"))
+	return button >= 0 and not pads.is_empty() and Input.is_joy_button_pressed(pads[0], button)
 
 
 ## Whether a radio's click is pressed (the flight's click control, by its own axis, invert and deadzone)

@@ -103,6 +103,12 @@ var device_label: Label
 ## Assign: the control being given an axis ("" for none), the axes' positions when it began, its button, its time, and
 ## whether the flight was paused before it (it pauses while you move the stick)
 var learning := ""
+## The app setting a radio's panel button is kept in (also what's being learned while its Assign waits), how many
+## buttons a controller is looked through for it, each as it was when Assign was pressed, and the row's own label
+const RADIO_BUTTON := "radio_panel_button"
+const RADIO_BUTTONS := 64
+var learn_buttons: Array = []
+var radio_button_label: Label
 var learn_from: Array[float] = []
 var learn_button: Button
 var learn_time := 0.0
@@ -384,6 +390,9 @@ func write_profile() -> void:
 func refresh() -> void:
 	var settings := current()
 	shown = settings
+	if radio_button_label != null:
+		var at := int(app(RADIO_BUTTON))
+		radio_button_label.text = "Panel Button: %s" % ("none yet" if at < 0 else "the radio's button %d" % (at + 1))
 	# The sections for what flies
 	var flying := String(app("fly_with"))
 	for pair in by_input:
@@ -1164,6 +1173,18 @@ func start_learn(control: String, button: Button) -> void:
 
 func learn(delta: float) -> void:
 	learn_time += delta
+	if learning == RADIO_BUTTON:
+		# The radio's button that changes (a switch flipped either way, a button pressed) is the panel's
+		var pads := Pads.connected()
+		for b in range(learn_buttons.size()):
+			if not pads.is_empty() and Input.is_joy_button_pressed(pads[0], b) != learn_buttons[b]:
+				stop_learn("Panel: the radio's button %d" % (b + 1))
+				change("app", RADIO_BUTTON, b)
+				change("app", "radio_panel", "button")
+				return
+		if learn_time > LEARN_WAIT:
+			stop_learn("No switch or button moved: the panel's left as it was (a radio sends its channels 9 and up as buttons: put the switch on one of those in its mixes)")
+		return
 	var best := -1
 	var most := LEARN_TRAVEL
 	for a in range(AXES):
@@ -1185,6 +1206,28 @@ func stop_learn(said: String) -> void:
 		learn_button.text = "Assign"
 	get_tree().paused = paused_before
 	message.text = said
+
+
+## Assign pressed on the radio's Panel Button: the flight paused, and the next of the radio's buttons to change (a
+## switch flipped, a button pressed) opens and shuts the panel from then on (pressed again: not)
+func start_learn_button(button: Button) -> void:
+	if learning != "":
+		stop_learn("")
+		return
+	var pads := Pads.connected()
+	if pads.is_empty():
+		message.text = "No controller connected: plug the radio in to give its button"
+		return
+	learning = RADIO_BUTTON
+	learn_button = button
+	learn_time = 0.0
+	learn_buttons = []
+	for b in range(RADIO_BUTTONS):
+		learn_buttons.append(Input.is_joy_button_pressed(pads[0], b))
+	paused_before = get_tree().paused
+	get_tree().paused = true
+	button.text = "Flip it"
+	message.text = "Flip the switch or press the button on the radio that should open the panel (Assign again: leave it as it is)"
 
 
 ## A control's axis row: which axis (none, 0-7), Assign, and a bar showing that axis live
@@ -1236,6 +1279,16 @@ func build_custom(item: Dictionary, accent: Color) -> Control:
 			forget.tooltip_text = "Forget this controller's own axes and settings: it flies as the map was made"
 			forget.pressed.connect(forget_device)
 			line.add_child(forget)
+			return line
+		"radio_button":
+			var line := HBoxContainer.new()
+			radio_button_label = name_label("")
+			line.add_child(radio_button_label)
+			var assign := pill("Assign", accent)
+			assign.tooltip_text = ("Press, then flip the switch or press the button on the radio that should open and shut the panel. "
+				+ "A radio sends its first eight channels as axes and channels 9 and up as buttons: put a spare switch on channel 9 in the radio's mixes first")
+			assign.pressed.connect(func() -> void: start_learn_button(assign))
+			line.add_child(assign)
 			return line
 		"axes":
 			var bars := Control.new()

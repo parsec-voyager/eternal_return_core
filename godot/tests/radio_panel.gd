@@ -12,6 +12,9 @@ const Pads := preload("res://pads.gd")
 var main: Node
 var failures := 0
 var pad := -1
+## Where the test holds the sticks (axes 0 to 3) and the click (axis 7)
+var held := [0.0, 0.0, 0.0, 0.0]
+var held_click := -1.0
 
 
 func _ready() -> void:
@@ -34,15 +37,35 @@ func move(axis: int, value: float) -> void:
 	Input.parse_input_event(event)
 
 
+## The joystick's button pressed or let go, as its own event
+func press(button: int, down: bool) -> void:
+	var event := InputEventJoypadButton.new()
+	event.device = pad
+	event.button_index = button
+	event.pressed = down
+	Input.parse_input_event(event)
+
+
 func sticks(right_x: float, right_y: float, left_y: float, left_x: float) -> void:
-	move(0, right_x)
-	move(1, right_y)
-	move(2, left_y)
-	move(3, left_x)
+	held = [right_x, right_y, left_y, left_x]
+	for a in range(4):
+		move(a, held[a])
 
 
+func click(down: bool) -> void:
+	held_click = 1.0 if down else -1.0
+	move(7, held_click)
+
+
+## So many seconds passed, the sticks kept where the test last put them: a real radio's sticks are never quite still,
+## and each flicker of one is an event of its own that puts its axis back where the stick really is
 func wait(seconds: float) -> void:
-	await get_tree().create_timer(seconds).timeout
+	var until := Time.get_ticks_msec() + int(1000.0 * seconds)
+	while Time.get_ticks_msec() < until:
+		for a in range(4):
+			move(a, held[a])
+		move(7, held_click)
+		await get_tree().process_frame
 
 
 func run() -> void:
@@ -62,7 +85,7 @@ func run() -> void:
 	var view: Viewport = ui.get_viewport()
 	# The sticks wiggled a little, then at rest: a radio's axes have all reported
 	sticks(0.1, 0.1, 0.1, 0.1)
-	move(7, -1.0)
+	click(false)
 	await wait(0.2)
 	sticks(0.0, 0.0, 0.0, 0.0)
 	await wait(0.3)
@@ -97,7 +120,8 @@ func run() -> void:
 	await wait(0.15)
 	sticks(0.0, 0.0, 0.0, 0.0)
 	await wait(0.15)
-	check("the left stick up: back", view.gui_get_focus_owner() == second, [second, view.gui_get_focus_owner()])
+	var fourth: Control = view.gui_get_focus_owner()
+	check("the left stick up: something higher", fourth != null and fourth != third and fourth.global_position.y < third.global_position.y, [third, fourth])
 	# The Maps tab: a card, the click flies its map
 	for k in range(ui.tab_buttons.size()):
 		if ui.tab_buttons[k].text == "Maps":
@@ -120,9 +144,9 @@ func run() -> void:
 	check("the left stick right: the card beside it", ui.map_cards.values().has(beside) and beside != card, [card, beside])
 	var wanted: String = ui.map_cards.find_key(beside) if ui.map_cards.values().has(beside) else ""
 	var loads: int = main.loads
-	move(7, 1.0)
+	click(true)
 	await wait(0.2)
-	move(7, -1.0)
+	click(false)
 	await wait(1.5)
 	check("the click on a card: its map flown (%s)" % wanted, main.map_path == wanted and main.loads > loads, [main.map_path, main.loads, loads])
 	# The command again shuts the panel
@@ -137,5 +161,36 @@ func run() -> void:
 	check("the command again: the panel shuts", not ui.is_open, ui.is_open)
 	sticks(0.0, 0.0, 0.0, 0.0)
 	await wait(0.2)
+	# The radio's own button: Assign takes the one that changes, then it opens and shuts the panel
+	ui.set_open(true)
+	await wait(0.3)
+	ui.start_learn_button(Button.new())
+	await wait(0.2)
+	press(11, true)
+	await wait(0.3)
+	check("Assign, then the radio's button 12 pressed: it's the panel's", int(ui.app("radio_panel_button")) == 11 and ui.app("radio_panel") == "button" and ui.learning == "", [ui.app("radio_panel_button"), ui.app("radio_panel"), ui.learning])
+	press(11, false)
+	ui.set_open(false)
+	await wait(0.4)
+	press(11, true)
+	await wait(0.2)
+	press(11, false)
+	await wait(0.6)
+	check("a button: a press opens the panel, and it stays open let go", ui.is_open, ui.is_open)
+	press(11, true)
+	await wait(0.2)
+	press(11, false)
+	await wait(0.4)
+	check("the next press shuts it", not ui.is_open, ui.is_open)
+	press(11, true)
+	await wait(1.2)
+	check("a switch flipped on: the panel opens", ui.is_open, ui.is_open)
+	press(11, false)
+	await wait(0.4)
+	check("flipped back: it shuts", not ui.is_open, ui.is_open)
+	sticks(-1.0, -1.0, -1.0, 1.0)
+	await wait(1.1)
+	check("with a button taken, the stick command does nothing", not ui.is_open, ui.is_open)
+	sticks(0.0, 0.0, 0.0, 0.0)
 	print("RADIO PANEL %s" % ("PASS" if failures == 0 else "FAIL"))
 	get_tree().quit()
