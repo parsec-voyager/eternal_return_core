@@ -12,7 +12,7 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 
 - [x] Smooth Darb-i Imam torus flies in Godot (a smooth chart's trees given ahead; deep coarse levels trimmed).
 - [x] Test flights' windows stay out of the way (`tools/godot_test.sh`: the app hidden as a test starts).
-- [~] Fractal maps (Sierpinski, gem galaxy) in Rust and Godot.
+- [x] Fractal maps (Sierpinski, gem galaxy) in Rust and Godot (`<name>.fractal.json`, `tests/fractal_flight.gd`).
 - [~] Mandelbrot: the reference search, the rainbow palette, filaments, color cycling.
 - [~] Frames' view reach (arches of every size out to where the camera looks): built, behind a View Reach switch,
   off by default (12 times the pieces: 54 to 37 frames a second on an M1). To verify on a quiet machine, then commit.
@@ -43,6 +43,7 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 - [ ] Outlines and materials against Blender's.
 - [ ] A late fine level fading in over a few frames, not appearing at once.
 - [ ] A coarse pillar filling the view at a map's start or low over a lattice.
+- [ ] The fractal maps' colors as Blender's (its emission, MatCap and sun term; Godot lights them with its own sun).
 - [ ] Should the frames count as ground for auto scale?
 
 ## 6. New combinations
