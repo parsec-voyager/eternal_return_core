@@ -391,6 +391,30 @@ impl Mesh {
         Some((g, side, self.corners[g][side] == self.corners[f][s]))
     }
 
+    /// A quad mesh's sides as arrays (the add-on's parts_substitution.topology_arrays()): each face's sides' edges and
+    /// whether each runs from its edge's smaller vertex, each edge's vertices (smaller first), and the lowest numbered
+    /// face on each edge and on each vertex (-1 for a vertex no face has). None where a face isn't a quad.
+    #[allow(clippy::type_complexity)]
+    pub fn quad_sides(&self) -> Option<(Vec<[i64; 4]>, Vec<[bool; 4]>, Vec<[i64; 2]>, Vec<i64>, Vec<i64>)> {
+        if self.sides.iter().any(|&k| k != 4) {
+            return None;
+        }
+        let side_edge = self.side_edge.iter().map(|e| [e[0] as i64, e[1] as i64, e[2] as i64, e[3] as i64]).collect();
+        let side_forward = self.side_forward.iter().map(|f| [f[0], f[1], f[2], f[3]]).collect();
+        let edges = self
+            .edge_sides
+            .iter()
+            .map(|sides| {
+                let &(f, s, forward) = &sides[0];
+                let (a, b) = (self.corners[f][s] as i64, self.corners[f][(s + 1) % 4] as i64);
+                if forward { [a, b] } else { [b, a] }
+            })
+            .collect();
+        let edge_home = self.edge_sides.iter().map(|sides| sides.iter().map(|&(g, _, _)| g as i64).min().unwrap_or(-1)).collect();
+        let vertex_home = self.vertex_faces.iter().map(|around| around.iter().map(|&(g, _)| g as i64).min().unwrap_or(-1)).collect();
+        Some((side_edge, side_forward, edges, edge_home, vertex_home))
+    }
+
     /// The sides of face f its point (I, J) is on
     fn sides_on(&self, f: usize, i: &IBig, j: &IBig, m: &IBig) -> Vec<usize> {
         let zero = IBig::ZERO;

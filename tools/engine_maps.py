@@ -8,9 +8,10 @@ A map's file: its rule's name, rho, the mesh (positions, each face's corners), e
 (corner_edges), each face's bend (the chart's bend_norms()) and the rule's frame on it: sigma and sigma_hi a face,
 the rest (ev_x, ev_y, q_ev_x, q_ev_y, and cut to its faces polygon, side_normals, side_lengths) as the distinct
 "shapes" and each face's ("shape_of"), its level 0 tiles the same way ("tile_sets", "tiles_of"), and the
-ball round each face (middle, radius: the faces' own, a rounding off the chart's). Floats as their 64 bits, whole
-numbers of any size in decimal, fractions as [numerator,
-denominator].
+ball round each face (middle, radius: the faces' own, a rounding off the chart's). Where the rule's tiles are cut
+to the faces (clip), also each face's frame's turn in the tiling's plane ("turn") and its first corner's label there
+("first": a ring point): what joins the faces into frames (sub_pieces::lattice). Floats as their 64 bits, whole
+numbers of any size in decimal, fractions as [numerator, denominator].
 """
 import importlib, json, os, pickle, struct, sys, types
 from fractions import Fraction
@@ -99,6 +100,23 @@ def summary(level):
             level_hash(level), level_hash(level, False)]
 
 
+def labels_of(faces):
+    """A clipped map's faces' frames' turns and first corners' labels (see the module's notes); nothing for a rhomb map"""
+    if not faces.clip:
+        return {}
+    return {"turn": [int(k) for k in faces.turn], "first": [[I(c) for c in labels[0]] for labels in faces.labels]}
+
+
+def ensure_labels(path, faces):
+    """A map file written before labels_of() was there, given them (what else it holds is as it was)"""
+    data = json.load(open(path))
+    wanted = labels_of(faces)
+    if any(data.get(key) != value for key, value in wanted.items()):
+        data.update(wanted)
+        json.dump(data, open(path, "w"), separators=(",", ":"))
+        print(os.path.basename(path), "labels written")
+
+
 def write_map(SS, path, world, faces, more=None):
     """The whole surface of a map (see the module's notes); more: what else a recorder's tests read of it"""
     top = world.topology
@@ -120,6 +138,7 @@ def write_map(SS, path, world, faces, more=None):
             "sigma": B(faces.sigma), "sigma_hi": B(faces.sigma_hi), "shapes": [json.loads(s) for s in shapes], "shape_of": shape_of,
             "tile_sets": [json.loads(s) for s in tile_sets], "tiles_of": tiles_of,
             "middle": B(faces.middle), "radius": B(faces.radius)}
+    data.update(labels_of(faces))
     data.update(more or {})
     json.dump(data, open(path, "w"), separators=(",", ":"))
     print(os.path.basename(path), count, "faces,", len(shapes), "shapes,", len(tile_sets), "tile sets,", os.path.getsize(path) // 1024, "KB")
