@@ -1068,6 +1068,10 @@ impl Map {
             Some(name) => Some(rule_floor(name, faces, field(&data, "motif")?, corners.len())?),
             None => None,
         };
+        // (a rule drawn on faces it can't be: a rhomb rule's data on a triangle is refused, not drawn wrong)
+        if let Some(floor) = &rule_floor {
+            floor.faces.fits(&mesh)?;
+        }
         let cells = rule_floor.is_none();
         let none = Value::Null;
         let b = if cells { field(&data, "bars")? } else { &none };

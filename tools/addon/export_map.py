@@ -131,12 +131,19 @@ def main():
     # A smooth chart (of quads, of triangles or of both): the host makes it from the mesh itself (the core's supply.rs)
     if not chart.flat_cells and chart.name not in ("catmull_clark", "loop", "stam_loop"):
         raise SystemExit(f"{name}: a {chart.name} chart isn't one the host makes")
-    faces = ss.faces_of(obj, top)
-    rule = faces.rule
     substitution_map = surface.is_substitution(obj)
+    try:
+        faces = ss.faces_of(obj, top)
+    except ValueError as error:
+        # (the add-on draws a rhomb rule, Penrose's, on quads only: a triangle or mixed mesh with one raises here, and
+        # the engine would refuse its data too, faces::Faces::fits)
+        raise SystemExit(f"{name}: the add-on has no such map: {error}")
+    rule = faces.rule
     if substitution_map:
         if rule.name not in ENGINE_RULES:
             raise SystemExit(f"{name}: the rule {rule.name} isn't one the engine has ({', '.join(ENGINE_RULES)})")
+        if not faces.clip and any(int(s) != 4 for s in top.sides):
+            raise SystemExit(f"{name}: the rule {rule.name} has its tiles as the faces, which are quads only (a triangle is not one)")
     outlined, cores = ss.motifs_of(obj)
 
     def bars(motif):

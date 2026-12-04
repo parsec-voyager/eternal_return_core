@@ -25,6 +25,29 @@ pub struct Faces {
 }
 
 impl Faces {
+    /// Whether these faces are a rule's data on `mesh`: one each of its faces, and a face the rule can be drawn on. A
+    /// rule whose tiles are cut to its faces (a girih mesh) is drawn on a triangle or a parallelogram quad, its polygon
+    /// the face's corners; a rule whose tiles are the faces (Penrose's rhombs, two halves each) on quads only: the
+    /// add-on refuses a rhomb mesh with a triangle (`surface_substitution.Faces.rhombs()`), so no data of one comes from
+    /// it, and drawing the rhomb's two halves on a triangle would be wrong, not just unfamiliar
+    pub fn fits(&self, mesh: &crate::mesh::Mesh) -> Result<(), String> {
+        if mesh.len() != self.len() {
+            return Err(format!("a mesh of {} faces, a rule's faces for {}", mesh.len(), self.len()));
+        }
+        for f in 0..mesh.len() {
+            let sides = mesh.sides(f);
+            if self.frames.clip {
+                let corners = self.frames.polygon.get(f).map_or(0, |polygon| polygon.len());
+                if corners != sides {
+                    return Err(format!("face {f}: {sides} sides, its tile cut to a polygon of {corners} corners"));
+                }
+            } else if sides != 4 {
+                return Err(format!("face {f} has {sides} sides: a rule whose tiles are the faces (rhombs) is drawn on quads only"));
+            }
+        }
+        Ok(())
+    }
+
     /// How many faces
     pub fn len(&self) -> usize {
         self.tiles.len()
