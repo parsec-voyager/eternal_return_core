@@ -52,10 +52,12 @@
 //!   level's cell at the anchor exactly, its rows for a shader, and the views that are one color whole.
 //! - [`sphere_world`]: a cube sphere map's world (N, its anchor, rho) and what's placed on it: the surface under a
 //!   point, rays, the nearest lattice point, the anchor's moves, the cube's points on the sphere.
-//! - [`sphere_plan`]: what the sphere floor's shader is given for the cube's stars: each level's cell at the anchor
-//!   and whether it is one color over the view, which levels a frame draws, and the rows of its two uniform buffers.
+//! - [`sphere_plan`]: what the sphere floor's shader is given for a cube sphere map: the stars' cells at the anchor
+//!   and whether a level is one color over the view, which levels a frame draws of any motif (the stars, the carpet:
+//!   [`sphere_plan::Motif`]), and the rows of its two uniform buffers.
 //! - [`sphere_ico`]: an icosahedron sphere map's world, stars and plan, as the cube's three are: the lattice anchor on a
-//!   face, the nearest lattice point, the rosettes' levels, and the rows of its two uniform buffers.
+//!   face, the nearest lattice point, the rosettes' levels, the plan of either motif (the stars, the gasket), and the
+//!   rows of its two uniform buffers.
 //! - [`sub_floor`]: a substitution map's floor level built in one call: its tiles from the kept levels, trimmed and
 //!   re-rooted, their bars, cut near the camera, and the record of what it was built for.
 //! - [`sub_giants`]: a substitution map's giant frames levels: the pieces reaching a window round the camera, worked out

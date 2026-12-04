@@ -1,7 +1,8 @@
 extends Node
 ## The sphere maps' ways of drawing, timed on the same view (main.gd --map=res://maps/sphere_cube.sphere.json
 ## --test=res://tests/sphere_modes.gd --window, in a window: headless Godot draws nothing; with Godot's --disable-vsync,
-## and with --rendering-method mobile, the Quest's renderer; --out=<folder> saves the pictures): both maps (MAPS) at a
+## and with --rendering-method mobile, the Quest's renderer; --out=<folder> saves the pictures): each layout's map with
+## each motif, the stars' and the Sierpinski motifs' (MAPS) at a
 ## few depths (VIEWS: the globe, 2^20, 2^20 by a corner, 2^60 and 2^120, the drone taken down by ErSphere's descend()
 ## and held, looking toward the horizon, the camera held still too), at each of SIZES (the root viewport drawn at that
 ## size: 2064 x 2208 is a Quest 3 eye's), each mode (MODES): every pixel (the tile pass on, as a map draws by default),
@@ -24,7 +25,8 @@ extends Node
 
 const Args := preload("res://args.gd")
 
-const MAPS := ["res://maps/sphere_cube.sphere.json", "res://maps/sphere_ico.sphere.json"]
+const MAPS := ["res://maps/sphere_cube.sphere.json", "res://maps/sphere_ico.sphere.json",
+		"res://maps/sphere_cube_sierpinski.sphere.json", "res://maps/sphere_ico_sierpinski.sphere.json"]
 ## name, how deep (the world's n at least), whether by a corner, how far under the horizon the view looks (degrees)
 const VIEWS := [["globe", 0, false, 70.0], ["2^20", 20, false, 25.0], ["corner", 20, true, 25.0],
 		["2^60", 60, false, 25.0], ["2^120", 120, false, 25.0]]

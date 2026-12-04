@@ -1,8 +1,9 @@
 extends Node
 ## The sphere maps' tile pass against none (main.gd --map=res://maps/sphere_cube.sphere.json
 ## --test=res://tests/sphere_tiles_check.gd --window, in a window: headless Godot draws nothing; with Godot's
-## --disable-vsync, and with --rendering-method mobile, the Quest's renderer): both maps (MAPS, each loaded by main.gd's
-## load_map()) at a few depths (VIEWS: the globe as the map starts, 2^20, 2^60 and 2^120 units deep, and 2^20 by a corner,
+## --disable-vsync, and with --rendering-method mobile, the Quest's renderer): each layout's map with each motif (MAPS,
+## each loaded by main.gd's load_map(); --maps=<names>, comma separated, takes only those: sphere_cube, ...) at a few
+## depths (VIEWS: the globe as the map starts, 2^20, 2^60 and 2^120 units deep, and 2^20 by a corner,
 ## where three of the cube's faces meet or five of the icosahedron's), the drone taken down by ErSphere's descend() and
 ## held there (set_frozen), looking toward the horizon, where the most levels are drawn, and the camera held still too
 ## (fly.gd aims it, then stops). At each, at each of SIZES (the root viewport drawn at that size whatever the window's:
@@ -20,7 +21,9 @@ extends Node
 
 const Args := preload("res://args.gd")
 
-const MAPS := ["res://maps/sphere_cube.sphere.json", "res://maps/sphere_ico.sphere.json"]
+## The stars' maps and the Sierpinski motifs' (tools/sphere_map.py writes them)
+const MAPS := ["res://maps/sphere_cube.sphere.json", "res://maps/sphere_ico.sphere.json",
+		"res://maps/sphere_cube_sierpinski.sphere.json", "res://maps/sphere_ico_sierpinski.sphere.json"]
 ## name, how deep (the world's n at least), whether by a corner, how far under the horizon the view looks (degrees)
 const VIEWS := [["globe", 0, false, 70.0], ["2^20", 20, false, 25.0], ["2^60", 60, false, 25.0],
 		["2^120", 120, false, 25.0], ["corner", 20, true, 25.0]]
@@ -61,6 +64,7 @@ class Errors extends Logger:
 
 var main: Node
 var out := ""
+var maps: Array = MAPS
 var errors := Errors.new()
 var failed := false
 
@@ -70,6 +74,9 @@ func _ready() -> void:
 	for argument in Args.user():
 		if argument.begins_with("--out="):
 			out = argument.trim_prefix("--out=")
+		elif argument.begins_with("--maps="):
+			var names := argument.trim_prefix("--maps=").split(",")
+			maps = MAPS.filter(func(path): return path.get_file().get_slice(".", 0) in names)
 	OS.add_logger(errors)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
@@ -98,7 +105,7 @@ func run() -> void:
 	var root := get_tree().root
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
-	for path: String in MAPS:
+	for path: String in maps:
 		for view: Array in VIEWS:
 			# Each map from its start for the globe and the corner, the depths one after another
 			if view[0] == "globe" or view[0] == "corner":

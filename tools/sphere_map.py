@@ -1,9 +1,15 @@
 """A sphere map's map file for the Godot host (ErSphere, crates/godot/src/sphere.rs), the cube's or with ico the
-icosahedron's, written by hand: the world and where the drone starts, the flight's settings and the sky taken from a map
-the add-on exported (its "scene", "rig", "config", "configs" and "sky").
+icosahedron's, its motif the layout's Sierpinski motif (the cube's binary carpet, the icosahedron's Sierpinski globe:
+the add-on's default) or with stars the stars, written by hand: the world, the motif and where the drone starts, the
+flight's settings and the sky taken from a map the add-on exported (its "scene", "rig", "config", "configs" and "sky").
 
-    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube.sphere.json
-    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico.sphere.json ico
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube_sierpinski.sphere.json
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico_sierpinski.sphere.json ico
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube.sphere.json cube stars
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico.sphere.json ico stars
+
+A map's name is its layout's (sphere_cube, sphere_ico), with _sierpinski after it for the Sierpinski motif's: the file
+names above are the maps' names, as the tests that fly them (godot/tests/sphere_*.gd) take them.
 
 The world is the add-on's World.text(). The cube's: n (N = 2^n), then the anchor's three numbers in hexadecimal, a point
 of the cube's surface (its largest number N); "0 0 0 1" is the globe (N = 1, the top: nothing coarser to climb into)
@@ -32,10 +38,16 @@ RHO = 1.0
 # the view takes in three faces; on the icosahedron over the faces between corners 2 and 8
 DIRECTION = (0.3, -0.45, 1.0)
 DISTANCE = 3.0
+# The motifs by their names in a map (the add-on's map object's "motif" setting), the first the add-on's default
+MOTIFS = ("sierpinski", "stars")
 
 
-def main(flight_from, out, layout="cube"):
+def main(flight_from, out, layout="cube", motif=MOTIFS[0]):
+    if motif not in MOTIFS:
+        raise SystemExit(f"no motif {motif!r}: one of {', '.join(MOTIFS)}")
     world, name, normal = WORLDS[layout]
+    if motif != "stars":
+        name += "_" + motif
     with open(flight_from) as file:
         exported = json.load(file)
     rig = dict(exported["rig"], drone_scale=1.0)
@@ -48,7 +60,7 @@ def main(flight_from, out, layout="cube"):
     # From the anchor's point: the center is 1 unit under it (N = 1), the camera DISTANCE from the center
     camera = [-RHO * n + DISTANCE * x / length for n, x in zip(normal, DIRECTION)]
     data = {
-        "format": 1, "name": name, "world": world, "rho": RHO, "camera": camera,
+        "format": 1, "name": name, "world": world, "motif": motif, "rho": RHO, "camera": camera,
         "sky": exported.get("sky"), "config": config, "configs": exported["configs"], "scene": scene, "rig": rig,
     }
     with open(out, "w") as file:
@@ -56,4 +68,4 @@ def main(flight_from, out, layout="cube"):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

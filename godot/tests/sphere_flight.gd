@@ -1,14 +1,15 @@
 extends Node
-## A sphere map of either layout flown deep and back (main.gd --map=res://maps/sphere_cube.sphere.json, the cube's, or
-## sphere_ico.sphere.json, the icosahedron's, --test=res://tests/sphere_flight.gd --out=<folder>, in a window: headless
-## Godot draws nothing; with --rendering-method mobile, the Quest's renderer): fly.gd's autopilot (its free flight's
-## dive, which this test steers by its dive and look, and ends) from the globe down through at least LOOPS of the map's
-## loops, then back up to the globe, every frame watched: no error logged, the map's height a number, the drone's true
-## height (its zoom) without a jump at the loops. At a few depths on the way the drone is held (set_frozen), looking
-## toward the horizon, and the view saved twice: without the HUD and the text (<map>_<name>.png, the map's name, as
-## sphere_cube_globe.png), checked not to be one flat color, and with them (<map>_<name>_hud.png), to see the floor's
-## horizon against the HUD's horizon line. Prints the frame rate of the dive and of the climb (the display's sync off),
-## then SPHERE PASS or FAIL, and quits.
+## A sphere map of either layout and motif flown deep and back (main.gd --map=res://maps/sphere_cube.sphere.json, the
+## cube's stars, or sphere_ico.sphere.json, the icosahedron's, sphere_cube_sierpinski.sphere.json and
+## sphere_ico_sierpinski.sphere.json their Sierpinski motifs', --test=res://tests/sphere_flight.gd --out=<folder>, in a
+## window: headless Godot draws nothing; with --rendering-method mobile, the Quest's renderer): fly.gd's autopilot (its
+## free flight's dive, which this test steers by its dive and look, and ends) from the globe down through at least LOOPS
+## of the map's loops, then back up to the globe, every frame watched: no error logged, the map's height a number, the
+## drone's true height (its zoom) without a jump at the loops. At a few depths on the way the drone is held
+## (set_frozen), looking toward the horizon, and the view saved twice: without the HUD and the text (<map>_<name>.png,
+## the map's name, as sphere_cube_globe.png), checked not to be one flat color, and with them (<map>_<name>_hud.png), to
+## see the floor's horizon against the HUD's horizon line. Prints the frame rate of the dive and of the climb (the
+## display's sync off), then SPHERE PASS or FAIL, and quits.
 
 const Args := preload("res://args.gd")
 
@@ -99,7 +100,7 @@ func run() -> void:
 		return
 	var camera: Camera3D = main.camera
 	var start_height: float = map.height()
-	print("SPHERE start: %s, %s layout: %s" % [map.selected_name(), map.layout(), map.stats()])
+	print("SPHERE start: %s, %s layout, %s motif: %s" % [map.selected_name(), map.layout(), map.motif(), map.stats()])
 	await shoot("globe", GLOBE_LOOK)
 	# Down through LOOPS loops
 	camera.dive = DIVE

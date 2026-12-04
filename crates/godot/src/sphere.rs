@@ -1,11 +1,15 @@
 //! A sphere map flown in Godot: the node ErSphere draws an endless sphere floor, the add-on's sphere.py with either of
-//! its layouts' charts and star motifs, the cube's or the icosahedron's (sphere_ico.py), per pixel on the GPU
-//! (sphere.gdshader or sphere_ico.gdshader on a quad over the whole view), and flies the engine's drone over it
-//! (drone::Drone: the core's physics and flight features), the same calls for the scripts as the other maps' nodes. The
-//! world and the plan of each frame are the engine's (sphere_world and sphere_plan for the cube, sphere_ico for the
-//! icosahedron), the add-on's function for function. The map's world's text says which layout (the icosahedron's starts
-//! with its name, as the add-on's World.from_text() reads it); everything the node does with a world or a plan goes
-//! through Globe and Planned, which call the layout's own, so both fly and draw alike.
+//! its layouts' charts, the cube's or the icosahedron's (sphere_ico.py), and either of its motifs on it, the Sierpinski
+//! motifs (sphere_sierpinski.py: the cube's binary carpet, the icosahedron's Sierpinski globe) or the stars, per pixel on
+//! the GPU (a shader for each layout and motif on a quad over the whole view: sphere_head.gdshaderinc lists them), and
+//! flies the engine's drone over it (drone::Drone: the core's physics and flight features), the same calls for the
+//! scripts as the other maps' nodes. The world and the plan of each frame are the engine's (sphere_world and sphere_plan
+//! for the cube, sphere_ico for the icosahedron, each plan walking either motif's levels), the add-on's function for
+//! function. The map's world's text says which layout (the icosahedron's starts with its name, as the add-on's
+//! World.from_text() reads it) and its "motif" which motif ("sierpinski" or "stars", as the add-on's map object's
+//! setting; a map that says none is the stars', as the host's maps were before the Sierpinski motifs, though the
+//! add-on's own default is Sierpinski's); everything the node does with a world or a plan goes through Globe and Planned,
+//! which call the layout's and motif's own, so all fly and draw alike.
 //!
 //! The world is N = 2^n and an anchor A, a lattice point of the cube's surface (sphere_world::World) or of the
 //! icosahedron's faces (sphere_ico::IcoWorld). Map coordinates are the layout's axes in map units from the anchor's point
@@ -54,9 +58,8 @@
 //! (low_pass::AutoResolution) if the map's "auto_resolution" says so, else in a headset only, so a screen draws every
 //! pixel unless asked; the run's --resolution=<share> holds it at that share, a test's set_resolution() too.
 //!
-//! Left out, all in the add-on: the Sierpinski motifs (the carpet and the gasket), a planet's image under the motif, 3D
-//! tiles and 3D parts. The fog is the screen's (fog.gdshader, from the sphere's depth) and the headset's
-//! (fog.gdshaderinc), the add-on's fog rows unset.
+//! Left out, all in the add-on: a planet's image under the motif, 3D tiles and 3D parts. The fog is the screen's
+//! (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows unset.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::low_pass::{self, AutoResolution};
@@ -66,7 +69,7 @@ use eternal_return_engine::chart::V3;
 use eternal_return_engine::numbers::ldexp;
 use eternal_return_engine::sphere_ico::{self as ico, IcoPlan, IcoWorld};
 use eternal_return_engine::sphere_plan::{Frame, MAX_LEVELS, Plan, level_buffer, sphere_rows};
-use eternal_return_engine::sphere_sierpinski::LEVEL_ROWS;
+use eternal_return_engine::sphere_sierpinski::{self as sierpinski, Carpet, Gasket, LEVEL_ROWS};
 use eternal_return_engine::sphere_world::{self as sphere, World};
 use godot::classes::camera_3d::KeepAspect;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
@@ -80,13 +83,53 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-/// The floor's shaders, the cube's and the icosahedron's (their includes, sphere.gdshaderinc and
-/// sphere_ico.gdshaderinc, are the add-on's sphere shader for each layout)
+/// The floor's shaders, one for each layout and motif (the cube's stars and carpet, the icosahedron's stars and
+/// gasket: the add-on's sphere shader for each, its layout's chart and its motif's includes, as sphere_head.gdshaderinc
+/// says)
 const CUBE_SHADER: &str = "res://sphere.gdshader";
+const CARPET_SHADER: &str = "res://sphere_carpet.gdshader";
 const ICO_SHADER: &str = "res://sphere_ico.gdshader";
-/// Each layout's tile pass (sphere_tile_pass.gdshaderinc says how it's drawn)
+const GASKET_SHADER: &str = "res://sphere_gasket.gdshader";
+/// Each one's tile pass (sphere_tile_pass.gdshaderinc says how it's drawn)
 const CUBE_TILES: &str = "res://sphere_tiles.gdshader";
+const CARPET_TILES: &str = "res://sphere_carpet_tiles.gdshader";
 const ICO_TILES: &str = "res://sphere_ico_tiles.gdshader";
+const GASKET_TILES: &str = "res://sphere_gasket_tiles.gdshader";
+/// The stars' name among a map's motifs (the Sierpinski motifs' is sphere_sierpinski::MOTIF)
+const STARS: &str = "stars";
+
+/// A sphere map's motif (the add-on's map object's "motif" setting): the layout's Sierpinski motif (the cube's binary
+/// carpet, the icosahedron's Sierpinski globe) or its stars
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Motif {
+    Sierpinski,
+    Stars,
+}
+
+impl Motif {
+    /// The motif a map's "motif" names: the stars where it names none (the host's maps from before the Sierpinski
+    /// motifs), the add-on's default (Sierpinski's) where it names one there's none of, with a warning
+    fn of_map(name: Option<&str>) -> Motif {
+        match name {
+            None | Some(STARS) => Motif::Stars,
+            Some(sierpinski::MOTIF) => Motif::Sierpinski,
+            Some(other) => {
+                godot_warn!(
+                    "ErSphere: no motif {other:?} (\"{}\" or \"{STARS}\"): the Sierpinski motif",
+                    sierpinski::MOTIF
+                );
+                Motif::Sierpinski
+            }
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Motif::Sierpinski => sierpinski::MOTIF,
+            Motif::Stars => STARS,
+        }
+    }
+}
 /// The tile pass's tiles, TILE x TILE of the main pass's pixels (sphere_head.gdshaderinc's TILE); its rows for each
 /// view (er_tile_rows), at most TILE_VIEWS views (a headset's eyes); and uTiles's row in the sphere's rows
 const TILE: f32 = 8.0;
@@ -143,19 +186,23 @@ impl Globe {
         }
     }
 
-    /// The layout's shader
-    fn shader(&self) -> &'static str {
-        match self {
-            Globe::Cube(_) => CUBE_SHADER,
-            Globe::Ico(_) => ICO_SHADER,
+    /// The layout's shader for a motif
+    fn shader(&self, motif: Motif) -> &'static str {
+        match (self, motif) {
+            (Globe::Cube(_), Motif::Stars) => CUBE_SHADER,
+            (Globe::Cube(_), Motif::Sierpinski) => CARPET_SHADER,
+            (Globe::Ico(_), Motif::Stars) => ICO_SHADER,
+            (Globe::Ico(_), Motif::Sierpinski) => GASKET_SHADER,
         }
     }
 
-    /// The layout's tile pass's shader
-    fn tile_shader(&self) -> &'static str {
-        match self {
-            Globe::Cube(_) => CUBE_TILES,
-            Globe::Ico(_) => ICO_TILES,
+    /// The layout's tile pass's shader for a motif
+    fn tile_shader(&self, motif: Motif) -> &'static str {
+        match (self, motif) {
+            (Globe::Cube(_), Motif::Stars) => CUBE_TILES,
+            (Globe::Cube(_), Motif::Sierpinski) => CARPET_TILES,
+            (Globe::Ico(_), Motif::Stars) => ICO_TILES,
+            (Globe::Ico(_), Motif::Sierpinski) => GASKET_TILES,
         }
     }
 
@@ -239,28 +286,42 @@ impl Globe {
         }
     }
 
-    /// The plan for a camera at map point camera (Plan::new(), IcoPlan::new()) and its level rows (level_buffer()), or
-    /// None where the add-on raises
-    fn plan(&mut self, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<(Planned, Vec<[f32; 4]>)> {
-        match self {
-            Globe::Cube(w) => {
+    /// The plan of a motif for a camera at map point camera (Plan::new() and Plan::<Carpet>::with_motif(),
+    /// IcoPlan::new() and IcoPlan::<Gasket>::with_motif()) and its level rows (level_buffer()), or None where the
+    /// add-on raises
+    fn plan(&mut self, motif: Motif, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<(Planned, Vec<[f32; 4]>)> {
+        match (self, motif) {
+            (Globe::Cube(w), Motif::Stars) => {
                 let plan = Plan::new(w, camera, pixel_angle, clip_end)?;
                 let rows = level_buffer(&plan)?;
                 Some((Planned::Cube(plan), rows))
             }
-            Globe::Ico(w) => {
+            (Globe::Cube(w), Motif::Sierpinski) => {
+                let plan = Plan::<Carpet>::with_motif(w, camera, pixel_angle, clip_end)?;
+                let rows = level_buffer(&plan)?;
+                Some((Planned::Carpet(plan), rows))
+            }
+            (Globe::Ico(w), Motif::Stars) => {
                 let plan = IcoPlan::new(w, camera, pixel_angle, clip_end)?;
                 let rows = ico::level_buffer(&plan)?;
                 Some((Planned::Ico(plan), rows))
+            }
+            (Globe::Ico(w), Motif::Sierpinski) => {
+                let plan = IcoPlan::<Gasket>::with_motif(w, camera, pixel_angle, clip_end)?;
+                let rows = ico::level_buffer(&plan)?;
+                Some((Planned::Gasket(plan), rows))
             }
         }
     }
 }
 
-/// A frame's plan of either layout (sphere_plan::Plan, sphere_ico::IcoPlan)
+/// A frame's plan of either layout and either motif (sphere_plan::Plan, sphere_ico::IcoPlan, of the stars or of the
+/// layout's Sierpinski motif)
 enum Planned {
     Cube(Plan),
+    Carpet(Plan<Carpet>),
     Ico(IcoPlan),
+    Gasket(IcoPlan<Gasket>),
 }
 
 impl Planned {
@@ -268,7 +329,9 @@ impl Planned {
     fn rows(&self, frame: &Frame) -> Vec<[f32; 4]> {
         match self {
             Planned::Cube(plan) => sphere_rows(plan, frame),
+            Planned::Carpet(plan) => sphere_rows(plan, frame),
             Planned::Ico(plan) => ico::sphere_rows(plan, frame),
+            Planned::Gasket(plan) => ico::sphere_rows(plan, frame),
         }
     }
 
@@ -276,7 +339,9 @@ impl Planned {
     fn fold(&self) -> [[f32; 3]; 3] {
         match self {
             Planned::Cube(plan) => plan.fold.map(|row| row.map(|x| x as f32)),
+            Planned::Carpet(plan) => plan.fold.map(|row| row.map(|x| x as f32)),
             Planned::Ico(plan) => plan.fold.map(|row| row.map(|x| x as f32)),
+            Planned::Gasket(plan) => plan.fold.map(|row| row.map(|x| x as f32)),
         }
     }
 
@@ -284,7 +349,9 @@ impl Planned {
     fn summary(&self) -> (usize, i64, (usize, usize)) {
         match self {
             Planned::Cube(plan) => (plan.levels.len(), plan.finest, plan.newton),
+            Planned::Carpet(plan) => (plan.levels.len(), plan.finest, plan.newton),
             Planned::Ico(plan) => (plan.levels.len(), plan.finest, plan.newton),
+            Planned::Gasket(plan) => (plan.levels.len(), plan.finest, plan.newton),
         }
     }
 }
@@ -486,6 +553,8 @@ pub struct ErSphere {
     map_path: GString,
     name: String,
     world: Option<Globe>,
+    /// The motif drawn (the map's "motif")
+    motif: Motif,
     /// The scene's sky (None: the host's own) and the sun's direction (map axes, unit) the globe is shaded by
     sky: Option<Sky>,
     sun: V3,
@@ -578,6 +647,7 @@ impl INode3D for ErSphere {
             map_path: GString::new(),
             name: String::new(),
             world: None,
+            motif: Motif::Stars,
             sky: None,
             sun: DEFAULT_SUN,
             quad: None,
@@ -646,6 +716,7 @@ impl ErSphere {
         if !(over > 0.0 && over.is_finite()) {
             return Err("the camera isn't over the sphere".into());
         }
+        let motif = Motif::of_map(data.get("motif").and_then(|x| x.as_str()));
         self.sky = data.get("sky").and_then(crate::map::sky);
         let sun = self.sky.as_ref().and_then(|s| s.sun.as_ref()).map_or(DEFAULT_SUN, |s| s.direction);
         let length = (sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]).sqrt();
@@ -676,7 +747,7 @@ impl ErSphere {
         // The drone sized for its height: DRONE_HEIGHT of its meters over the sphere (auto scale keeps it there)
         self.drone = Drone::new(self.live.flight.as_ref().ok(), camera, over / DRONE_HEIGHT);
         self.drone.set_host_clip_start(self.host_clip_start);
-        let shader_path = world.shader();
+        let shader_path = world.shader(motif);
         let shader = ResourceLoader::singleton()
             .load(shader_path)
             .and_then(|resource| resource.try_cast::<Shader>().ok())
@@ -716,7 +787,7 @@ impl ErSphere {
         self.low_camera = Some(eye);
         // The tile pass: a canvas item far bigger than its picture can be, so it covers all of it at any size from
         // the frame the picture is resized on (a Control's own resize would only be drawn a frame later)
-        let tile_path = world.tile_shader();
+        let tile_path = world.tile_shader(motif);
         let tile_shader = ResourceLoader::singleton()
             .load(tile_path)
             .and_then(|resource| resource.try_cast::<Shader>().ok())
@@ -744,12 +815,13 @@ impl ErSphere {
         let draw = self.base().callable("sync_view");
         RenderingServer::singleton().connect("frame_pre_draw", &draw);
         godot_print!(
-            "ErSphere: {} ({}, world {state}, rho {rho}, drone {over:.3} map units over the sphere, tile pass {})",
+            "ErSphere: {} ({}, {}, world {state}, rho {rho}, drone {over:.3} map units over the sphere, tile pass {})",
             self.name,
             world.layout(),
+            motif.name(),
             if self.tile_pass { "on" } else { "off" }
         );
-        (self.world, self.quad, self.material) = (Some(world), Some(quad), Some(material));
+        (self.world, self.motif, self.quad, self.material) = (Some(world), motif, Some(quad), Some(material));
         Ok(())
     }
 
@@ -848,7 +920,7 @@ impl ErSphere {
         let shown = self.drone.shown().position;
         let at = [0, 1, 2].map(|i| shown[i] + offset[i]);
         let clip_end = self.drone.shown_clip().1;
-        let sun = self.sun;
+        let (sun, motif) = (self.sun, self.motif);
         let (Some(world), Some(quad), Some(material)) =
             (self.world.as_mut(), self.quad.as_mut(), self.material.as_mut())
         else {
@@ -866,7 +938,7 @@ impl ErSphere {
         );
         if self.drawn.as_ref().is_none_or(|drawn| drawn.key != key) {
             let began = Instant::now();
-            let made = world.plan(at, pixel_angle, clip_end);
+            let made = world.plan(motif, at, pixel_angle, clip_end);
             self.plan_ms = 1000.0 * began.elapsed().as_secs_f64();
             self.drawn = match made {
                 Some((plan, rows)) => {
@@ -1316,6 +1388,12 @@ impl ErSphere {
     #[func]
     fn layout(&self) -> GString {
         GString::from(self.world.as_ref().map_or("", |w| w.layout()))
+    }
+
+    /// The motif drawn: "sierpinski" or "stars" (empty without a world)
+    #[func]
+    fn motif(&self) -> GString {
+        GString::from(if self.world.is_some() { self.motif.name() } else { "" })
     }
 
     /// A test's: the loops so far, dives less climbs
