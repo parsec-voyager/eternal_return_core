@@ -13,7 +13,11 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [x] Smooth Darb-i Imam torus flies in Godot (a smooth chart's trees given ahead; deep coarse levels trimmed).
 - [x] Test flights' windows stay out of the way (`tools/godot_test.sh`: the app hidden as a test starts).
 - [x] Fractal maps (Sierpinski, gem galaxy) in Rust and Godot (`<name>.fractal.json`, `tests/fractal_flight.gd`).
-- [~] Mandelbrot: the reference search, the rainbow palette, filaments, color cycling.
+- [x] Mandelbrot: the reference search, the rainbow palette, filaments, color cycling (read from the map file).
+- [ ] Mandelbrot settings in the panel (palette, color density and speed, filament glow, smooth filaments,
+  resolution, skip-ahead), saved per map.
+- [ ] Mandelbrot: the next reference's orbit off the frame's thread or in smaller chunks (deep in a hard dive its
+  frames take up to 3.9 ms where 1 ms is the budget).
 - [~] Frames' view reach (arches of every size out to where the camera looks): built, behind a View Reach switch,
   off by default (12 times the pieces: 54 to 37 frames a second on an M1). To verify on a quiet machine, then commit.
 - [~] Headset build with all of the above installed (installed: the build through the smooth Darb fix; the fractal
