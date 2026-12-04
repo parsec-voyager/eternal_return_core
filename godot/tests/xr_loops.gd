@@ -21,6 +21,8 @@ const KEEP := 4
 const LOOPED := 2.0
 
 var main
+## --dive: the autopilot flies
+var diving := false
 var view: SubViewport
 var eye: Camera3D
 var before: Image
@@ -46,6 +48,7 @@ func _ready() -> void:
 		for argument in Args.user():
 			if argument.begins_with("--span="):
 				span = float(argument.trim_prefix("--span="))
+		diving = Args.user().has("--dive")
 		return
 	view = SubViewport.new()
 	view.size = SIZE
@@ -63,11 +66,7 @@ func _ready() -> void:
 			span = float(argument.trim_prefix("--span="))
 		elif argument.begins_with("--out="):
 			out = argument.trim_prefix("--out=")
-	# --dive in the headset: fly.gd's autopilot dive (free flight) instead of the controllers, through loops on its own
-	if Args.user().has("--dive") and main.xr != null:
-		main.camera.drone = false
-		main.camera.autopilot = span + 60.0
-		main.camera.dive = 0.3
+	diving = Args.user().has("--dive")
 
 
 ## The offscreen camera where the view is this frame (after the headset's place())
@@ -81,6 +80,12 @@ func follow() -> void:
 
 
 func _process(_delta: float) -> void:
+	# --dive in the headset: fly.gd's autopilot dive (free flight) instead of the controllers, through loops on its own
+	# (kept so each frame: the headset's start, after this one's, hands the drone to the controllers)
+	if diving and main.xr != null:
+		main.camera.drone = false
+		main.camera.autopilot = span + 60.0
+		main.camera.dive = 0.3
 	if Time.get_ticks_msec() - started > span * 1000.0:
 		print("XR LOOPS DONE: %d events" % events)
 		set_process(false)
