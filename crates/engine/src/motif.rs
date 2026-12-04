@@ -427,8 +427,11 @@ pub fn paired_lines(polygon: &[Point], theta: f64) -> Option<Vec<Segment>> {
             pairs.push((py_max(s * length(d1), t * length(d2)), i, j, Some(meet)));
         }
     }
-    // (A stable sort, as Python's: of two pairs as long, the one found first)
-    pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    // (A stable sort, as Python's: of two pairs as long, the one found first. A tile's mirror-image pairs are as
+    // long but for their lengths' last bit, which is the machine's math library's (the tangent's, the hypotenuse's):
+    // the add-on pairs them as that bit falls, and so does this, so a machine with another library can pair a
+    // tile's lines the other way round. The recorded motifs are macOS's.)
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut used = vec![false; rays.len()];
     let mut segments = Vec::with_capacity(rays.len());
     for (_length, i, j, meet) in pairs {
