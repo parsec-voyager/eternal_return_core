@@ -120,7 +120,7 @@ def ensure_labels(path, faces):
 def write_map(SS, path, world, faces, more=None):
     """The whole surface of a map (see the module's notes); more: what else a recorder's tests read of it"""
     top = world.topology
-    assert top.chart_name == "bilinear", "a smooth chart's map isn't written yet"
+    smooth = top.chart_name != "bilinear"
     count = len(top.corners)
     shapes, shape_of, tile_sets, tiles_of = {}, [], {}, []
     for f in range(count):
@@ -138,7 +138,29 @@ def write_map(SS, path, world, faces, more=None):
             "sigma": B(faces.sigma), "sigma_hi": B(faces.sigma_hi), "shapes": [json.loads(s) for s in shapes], "shape_of": shape_of,
             "tile_sets": [json.loads(s) for s in tile_sets], "tiles_of": tiles_of,
             "middle": B(faces.middle), "radius": B(faces.radius)}
+    if smooth:
+        # A smooth map: its chart is made from the mesh in the test (supply::Supplier), so the mesh is all of it; what the
+        # export writes beside it for the host is here too: sigma_lo and sigma_hi (the faces' bounds, a smooth chart's own),
+        # the search's order and, of its patches (4x4x3 numbers a face: 800 kB written whole), every eighth face's, which
+        # the test holds the supplier's own to (the search itself runs on the supplier's: the host's does too)
+        every = 8
+        patches = np.asarray(top.chart._search_patches(), dtype=float).reshape(count, -1)
+        data.update(chart=top.chart_name, sigma_lo=B(top.sigma_lo), sigma_hi=B(top.sigma_hi), ball_middle=B(top.middle),
+                    ball_radius=B(top.radius), order=int(top.chart.order),
+                    search_every=every, search_sample=B(patches[::every]))
     data.update(labels_of(faces))
     data.update(more or {})
     json.dump(data, open(path, "w"), separators=(",", ":"))
     print(os.path.basename(path), count, "faces,", len(shapes), "shapes,", len(tile_sets), "tile sets,", os.path.getsize(path) // 1024, "KB")
+
+
+if __name__ == "__main__":
+    # The smooth monkey's map (the add-on's tile_monkey_penrose), from the first of its recorded keep_near calls:
+    #   <Blender's python> -I tools/engine_maps.py <vectors/engine folder> <a built core's folder> [<recorded calls' folder>]
+    out, core_folder = sys.argv[1], sys.argv[2]
+    recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_calls")
+    bg, SS, _surface = load(core_folder)
+    for _file, call in calls(bg, os.path.join(recorded, "keep_tile_monkey_penrose"), "surface_substitution.Level.keep_near_"):
+        _level, (world, faces, _centers, _window, _center), _kwargs = bg.loads(call["before"])
+        write_map(SS, os.path.join(out, "map_monkey_penrose.json"), world, faces)
+        break

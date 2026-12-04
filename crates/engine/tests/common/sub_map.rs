@@ -8,7 +8,7 @@ use dashu::base::BitTest;
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
 use eternal_return_engine::below::Search;
-use eternal_return_engine::chart::Bilinear;
+use eternal_return_engine::chart::{Bilinear, Chart};
 use eternal_return_engine::faces::Faces;
 use eternal_return_engine::keep::Frames;
 use eternal_return_engine::kept::Kept;
@@ -16,8 +16,11 @@ use eternal_return_engine::mesh::Mesh;
 use eternal_return_engine::near;
 use eternal_return_engine::numbers::Q5;
 use eternal_return_engine::rule::{Rule, Tile};
+use eternal_return_engine::smooth::{Smooth, Stop};
+use eternal_return_engine::supply::Supplier;
 use eternal_return_engine::sub_pieces::{self, Labels};
 use serde_json::Value;
+use std::sync::Mutex;
 
 pub fn float(value: &Value) -> f64 {
     f64::from_bits(value.as_u64().unwrap())
@@ -121,8 +124,16 @@ pub fn summary_of(row: &Value) -> (usize, Summary) {
     (whole(&row[0]) as usize, (row[1].as_i64().unwrap(), whole(&row[2]) as usize, whole(&row[3]) as usize, whole(&row[4]), [whole(&center[0]), whole(&center[1]), whole(&center[2])], whole(&row[6]), whole(&row[7]), whole(&row[8])))
 }
 
-/// A map's surface: its rule, rho, mesh and chart (flat), the point below's search, its faces as the rule sees them,
-/// each vertex's tile edge, each face's bend, and the file itself (what else a recorder wrote)
+/// A smooth map's chart and what answers its trees' needs: the chart is made from the mesh alone (`Supplier`), as the
+/// host makes it
+pub struct SmoothPart {
+    pub chart: Smooth,
+    supplier: Mutex<Supplier>,
+}
+
+/// A map's surface: its rule, rho, mesh and chart (flat; a smooth map's `chart` is its faces' bilinear patches, which
+/// nothing flies on: use `chart()`), the point below's search, its faces as the rule sees them, each vertex's tile
+/// edge, each face's bend, and the file itself (what else a recorder wrote)
 pub struct SubMap {
     pub rule: &'static Rule,
     pub rho: f64,
@@ -133,6 +144,31 @@ pub struct SubMap {
     pub corner_edges: Vec<f64>,
     pub bend: Vec<f64>,
     pub data: Value,
+    pub smooth: Option<SmoothPart>,
+}
+
+impl SubMap {
+    /// The chart the map is flown on: its smooth one, else its faces' flat patches
+    pub fn chart(&self) -> Chart<'_> {
+        match &self.smooth {
+            Some(smooth) => Chart::Smooth(&smooth.chart),
+            None => Chart::Flat(&self.chart),
+        }
+    }
+
+    /// A call of the chart's made until it is answered: what a smooth chart's trees lack (`Stop::Need`) given by the
+    /// supplier, and the call made again whole (a flat map's chart never asks)
+    pub fn asked<T>(&self, mut ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
+        loop {
+            match ask() {
+                Err(Stop::Need(need)) => {
+                    let smooth = self.smooth.as_ref().ok_or_else(|| Stop::Bad("a flat chart asked for a tree".into()))?;
+                    smooth.supplier.lock().unwrap().give(&smooth.chart, &need)?;
+                }
+                other => return other,
+            }
+        }
+    }
 }
 
 pub fn sub_map(name: &str) -> SubMap {
@@ -142,7 +178,10 @@ pub fn sub_map(name: &str) -> SubMap {
     let corners: Vec<Vec<usize>> = data["faces"].as_array().unwrap().iter().map(|f| ints(f).into_iter().map(|v| v as usize).collect()).collect();
     let chart = Bilinear::new(&positions, &corners).unwrap();
     let bend = floats(&data["bend"]);
-    let mesh = Mesh::new(corners, chart.sigma_lo.clone(), chart.sigma_hi.clone(), bend.clone()).unwrap();
+    // A smooth map: the bounds are the chart's own (the file's), its chart and the search's polynomials made from the mesh
+    let smooth = data.get("chart").is_some();
+    let (sigma_lo, sigma_hi) = if smooth { (floats(&data["sigma_lo"]), floats(&data["sigma_hi"])) } else { (chart.sigma_lo.clone(), chart.sigma_hi.clone()) };
+    let mesh = Mesh::new(corners.clone(), sigma_lo, sigma_hi, bend.clone()).unwrap();
     let clip = data["clip"].as_bool().unwrap();
     let shapes = data["shapes"].as_array().unwrap();
     let of: Vec<&Value> = ints(&data["shape_of"]).into_iter().map(|s| &shapes[s as usize]).collect();
@@ -177,8 +216,23 @@ pub fn sub_map(name: &str) -> SubMap {
     // (the balls round the faces are the Python faces' own: the chart's are a rounding off them)
     let middle = floats(&data["middle"]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
     let faces = Faces { frames, tiles, middle, radius: floats(&data["radius"]) };
-    let search = Search { middle: chart.middle.clone(), radius: chart.radius.clone(), order: 0, patches: None };
-    SubMap { rule, rho: float(&data["rho"]), chart, mesh, search, faces, corner_edges: floats(&data["corner_edges"]), bend, data }
+    let mut search = Search { middle: chart.middle.clone(), radius: chart.radius.clone(), order: 0, patches: None };
+    let smooth = smooth.then(|| {
+        let mut supplier = Supplier::new(positions.clone(), corners).unwrap();
+        let made = supplier.chart().unwrap();
+        // (the balls the search ranks faces by are the mesh's own as the add-on's chart has them, which the host's file
+        // has too; the polynomials it evaluates the supplier's: `tests/smooth_map.rs` holds them to the add-on's)
+        let patches = loop {
+            match supplier.search_patches(&made) {
+                Err(Stop::Need(need)) => supplier.give(&made, &need).unwrap(),
+                other => break other.unwrap(),
+            }
+        };
+        let balls = floats(&data["ball_middle"]);
+        search = Search { middle: balls.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect(), radius: floats(&data["ball_radius"]), order: made.order, patches: Some(patches) };
+        SmoothPart { chart: made, supplier: Mutex::new(supplier) }
+    });
+    SubMap { rule, rho: float(&data["rho"]), chart, mesh, search, faces, corner_edges: floats(&data["corner_edges"]), bend, data, smooth }
 }
 
 /// A clipped map's faces' frames' turns and first corners' labels, as its file has them (None for a rhomb map's)
