@@ -112,18 +112,20 @@ func inputs(pad: int) -> Dictionary:
 	return out
 
 
-## A radio's four sticks as the HUD's gimbals show them ([right x, right y, left y, left x]: each -1 to 1, right and
-## up positive), by the axes the flight has for roll, pitch, throttle and yaw; empty with no radio or no flight
+## A radio's two sticks as the HUD's gimbals show them ([right x, right y, left y, left x]: each -1 to 1, right and
+## up positive): its first four axes, the right stick's 0 and 1, the left stick's 3 and 2 (hud.gd's gimbals), whatever
+## each flies (a layout with scale on the left stick and the throttle on a switch has neither on a "throttle" axis:
+## taken by what they fly, the command asked for a switch, and the left stick's up and down did nothing); empty with
+## no radio
 func radio_sticks() -> Array:
 	if not test_sticks.is_empty():
 		return test_sticks
 	var pads := Pads.connected()
-	if pads.is_empty() or main.map == null or not main.map.has_method("stick_axis"):
+	if pads.is_empty() or main.map == null:
 		return []
 	var out := []
-	for stick in ["roll", "pitch", "throttle", "yaw"]:
-		var a: int = main.map.stick_axis(stick)
-		var raw: float = main.camera.axis(pads[0], a) if a >= 0 else NAN
+	for a in [0, 1, 2, 3]:
+		var raw: float = main.camera.axis(pads[0], a)
 		out.append(0.0 if is_nan(raw) else clampf(raw, -1.0, 1.0))
 	return out
 
