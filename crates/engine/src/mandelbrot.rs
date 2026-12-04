@@ -1,11 +1,7 @@
 //! A Mandelbrot floor's exact numbers (the add-on's mandelbrot.py, its arithmetic): where the floor is in the complex
 //! plane, a reference orbit iterated in fixed point, and the skip-ahead tables made from one.
 //!
-//! A point p of the floor is
-//!
-//!     c = center + units * (p - anchor)
-//!
-//! kept exactly ([`Mapping`]): the center in fixed point big integers with as many bits as the zoom needs
+//! A point p of the floor is `c = center + units * (p - anchor)`, kept exactly ([`Mapping`]): the center in fixed point big integers with as many bits as the zoom needs
 //! ([`Fixed`]), the anchor a float64 point near the drone, the units (complex units a meter) a mantissa and an
 //! exponent. A host draws each pixel as a reference point's orbit ([`Orbit`]) plus a small offset it iterates in
 //! floats, many iterations at a jump where [`skip_tables`] say it may.
