@@ -36,6 +36,29 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [ ] The 2 x 2 strapwork plane's start in the headset: 67 cool on the afternoon's build where the noon build read
   72 warm. A change in the build, or the headset tracking after being handled: found out, and fixed if it's ours.
 
+## Smaller items
+
+Small additions and tweaks, done between the numbered items as they come up; what can't be done right away waits
+here.
+
+- [x] A number pad in the headset's panel (point at a number's value and pull the trigger), and a number with no
+  limits kept exact in its box (-9.81 was kept as -9.81006).
+- [x] The Earth's sky placed from the headset's eyes (from space, a plain blue disc stood beside the globe).
+- [x] The Earth's auto scale by the nearest surface again, as on every map (Scale By in the panel's Earth section;
+  Valley Height still there).
+- [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
+  buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
+  but with the mountains' scale felt when skipping off their tops. Ideas, none built:
+  - Only what's the drone's size counts: the distance to the ground as smoothed at the drone's own scale (the
+    tiles' coarser levels), so a building or a summit passed is too small to count, and what's flown at and stayed
+    on resolves as the drone shrinks onto it. One setting: how many drone sizes across a feature must be to count
+    (0: the nearest surface). About a day; could serve every map.
+  - Slow to shrink, quick to grow: the nearest surface, with the drone's shrinking limited in its own time, so a
+    pass by a wall or over a summit is too brief to shrink it. About an hour, on every map; skimming one long wall
+    would still shrink it in the end. A cheap first try of the idea above.
+  - Sideways counts less: the nearest surface with level distances stretched, so walls beside the drone look
+    further than the ground below. Fixes the city, not a summit.
+
 ## 2. Spectator view: the flight at 1080p60 on the Mac, for VJ output
 
 The Mac runs the app as a follower (`--spectator`). The pilot (the headset, or a second window for tests) sends its
