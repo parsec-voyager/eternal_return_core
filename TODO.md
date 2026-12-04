@@ -61,8 +61,11 @@ here.
   that way, nothing out of reach; on a slider left and right change its number), the click (the radio's axis 7, a
   gamepad's A) presses: a switch flipped, a button pressed, a tab shown, a number typed on its pad; a throttle
   stick with no spring moves the panel by how far it's moved.
-- [ ] Tried with the radio: the panel as above (on the Mac now; in the headset once the build of 17:20 is
-  installed: the headset was off the cable), and Lens Clip on its axis 6 in the headset.
+- [x] A radio's own switch or button opens the panel (it sends channels 9 and up as buttons: a spare switch put
+  on channel 9 in the radio's mixes, then Assign in the Controller tab); the stick command stays a choice.
+- [ ] Tried with the real radio, on the Mac and in the headset: the panel's switch, the sticks and the click in
+  the panel, a map chosen from its card, and Lens Clip on axis 6 in the headset. (The headset's build is behind:
+  to install when it's back on the cable.)
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
