@@ -639,6 +639,11 @@ func draw_hud() -> void:
 		# (Its face, the quad's +z, toward the eyes)
 		var face := -ahead
 		velocity_layer.transform = Transform3D(Basis(up.cross(face), up, face), ahead * VELOCITY_LAYER_DISTANCE)
+	# A map of Google's tiles says whose they are always (their terms; and its tiles' trouble, a missing key, is told
+	# there too): with no flight and so no HUD as well
+	var credit: String = main.map.attribution() if main.map.has_method("attribution") else ""
+	if credit != "":
+		texts.append([credit, ATTRIBUTION_AT, ATTRIBUTION_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_BOTTOM, ATTRIBUTION_WIDTH])
 	if settings.is_empty():
 		return
 	var z: float = HUD.SHAPE_DEPTH
@@ -690,9 +695,6 @@ func draw_hud() -> void:
 				HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, 0.0])
 	if main.text_shown:
 		texts.append([main.readout.text, TEXT_AT, TEXT_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP, TEXT_WIDTH])
-	var credit: String = main.map.attribution() if main.map.has_method("attribution") else ""
-	if credit != "":
-		texts.append([credit, ATTRIBUTION_AT, ATTRIBUTION_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_BOTTOM, ATTRIBUTION_WIDTH])
 
 
 ## The HUD's rectangle half_x by half_y about middle at depth z (counterclockwise from bottom left)

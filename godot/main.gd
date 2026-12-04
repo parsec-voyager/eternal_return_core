@@ -34,6 +34,8 @@ var loads := 0
 ## How long the map has been flown, and how long before a map with no picture in the panel's Maps gets one of its view
 ## (near its start, its levels built)
 var since_load := 0.0
+## Whether this load's picture has had its turn (taken, or not needed)
+var pictured := false
 const THUMBNAIL_AFTER := 2.0
 ## The headset's thumbnails' size (drawn offscreen: xr.gd's picture())
 const THUMBNAIL_SIZE := Vector2i(640, 360)
@@ -262,6 +264,7 @@ func load_map(path: String) -> void:
 	camera.aimed = false
 	camera.basis = Basis()
 	since_load = 0.0
+	pictured = false
 	ui.attach(map, map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth").trim_suffix(".mandelbrot"), map_path)
 	# Godot's own clip start on every map (the panel's Clip Start, drone lengths), in place of the scene's
 	if map.has_method("set_clip_start"):
@@ -318,9 +321,11 @@ func _process(delta: float) -> void:
 		return
 	# A map with no picture yet gets one of its view a few seconds in (not a headless run's: it draws nothing)
 	since_load += delta
-	if since_load >= THUMBNAIL_AFTER and since_load - delta < THUMBNAIL_AFTER and not ui.is_open \
-			and DisplayServer.get_name() != "headless" and not ui.has_thumbnail():
-		take_thumbnail()
+	# (once a load, and of a map that streams its picture in, the Earth's tiles, once it has what its view takes)
+	if not pictured and since_load >= THUMBNAIL_AFTER and (not map.has_method("settled") or map.settled()):
+		pictured = true
+		if not ui.is_open and DisplayServer.get_name() != "headless" and not ui.has_thumbnail():
+			take_thumbnail()
 	# The view's clip planes and lens, and the fog's distance, as the frame's flight and the map's tick left the drone
 	# (this runs after both: process_priority): a surface map's loop or recenter rescales the world in its tick, and set
 	# before it, both were a loop's factor off for that frame
