@@ -389,6 +389,20 @@ impl References {
     /// over 0: the add-on stops past float64's range) and the iteration limit the zoom needs. Says if the reference
     /// changed.
     pub fn update(&mut self, below: &Fixed, units_per_height: f64, max_iterations: usize) -> Option<Handover> {
+        self.update_stepping(below, units_per_height, max_iterations, ORBIT_STEPS)
+    }
+
+    /// [`References::update`] with the next orbit iterated orbit_steps this frame where the add-on iterates
+    /// ORBIT_STEPS: a host's, to keep the orbit's share of a frame within a time of its own (a step costs with the
+    /// orbit's bits: 2000 of them 0.35 ms at a zoom of 1e10 and over 1 ms past 1e100 on an M1, several times that in
+    /// a headset). The decisions are the same ones, taken as many frames later as the orbit takes longer.
+    pub fn update_stepping(
+        &mut self,
+        below: &Fixed,
+        units_per_height: f64,
+        max_iterations: usize,
+        orbit_steps: usize,
+    ) -> Option<Handover> {
         let Some(reference) = self.reference.as_ref() else {
             self.replace_now(below, units_per_height, max_iterations);
             return Some(Handover::Replaced);
@@ -407,7 +421,7 @@ impl References {
             || precision_left < ORBIT_MARGIN / 2
             || (!reference.escaped && length - 1 < max_iterations);
         if let Some(job) = self.job.as_mut() {
-            if job.step(ORBIT_STEPS) {
+            if job.step(orbit_steps) {
                 let candidate = self.job.take().expect("the job");
                 if self.job_needed || candidate.values.len() >= length {
                     self.reference = Some(candidate);

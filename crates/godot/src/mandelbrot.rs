@@ -16,7 +16,8 @@
 //!
 //! Drawing: each pixel's c is a reference point's plus a small offset. The GPU iterates, in float32, only how far the
 //! pixel's orbit is from the reference orbit (perturbation, with Zhuoran's rebasing), and the reference orbit is
-//! iterated here exactly, in fixed point with enough bits for the zoom, ORBIT_STEPS a frame, and handed over as a
+//! iterated here exactly, in fixed point with enough bits for the zoom, ORBIT_STEPS a frame or as many as fit
+//! ORBIT_BUDGET of the frame's thread, and handed over as a
 //! float texture a complex number a texel. A search keeps looking for a longer-lived reference near the drone,
 //! SEARCH_STEPS a frame, iterating its candidates as offsets from the current reference (the engine's References: the
 //! add-on's, frame for frame). A reference taken is drawn by a few frames later, once its texture and skip-ahead tables
@@ -52,7 +53,8 @@ use crate::map::{Configs, Live, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::mandelbrot::{
-    CENTER_MARGIN, Fixed, Handover, MAX_ITERATIONS, Mapping, Orbit, References, SKIP_WIDTH, SkipTables, decimal, frexp,
+    CENTER_MARGIN, Fixed, Handover, MAX_ITERATIONS, Mapping, ORBIT_STEPS, Orbit, References, SKIP_WIDTH, SkipTables, decimal,
+    frexp,
     skip_tables,
 };
 use eternal_return_engine::numbers::ldexp;
@@ -763,6 +765,8 @@ pub struct ErMandelbrot {
     /// What the references did (Counts), and the worst times a frame of each kind took
     counts: Counts,
     worst: Worst,
+    /// How many steps of the next reference's orbit a frame iterates now (ORBIT_BUDGET's worth, ORBIT_STEPS at most)
+    orbit_steps: usize,
     spent: f64,
     ticks: u64,
     base: Base<Node3D>,
@@ -804,6 +808,11 @@ impl Timing {
         (self.worst, self.frames, self.over) = (self.worst.max(seconds), self.frames + 1, self.over + u64::from(seconds > 0.001));
     }
 }
+
+/// The frame's thread's time a frame for the next reference's orbit (s), and the fewest steps a frame iterates
+/// whatever they take (an orbit of 100,000 steps still lands within 17 s)
+const ORBIT_BUDGET: f64 = 0.0005;
+const ORBIT_STEPS_LEAST: usize = 100;
 
 /// The frame's thread's time on the floor: whole ticks, and of the references' a frame that searched, one that
 /// iterated the next orbit (with its last steps, when it was taken or dropped), one that made a reference at once
@@ -892,6 +901,7 @@ impl INode3D for ErMandelbrot {
             loops: 0,
             counts: Counts::default(),
             worst: Worst::default(),
+            orbit_steps: ORBIT_STEPS,
             spent: 0.0,
             ticks: 0,
             base,
@@ -1103,7 +1113,17 @@ impl ErMandelbrot {
         let below = mapping.c_at([p[0], p[1]]);
         let began = Instant::now();
         let (had_search, had_job) = (self.references.search.is_some(), self.references.job.is_some());
-        let change = self.references.update(&below, units_per_height, self.max_iterations);
+        let orbit_before = self.references.job.as_ref().map(|job| job.values.len());
+        let change = self.references.update_stepping(&below, units_per_height, self.max_iterations, self.orbit_steps);
+        // The next orbit's steps a frame kept to ORBIT_BUDGET of the frame's thread, by what this frame's took (the
+        // add-on's ORBIT_STEPS at most: a step costs with the orbit's bits, and a headset's cores are several times
+        // slower)
+        if let (Some(before), Some(after)) = (orbit_before, self.references.job.as_ref().map(|job| job.values.len()))
+            && after > before
+        {
+            let fits = (after - before) as f64 * ORBIT_BUDGET / began.elapsed().as_secs_f64().max(1e-9);
+            self.orbit_steps = ((0.5 * (self.orbit_steps as f64 + fits)) as usize).clamp(ORBIT_STEPS_LEAST, ORBIT_STEPS);
+        }
         let Some(reference) = self.references.reference.as_ref() else { return };
         let (searching, job) = (self.references.search.is_some(), self.references.job.is_some());
         let (counts, worst) = (&mut self.counts, &mut self.worst);

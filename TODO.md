@@ -16,8 +16,8 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [x] Mandelbrot: the reference search, the rainbow palette, filaments, color cycling (read from the map file).
 - [x] Mandelbrot settings in the panel (View tab, on a Mandelbrot map: palette, color density and speed, filament
   glow, smooth filaments, resolution, skip-ahead), saved per map.
-- [ ] Mandelbrot: the next reference's orbit off the frame's thread or in smaller chunks (deep in a hard dive its
-  frames take up to 3.9 ms where 1 ms is the budget).
+- [x] Mandelbrot: the next reference's orbit iterated as many steps a frame as fit half a millisecond (a hard
+  dive's orbit frames over 1 ms: 20 of 303 before, 1 of 334 after).
 - [x] Frames' view reach (arches of every size out to where the camera looks): behind a View Reach switch in
   View > Performance, off by default (some ten times the pieces: 54 to 37 frames a second on an M1 on a Penrose
   sphere, and on a smooth map two ticks over 50 ms: see item 3).
