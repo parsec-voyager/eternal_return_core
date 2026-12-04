@@ -1,8 +1,9 @@
-# The cube sphere map's 3D frames in the Godot host: what to call, what to keep, what's left
+# The sphere maps' 3D frames in the Godot host: what to call, what to keep, what's left
 
-## Done: the host draws them
+## Done: the host draws them, on both layouts
 
-`ErSphere` (`crates/godot/src/sphere.rs`) draws the cube's frames through `frames.rs`'s machinery, a third lattice kind
+`ErSphere` (`crates/godot/src/sphere.rs`) draws the cube's frames and the icosahedron's (below: "The icosahedron in the
+host") through `frames.rs`'s machinery, a third lattice kind
 beside a cells map's and a substitution rule's (`frames::Lattice::Sphere`): one `Frames::tick`, one level builder
 thread, one giant levels' thread, the same `due`, boundary, rising/sinking, instancing and giant meshes. What is the
 sphere's own:
@@ -24,16 +25,53 @@ sphere's own:
 The frames hang under a node of the map's (Blender's) axes, ticked about the drone's camera after `keep_world()`, and that
 node moved right before the frame is drawn (`follow_frames()`, `frame_pre_draw`) to where that camera is now, through
 `transform` if a test relabelled the world in between: they stand where the floor's shader draws the floor's lattice.
-`tools/sphere_map.py` carries a mesh map's `"frames"` and `"constants"."tunables"` into the sphere map (`--no-frames`
-leaves them out; `first_level` at least 1). The icosahedron's map with frames prints that they're left out, and flies.
+`tools/sphere_map.py` carries a mesh map's `"frames"` and `"constants"."tunables"` into the sphere map of either layout
+(`--no-frames` leaves them out; `first_level` at least 1).
 
 Verified: `godot/tests/sphere_frames_flight.gd` (40 loops down and back, pictures with a loop and a recenter checked the
-same), `tools/sphere_frames_compare.py` (each instanced level shown, built again by the add-on's `parts_sphere.Pieces`:
-the lattice point, posts, beams, unit and point), the sphere maps without frames and the surface maps' frames unchanged.
+same, a whole level's posts and beams checked to close up round the sphere), `tools/sphere_frames_compare.py` (each
+instanced level shown, built again by the add-on's `parts_sphere.Pieces` on the layout's chart: the lattice point,
+posts, beams, unit and point), the sphere maps without frames and the surface maps' frames unchanged.
+
+### The icosahedron in the host
+
+The sphere lattice kind serves both layouts with one copy of the scheduling (the tick, `due`, the boundary, the builder
+and giant threads, instancing, the giant meshes): what differs is the engine's calls, behind two small enums in
+`frames.rs` that match once on the layout. `Layout` (told by the world's text, as the add-on's: the icosahedron's starts
+with `ico`) gives what the tick asks with no world, the unit level (`n + LEVEL_SHIFT`: the cube's 1, the
+icosahedron's 0) and the first level's radius (`Cube::first_radius`, `Icosahedron::first_radius`). `SphereWorld` (the
+cube's `World` or `IcoWorld`, made from the text) and its `Placer` (`LazyPlacer` or `IcoLazyPlacer`) make the calls in
+a world: `cell_sizes`, `transform`, `build` (the layout's `Below`, `center` and `build`), `giants` (`sphere_giants::build`
+or `sphere_ico_giants::build`). `SphereKept`, the builder's and giant thread's `SphereWorlds` keep them by text, as for
+the cube. One `Icosahedron` for the process (`OnceLock`, as the `Cube`). `sphere.rs`'s frames are no longer the cube's
+only: `tick_frames` and `follow_frames` call the `Globe`'s `height`, `text`, `n` and `rho`. The cube's path is unchanged:
+its calls are the ones it made, moved behind the enum.
+
+Where the host parts from the add-on: an icosahedron's level is walked `ICO_TIE` (half a cell) further than the radius
+asked (the whole radius's ties, below), and its pieces keep the radius asked: `frames::due` builds a level again whose
+radius isn't the one it wants, and told the walk's it asked for every level every tick (found by the test: no shot
+settled). `tools/sphere_frames_compare.py` walks the add-on's levels as far.
+
+Flown (`sphere_ico_sierpinski`, `sphere_ico` the stars; Forward+ and Mobile): PASS, every shot settled; the globe's
+level 1 whole, 42 posts and 120 beams (the 12 corners where five meet and the 30 edges' middles), closed round the
+sphere; down to 2^120 and back, 20 instanced levels (58,580 pieces) and 6 to 8 giant levels (11,000 to 20,000 faces)
+from 2^30 on; the loops' and the recenters' pictures the same (0.00 to 0.04% of the pixels, but the globe's recenter's
+0.29%: the anchor leaves corner 0, where the cells measured are pinched, and a finer level is wanted, as the add-on's
+measure at the anchor wants it); the frames' tick at most 2.6 to 3.8 ms; dive and climb 28 and 34 fps (the stars' 23
+and 29) on Forward+, 43 and 59 (32 and 47) on Mobile, against 31 and 37 on the cube's Sierpinski map and 41 and 53
+without frames. The compare tool: every instanced level shown the add-on's, 247 of 247 in each of the four flights
+(lattice point, posts, beams, unit, point: near ones to 3e-16 of their size, the 21 to 24 exact ones by the fold's
+floats).
+
+A corner was dived onto too, by hand (a map whose drone starts straight over corner 0, taken down by
+`ErSphere.descend()`, not a committed test): every level built round the corner, 631 posts and 1810 beams a level (a
+face's 757 and 2172), settled at every depth, the same view at 2^6 and 2^30, every level the add-on's; from about 2^45
+on `descend()`'s float steps had drifted the point below off the corner, and the levels were a face's again.
 
 ## Still left
 
-- The icosahedron (`parts_ico.py`, below).
+- A committed test of a dive onto one of the icosahedron's 12 corners (the one above was by hand, and float steps leave
+  the corner at about 2^45: a host can't hold the drone nearer a corner than a float's rounding of its place, below).
 - Exact origins past a float's range for instanced levels: their point is the float of its decimals; a level whose point
   isn't a number in today's map is hidden (none met: the anchor follows the drone, so instanced levels are near it).
   The giant levels past 2^1024 are `sphere_giants`' and its tests'; the host flew 2^120.
@@ -172,4 +210,5 @@ differs from the cube:
   host; the vectors keep clear of that (a corner anchor in a world past 2^400 is recorded 2^(n - 120) units from the
   corner).
 - Not here: a trait over the two layouts (a host with both matches on the world once, at its sphere node), and the
-  scheduler glue round the kernels, which is the same as the cube's (above).
+  scheduler glue round the kernels, which is the same as the cube's (above). The Godot host does both in `frames.rs`
+  ("The icosahedron in the host", above).
