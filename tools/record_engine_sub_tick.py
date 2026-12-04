@@ -2,7 +2,11 @@
 (surface_substitution.FloorTick: _take(), given(), carry_out() and the tint of finish()) on the worlds of calls recorded
 in flight (the add-on's tools/probes/record_calls.py), as record_engine_giants.py has them.
 
-    <Blender's python> -I tools/record_engine_sub_tick.py vectors/engine/sub_tick.json <a built core's folder> [<the recorded calls' folder>]
+    <Blender's python> -I tools/record_engine_sub_tick.py [--smooth] vectors/engine/sub_tick.json <a built core's folder> [<the recorded calls' folder>]
+
+With --smooth, the runs of the smooth monkey (vectors/engine/sub_tick_smooth.json, on the map map_monkey_penrose.json): four
+runs of the same script, in a shallow world and in deep ones. The kept levels' windows are listed beside their hash (the hash
+leaves them out): a smooth chart's are the add-on's to a last bit or two, not to the bit.
 
 No Blender, and no flight: FloorTick._take() runs on a stand-in map object (the settings, the faces and the state
 are handed to it, the worker threads and the level objects are stood in for), with the drone moved tick by tick
@@ -30,6 +34,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
+SMOOTH = sys.argv[1] == "--smooth"
+if SMOOTH:
+    del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
 recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_calls")
 bg, SS, surface = engine_maps.load(core_folder)
@@ -39,6 +46,8 @@ schedule = sys.modules["eternal_return.schedule"]
 RUNS = [("plane_penrose", "plane_penrose_frames", [(694, 706)]),
         ("sphere_penrose", "sphere_penrose_frames", [(51, 63)]),
         ("darb_torus", "darb_torus_frames_deep", [(66, 93)])]
+if SMOOTH:
+    RUNS = [("monkey_penrose", "keep_tile_monkey_penrose", [(0, 9), (27, 42), (60, 75), (87, 93)])]
 # The map's settings (the add-on's defaults, but a map's own would do the same), and the sight a tick has round the drone
 # as a multiple of its height
 SETTINGS = {"window": 1.0, "focal": 1000.0, "half_width": 0.007, "radius": 12.0, "min_bar_px": 0.3, "fade": [0.3, 1.5], "outline": 0.25}
@@ -148,7 +157,7 @@ class Run:
     def __init__(self, name, faces, world):
         self.faces, self.texts, self.ticks = faces, [], []
         TICK[0] = 0
-        self.st = SS.State(0, f"record sub tick {name}")
+        self.st = SS.State(0, f"record sub tick {name}" + (f" {world.n}" if SMOOTH else ""))  # (a map's motion is its State's label's: one a run)
         self.world, self.world_index = world, None
         SS.faces_of = lambda obj, top: faces
         SS.state_of = lambda obj, top: self.st
@@ -167,8 +176,11 @@ class Run:
         words = []
         for d in sorted(levels):
             level = levels[d]
-            words += [int(d), len(level.face), len(level.roots), bits(level.window), bits(level.scale), engine_maps.level_hash(level, False)]
-        return {"count": len(levels), "lo": min(levels, default=0), "hi": max(levels, default=0), "hash": engine_maps.hash_words(words) if words else 0}
+            words += [int(d), len(level.face), len(level.roots)] + ([] if SMOOTH else [bits(level.window)]) + [bits(level.scale), engine_maps.level_hash(level, False)]
+        found = {"count": len(levels), "lo": min(levels, default=0), "hi": max(levels, default=0), "hash": engine_maps.hash_words(words) if words else 0}
+        if SMOOTH:
+            found["windows"] = [bits(levels[d].window) for d in sorted(levels)]
+        return found
 
     def tick(self, world, camera, sight, start):
         """One tick of the floor: the inputs, what FloorTick makes of them and the decisions, as the module's doc says"""

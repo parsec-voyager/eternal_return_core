@@ -12,6 +12,13 @@
 //! host does with the decisions: asks its workers (a build still waiting is rated again if its middle hasn't moved
 //! FRESH of its reach, else asked again in its place).
 //!
+//! sub_tick_smooth.json: the same script on the smooth monkey (a Penrose map on a subdivision surface: its chart made from
+//! the mesh by the supplier, each call of the tick made again whole at a `Stop::Need`), four runs (a shallow world, and deep
+//! ones n 27 to 93, 56 ticks), held the same way, to the bit: not a float of the tick came out apart (the measures, the
+//! decisions, the kept levels' windows too: the recorder lists them beside the hash, which leaves them out, so a
+//! tolerance could be used; none was needed). The tick is given the point below the drone the Python found; what it asks
+//! of the chart itself (a tile's place, the faces' places across sides) came out the same to the bit on these flights.
+//!
 //! Not held: a tick that draws a giant level by the edge (no flight here comes within a sight of a giant level's bar:
 //! rule_giants.rs holds the edge on 8 ticks that do, and this tick calls it as the add-on does), and the builds
 //! themselves (built.rs holds them).
@@ -99,14 +106,41 @@ fn finished(f: &Value, texts: &[&str]) -> Finished {
 
 /// Whether two floats are the same to the bit (NaN with NaN)
 fn same(got: f64, wanted: &Value) -> bool {
-    got.to_bits() == wanted.as_u64().unwrap()
+    got.to_bits() == float(wanted).to_bits()
+}
+
+/// Whether two points are, coordinate by coordinate
+fn points(got: [f64; 3], want: [f64; 3]) -> bool {
+    (0..3).all(|k| got[k].to_bits() == want[k].to_bits())
 }
 
 #[test]
 fn a_substitution_floors_tick_is_pythons() {
-    let data = read("sub_tick.json");
+    let found = replay("sub_tick.json", 3, false);
+    assert!(found.ticks >= 40 && found.asks >= 200 && found.writes >= 100 && found.recolors >= 1 && found.covered >= 1 && found.tints >= 5 && found.landed >= 100);
+}
+
+#[test]
+fn a_substitution_floors_tick_on_a_smooth_chart_is_pythons() {
+    let found = replay("sub_tick_smooth.json", 4, true);
+    assert!(found.ticks >= 50 && found.asks >= 500 && found.writes >= 50 && found.recolors >= 1 && found.tints >= 5 && found.landed >= 100);
+}
+
+struct Counted {
+    ticks: usize,
+    asks: usize,
+    writes: usize,
+    recolors: usize,
+    covered: usize,
+    tints: usize,
+    landed: usize,
+}
+
+/// A file of runs, each one fresh floor flown tick by tick, every tick held to the Python's
+fn replay(file: &str, least_runs: usize, smooth: bool) -> Counted {
+    let data = read(file);
     let runs = data["runs"].as_array().unwrap();
-    assert!(runs.len() >= 3);
+    assert!(runs.len() >= least_runs);
     let c = &data["constants"];
     let (fade_steps, fade_grain) = (c["fade_steps"].as_f64().unwrap(), c["fade_grain"].as_f64().unwrap());
     let tunables = tunables(c);
@@ -115,7 +149,7 @@ fn a_substitution_floors_tick_is_pythons() {
     for (number, run) in runs.iter().enumerate() {
         let name = run["map"].as_str().unwrap();
         let map = sub_map(name);
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let of = Map { rule: map.rule, mesh: &map.mesh, chart: &chart, search: &map.search, faces: &map.faces, corner_edges: &map.corner_edges, overbuilt: tunables.overbuilt };
         let hankin = &data["hankin"];
         let (outlined, _cores) = rule_motifs(map.rule, hankin["style"].as_str().unwrap(), float(&hankin["half_width"]), float(&hankin["outline"])).unwrap();
@@ -137,8 +171,8 @@ fn a_substitution_floors_tick_is_pythons() {
             landed += lands.len();
             let start = tick["start"].as_bool().unwrap();
             let sight = float(&tick["sight"]);
-            let ticked = floor
-                .tick(&mut motion, &sub, &levels, point(&tick["camera"]), settings(&data["settings"], sight, fade_steps, fade_grain), &tunables, now, now, start, true, lands)
+            let ticked = map
+                .asked(|| floor.tick(&mut motion, &sub, &levels, point(&tick["camera"]), settings(&data["settings"], sight, fade_steps, fade_grain), &tunables, now, now, start, true, lands.clone()))
                 .unwrap_or_else(|stop| panic!("{what}: {stop:?}"));
 
             // The tick as measured
@@ -152,19 +186,31 @@ fn a_substitution_floors_tick_is_pythons() {
             }
             for (field, got) in [("foot", m.foot), ("foot_soon", m.foot_soon), ("camera_soon", m.camera_soon)] {
                 let want = point(&wanted[field]);
-                assert!((0..3).all(|k| got[k].to_bits() == want[k].to_bits()), "{what}: {field}: {got:?} for {want:?}");
+                assert!(points(got, want), "{what}: {field}: {got:?} for {want:?}");
             }
 
             // The kept levels it leaves
             let kept = levels.all();
             let mut words = Vec::new();
             for (d, level) in &kept {
-                words.extend([*d as u64, level.tiles.len() as u64, level.roots.len() as u64, level.window.to_bits(), level.scale.to_bits(), level_hash(level, false)]);
+                // (on a smooth chart the windows are listed beside the hash, which leaves them out)
+                words.extend([*d as u64, level.tiles.len() as u64, level.roots.len() as u64]);
+                if !smooth {
+                    words.push(level.window.to_bits());
+                }
+                words.extend([level.scale.to_bits(), level_hash(level, false)]);
             }
             let wanted = &tick["kept"];
             assert_eq!(kept.len() as u64, wanted["count"].as_u64().unwrap(), "{what}: how many levels are kept");
             assert_eq!((kept.keys().next().copied().unwrap_or(0), kept.keys().next_back().copied().unwrap_or(0)), (wanted["lo"].as_i64().unwrap(), wanted["hi"].as_i64().unwrap()), "{what}: the kept levels' range");
             assert_eq!(if words.is_empty() { 0 } else { hash_words(&words) }, wanted["hash"].as_u64().unwrap(), "{what}: the kept levels' tiles, roots, windows and scales");
+            if smooth {
+                let windows = wanted["windows"].as_array().unwrap();
+                assert_eq!(kept.len(), windows.len(), "{what}: the kept levels' windows");
+                for ((d, level), window) in kept.iter().zip(windows) {
+                    assert!(same(level.window, window), "{what}: level {d}'s window: {} for {}", level.window, float(window));
+                }
+            }
             ticks += 1;
             assert_eq!(start, tick["first"].as_bool().unwrap(), "{what}: whether it's a start");
             if start {
@@ -192,7 +238,7 @@ fn a_substitution_floors_tick_is_pythons() {
                             && *coarse == want[3].as_bool().unwrap()
                             && same(*priority, &want[4])
                             && *urgent == want[5].as_bool().unwrap()
-                            && (0..3).all(|k| center[k].to_bits() == at[k].to_bits())
+                            && points(*center, at)
                             && same(*reach, &want[7])
                     }
                     _ => false,
@@ -217,7 +263,7 @@ fn a_substitution_floors_tick_is_pythons() {
                         let want = &asked[ask_at];
                         ask_at += 1;
                         assert_eq!(d, want[0].as_i64().unwrap(), "{what}: the level asked");
-                        let got = levels.wanted_window(&of, &here, d, center, 0.25 * reach, now).unwrap();
+                        let got = map.asked(|| levels.wanted_window(&of, &here, d, center, 0.25 * reach, now)).unwrap();
                         assert!(same(got, &want[1]), "{what}: level {d}'s tiles wanted out to {got:e} for {:e}", float(&want[1]));
                         let near = floor.floor.jobs.iter().find(|(e, _)| *e == d).map(|(_, job)| job.center);
                         let norm = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
@@ -238,13 +284,13 @@ fn a_substitution_floors_tick_is_pythons() {
             assert_eq!(ask_at, asked.len(), "{what}: how many levels asked");
 
             // finish(): each level placed, the tint, the levels with objects
-            let finish = floor.finish(&sub, &levels, &decided.wanted, decided.covered).unwrap_or_else(|stop| panic!("{what}: {stop:?}"));
+            let finish = map.asked(|| floor.finish(&sub, &levels, &decided.wanted, decided.covered)).unwrap_or_else(|stop| panic!("{what}: {stop:?}"));
             let wanted = &tick["finish"];
             let places = wanted["places"].as_array().unwrap();
             assert_eq!(finish.places.len(), places.len(), "{what}: how many levels placed");
             for (got, want) in finish.places.iter().zip(places) {
                 let at = point(&want[1]);
-                assert!(got.0 == want[0].as_i64().unwrap() && (0..3).all(|k| got.1[k].to_bits() == at[k].to_bits()) && same(got.2, &want[2]), "{what}: a level placed: {got:?} for {want}");
+                assert!(got.0 == want[0].as_i64().unwrap() && points(got.1, at) && same(got.2, &want[2]), "{what}: a level placed: {got:?} for {want}");
             }
             let tint = if wanted["tint"].is_null() { None } else { Some((wanted["tint"][0].as_i64().unwrap(), wanted["tint"][1].as_bool().unwrap())) };
             assert_eq!(finish.tint.map(|(d, (strip, _))| (d, strip)), tint, "{what}: the tint");
@@ -258,5 +304,5 @@ fn a_substitution_floors_tick_is_pythons() {
         "{} runs, {ticks} ticks ({starts} starts, {worlds_placed} in the second world, {covered} with a bar holding the view, {tints} tinted): {asks} asks, {writes} writes, {recolors} recolors, {frees} levels let go, {cancels} builds cancelled, {landed} builds landed",
         runs.len()
     );
-    assert!(ticks >= 40 && asks >= 200 && writes >= 100 && recolors >= 1 && covered >= 1 && tints >= 5 && landed >= 100);
+    Counted { ticks, asks, writes, recolors, covered, tints, landed }
 }
