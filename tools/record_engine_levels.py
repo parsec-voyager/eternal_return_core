@@ -3,7 +3,10 @@ Python (surface_substitution.State with tiles(), kept(), kept_levels(), want_til
 worlds of calls recorded in flight (the add-on's tools/probes/record_calls.py: each keep_near call carries its world,
 the map's faces, a window and the point below). No Blender: the store touches none of it.
 
-    <Blender's python> -I tools/record_engine_levels.py vectors/engine/levels.json <a built core's folder> [<the recorded calls' folder>]
+    <Blender's python> -I tools/record_engine_levels.py [--smooth] vectors/engine/levels.json <a built core's folder> [<the recorded calls' folder>]
+
+With --smooth, the runs of the smooth monkey (levels_smooth.json; its map is vectors/engine/map_monkey_penrose.json, written by
+engine_maps.py) and nothing else: the other files are the flat runs', which this doesn't write.
 
 Writes each map's whole surface beside it (map_<name>.json: tools/engine_maps.py) and levels.json: runs, each a fresh
 store walked through a script of asks in two of a map's worlds (the first of them the recorded call's own level,
@@ -21,6 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
+SMOOTH = sys.argv[1] == "--smooth"
+if SMOOTH:
+    del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
 recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_calls")
 bg, SS, surface = engine_maps.load(core_folder)
@@ -30,6 +36,8 @@ RUNS = [("plane_penrose", "plane_penrose_frames", [(694, 706), (706, 715)]),
         ("sphere_penrose", "sphere_penrose_frames", [(3, 9), (18, 24), (24, 33)]),
         ("darb_torus", "darb_torus_frames", [(6, 9)]),
         ("darb_torus", "darb_torus_frames_deep", [(30, 66)])]
+if SMOOTH:
+    RUNS = [("monkey_penrose", "keep_tile_monkey_penrose", [(0, 9), (9, 27), (42, 60), (75, 87), (87, 93)])]
 # The script's finer levels' windows, as a share of what it asks elsewhere: a shallow Darb-i Imam level two down is
 # millions of tiles in a window that wide (72 times as many a level)
 FINE = {"darb_torus_frames": 0.3}
@@ -164,7 +172,7 @@ for name, folder, pairs in RUNS:
         level, (world, faces, _centers, window, center), _kwargs = bg.loads(call["before"])
         worlds.setdefault(world.n, (world, faces, center, window, int(level.d)))
     for n, then in pairs:
-        if name not in written:
+        if name not in written and not SMOOTH:
             written.add(name)
             engine_maps.write_map(SS, os.path.join(os.path.dirname(os.path.abspath(out)), f"map_{name}.json"), worlds[n][0], worlds[n][1])
         run = Run(name, worlds[n][1])

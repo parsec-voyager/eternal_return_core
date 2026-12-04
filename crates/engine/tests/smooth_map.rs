@@ -39,8 +39,8 @@ fn the_monkeys_bounds_from_its_mesh_are_the_add_ons() {
     };
     let faces = map.mesh.len();
     let each = [
-        ("sigma_lo", apart("sigma_lo", &found.sigma_lo, &sub_map::floats(&data["sigma_lo"]), 1e-9)),
-        ("sigma_hi", apart("sigma_hi", &found.sigma_hi, &sub_map::floats(&data["sigma_hi"]), 1e-9)),
+        ("sigma_lo", apart("sigma_lo", &found.sigma_lo, &sub_map::floats(&data["mesh_sigma_lo"]), 1e-9)),
+        ("sigma_hi", apart("sigma_hi", &found.sigma_hi, &sub_map::floats(&data["mesh_sigma_hi"]), 1e-9)),
         ("bend", apart("bend", &found.bend, &sub_map::floats(&data["bend"]), 1e-9)),
         ("middle", apart("middle", &found.middle.concat(), &sub_map::floats(&data["ball_middle"]), 1e-9)),
         ("radius", apart("radius", &found.radius, &sub_map::floats(&data["ball_radius"]), 1e-9)),

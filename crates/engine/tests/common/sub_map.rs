@@ -180,7 +180,7 @@ pub fn sub_map(name: &str) -> SubMap {
     let bend = floats(&data["bend"]);
     // A smooth map: the bounds are the chart's own (the file's), its chart and the search's polynomials made from the mesh
     let smooth = data.get("chart").is_some();
-    let (sigma_lo, sigma_hi) = if smooth { (floats(&data["sigma_lo"]), floats(&data["sigma_hi"])) } else { (chart.sigma_lo.clone(), chart.sigma_hi.clone()) };
+    let (sigma_lo, sigma_hi) = if smooth { (floats(&data["mesh_sigma_lo"]), floats(&data["mesh_sigma_hi"])) } else { (chart.sigma_lo.clone(), chart.sigma_hi.clone()) };
     let mesh = Mesh::new(corners.clone(), sigma_lo, sigma_hi, bend.clone()).unwrap();
     let clip = data["clip"].as_bool().unwrap();
     let shapes = data["shapes"].as_array().unwrap();

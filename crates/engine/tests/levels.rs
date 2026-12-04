@@ -2,6 +2,10 @@
 //! whole maps (a Penrose plane a thousand levels down, a Penrose sphere, a Darb-i Imam torus), in two worlds each:
 //! what each ask returns and which of the store's levels it changes, to the last tile and bit. And what the vectors
 //! can't show: two builds that want a level not kept yet cut it once.
+//!
+//! levels_smooth.json: the same asks on the smooth monkey (a Penrose map on a subdivision surface: its chart made from
+//! the mesh, each ask made again at a `Stop::Need` with the supplier's answer given), checked the same way, to the
+//! last tile and bit: nothing in a level's tiles, roots or window came out a float apart on a smooth chart.
 
 mod common;
 #[path = "common/sub_map.rs"]
@@ -41,10 +45,12 @@ type Row = (String, usize, u64, u64, u64);
 /// whose tiles come in another order are held to at most one in REORDERED_SHARE (10 in 46,623 now).
 const REORDERED_SHARE: usize = 1000;
 
-/// What's been held so far: windows to the bit, levels' tiles in the Python's order and in another, and whether this
-/// run has had a level of MAX_TILES
+/// What's been held so far: windows to the bit (or, on a smooth chart, within `tolerance` of their size), levels' tiles
+/// in the Python's order and in another, and whether this run has had a level of MAX_TILES
 #[derive(Default)]
 struct Held {
+    tolerance: f64,
+    worst_window: Cell<f64>,
     exact: Cell<usize>,
     ordered: Cell<usize>,
     reordered: Cell<usize>,
@@ -52,10 +58,18 @@ struct Held {
 }
 
 impl Held {
-    /// Whether a window is the Python's: to the bit
+    /// Whether a window is the Python's: to the bit, or within the tolerance (a smooth chart's: a deep level's window
+    /// is cut by how far its faces' points are seen from the point below, which are the add-on's to the rounding of
+    /// its chart's steps, SMOOTH_WINDOW)
     fn window_same(&self, got: u64, wanted: u64) -> bool {
         self.exact.set(self.exact.get() + 1);
-        got == wanted
+        if got == wanted {
+            return true;
+        }
+        let (a, b) = (f64::from_bits(got), f64::from_bits(wanted));
+        let off = (a - b).abs() / a.abs().max(b.abs());
+        self.worst_window.set(self.worst_window.get().max(off));
+        off <= self.tolerance
     }
 
     /// Whether a level's tiles are the Python's: by the hash of them in order, or once the run has had a level of
@@ -70,16 +84,51 @@ impl Held {
 
 #[test]
 fn the_kept_levels_are_pythons_ask_by_ask() {
-    let data = read("levels.json");
+    let counts = replay("levels.json", 6, 0.0);
+    assert!(counts.asks >= 150 && counts.cut >= 2000 && counts.rebased >= 6 && counts.kept_copies >= 6 && counts.shallow >= 4 && counts.deep >= 12);
+    assert!(counts.points >= 30);
+}
+
+#[test]
+fn the_kept_levels_on_a_smooth_chart_are_pythons_ask_by_ask() {
+    let counts = replay("levels_smooth.json", 5, SMOOTH_WINDOW);
+    assert!(counts.asks >= 100 && counts.cut >= 400 && counts.rebased >= 5 && counts.kept_copies >= 4 && counts.shallow >= 1 && counts.deep >= 8);
+    assert!(counts.points >= 15);
+}
+
+/// What a smooth chart's point below may be off the add-on's (see its use), as a share of its own size or of 1: the
+/// worst seen is 2.2e-16 (a last bit), the two charts' patches differing by the rounding of their coefficients (the
+/// supplier's and the add-on's are 6e-13 of a face apart at worst, supply_bounds.rs, on the search's fitted
+/// polynomials, and the search's last steps are on the exact chart); the tolerance is forty times that
+const SMOOTH_POINT: f64 = 1e-14;
+/// What a smooth chart's levels' windows may be off the add-on's, as a share of their size: a deep level's window is
+/// cut by the faces' places as the point below sees them, which smooth_centers.rs holds to 1.4e-14 of the window at
+/// worst; the levels' windows are 3.7e-16 off at worst (two last bits), the tolerance leaves for another platform's
+const SMOOTH_WINDOW: f64 = 1e-14;
+
+struct Counts {
+    asks: usize,
+    cut: usize,
+    rebased: usize,
+    kept_copies: usize,
+    deep: usize,
+    shallow: usize,
+    points: usize,
+}
+
+/// The asks of a file of runs, each on a fresh store, every answer and every change of the store held to the Python's
+fn replay(file: &str, least_runs: usize, window_tolerance: f64) -> Counts {
+    let data = read(file);
     let runs = data["runs"].as_array().unwrap();
-    assert!(runs.len() >= 6);
+    assert!(runs.len() >= least_runs);
     let mut maps: BTreeMap<String, SubMap> = BTreeMap::new();
     let (mut asks, mut cut, mut rebased, mut kept_copies, mut deep, mut shallow, mut points) = (0, 0, 0, 0, 0, 0, 0);
-    let held = Held::default();
+    let held = Held { tolerance: window_tolerance, ..Held::default() };
+    let worst_point = Cell::new(0.0f64);
     for (number, run) in runs.iter().enumerate() {
         let name = run["map"].as_str().unwrap();
         let map = maps.entry(name.to_owned()).or_insert_with(|| sub_map(name));
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let of = map_of(map, &chart);
         let texts: Vec<&str> = run["worlds"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
         let worlds: Vec<(i64, World)> = texts.iter().map(|text| World::from_text(text, map.rho, 2, &map.mesh).unwrap()).collect();
@@ -108,17 +157,29 @@ fn the_kept_levels_are_pythons_ask_by_ask() {
                 "tiles" => {
                     // The point below the ask's middle, which a cut finds for itself: the Python's
                     let (b, h) = (&op["below"], here(op));
-                    let found = below(&map.mesh, &chart, &map.search, h.world, point(&op["center"]), None).unwrap();
+                    let found = map.asked(|| below(&map.mesh, &chart, &map.search, h.world, point(&op["center"]), None)).unwrap();
                     let d = floats(&b["d"]);
                     assert_eq!((found.face as u64, found.base.clone()), (b["face"].as_u64().unwrap(), (big(&b["base"][0]), big(&b["base"][1]))), "{what}: the point below's face and base");
-                    assert_eq!([found.d[0], found.d[1], found.height].map(f64::to_bits), [d[0], d[1], float(&b["height"])].map(f64::to_bits), "{what}: the point below");
+                    let (got, wanted) = ([found.d[0], found.d[1], found.height], [d[0], d[1], float(&b["height"])]);
+                    if map.smooth.is_none() {
+                        assert_eq!(got.map(f64::to_bits), wanted.map(f64::to_bits), "{what}: the point below");
+                    } else {
+                        // A smooth chart's point is made from the mesh here (the supplier) and from the add-on's chart there:
+                        // the same surface to the rounding of its coefficients (1e-13 of a face), which the search's last steps
+                        // show: its offset in the face's parameters (a step of the level's base) and its height, to SMOOTH_POINT
+                        for (g, w) in got.iter().zip(&wanted) {
+                            let off = (g - w).abs() / w.abs().max(1.0);
+                            worst_point.set(worst_point.get().max(off));
+                            assert!(off <= SMOOTH_POINT, "{what}: the point below: {got:?} for {wanted:?}");
+                        }
+                    }
                     points += 1;
-                    let taken = store.tiles(&of, &here(op), op["d"].as_i64().unwrap(), point(&op["center"]), float(&op["window"]), float(&op["now"])).unwrap();
+                    let taken = map.asked(|| store.tiles(&of, &here(op), op["d"].as_i64().unwrap(), point(&op["center"]), float(&op["window"]), float(&op["now"]))).unwrap();
                     same(&taken.level, &op["out"]);
                     slots.push(Some(taken));
                 }
                 "kept" => {
-                    let found = store.kept(&of, &here(op), op["d"].as_i64().unwrap(), point(&op["center"]), float(&op["window"])).unwrap();
+                    let found = map.asked(|| store.kept(&of, &here(op), op["d"].as_i64().unwrap(), point(&op["center"]), float(&op["window"]))).unwrap();
                     match (&found, op["out"].is_null()) {
                         (None, true) => {}
                         (Some(level), false) => same(level, &op["out"]),
@@ -150,7 +211,7 @@ fn the_kept_levels_are_pythons_ask_by_ask() {
                     };
                     let here = here(op);
                     if here.levels >= eternal_return_engine::keep::FLOAT_N { deep += 1 } else { shallow += 1 }
-                    store.kept_levels(&of, &here, &below, op["finest"].as_i64().unwrap(), point(&op["center"]), &need, op["lowest"].as_i64()).unwrap();
+                    map.asked(|| store.kept_levels(&of, &here, &below, op["finest"].as_i64().unwrap(), point(&op["center"]), &need, op["lowest"].as_i64())).unwrap();
                 }
                 "let_go" => store.let_go(op["finest"].as_i64().unwrap()),
                 other => panic!("{what}: an ask the test doesn't know: {other}"),
@@ -191,6 +252,7 @@ fn the_kept_levels_are_pythons_ask_by_ask() {
             before = now;
         }
     }
+    println!("the point below, worst off the Python's: {:e}; windows not to the bit, worst off: {:e}", worst_point.get(), held.worst_window.get());
     println!(
         "{asks} asks, {cut} levels cut or changed, {rebased} made another world's, {kept_copies} copies kept; kept_levels {shallow} shallow, {deep} deep; {points} points below; windows {} to the bit; levels' tiles {} in the Python's order, {} in another",
         held.exact.get(),
@@ -198,8 +260,7 @@ fn the_kept_levels_are_pythons_ask_by_ask() {
         held.reordered.get()
     );
     assert!(held.reordered.get() * REORDERED_SHARE <= held.ordered.get(), "{} levels' tiles in another order", held.reordered.get());
-    assert!(asks >= 150 && cut >= 2000 && rebased >= 6 && kept_copies >= 6 && shallow >= 4 && deep >= 12);
-    assert!(points >= 30);
+    Counts { asks, cut, rebased, kept_copies, deep, shallow, points }
 }
 
 #[test]

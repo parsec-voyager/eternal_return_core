@@ -145,7 +145,7 @@ def write_map(SS, path, world, faces, more=None):
         # the test holds the supplier's own to (the search itself runs on the supplier's: the host's does too)
         every = 8
         patches = np.asarray(top.chart._search_patches(), dtype=float).reshape(count, -1)
-        data.update(chart=top.chart_name, sigma_lo=B(top.sigma_lo), sigma_hi=B(top.sigma_hi), ball_middle=B(top.middle),
+        data.update(chart=top.chart_name, mesh_sigma_lo=B(top.sigma_lo), mesh_sigma_hi=B(top.sigma_hi), ball_middle=B(top.middle),
                     ball_radius=B(top.radius), order=int(top.chart.order),
                     search_every=every, search_sample=B(patches[::every]))
     data.update(labels_of(faces))
