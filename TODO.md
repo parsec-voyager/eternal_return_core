@@ -23,11 +23,12 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   sphere, and on a smooth map two ticks over 50 ms: see item 3).
 - [x] Headset build with all of the above installed (4 December, 14:13): every map loads and shows something
   (`tests/xr_maps.gd`); warm, dives at 73 frames a second on both fractal maps, the Mandelbrot and the planet sphere.
-- [ ] The fractal maps and the planet looked at in the headset (its pictures over adb came out black with it off a
-  head: seen by wearing it, or from a screenshot taken in it).
-- [ ] The smooth maps' dives in the headset read again with it cool (warm, at 46 to 50 C: the smooth Penrose
-  monkey 72 and 64.5 on two runs, the smooth Darb-i Imam torus 70 and 69 with stretches at 45 on both, its frame
-  time mostly under budget).
+- [x] The fractal maps, both planet spheres and the Mandelbrot seen in the headset's own pictures, each in a dive at
+  72 to 73 frames a second (pictures over adb are black once the headset has lain awake for hours: taken soon after
+  it's unlocked, they're right).
+- [x] The smooth maps' dives in the headset read cool (40 to 41 C, GPU level 4 to 5): the smooth Darb-i Imam torus
+  72 with no dips, the smooth Penrose monkey 72 (a few seconds at 64 to 69). The stretches at 45 seen warm were the
+  headset's own throttle (GPU level 3 at 46 to 50 C).
 - [x] Planet image on the headset (`tools/quest_planet.sh`: its pyramid, 521 MB, in the app's storage; the cube
   planet sphere dives at 73 frames a second).
 
@@ -70,9 +71,12 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 4. Plane maps' slow start in the headset
 
-- [~] Mostly gone on the 4 December build: three plane maps start at 72 frames a second in the headset and a plane
-  dive holds 71 (they started at 38 to 63 before the mesh upload and CPU fixes of that day). Still slow 8 s after
-  loading, in a pass over every map: the plane of triangles at 53, the 2 x 2 strapwork plane at 69.
+- [~] Mostly gone on the 4 December build: the 3 x 3 Inferno plane and the Penrose plane start at 72 frames a
+  second (plane maps started at 38 to 63 before the mesh upload and CPU fixes of that day).
+- [ ] The plane of triangles is slow throughout, cool: 63.5 at its start and 54 in a dive, its frame 13 to 15 ms
+  (347 meshes drawn).
+- [ ] The 2 x 2 strapwork plane's start: 67 cool on the afternoon's build where the noon build read 72 warm. A
+  change in the build, or the headset tracking after being handled: not known yet.
 
 ## 5. Pointed throttle on the Quest controllers
 
