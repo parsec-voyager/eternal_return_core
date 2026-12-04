@@ -244,7 +244,7 @@ impl Number for RBig {
 }
 
 /// A 3 x 3 matrix's inverse (rows), by its adjugate: with fractions, exactly.
-fn inverse<N: Number>(m: &[[N; 3]; 3]) -> [[N; 3]; 3] {
+pub(crate) fn inverse<N: Number>(m: &[[N; 3]; 3]) -> [[N; 3]; 3] {
     let [[a, b, c], [d, e, f], [g, h, i]] = m;
     let (ca, cb, cc) = (e.times(i).less(&f.times(h)), f.times(g).less(&d.times(i)), d.times(h).less(&e.times(g)));
     let det = a.times(&ca).plus(&b.times(&cb)).plus(&c.times(&cc));
@@ -294,7 +294,7 @@ fn cut_to_window<N: Number>(mut polygon: Vec<[N; 3]>, half: &N) -> Result<Vec<[N
 /// (the camera's place less its float, so the corners from it are as good as floats get); only a face reaching far
 /// past it cut in the numbers themselves. The corners are scaled to map units before they're floats: a giant
 /// piece's own units can be far past a float's range, the window's corners never.
-fn window_faces<N: Number>(kind: &Kind, u: &[N; 3], half: &N, size: &N) -> Result<Vec<(Vec<V3>, i64)>, BadPiece> {
+pub(crate) fn window_faces<N: Number>(kind: &Kind, u: &[N; 3], half: &N, size: &N) -> Result<Vec<(Vec<V3>, i64)>, BadPiece> {
     let u_float = [u[0].float(), u[1].float(), u[2].float()];
     let half_float = half.float();
     let size_float = size.float();

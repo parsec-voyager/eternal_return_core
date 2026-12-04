@@ -173,32 +173,34 @@ pub(crate) fn window_tolerance(place: V3, size: f64, local: V3) -> f64 {
     FLOAT_ERROR * (norm(place) + size + norm(local))
 }
 
+/// How far the camera (local: the level's own units from the point laid out round) is outside a laid-out piece (kind,
+/// frame, size and place in the same units), negative inside: in the piece's own units, through its frame's inverse (a
+/// beam's needn't be a rotation), against its kind's solids, times its size; infinite for a frame that is singular
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub(crate) fn piece_distance(shape: &Shape, kind: u8, f: [f64; 9], size: f64, place: V3, local: V3) -> f64 {
+    let d = [local[0] - place[0], local[1] - place[1], local[2] - place[2]];
+    let det = f[0] * (f[4] * f[8] - f[5] * f[7]) - f[1] * (f[3] * f[8] - f[5] * f[6]) + f[2] * (f[3] * f[7] - f[4] * f[6]);
+    if !(det.abs() > 1e-12) {
+        return f64::INFINITY;
+    }
+    let solve = |col: usize| {
+        let mut g = f;
+        for r in 0..3 {
+            g[3 * r + col] = d[r];
+        }
+        (g[0] * (g[4] * g[8] - g[5] * g[7]) - g[1] * (g[3] * g[8] - g[5] * g[6]) + g[2] * (g[3] * g[7] - g[4] * g[6])) / det / size
+    };
+    let x = [solve(0), solve(1), solve(2)];
+    shape.kinds[kind as usize].prisms.iter().map(|p: &Prism| p.distance(x)).fold(f64::INFINITY, f64::min) * size
+}
+
 /// Which of a level's laid-out pieces are within window (map units) of the camera (parts.window_rows()): the camera
 /// local (the level's own units from the point laid out round) against each piece's solids, in its own units
 pub(crate) fn window_rows(shape: &Shape, pieces: &Pieces, local: V3, window: f64) -> Vec<usize> {
     let mut rows = Vec::new();
     for (n, &kind) in pieces.kinds.iter().enumerate() {
         let (f, size, place) = (pieces.frames[n], pieces.sizes[n], pieces.places[n]);
-        let d = [local[0] - place[0], local[1] - place[1], local[2] - place[2]];
-        // The camera in the piece's own units: through its frame's inverse (a beam's needn't be a rotation)
-        let det = f[0] * (f[4] * f[8] - f[5] * f[7]) - f[1] * (f[3] * f[8] - f[5] * f[6])
-            + f[2] * (f[3] * f[7] - f[4] * f[6]);
-        let distance = if det.abs() > 1e-12 {
-            let solve = |col: usize| {
-                let mut g = f;
-                for r in 0..3 {
-                    g[3 * r + col] = d[r];
-                }
-                (g[0] * (g[4] * g[8] - g[5] * g[7]) - g[1] * (g[3] * g[8] - g[5] * g[6])
-                    + g[2] * (g[3] * g[7] - g[4] * g[6]))
-                    / det
-                    / size
-            };
-            let x = [solve(0), solve(1), solve(2)];
-            shape.kinds[kind as usize].prisms.iter().map(|p: &Prism| p.distance(x)).fold(f64::INFINITY, f64::min) * size
-        } else {
-            f64::INFINITY
-        };
+        let distance = piece_distance(shape, kind, f, size, place, local);
         let tolerance = window_tolerance(place, size, local);
         if distance.abs() <= window / pieces.scale + tolerance {
             rows.push(n);

@@ -44,6 +44,8 @@
 //!   arithmetic that is Python's to the last digit: what a giant level's pieces next to the drone stand on.
 //! - [`sphere_world`]: a cube sphere map's world (its anchor, fold and charts kept) and placement: the surface's
 //!   offsets, heights and ray hits from the anchor, the nearest lattice point, recenters, dives and climbs.
+//! - [`sphere_giants`]: the cube sphere map's giant frames levels: the pieces reaching a window round the camera, in floats
+//!   or with digits, and cut to it.
 //! - [`sphere_pieces`]: the cube sphere map's 3D frames level built round a lattice point: the cube's lattice walked and
 //!   placed on the sphere, the pieces laid out on it, and the point's place in the map (decimals where floats can't).
 //! - [`sphere_sierpinski`]: the sphere maps' Sierpinski motifs (the cube's carpet, the icosahedron's gasket): each
@@ -108,6 +110,7 @@ pub mod smooth;
 pub mod solids;
 pub mod sphere_chart;
 pub mod sphere_exact;
+pub mod sphere_giants;
 pub mod sphere_ico;
 pub mod sphere_pieces;
 pub mod sphere_plan;
