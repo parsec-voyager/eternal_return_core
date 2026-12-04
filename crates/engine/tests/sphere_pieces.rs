@@ -117,6 +117,9 @@ fn the_cube_is_the_adds_ons() {
     assert_eq!(sp::DISTORTION_LIMIT.to_bits(), c["DISTORTION_LIMIT"].as_u64().unwrap());
     assert_eq!(sp::SAG.to_bits(), c["SAG"].as_u64().unwrap());
     assert_eq!(sp::GLOBAL_POINTS, c["GLOBAL_POINTS"].as_f64().unwrap());
+    // One cube is shared by every builder thread (the spec says so)
+    fn shared<T: Send + Sync>() {}
+    shared::<Cube>();
     let cube = Cube::new();
     let faces: Vec<Vec<u64>> = all["cube"]["corners"]
         .as_array()
