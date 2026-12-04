@@ -424,13 +424,119 @@ DONE (`lib.rs`, `workers.rs`: about 150 lines). As built:
   `dive_cost.gd` and this test run at the start), every surface the host uploads waits for the renderer, 10 to 24 ms
   of the tick on this Mac, on a cells map as on a rule's: main.gd doesn't run it, so a flight there pays it.
 
-### 11. Frames on substitution maps (about 700 lines engine, 250 Godot): after the floors fly
+### 11. Frames on substitution maps (engine DONE, 650 lines; Godot about 250, later)
 
-`parts_substitution.py`: `SubstitutionPieces` (the level's lattice by `near::lattice_near`, laid out by
-`layout`), `built_pieces`, `tiles_pieces`, `levels_pieces` / `giant_levels_pieces` / `giant_faces` /
-`core_ring_faces` (giant windows: `pieces::giant_pieces`), `SubstitutionLattice` (the lattice point below). The
-kernels are ported (`near.json`, `pieces.json`); the builds as whole calls and the Godot `frames.rs` path for a
-rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_tiles("parts", ..)`).
+`parts_substitution.py`: `SubstitutionPieces` (the level's lattice by `near::lattice_near`, laid out by `layout`),
+`built_pieces`, `tiles_pieces`, `levels_pieces` / `giant_levels_pieces` / `giant_faces` / `core_ring_faces` (giant
+windows: `pieces::giant_pieces`), `SubstitutionLattice` (the lattice point below). It reads the same kept levels as the
+floor (`want_tiles("parts", ..)`: pieces 1-5).
+
+ENGINE SIDE, as built (`sub_pieces.rs` 400 lines, `sub_giants.rs` 245, 8 lines in `mesh.rs` and `mesh_giants.rs`):
+
+`sub_pieces`: one frames level built round the corner nearest the foot, in one call.
+- `lattice(rule, &mesh::Mesh, &faces::Faces, Option<&Labels>) -> near::Mesh`: the tables `near::lattice_near` needs of
+  the map (the add-on's `core_lattice()`: `topology_arrays`, `Prototiles`, `Atlas`), made once at load: a rhomb mesh's
+  (quads, `Rhombs`: the prototiles' corners and legs by pose, the faces' sides and each edge's and vertex's home face,
+  `Mesh::quad_sides()` in `mesh.rs`) or, where the rule's tiles are cut to the faces (`frames.clip`), a girih mesh's
+  (`Girih`: the prototiles' corners and directions, and the faces joined into groups with the gluings between them, by
+  the faces' labels). `Labels { turn, first }` are each face's frame's turn in the tiling's plane and its first
+  corner's label there.
+- `build(&levels::Map, &near::Mesh, &Levels, &levels::Here, &Solids, posts, beams, d, center, radius, cell, now) ->
+  Result<Built, Stop>`: `Built { pieces: mesh_pieces::Pieces, laid: Laid, corner: (face, ring offset) }`. The level's
+  tiles from the kept levels covering `tiles_window(radius, cell)` round `center` (a whole level, radius infinite:
+  `whole_level`, cut from the faces, never kept), re-rooted (`REROOT` = 64), `near::lattice_near` out to `radius + 2`
+  cells, the corner nearest `center` (= the foot) as the middle, the posts and beams laid out within `radius` of the
+  mean step from it, the copy given back to the store (`keep_copy`). `pieces` is what a cells map's
+  `mesh_pieces::build` gives (kinds posts first, places, sizes, frames, ups, tops, distance points, center frame,
+  `origin` = the middle corner's map place in the world's own units, `scale` = map units a level unit): the same
+  instancing, the same `frames::due` fields (`origin + scale * center.0`, `up`, `scale * center.2`). The lattice point
+  below the drone is `built.corner` (and `pieces.origin`), or `lay`'s `Built` for a level cut elsewhere.
+- Free functions the host takes the numbers of a build from: `want()` (registers the build's need with the kept levels:
+  `Levels::want_tiles("parts", ..)`, call it where the add-on's `pieces_job()` does, before queuing the build),
+  `cell_size(rule, rho, edge, levels, d)` (`edge` = `Bilinear::edge_size(face)` of the world's face for the builds and the
+  windows, of the point below's for `level_windows`), `tiles_window`, `first_radius(rule, levels, faces, level, build,
+  wanted, FIRST_REACH)` (infinite while the level is whole: `WHOLE_POINTS` corners and `levels < FLOAT_N`),
+  `level_step(rule)` (Penrose 2, Darb-i Imam 1).
+- Verified: `tools/record_engine_sub_pieces.py` -> `vectors/engine/sub_pieces.json` (245 kB), `tests/sub_pieces.rs`. No
+  Blender: the add-on's `SubstitutionPieces` on tiles cut anew by its own store, over the arguments of the builds recorded in
+  flight (`~/blender_tests/recorded_calls/near_*`). 23 builds: Penrose plane (n 694-733 deep; n 6, 11 and 0 made here: the
+  plane has one face and every recorded world of it is deep), Penrose sphere (n 0 to 888), Darb-i Imam torus (n 0 to 231),
+  radii 10, 14, 32 and whole levels (4): 42,370 posts and 78,330 beams. The lattice tables the engine makes of each map's
+  file are the Python's by a hash of every table (`core_lattice()`'s: both kinds of mesh, glued and not). Held exactly:
+  the level each build starts from (tiles, roots, center, scale, window), posts and beams, the lattice rows they
+  stand on (hash in order), the lattice itself (edges, neighbors, faces and ring offsets of every corner), the corner built
+  round. All 533 sampled pieces' places, ups, sizes, frames, tops and distance points and every sum are the Python's to
+  the bit (the test allows 1e-12 of 1 and the number's size, and a billionth of the sum of absolute values, for another
+  platform's numpy); the recorded Python runs the same core kernels (`lattice_near`, the lay-out: held by `near.json` and
+  `layout.json`), so what these hold is the glue: the tiles, the middle corner, the step, the inner corners and edges,
+  the assembly. Not covered: a smooth chart (as pieces 3-8).
+
+`sub_giants`: the giant levels for a window round the camera, in one call.
+- `build(&Map, &near::Mesh, &Levels, &Here, &Below, &GiantShape, &Ask { windows: &[(level, window, cell)], camera, h, view })
+  -> Result<Vec<Giant>, Stop>`: each `Giant { level: mesh_giants::Level, reaching, floats }`, in the windows' order, its
+  `faces` (corners from the camera in map units, sizes, the piece of the shape each face is of) as a cells map's
+  `mesh_giants::build` gives them (the same `Level`, split at cubes round the camera from `view` up). The kept levels are
+  cut round the foot first (`Levels::kept_levels(.., finest, foot, need = window, None)`: the add-on's tick part of
+  `add_levels_job()`), each level's tiles trimmed to its window (`trimmed()`), its pieces laid out with `sub_pieces::lay`
+  out to `ceil(1.5 + 1.25 window / cell + reach)` cells, those within the window (`mesh_giants::window_rows`, now
+  `pub(crate)`, with `window_tolerance`) worked out in float64 where it is well under the drone's height (`EXACT_SHARE` =
+  1e-7 of `h`), the rest by `giant::ring_level` (exact, with as many bits of sqrt 5 as the depth needs). A level with no
+  corner near the foot comes back with no faces (the add-on leaves it out). `GiantShape` gained `reach`.
+- Verified: `tools/record_engine_sub_giants.py` -> `vectors/engine/sub_giants.json` (125 kB), `tests/sub_giants.rs`: the
+  add-on's `add_levels_job()` + `levels_pieces()` + `exact_build()` over the arguments of the window builds recorded in flight
+  (`~/blender_tests/recorded_builds/*/parts_substitution.levels_pieces_*`), the levels cut anew by its own store. 28 builds
+  (Penrose plane n 6 to 1372, sphere n 15 to 954, Darb-i Imam torus n 15 to 225), the drone at its recorded height and a
+  thousandth to a ten-billionth of it (float64 enough for all, for some (27 of 184) and for none of the pieces), the view's
+  window splitting the faces or not: 33 levels with faces, 139,740 faces. Exactly: how many pieces reach each window and how
+  many of those float64 does, how many faces and corners, the faces' sizes (hash in order). The corners, summed and 384
+  sampled faces: the Python's to 2.4e-16 of the level's window at worst (the test allows 1e-12). Not covered: a smooth chart.
+- The Python's `giant_tiles` cache (a trimmed copy kept while the kept level has the same tiles) is not ported: it saves
+  work, and the pieces' set doesn't depend on tiles past the window.
+
+Plan corrections found on the way:
+- The tables `near::lattice_near` takes (`near::Mesh`) were built by the Python (`core_lattice()`) and by nothing in the
+  engine: the plan said the kernels were ported, and they were, but a host without Python couldn't make their input.
+  `sub_pieces::lattice` is that, from the map as the file holds it, except a clipped (girih) mesh's `Labels`: each face's
+  frame's turn in the tiling's plane and its first corner's label there, which are not in the format 2 file. The
+  exporter (piece 9: `rule_faces()` in the add-on's `tools/export_map.py`) must write them as `"turn"` (ints) and `"first"`
+  (each a ring point, four whole numbers as decimal text) beside `"shapes"`: `tools/engine_maps.py` now writes them in
+  the test maps (`labels_of()`) and `tests/common/sub_map.rs` reads them (`labels_of`, `lattice_of`). A Penrose map whose faces
+  are the whole rhombs (the sphere, the torus) needs none (it is `Rhombs`); the Penrose plane's half-rhomb face is clipped,
+  so a girih mesh.
+- A girih mesh's prototile corners go counterclockwise for a rule with mirrored tiles (Penrose: `penrose.polygon()`), as
+  they are placed for one without (Darb-i Imam: no `polygon()`); the rhomb mesh's are A, B, C as placed.
+- "SubstitutionLattice (the lattice point below)" is not a lookup of its own as the cells maps' `lattice_point`: the middle
+  is the corner nearest the foot among those the level's corners near it hold (`build`'s `corner`), found by the same call.
+- The kept levels' trim the add-on does on its worker threads (`trimmed()`, `giant_kept()`) need the kept levels from the
+  tick (`kept_levels`): `sub_giants::build` does the tick's part first, in the same call, as the plan's piece 7 does for the
+  floor's tint.
+
+WHAT THE GODOT HOST CALLS (`crates/godot/src/frames.rs`, not touched; its cells path in brackets):
+1. At load (`map.rs`: a rule's map today loads `frames: None`, whatever the file says): the file's `"frames"` settings and
+   pieces as for a cells map (`frames::load`: `pieces`, `settings`, `constants`), `Solids` and `GiantShape::of(pieces)`, and
+   `sub_pieces::lattice(rule, &mesh, &faces, labels)` once, kept in the map (`RuleFloor`) beside the kept levels'
+   `Arc<Levels>`: shared by the tick's thread and the workers'. The exporter writes `"turn"` and `"first"` (see above) and,
+   for a rule's map, `"frames"` (now null).
+2. The levels wanted (`wanted_levels`, which is the cells map's with step 1 and one level either way): for a rule,
+   `sub_pieces::level_step(rule)` = s. The one more either way is the next drawn level (`first.max(coarse - s) .. fine + 1 + s`),
+   and a level has frames only if `(level - first) % s == 0` (`parts.drawn()`); the colors' phase is `(level / s) %
+   phases` (`parts.level_phase()`). The cells' size of a level where the drone is: `cell_size(rule, rho,
+   chart.edge_size(below.face), levels, d)` for `unit`/`size(level)` (Python `cell_sizes(world, levels, below)`);
+   `frames::due` and the boundary between giant and instanced levels are as they are.
+3. Each build asked (`due::due`): `sub_pieces::want(&levels, &here, d, foot, radius, cell, now)` on the tick's thread
+   (`cell` of the anchor's face: `cell_size(rule, rho, chart.edge_size(world.face), levels, d)`); the first level's radius
+   `first_radius(rule, levels, faces, level, build, wanted, FIRST_REACH = 32)`; the build on a worker:
+   `sub_pieces::build(&levels_map, &lattice, &levels, &here, &map.solids, posts, beams, d, center = rho * below.foot, radius,
+   cell, now)`; its `pieces` go to `instances(&pieces)` and `Built` as `mesh_pieces::Pieces` do now (the placement
+   `origin + scale * center.0`, `up`, `scale * center.2`). `radius` infinite builds the whole level (no `Whole` kept: the
+   cells maps' `wholes` cache is not needed). A `Stop::Bad` beginning `sub_pieces::NO_CORNERS` is the add-on's ValueError
+   (the build is made again); `Stop::Need` is a smooth chart's (not reached).
+4. Each giant window build (`GiantJob`): `sub_giants::build(&levels_map, &lattice, &levels, &here, &below, &giant_shape,
+   &Ask { windows, camera, h, view })` on the giant thread (it cuts the kept levels itself, as the add-on's tick does before
+   queuing the job), each `Giant.level` as `mesh_giants::Level` is taken in now. `Here` is the same `levels::Here` as the floor's,
+   `Below` the tick's point below the camera.
+5. Not the engine's, the host's: the worker thread and its queue (`run_rule` in `workers.rs` for the floor's builds is the
+   pattern), the colors (`piece_color(piece, phase)`), `level_windows` (`LEVEL_CELLS`, `views`), the map's frames settings.
 
 ## Sizes
 
@@ -446,11 +552,11 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts) |
 | 9 | map file: exporter (Python) + loader | 50 + 120 | done, flown |
 | 10 | Godot node + workers | 150 | done, flown (flat charts) |
-| 11 | frames on substitution maps | 700 + 250 | later |
+| 11 | `sub_pieces.rs`, `sub_giants.rs` (engine); frames in the host | 650 + 250 | engine done, tested (flat charts); Godot later |
 
 Floors flying in Godot: pieces 1-10, about 1,970 lines of Rust and 50 of Python, all done: the Penrose and Darb-i
-Imam maps' floors fly in the Godot host on flat charts (their 3D frames are piece 11; smooth charts wait on recordings
-of their own). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
+Imam maps' floors fly in the Godot host on flat charts (their 3D frames: piece 11, the engine's side done, the host's not;
+smooth charts wait on recordings of their own). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
 worlds, and the add-on's tick runs on a stand-in map object).
 
 ## Risks seen while reading
