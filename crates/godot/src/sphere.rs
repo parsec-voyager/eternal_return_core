@@ -37,12 +37,29 @@
 //! its own tile on a screen; in a headset whose head turned a little since, the one that holds its point, or none
 //! (every level walked). On unless the map's "tile_pass" is false or the run's --tile-pass=0.
 //!
-//! Left out, all in the add-on: the lower resolution pass (the map's resolution is kept, not drawn by), the Sierpinski
-//! motifs (the carpet and the gasket), a planet's image under the motif, 3D tiles and 3D parts. The fog is the screen's
-//! (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows unset.
+//! The lower resolution pass (the Mandelbrot floor's; the add-on's COMPOSITE): while the share of the view's pixels to
+//! draw at is under 1, the floor is drawn at that share in a SubViewport with a world of its own ("low"), by the same
+//! shader on a quad of its own, seen by a camera put where the view's is right before the frame is drawn (a headset's:
+//! its head, through a lens wide enough for both eyes: low_pass::lens()). The main pass still meets the sphere at every
+//! pixel, so its depth and the headset's fog are its own, and takes the color from where that camera saw the same point
+//! (sphere_pass.gdshaderinc's lowColor()), so one pass serves both eyes; where the pass's picture has nothing for the
+//! point (outside it, next to the sphere's limb) it draws the pixel itself. The pass's pixels are bigger, but it draws
+//! the view's levels and fades their thin lines as the view's pixels would (er_low_fine: sphere_head.gdshaderinc), so
+//! its picture scaled up has the view's levels and light, only softer. The tile pass is off meanwhile: its tiles would
+//! have to be worked out for the pass's view and drawn before the pass, a chain of two SubViewports whose order Godot
+//! doesn't promise, for a saving the headset didn't show at full resolution, and less with the pass's bigger pixels (a
+//! tile of them spans more of the floor, so fewer levels are clear of it).
+//! The share: the map's "resolution", else 1 on a screen and HEADSET_RESOLUTION in a headset (the OpenXR interface
+//! initialized, as the Mandelbrot floor tells them apart), lowered while frames miss the display's refresh
+//! (low_pass::AutoResolution) if the map's "auto_resolution" says so, else in a headset only, so a screen draws every
+//! pixel unless asked; the run's --resolution=<share> holds it at that share, a test's set_resolution() too.
+//!
+//! Left out, all in the add-on: the Sierpinski motifs (the carpet and the gasket), a planet's image under the motif, 3D
+//! tiles and 3D parts. The fog is the screen's (fog.gdshader, from the sphere's depth) and the headset's
+//! (fog.gdshaderinc), the add-on's fog rows unset.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
-use crate::earth::HEADSET_HALF_HEIGHT;
+use crate::low_pass::{self, AutoResolution};
 use crate::map::{Configs, Live, Sky, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
@@ -55,8 +72,8 @@ use godot::classes::camera_3d::KeepAspect;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::sub_viewport::UpdateMode;
 use godot::classes::{
-    Camera3D, ColorRect, INode3D, MeshInstance3D, Node3D, QuadMesh, RenderingServer, ResourceLoader, Shader,
-    ShaderMaterial, SubViewport, Viewport, XrInterface, XrServer,
+    Camera3D, ColorRect, Environment, INode3D, Mesh, MeshInstance3D, Node3D, QuadMesh, RenderingServer, ResourceLoader,
+    Shader, ShaderMaterial, SubViewport, Viewport, XrInterface, XrServer,
 };
 use godot::prelude::*;
 use serde_json::Value;
@@ -76,6 +93,9 @@ const TILE: f32 = 8.0;
 const TILE_ROWS: usize = 6;
 const TILE_VIEWS: usize = 2;
 const TILES_ROW: usize = 22;
+/// The lower resolution pass's share of the view's pixels in a headset without the map's (the Mandelbrot floor's, at
+/// which a Quest 3 holds its 72 fps there); a screen's is 1, every pixel
+const HEADSET_RESOLUTION: f64 = 0.5;
 /// The drone's height is kept between LOW and LOW L^2 units (L the loop's factor) by loops
 const LOW: f64 = 1.0;
 /// The loop's factor without the scene's, and the most loops a frame: a dive that left the drone far under LOW (a jump)
@@ -379,9 +399,11 @@ fn tile_rows(views: &[TileView]) -> Option<PackedVector4Array> {
     Some(PackedVector4Array::from(rows.as_slice()))
 }
 
-/// The tile pass (sphere_tile_pass.gdshaderinc): a SubViewport of its own, 2D only, its picture half floats (HDR 2D),
-/// a canvas item over all of it with the layout's tile shader; its picture is the main pass's tileMask
-struct TilePass {
+/// A pass drawn before the view into a SubViewport of its own, whose picture the main pass reads, and the material it's
+/// drawn with: the tile pass (sphere_tile_pass.gdshaderinc: 2D only, its picture half floats (HDR 2D), a canvas item
+/// over all of it with the layout's tile shader; the main pass's tileMask) and the lower resolution pass (its own
+/// world, the floor's shader on a quad of its own; the main pass's er_low)
+struct PassViewport {
     viewport: Gd<SubViewport>,
     material: Gd<ShaderMaterial>,
     /// The picture's size when the last frame was drawn with the pass on (None: off then). The main pass reads the
@@ -390,11 +412,10 @@ struct TilePass {
     drawn: Option<Vector2i>,
 }
 
-impl TilePass {
-    /// The pass drawn this frame, across x up tiles for each of the views (eyes): whether the main pass can read its
-    /// picture (drawn at that size last frame too)
-    fn run(&mut self, views: usize, across: f32, up: f32) -> bool {
-        let size = Vector2i::new(views as i32 * across as i32, up as i32);
+impl PassViewport {
+    /// The pass drawn this frame at size: whether the main pass can read its picture (drawn at that size last frame
+    /// too)
+    fn run(&mut self, size: Vector2i) -> bool {
         let ready = self.drawn == Some(size);
         if !ready {
             if self.viewport.get_size() != size {
@@ -414,20 +435,11 @@ impl TilePass {
     }
 }
 
-/// The radians a pixel spans in the middle of the view: a headset's eye's (its pixels counted over the tangents of
-/// HEADSET_HALF_HEIGHT, as the Earth's view() counts them), or the camera's on the screen
-fn pixel_angle(viewport: &Gd<Viewport>, camera: &Gd<Camera3D>) -> Option<f64> {
-    if let Some(size) = headset_size() {
-        return (size.y >= 1.0).then(|| 2.0 * HEADSET_HALF_HEIGHT / size.y as f64);
-    }
-    let size = viewport.get_visible_rect().size;
-    if !(size.x >= 1.0 && size.y >= 1.0) {
-        return None;
-    }
-    let (half, aspect) = ((0.5 * camera.get_fov() as f64).to_radians().tan(), (size.x / size.y) as f64);
-    // (fly.gd keeps the lens's width: the field of view is across)
-    let up = if camera.get_keep_aspect_mode() == KeepAspect::WIDTH { half / aspect } else { half };
-    Some(2.0 * up / size.y as f64)
+/// The lower resolution pass's picture for a frame: its pixels, and the tangent of the half angle it spans upward
+/// (its shape gives the one across)
+struct LowView {
+    size: Vector2i,
+    up: f64,
 }
 
 /// The point of the sphere straight below map point p (the add-on's surface_vector() from p), with no cancellation
@@ -446,6 +458,17 @@ fn center(world: &Globe) -> Option<V3> {
     c.iter().all(|x| x.abs() <= f32::MAX as f64).then_some(c)
 }
 
+/// A quad over the whole view drawn with material (the floor's shader puts its corners on the view's), never culled
+fn view_quad(mesh: &Gd<Mesh>, material: &Gd<ShaderMaterial>) -> Gd<MeshInstance3D> {
+    let mut quad = MeshInstance3D::new_alloc();
+    quad.set_mesh(mesh);
+    quad.set_material_override(material);
+    quad.set_custom_aabb(Aabb::new(Vector3::splat(-1.0e9), Vector3::splat(2.0e9)));
+    quad.set_extra_cull_margin(16384.0);
+    quad.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+    quad
+}
+
 #[derive(GodotClass)]
 #[class(base=Node3D)]
 pub struct ErSphere {
@@ -462,13 +485,26 @@ pub struct ErSphere {
     drawn: Option<Drawn>,
     /// The tile pass, and whether it's on (the map's "tile_pass", the run's --tile-pass=0 or 1, a test's
     /// set_tile_pass())
-    tiles: Option<TilePass>,
+    tiles: Option<PassViewport>,
     tile_pass: bool,
     /// The world text a plan last couldn't be made for (said once)
     failed: Option<String>,
-    /// The map's resolution and auto resolution, kept for the panel: the lower resolution pass is left out
-    resolution: f64,
-    auto_resolution: bool,
+    /// The share of the view's pixels, across and down, the floor is worked out at and scaled up from (the map's
+    /// "resolution"; None: 1 on a screen, HEADSET_RESOLUTION in a headset), and whether it's lowered while frames miss
+    /// the display's refresh (the map's "auto_resolution"; None: in a headset, not on a screen)
+    resolution: Option<f64>,
+    auto_resolution: Option<bool>,
+    auto: AutoResolution,
+    /// The share the last frame was drawn at
+    drawn_resolution: f64,
+    /// The lower resolution pass (its viewport, a world of its own with the floor's shader on a quad, and the camera
+    /// there kept where the view's is) and whether the main pass reads its picture this frame
+    low: Option<PassViewport>,
+    low_camera: Option<Gd<Camera3D>>,
+    low_read: bool,
+    /// A test's: the pass taken through a lens of these tangents (across, up) from a camera this far off the view's
+    /// (camera heights over the sphere, the camera's axes), as a headset's pass is off its eyes
+    low_lens: Option<(f64, f64, Vector3)>,
     /// A test's: the drone held where it is, so the same view is drawn every frame
     frozen: bool,
     config: Option<Value>,
@@ -541,8 +577,14 @@ impl INode3D for ErSphere {
             tiles: None,
             tile_pass: true,
             failed: None,
-            resolution: 1.0,
-            auto_resolution: true,
+            resolution: None,
+            auto_resolution: None,
+            auto: AutoResolution::new(),
+            drawn_resolution: 1.0,
+            low: None,
+            low_camera: None,
+            low_read: false,
+            low_lens: None,
             frozen: false,
             config: None,
             config_frame: configs(None),
@@ -599,13 +641,18 @@ impl ErSphere {
         let sun = self.sky.as_ref().and_then(|s| s.sun.as_ref()).map_or(DEFAULT_SUN, |s| s.direction);
         let length = (sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]).sqrt();
         self.sun = if length > 0.0 { sun.map(|x| x / length) } else { [0.0, 0.0, 1.0] };
-        self.resolution = data.get("resolution").and_then(|x| x.as_f64()).unwrap_or(1.0);
-        self.auto_resolution = data.get("auto_resolution").and_then(|x| x.as_bool()).unwrap_or(true);
+        // The lower resolution pass's share and auto resolution: the map's, else the device's (draw())
+        self.resolution = data.get("resolution").and_then(|x| x.as_f64()).filter(|x| *x > 0.0);
+        self.auto_resolution = data.get("auto_resolution").and_then(|x| x.as_bool());
         // The tile pass: the map's say, then a test's --tile-pass=0 (or 1)
         self.tile_pass = data.get("tile_pass").and_then(|x| x.as_bool()).unwrap_or(true);
         for argument in crate::user_args() {
             if let Some(on) = argument.strip_prefix("--tile-pass=") {
                 self.tile_pass = on != "0";
+            }
+            // A test's --resolution=<share>: held at that share (not adjusted)
+            if let Some(share) = argument.strip_prefix("--resolution=").and_then(|x| x.parse::<f64>().ok()) {
+                (self.resolution, self.auto_resolution) = (Some(share), Some(false));
             }
         }
         self.config = data.get("config").filter(|c| c.is_object()).cloned();
@@ -627,18 +674,37 @@ impl ErSphere {
             .ok_or_else(|| format!("no shader at {shader_path}"))?;
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
-        // The quad over the whole view (the shader puts its corners on the view's), never culled
+        // The quad over the whole view (the shader puts its corners on the view's)
         let mut mesh = QuadMesh::new_gd();
         mesh.set_size(Vector2::new(2.0, 2.0));
-        let mut quad = MeshInstance3D::new_alloc();
-        quad.set_mesh(&mesh);
-        quad.set_material_override(&material);
-        quad.set_custom_aabb(Aabb::new(Vector3::splat(-1.0e9), Vector3::splat(2.0e9)));
-        quad.set_extra_cull_margin(16384.0);
-        quad.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+        let mut quad = view_quad(&mesh.clone().upcast(), &material);
         quad.set_visible(false);
         quad.set_name("sphere");
         self.base_mut().add_child(&quad);
+        // The lower resolution pass: the floor alone in a world of its own, on a clear background (where its rays miss
+        // the sphere, its alpha 0), linear light (HDR 2D, the environment's linear tone map), seen by a camera kept
+        // where the view's is (draw()), drawn only while the pass is on
+        let mut low_material = ShaderMaterial::new_gd();
+        low_material.set_shader(&shader);
+        low_material.set_shader_parameter("er_low_mode", &2.to_variant());
+        let mut low = SubViewport::new_alloc();
+        low.set_name("low");
+        low.set_use_own_world_3d(true);
+        low.set_use_hdr_2d(true);
+        low.set_transparent_background(true);
+        low.set_size(Vector2i::new(1, 1));
+        low.set_update_mode(UpdateMode::DISABLED);
+        let mut eye = Camera3D::new_alloc();
+        eye.set_environment(&Environment::new_gd());
+        low.add_child(&eye);
+        low.add_child(&view_quad(&mesh.upcast(), &low_material));
+        self.base_mut().add_child(&low);
+        eye.set_current(true);
+        if let Some(picture) = low.get_texture() {
+            material.set_shader_parameter("er_low", &picture.to_variant());
+        }
+        self.low = Some(PassViewport { viewport: low, material: low_material, drawn: None });
+        self.low_camera = Some(eye);
         // The tile pass: a canvas item far bigger than its picture can be, so it covers all of it at any size from
         // the frame the picture is resized on (a Control's own resize would only be drawn a frame later)
         let tile_path = world.tile_shader();
@@ -663,7 +729,7 @@ impl ErSphere {
         if let Some(picture) = viewport.get_texture() {
             material.set_shader_parameter("tileMask", &picture.to_variant());
         }
-        self.tiles = Some(TilePass { viewport, material: tile_material, drawn: None });
+        self.tiles = Some(PassViewport { viewport, material: tile_material, drawn: None });
         // The view's uniforms set once every node has moved the view's camera (a headset's head too), right before
         // the frame is drawn
         let draw = self.base().callable("sync_view");
@@ -729,17 +795,38 @@ impl ErSphere {
     }
 
     /// The view drawn: the plan for the camera drawing (the view's middle, between a headset's eyes) and the shader's
-    /// uniforms for it, and the tile pass's for its views
+    /// uniforms for it, and the tile pass's for its views or the lower resolution pass's for its camera
     fn draw(&mut self) {
         let Some(viewport) = self.base().get_viewport() else { return };
         let Some(camera) = viewport.get_camera_3d() else { return };
-        let Some(pixel_angle) = pixel_angle(&viewport, &camera) else { return };
+        let eye_size = headset_size();
+        let Some(lens) = low_pass::lens(&viewport, &camera, eye_size) else { return };
+        // The radians a pixel spans in the middle of the view (a headset's eye's, its pixels counted as the Earth's
+        // view() counts them)
+        let pixel_angle = 1.0 / lens.pixels;
         let size = main_size(&viewport);
+        // The share of the view's pixels the floor is drawn at (the map's, else the device's), and the lower resolution
+        // pass's picture at it, through the view's lens (or a test's)
+        let top = self.resolution.unwrap_or(if eye_size.is_some() { HEADSET_RESOLUTION } else { 1.0 });
+        let auto = self.auto_resolution.unwrap_or(eye_size.is_some());
+        let resolution = self.auto.current(top, auto);
+        self.auto.drawn(top, auto);
+        self.drawn_resolution = resolution;
+        let low_view = (resolution < 1.0).then(|| {
+            let (across, up) = self.low_lens.map_or((lens.across, lens.up), |(across, up, _)| (across, up));
+            let pixels = |tangent: f64| ((2.0 * tangent * lens.pixels * resolution).round() as i32).clamp(1, 8192);
+            LowView { size: Vector2i::new(pixels(across), pixels(up)), up }
+        });
         // The map's units and axes from the world's: the node is drawn about the drone's camera, at the headset's scale
         let to_map = self.base().get_global_transform().affine_inverse();
-        // (world directions to map directions by rows, map_axes() of to_map's: for the tile pass's views)
+        // (world directions to map directions by rows, map_axes() of to_map's: for the tile pass's views, which are
+        // left out under the lower resolution pass)
         let b = basis_rows(&to_map.basis);
-        let views = if self.tile_pass { tile_views(&camera, &[b[0], b[2].map(|x| -x), b[1]], size) } else { None };
+        let views = if self.tile_pass && low_view.is_none() {
+            tile_views(&camera, &[b[0], b[2].map(|x| -x), b[1]], size)
+        } else {
+            None
+        };
         let tile_rows = views.as_deref().and_then(tile_rows);
         let column = |v: Vector3| {
             let m = map_axes(v);
@@ -790,21 +877,21 @@ impl ErSphere {
         }
         let Some(drawn) = self.drawn.as_ref() else {
             quad.set_visible(false);
-            if let Some(pass) = self.tiles.as_mut() {
+            for pass in [self.tiles.as_mut(), self.low.as_mut()].into_iter().flatten() {
                 pass.stop();
             }
             return;
         };
         let (width, tall) = (size.x as f64, size.y as f64);
         // The tile pass's tiles for each view (uTiles.zw), if it's on and its views could be worked out, and whether the
-        // main pass reads its picture this frame (TilePass.drawn)
+        // main pass reads its picture this frame (PassViewport.drawn)
         let (across, up) = ((size.x / TILE).ceil(), (size.y / TILE).ceil());
         let mut tiles = [width, tall, 0.0, 0.0];
         let mut ready = false;
         match (self.tiles.as_mut(), views.as_ref(), tile_rows.as_ref()) {
             (Some(pass), Some(views), Some(_)) => {
                 tiles = [width, tall, across as f64, up as f64];
-                ready = pass.run(views.len(), across, up);
+                ready = pass.run(Vector2i::new(views.len() as i32 * across as i32, up as i32));
             }
             (Some(pass), ..) => pass.stop(),
             _ => {}
@@ -830,10 +917,61 @@ impl ErSphere {
         if let Some(row) = main_rows.get_mut(TILES_ROW).filter(|_| !ready) {
             (row.z, row.w) = (0.0, 0.0);
         }
-        material.set_shader_parameter("er_sphere_rows", &PackedVector4Array::from(main_rows.as_slice()).to_variant());
+        let main_rows = PackedVector4Array::from(main_rows.as_slice()).to_variant();
+        material.set_shader_parameter("er_sphere_rows", &main_rows);
         material.set_shader_parameter("er_level_rows", &drawn.levels.to_variant());
         material.set_shader_parameter("uFold", &fold.to_variant());
         material.set_shader_parameter("uMapFromWorld", &map_from_world.to_variant());
+        // The lower resolution pass, if it's on: its camera where the view's is (a test's off it), through its lens,
+        // put straight to the rendering server (the node's own transform would only reach it a frame late from here),
+        // the same rows as the main pass's (no tile pass), and the main pass told where that camera sees each point and
+        // to read the pass's picture once it's drawn at its size
+        let mut low_read = false;
+        match (self.low.as_mut(), self.low_camera.as_mut(), low_view.as_ref()) {
+            (Some(low), Some(eye), Some(view)) => {
+                low_read = low.run(view.size);
+                // (the viewport's shape gives the lens its width)
+                eye.set_keep_aspect_mode(KeepAspect::HEIGHT);
+                eye.set_fov((2.0 * view.up.atan()).to_degrees() as f32);
+                eye.set_near(camera.get_near());
+                eye.set_far(camera.get_far());
+                let mut from = camera.get_global_transform();
+                if let Some((.., aside)) = self.low_lens {
+                    // (camera heights to world units: to_map takes a world unit to its basis's columns' length)
+                    from.origin += from.basis * aside * (h / to_map.basis.col_a().length() as f64) as f32;
+                }
+                RenderingServer::singleton().camera_set_transform(eye.get_camera_rid(), from);
+                let turn = Transform3D::new(from.basis, Vector3::ZERO).affine_inverse();
+                let low_from_eye = eye.get_camera_projection() * Projection::from(turn);
+                material.set_shader_parameter("er_low_from_eye", &low_from_eye.to_variant());
+                material.set_shader_parameter("er_low_eye", &from.origin.to_variant());
+                // The pass's rows: the main pass's (no tile pass) but for uCamera, the pass's camera's place (a test's
+                // aside of the view's: the plan made for the view's is good for so near it)
+                let aside = map_axes(to_map.basis * (from.origin - camera.get_global_position()));
+                let low_rows = if aside == [0.0; 3] {
+                    main_rows.clone()
+                } else {
+                    let frame = Frame { camera: [0, 1, 2].map(|i| at[i] + aside[i]), ..frame };
+                    let rows: Vec<Vector4> =
+                        drawn.plan.rows(&frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect();
+                    PackedVector4Array::from(rows.as_slice()).to_variant()
+                };
+                let pass = &mut low.material;
+                // (the view's pixel over the pass's, both in the middle of the view)
+                let fine = pixel_angle * view.size.y as f64 / (2.0 * view.up);
+                pass.set_shader_parameter("er_low_fine", &(fine as f32).to_variant());
+                pass.set_shader_parameter("er_sphere_rows", &low_rows);
+                pass.set_shader_parameter("er_level_rows", &drawn.levels.to_variant());
+                pass.set_shader_parameter("uFold", &fold.to_variant());
+                pass.set_shader_parameter("uMapFromWorld", &map_from_world.to_variant());
+            }
+            (Some(low), ..) => low.stop(),
+            _ => {}
+        }
+        if low_read != self.low_read {
+            material.set_shader_parameter("er_low_mode", &(low_read as i32).to_variant());
+            self.low_read = low_read;
+        }
         if let (Some(pass), Some(tile_rows)) = (self.tiles.as_mut().filter(|pass| pass.drawn.is_some()), tile_rows) {
             let tile_rows = tile_rows.to_variant();
             material.set_shader_parameter("er_tile_rows", &tile_rows);
@@ -882,19 +1020,24 @@ impl ErSphere {
         self.spent += began.elapsed().as_secs_f64();
     }
 
-    /// The map's resolution and auto resolution (kept: the lower resolution pass is left out, every pixel is drawn)
+    /// The share of the view's pixels the floor is worked out at (1: every pixel, no lower resolution pass), and
+    /// whether it adjusts itself to the frame rate under that
     #[func]
     fn set_resolution(&mut self, share: f64, auto: bool) {
-        (self.resolution, self.auto_resolution) = (share, auto);
+        (self.resolution, self.auto_resolution) = (Some(share), Some(auto));
     }
 
     /// The Mandelbrot floor's: nothing to skip here
     #[func]
     fn set_skip_ahead(&mut self, _on: bool) {}
 
-    /// The Mandelbrot floor's lower resolution pass's lens: no such pass here
+    /// A test's: the lower resolution pass taken through a lens of its own (the tangents of its half angles across and
+    /// up) from a camera aside of the view's (camera heights over the sphere, along the camera's axes), as a headset's
+    /// pass is taken from between its eyes; tangents of 0 for the view's own lens again
     #[func]
-    fn set_low_lens(&mut self, _across: f64, _up: f64, _aside: Vector3) {}
+    fn set_low_lens(&mut self, across: f64, up: f64, aside: Vector3) {
+        self.low_lens = (across > 0.0 && up > 0.0).then_some((across, up, aside));
+    }
 
     /// A test's: the drone held where it is (true), so every frame draws the same view
     #[func]
@@ -1113,7 +1256,7 @@ impl ErSphere {
         });
         GString::from(
             format!(
-                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}, {} plans (last {:.2} ms), tile pass {}, height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms",
+                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}, {} plans (last {:.2} ms), resolution {:.2}{}{}, tile pass {}, height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms",
                 self.zoom_log10,
                 self.dives as i64 - self.climbs as i64,
                 self.dives,
@@ -1121,8 +1264,12 @@ impl ErSphere {
                 self.recenters,
                 self.plans,
                 self.plan_ms,
+                self.drawn_resolution,
+                if self.auto_resolution.unwrap_or(headset().is_some()) { " auto" } else { "" },
+                if self.drawn_resolution < 1.0 && !self.low_read { " (its pass not read yet)" } else { "" },
                 match (self.tile_pass, self.tiles.as_ref().is_some_and(|pass| pass.drawn.is_some())) {
                     (true, true) => "on",
+                    (true, false) if self.drawn_resolution < 1.0 => "on (off under the lower resolution pass)",
                     (true, false) => "on (not drawn)",
                     _ => "off",
                 },

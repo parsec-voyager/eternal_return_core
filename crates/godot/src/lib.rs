@@ -10,6 +10,7 @@
 mod drone;
 mod earth;
 mod frames;
+mod low_pass;
 mod mandelbrot;
 mod map;
 mod scene;

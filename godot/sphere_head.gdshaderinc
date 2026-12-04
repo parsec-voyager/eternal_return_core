@@ -43,6 +43,11 @@
 //            y up, looks along them times (x, y, 1); w: the view's eye from uCamera's place (map units), x, y, z
 //      3..5  the rays' inverse by columns: a point from the view's eye times it is (x, y, 1) times its distance
 //
+//   er_low_fine      the host's own: the view's pixel over the pixel drawn, 1 but in the lower resolution pass
+//                    (sphere_pass.gdshaderinc), whose pixels are bigger: its levels stop where the view's would and its
+//                    thin lines fade as the view's would (sphere_helpers.gdshaderinc's tooFine() and band()), so its
+//                    picture scaled up has the view's levels and the same light, only softer
+//
 // Float32 throughout, as on the add-on's GPU: the Mobile renderer's fragment shaders are highp, which this needs.
 
 const int SPHERE_ROWS = 26;
@@ -56,6 +61,7 @@ uniform vec4 er_level_rows[LEVEL_ROWS * MAX_LEVELS];
 uniform mat3 uFold;
 uniform mat3 uMapFromWorld;
 uniform vec4 er_tile_rows[TILE_ROWS * TILE_VIEWS];
+uniform float er_low_fine = 1.0;
 
 #define uCamera er_sphere_rows[0]
 #define uNormal er_sphere_rows[1]

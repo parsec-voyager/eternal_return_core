@@ -6,14 +6,16 @@
 
 float clip01(float x) { return clamp(x, 0.0, 1.0); }
 
+// A band's cover of a pixel of footprint F: its share of the footprint, times its width over the footprint, so a line
+// thinner than a pixel fades (as the view's pixel would see it: er_low_fine, 1 but in the lower resolution pass)
 float band(float loEdge, float hiEdge, float F, float halfWidth) {
 	F = max(F, 1.0e-30);
-	return clip01((min(0.5 * F, loEdge) + min(0.5 * F, hiEdge)) / F) * clip01(2.0 * halfWidth / F);
+	return clip01((min(0.5 * F, loEdge) + min(0.5 * F, hiEdge)) / F) * clip01(2.0 * halfWidth / (F * er_low_fine));
 }
 
 // band() and spanCover() for F already kept from 0, and its reciprocal
 float bandScaled(float loEdge, float hiEdge, float F, float invF, float halfWidth) {
-	return clip01((min(0.5 * F, loEdge) + min(0.5 * F, hiEdge)) * invF) * clip01(2.0 * halfWidth * invF);
+	return clip01((min(0.5 * F, loEdge) + min(0.5 * F, hiEdge)) * invF) * clip01(2.0 * halfWidth * invF / er_low_fine);
 }
 
 float spanScaled(float low, float high, float F, float invF) {
@@ -55,6 +57,7 @@ vec3 tipColor(int p) {
 }
 
 // Whether a level is too fine to draw for a pixel of footprint F (its cells): its star's outline under FINEST_PIXELS
+// of the view's pixels (er_low_fine: the lower resolution pass draws the view's levels)
 bool tooFine(float F) {
-	return RING < FINEST_PIXELS * F;
+	return RING < FINEST_PIXELS * F * er_low_fine;
 }
