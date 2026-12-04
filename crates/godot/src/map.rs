@@ -769,6 +769,25 @@ fn bars(value: &Value) -> Result<Vec<OwnedBars>, String> {
     Ok(out)
 }
 
+/// What a thread's questions of a smooth chart cost it since it last looked (Map::asked()): the questions asked
+/// again for want of a tree's node, and the time spent waiting for the supplier's lock and in its gives (s). Each
+/// thread its own, so the frame's thread sees what it paid itself, not the builds' threads.
+#[derive(Clone, Copy, Default)]
+pub struct AskedTally {
+    pub retries: u64,
+    pub waited: f64,
+    pub given: f64,
+}
+
+thread_local! {
+    static ASKED: std::cell::Cell<AskedTally> = const { std::cell::Cell::new(AskedTally { retries: 0, waited: 0.0, given: 0.0 }) };
+}
+
+/// This thread's tally since it last looked, started again
+pub fn asked_tally() -> AskedTally {
+    ASKED.with(|a| a.replace(AskedTally::default()))
+}
+
 /// A smooth map's chart and its supplier (eternal_return_engine::supply): the chart's trees ask for their nodes as
 /// points are asked of them, and the supplier works them out from the mesh, one giver at a time
 pub struct SmoothChart {
@@ -792,7 +811,17 @@ impl Map {
             match ask() {
                 Err(Stop::Need(need)) => {
                     let smooth = self.smooth.as_ref().ok_or_else(|| Stop::Bad("a flat chart asked for a tree".into()))?;
-                    smooth.supplier.lock().unwrap_or_else(|e| e.into_inner()).give(&smooth.chart, &need)?;
+                    let began = std::time::Instant::now();
+                    let mut supplier = smooth.supplier.lock().unwrap_or_else(|e| e.into_inner());
+                    let locked = began.elapsed().as_secs_f64();
+                    supplier.give(&smooth.chart, &need)?;
+                    ASKED.with(|a| {
+                        let mut tally = a.get();
+                        tally.retries += 1;
+                        tally.waited += locked;
+                        tally.given += began.elapsed().as_secs_f64() - locked;
+                        a.set(tally);
+                    });
                 }
                 other => return other,
             }

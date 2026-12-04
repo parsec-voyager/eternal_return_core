@@ -141,9 +141,14 @@ pub struct ErSurfaceMap {
     placed: usize,
     stopped: &'static str,
     spent: f64,
-    /// The tick's parts' time (s): the point below, the floor's decisions, its finish
-    parts: [f64; 6],
+    /// The tick's parts' time (s): the point below, the floor's decisions, its finish, the surface, the world, the
+    /// writes, the frames
+    parts: [f64; 7],
     ticks: u64,
+    /// The last tick's cost, part by part (tick_cost()): a dive's worst frames are single ticks, which the means hide
+    cost: TickCost,
+    /// The drone's last frame (fly_frame()) (s): its points below are asked on the frame's thread too
+    fly_spent: f64,
     base: Base<Node3D>,
 }
 
@@ -180,8 +185,10 @@ impl INode3D for ErSurfaceMap {
             placed: 0,
             stopped: "",
             spent: 0.0,
-            parts: [0.0; 6],
+            parts: [0.0; 7],
             ticks: 0,
+            cost: TickCost::default(),
+            fly_spent: 0.0,
             base,
         }
     }
@@ -219,8 +226,12 @@ impl INode3D for ErSurfaceMap {
 
     fn process(&mut self, _delta: f64) {
         let began = Instant::now();
+        self.cost = TickCost::default();
         self.tick();
-        self.spent += began.elapsed().as_secs_f64();
+        let took = began.elapsed().as_secs_f64();
+        self.cost.total = took;
+        self.cost.asked = map::asked_tally();
+        self.spent += took;
         self.ticks += 1;
     }
 }
@@ -240,7 +251,9 @@ impl ErSurfaceMap {
     /// scale measuring to the surface below
     #[func]
     fn fly_controls(&mut self, axes: PackedFloat64Array, keys: VarDictionary, dt: f64) {
+        let began = Instant::now();
         self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
+        self.fly_spent = began.elapsed().as_secs_f64();
     }
 
     /// The controller axis a control is mapped to (a flight stick or a feature control), -1 for none
@@ -501,6 +514,30 @@ impl ErSurfaceMap {
         )
     }
 
+    /// The last tick's cost (ms; tests/dive_cost.gd): its total and parts (below, decide, finish, surface, world,
+    /// writes, frames), the levels written and their triangles, the writes' parts (arrays, surface, set), the drone's
+    /// last frame (fly), and the frame thread's questions of a smooth chart asked again (retries) and their waits for
+    /// the supplier's lock and its gives
+    #[func]
+    fn tick_cost(&self) -> VarDictionary {
+        let c = &self.cost;
+        let mut out = VarDictionary::new();
+        out.set("total", 1000.0 * c.total);
+        for (name, value) in ["below", "decide", "finish", "surface", "world", "writes", "frames"].iter().zip(c.parts) {
+            out.set(*name, 1000.0 * value);
+        }
+        out.set("written", c.written as i64);
+        out.set("triangles", c.triangles as i64);
+        out.set("write_arrays", 1000.0 * c.arrays);
+        out.set("write_surface", 1000.0 * c.surface);
+        out.set("write_set", 1000.0 * c.set);
+        out.set("fly", 1000.0 * self.fly_spent);
+        out.set("retries", c.asked.retries as i64);
+        out.set("lock_wait", 1000.0 * c.asked.waited);
+        out.set("give", 1000.0 * c.asked.given);
+        out
+    }
+
     /// A line of what the floor is doing: levels drawn and waiting, builds waiting and under way, the tick's mean ms
     #[func]
     fn stats(&self) -> GString {
@@ -538,7 +575,29 @@ impl ErSurfaceMap {
     }
 }
 
+/// A tick's cost (s), part by part (ErSurfaceMap::tick_cost())
+#[derive(Clone, Copy, Default)]
+struct TickCost {
+    total: f64,
+    parts: [f64; 7],
+    /// Levels written, their triangles, and the writes' own parts: the arrays handed to Godot, the surface made of
+    /// them, the node and material set
+    written: usize,
+    triangles: usize,
+    arrays: f64,
+    surface: f64,
+    set: f64,
+    asked: map::AskedTally,
+}
+
 impl ErSurfaceMap {
+    /// A part of the tick (its index in parts) since began, added to the means and to this tick's cost
+    fn part(&mut self, index: usize, began: Instant) {
+        let took = began.elapsed().as_secs_f64();
+        self.parts[index] += took;
+        self.cost.parts[index] += took;
+    }
+
     fn material(&self, shown: f64, floor: [f32; 4]) -> Gd<ShaderMaterial> {
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(self.shader.as_ref().expect("made at ready"));
@@ -568,7 +627,21 @@ impl ErSurfaceMap {
             return;
         }
         let workers::LevelMesh { vertices, normals, colors, indices } = level;
-        let mesh = array_mesh(vertices, normals, colors, indices);
+        let began = Instant::now();
+        self.cost.written += 1;
+        self.cost.triangles += indices.len() / 3;
+        let mut arrays = VarArray::new();
+        arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+        arrays.set(ArrayType::VERTEX.ord() as usize, &PackedVector3Array::from(vertices.as_slice()).to_variant());
+        arrays.set(ArrayType::NORMAL.ord() as usize, &PackedVector3Array::from(normals.as_slice()).to_variant());
+        arrays.set(ArrayType::COLOR.ord() as usize, &PackedColorArray::from(colors.as_slice()).to_variant());
+        arrays.set(ArrayType::INDEX.ord() as usize, &PackedInt32Array::from(indices.as_slice()).to_variant());
+        let surface = Instant::now();
+        self.cost.arrays += (surface - began).as_secs_f64();
+        let mut mesh = ArrayMesh::new_gd();
+        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+        let set = Instant::now();
+        self.cost.surface += (set - surface).as_secs_f64();
         let material = self.material(shown, map.colors.floor);
         let mut node = match self.nodes.get(&d) {
             Some(node) => node.clone(),
@@ -582,6 +655,7 @@ impl ErSurfaceMap {
         node.set_mesh(&mesh);
         node.set_material_override(&material);
         node.set_visible(false);
+        self.cost.set += set.elapsed().as_secs_f64();
     }
 
     fn set_shown(&mut self, d: i64, shown: f64) {
@@ -599,7 +673,7 @@ impl ErSurfaceMap {
         let chart = map.chart();
         let part = std::time::Instant::now();
         self.keep_world(&map, &chart);
-        self.parts[4] += part.elapsed().as_secs_f64();
+        self.part(4, part);
         let camera = self.drone.shown().position;
         let Some(world) = self.world.clone() else { return };
         let text = self.text.clone();
@@ -612,7 +686,7 @@ impl ErSurfaceMap {
                 return;
             }
         };
-        self.parts[0] += part.elapsed().as_secs_f64();
+        self.part(0, part);
         self.height = (found.height.abs() * map.rho).max(1e-300);
         if !self.started {
             // The drone sized at the first point below: DRONE_HEIGHT of its meters over the surface
@@ -682,7 +756,7 @@ impl ErSurfaceMap {
                 return;
             }
         };
-        self.parts[1] += part.elapsed().as_secs_f64();
+        self.part(1, part);
         let acting = std::time::Instant::now();
         for action in &decided.actions {
             match action {
@@ -733,7 +807,7 @@ impl ErSurfaceMap {
                 }
             }
         }
-        self.parts[5] += acting.elapsed().as_secs_f64();
+        self.part(5, acting);
         let part = std::time::Instant::now();
         let done = match map.asked(|| self.floor.finish(&at, &decided.wanted, decided.covered)) {
             Ok(done) => done,
@@ -742,7 +816,7 @@ impl ErSurfaceMap {
                 return;
             }
         };
-        self.parts[2] += part.elapsed().as_secs_f64();
+        self.part(2, part);
         // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
@@ -793,7 +867,7 @@ impl ErSurfaceMap {
             let part = std::time::Instant::now();
             let reach = SURFACE_REACH * clip_end;
             let mesh = surface_about(&map, &chart, &world, camera, reach);
-            self.parts[3] += part.elapsed().as_secs_f64();
+            self.part(3, part);
             if let Some(surface) = self.surface.as_mut() {
                 surface.set_mesh(&mesh.unwrap_or_else(ArrayMesh::new_gd));
             }
@@ -826,7 +900,9 @@ impl ErSurfaceMap {
                 clip_end,
                 detail: self.detail,
             };
+            let part = std::time::Instant::now();
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);
+            self.part(6, part);
         }
         self.below = Some(found);
         self.stopped = "";
