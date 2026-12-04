@@ -24,6 +24,9 @@ func wait(seconds: float) -> void:
 func run() -> void:
 	var empty := []
 	for path in main.maps:
+		# (not the Earth: each load of it is a session of Google's, billed; tests/xr_earth.gd is its own)
+		if path.ends_with(".earth.json"):
+			continue
 		main.load_map(path)
 		await wait(SETTLE)
 		var meshes := 0

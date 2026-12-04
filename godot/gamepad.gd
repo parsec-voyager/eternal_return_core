@@ -28,6 +28,8 @@ var main
 var binds: RefCounted
 ## The throttle's switch: 0 off, 1 forward, -1 back
 var direction := 0
+## The flight it's for (main.loads)
+var flight := -1
 ## Whether the pad flew last frame (its effects are taken back when it stops)
 var flying := false
 ## A test's controls in place of a pad's (tests/bindings_check.gd)
@@ -99,7 +101,10 @@ func _process(_delta: float) -> void:
 	var now: Dictionary = inputs(pad) if test_inputs.is_empty() else test_inputs.duplicate()
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
 	main.camera.shown_sticks = [now["right_x"], now["right_y"], now["left_y"], now["left_x"]]
-	# The throttle's switch, by its two buttons
+	# The throttle's switch, by its two buttons (off in a new flight)
+	if flight != main.loads:
+		flight = main.loads
+		direction = 0
 	var forward: bool = binds.just_pressed("throttle_forward", now)
 	var back: bool = binds.just_pressed("throttle_back", now)
 	if forward or back:

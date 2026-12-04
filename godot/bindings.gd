@@ -17,6 +17,8 @@ var dead := 0.2
 var clicked := false
 var orbiting := false
 var button_was := {}
+## The flight they're for (main.loads): another map, or this one again from its start, is a new flight, the switches off
+var flight := -1
 
 
 func _init(owner_main, settings_prefix: String, control_names: Array) -> void:
@@ -53,7 +55,17 @@ func just_pressed(action: String, inputs: Dictionary) -> bool:
 ## The flight's effects from the controls: the throttle as given (each controller's own), the stick axes' actions each
 ## through the deadzone and expo (inverted as the panel has it; a control that's taken, as the panel's own while it's
 ## open, flies nothing), the brake by how far its control goes (a button: all of it), and orbit while its switch is on
+## A new flight's switches off: whichever way its map was loaded (this controller's next-map button, the panel's map
+## cards, its Back to Start)
+func renew() -> void:
+	if flight != main.loads:
+		flight = main.loads
+		clicked = false
+		orbiting = false
+
+
 func effects(inputs: Dictionary, throttle: float, taken: Callable) -> Dictionary:
+	renew()
 	dead = clampf(float(main.ui.app(prefix + "deadzone")) / 100.0, 0.0, 0.9)
 	var expo: float = clampf(float(main.ui.app(prefix + "expo")) / 100.0, 0.0, 1.0)
 	var out := {"throttle": throttle}
@@ -80,6 +92,7 @@ func effects(inputs: Dictionary, throttle: float, taken: Callable) -> Dictionary
 ## The switches by their buttons: the click, on and off as the radio's switch (pressed once: on, selecting what the view
 ## points at; again: off, letting go as the scene's Auto Deselect has it), and the next map (the switches off)
 func switches(inputs: Dictionary) -> void:
+	renew()
 	if just_pressed("click", inputs):
 		clicked = not clicked
 		if clicked and main.map.has_method("select_center"):
@@ -88,5 +101,3 @@ func switches(inputs: Dictionary) -> void:
 			main.map.click_released()
 	if just_pressed("next_map", inputs) and not main.maps.is_empty():
 		main.load_map(main.maps[(main.maps.find(main.map_path) + 1) % main.maps.size()])
-		clicked = false
-		orbiting = false

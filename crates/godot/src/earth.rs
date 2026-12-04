@@ -322,6 +322,10 @@ impl ErEarth {
         let scale = self.live.flight.as_ref().map_or(1.0, |f| f.drone_scale);
         self.drone = Drone::new(self.live.flight.as_ref().ok(), camera, scale);
         self.drone.set_host_clip_start(self.host_clip_start);
+        if self.tiles.is_some() {
+            // The map again from its start (restart()): the tiles it has stay
+            return Ok(());
+        }
         // The tiles: Google's, or a tileset's URL or path (Godot's res:// and user:// as the files they are)
         let mut source = field(&data, "tiles")?.as_str().ok_or("the tiles' source")?.to_string();
         if source.starts_with("res://") || source.starts_with("user://") {
@@ -954,6 +958,26 @@ impl ErEarth {
         self.selection += 1;
         self.drone.rescale_about_camera(after / before);
         self.origin = None;
+    }
+
+    /// The map flown again from its start, as it was loaded (the panel's Back to Start), on the tiles it has: a new
+    /// node's tileset is a new session of Google's, the one request it bills, and every tile loaded again. Whether
+    /// it could (its file read again).
+    #[func]
+    fn restart(&mut self) -> bool {
+        if self.tiles.is_none() {
+            return false;
+        }
+        // (a jump, not flight: another selection to the flight's features, the picture placed anew)
+        self.selection += 1;
+        self.origin = None;
+        match self.load() {
+            Ok(()) => true,
+            Err(error) => {
+                godot_error!("ErEarth: {error}");
+                false
+            }
+        }
     }
 
     /// How far the camera is from the tiles' nearest ground (meters; negative under it, NaN where none's loaded): a

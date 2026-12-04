@@ -29,6 +29,8 @@ var ui: CanvasLayer
 ## Whether the map has a fog to draw (the panel's Fog setting shows or hides it)
 var map_fog := false
 var maps: Array[String] = []
+## How many maps have been loaded (a map again from its start counts): each a new flight
+var loads := 0
 ## How long the map has been flown, and how long before a map with no picture in the panel's Maps gets one of its view
 ## (near its start, its levels built)
 var since_load := 0.0
@@ -186,12 +188,19 @@ func app_changed(id: String, value: Variant) -> void:
 
 ## The map at path flown from its start, in place of the one before
 func load_map(path: String) -> void:
-	if map != null:
-		map.queue_free()
-	map_path = path
-	map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSurfaceMap")
-	map.map_path = path
-	add_child(map)
+	# (a new flight: the controllers' switches off, bindings.gd and gamepad.gd)
+	loads += 1
+	# The same map again (the panel's Back to Start) on a node that can start over as it is (the Earth: a new node
+	# asks Google for a new session, the one request it bills, and loads every tile again)
+	if map != null and path == map_path and map.has_method("restart") and map.restart():
+		pass
+	else:
+		if map != null:
+			map.queue_free()
+		map_path = path
+		map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSurfaceMap")
+		map.map_path = path
+		add_child(map)
 	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one
 	var sky: Dictionary = map.sky() if map.has_method("sky") else {}
 	if sky.is_empty():
