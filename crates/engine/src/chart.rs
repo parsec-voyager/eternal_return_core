@@ -557,6 +557,30 @@ impl Chart<'_> {
         }
     }
 
+    /// Face `f`'s size: the geometric mean of its sides' lengths at its corner 0, as chords between the chart's points at
+    /// the face's corners: a flat chart's are the mesh's own ([`Bilinear::edge_size`]), a smooth chart's its limit
+    /// surface's points at them (each worked out exactly and rounded once, as the add-on's
+    /// `SubdivisionChart.edge_sizes()` has them), which are not the mesh's vertices: a smooth Suzanne's faces are some
+    /// 2e-4 smaller. A level's cells are sized by it (`sub_pieces::cell_size`).
+    pub fn edge_size(&self, f: usize) -> Result<f64, Stop> {
+        match self {
+            Chart::Flat(chart) => Ok(chart.edge_size(f)),
+            Chart::Smooth(chart) => {
+                if f >= chart.len() {
+                    return Err(Stop::Bad(format!("face {f} of {}", chart.len())));
+                }
+                let corners = chart.kinds[f].corners();
+                let at = |(u, v): (f64, f64)| -> Result<V3, Stop> {
+                    let point = chart.exact_point(f, &RBig::from(u as i64), &RBig::from(v as i64))?;
+                    Ok(point.map(|c| quotient(c.numerator(), &IBig::from(c.denominator().clone()))))
+                };
+                // (a triangle's last corner twice, as a quad's fourth is its fourth)
+                let (p0, p1, p3) = (at(corners[0])?, at(corners[1])?, at(corners[corners.len() - 1])?);
+                Ok((norm(sub(p1, p0)) * norm(sub(p3, p0))).sqrt())
+            }
+        }
+    }
+
     /// Face f's point at exact (u, v) in Q(sqrt 5), exactly.
     pub fn point_q5(&self, f: usize, u: &Q5, v: &Q5) -> Result<[Q5; 3], Stop> {
         match self {

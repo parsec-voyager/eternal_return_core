@@ -4,7 +4,10 @@ tiles surface_substitution.tiles() gives it, and what SubstitutionLattice says o
 recorded in flight (the add-on's tools/probes/record_calls.py: each built_pieces call carries its world, the map's faces,
 the build's center, radius, settings and shape).
 
-    <Blender's python> -I tools/record_engine_sub_pieces.py vectors/engine/sub_pieces.json <a built core's folder> [<the recorded calls' folder>]
+    <Blender's python> -I tools/record_engine_sub_pieces.py [--smooth] vectors/engine/sub_pieces.json <a built core's folder> [<the recorded calls' folder>]
+
+With --smooth, the cases of the smooth monkey (vectors/engine/sub_pieces_smooth.json, on the map map_monkey_penrose.json): the 8
+builds recorded in flight (near_tile_monkey_penrose: worlds n 0 to 93) and two whole levels, the plane's synthetic worlds left out.
 
 No Blender, and no level stored (they're tens of thousands of tiles): each build's level is cut anew from the faces down by
 the Python's own store (State, tiles(): the engine's Levels::tiles is held to it by levels.json), as pieces_job() gives it
@@ -19,12 +22,15 @@ tools/engine_maps.py). Each build's answer: how many posts and beams, the lattic
 the corner built round (its row, face and ring offset, its place in the map), every piece's sums and a sample of
 pieces with all their numbers. Floats as their 64 bits, whole numbers of any size in decimal.
 """
-import importlib, json, math, os, sys, types
+import importlib, json, math, os, struct, sys, types
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits, I
 
+SMOOTH = sys.argv[1] == "--smooth"
+if SMOOTH:
+    del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
 recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_calls")
 bg, SS, surface = engine_maps.load(core_folder)
@@ -47,6 +53,10 @@ SYNTH = [("plane_penrose", "near_plane_penrose_frames", "00002", "6 2 0 d 5", 5,
          ("plane_penrose", "near_plane_penrose_frames", "00002", "11 2 0 3c1 17b", 14, (0.4, 3.1, 0.2), 32.0),
          ("plane_penrose", "near_plane_penrose_frames", "00002", "0 2 0 0 0", 0, (0.3, 0.2, 0.0), math.inf),
          ("plane_penrose", "near_plane_penrose_frames", "00002", "0 2 0 0 0", 3, (0.3, 0.2, 0.0), math.inf)]
+if SMOOTH:
+    CASES = [("monkey_penrose", "near_tile_monkey_penrose", n) for n in ("00001", "00005", "00009", "00014", "00018", "00024", "00028", "00032")]
+    WHOLE = [("monkey_penrose", "near_tile_monkey_penrose", "00001", 0), ("monkey_penrose", "near_tile_monkey_penrose", "00001", 2)]
+    SYNTH = []
 SAMPLE = 24
 
 # tiles() reads the clock for the builds' needs: none here, so any
@@ -132,6 +142,13 @@ def make(name, folder, number, whole_level=None, synth=None):
         tiles = types.SimpleNamespace(d=level_d)
         center = lattice.cell_sizes(world, [level_d])[level_d] * np.asarray(cells, dtype=float)
     mapfile = os.path.join(here, f"map_{name}.json")
+    if SMOOTH:
+        # A smooth map's faces' sigma and sigma_hi are the add-on's own measures of its chart, and come out some 5e-12 apart from
+        # one flight's recording to another (138 of the monkey's 872 faces between the two recordings of it): the map file has
+        # one recording's, so these calls are made with those, as the engine is
+        data = json.load(open(mapfile))
+        unbits = lambda words: np.array([struct.unpack("<d", struct.pack("<Q", w))[0] for w in words])
+        faces.sigma[:], faces.sigma_hi[:] = unbits(data["sigma"]), unbits(data["sigma_hi"])
     if name not in maps:
         if faces.clip:
             engine_maps.ensure_labels(mapfile, faces)
@@ -182,8 +199,9 @@ for name, folder, number, level in WHOLE:
 
 # What SubstitutionLattice says of the levels, for each rule: the step, and the first build's radius for some asks
 radii = {}
-for name, folder, number in (("plane_penrose", "near_plane_penrose_frames", "00002"), ("sphere_penrose", "near_sphere_penrose_frames", "00001"),
-                             ("darb_torus", "near_darb_torus_frames", "00001")):
+for name, folder, number in ((("monkey_penrose", "near_tile_monkey_penrose", "00001"),) if SMOOTH else
+                             (("plane_penrose", "near_plane_penrose_frames", "00002"), ("sphere_penrose", "near_sphere_penrose_frames", "00001"),
+                              ("darb_torus", "near_darb_torus_frames", "00001"))):
     call = next(c for _f, c in engine_maps.calls(bg, os.path.join(recorded, folder), f"parts_substitution.built_pieces_0{number}"))
     _own, args, _kw = bg.loads(call["before"])
     world, faces = args[0], args[1]

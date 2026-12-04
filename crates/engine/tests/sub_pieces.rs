@@ -16,6 +16,10 @@
 //! (533 of them over 23 builds) is the Python's to the bit, so the tolerances are only for another platform's numpy, which
 //! may sum a column in another order: the sums are held to a billionth of the sum of absolute values, each sampled
 //! number to a trillionth of 1 and its own size.
+//!
+//! sub_pieces_smooth.json: the same on the smooth monkey (a Penrose map on a subdivision surface: its chart made from the
+//! mesh by the supplier, each call made again whole at a `Stop::Need`): the 8 builds recorded in flight (worlds n 0 to 42,
+//! two of them deep) and two whole levels, held by the same checks and tolerances.
 
 mod common;
 #[path = "common/sub_map.rs"]
@@ -94,7 +98,24 @@ fn solids(value: &Value) -> Solids {
 
 #[test]
 fn a_maps_lattice_tables_are_pythons() {
-    let data = read("sub_pieces.json");
+    let kinds = lattice_tables("sub_pieces.json");
+    assert!(kinds.contains(&"rhombs") && kinds.contains(&"girih"), "both kinds of mesh: {kinds:?}");
+    // A girih mesh without its labels, or with ones that don't fit, is refused
+    let map = sub_map("darb_torus");
+    assert!(lattice(map.rule, &map.mesh, &map.faces, None).is_err());
+    let mut short = labels_of(&map).unwrap();
+    short.turn.pop();
+    assert!(lattice(map.rule, &map.mesh, &map.faces, Some(&short)).is_err());
+}
+
+#[test]
+fn the_smooth_monkeys_lattice_tables_are_pythons() {
+    assert_eq!(lattice_tables("sub_pieces_smooth.json"), vec!["rhombs"]);
+}
+
+/// The tables the engine makes of each map of a file, against the Python's: the kinds of mesh they are
+fn lattice_tables(file: &str) -> Vec<&'static str> {
+    let data = read(file);
     let mut kinds = Vec::new();
     for (name, wanted) in data["maps"].as_object().unwrap() {
         let map = sub_map(name);
@@ -108,18 +129,22 @@ fn a_maps_lattice_tables_are_pythons() {
         assert_eq!(sub_pieces::level_step(map.rule), wanted["step"].as_i64().unwrap(), "{name}: the levels with frames");
         kinds.push(kind);
     }
-    assert!(kinds.contains(&"rhombs") && kinds.contains(&"girih"), "both kinds of mesh: {kinds:?}");
-    // A girih mesh without its labels, or with ones that don't fit, is refused
-    let map = sub_map("darb_torus");
-    assert!(lattice(map.rule, &map.mesh, &map.faces, None).is_err());
-    let mut short = labels_of(&map).unwrap();
-    short.turn.pop();
-    assert!(lattice(map.rule, &map.mesh, &map.faces, Some(&short)).is_err());
+    kinds
 }
 
 #[test]
 fn the_first_radius_and_cell_sizes_are_pythons() {
-    let data = read("sub_pieces.json");
+    assert!(first_radii("sub_pieces.json") >= 3, "whole levels asked");
+}
+
+#[test]
+fn the_smooth_monkeys_first_radius_and_cell_sizes_are_pythons() {
+    assert!(first_radii("sub_pieces_smooth.json") >= 1, "whole levels asked");
+}
+
+/// The first radius and the cells' sizes of each map of a file, against the Python's: how many whole levels were asked
+fn first_radii(file: &str) -> usize {
+    let data = read(file);
     let mut inf = 0;
     for (name, wanted) in data["first_radius"].as_object().unwrap() {
         let map = sub_map(name);
@@ -133,16 +158,28 @@ fn the_first_radius_and_cell_sizes_are_pythons() {
             assert_eq!(found, said, "{name}: level {level}, build {build}, wanted {asked}");
             inf += found.is_infinite() as usize;
         }
-        // (a level's cells' size, from the world's face's tile edge)
-        let edge = map.chart.edge_size(wanted["face"].as_u64().unwrap() as usize);
+        // (a level's cells' size, from the world's face's tile edge: a smooth chart's is its limit surface's, not the mesh's)
+        let edge = map.asked(|| map.chart().edge_size(wanted["face"].as_u64().unwrap() as usize)).unwrap();
         assert_eq!(edge, float(&wanted["edge"]), "{name}: the face's tile edge");
     }
-    assert!(inf >= 3, "{inf} whole levels asked");
+    inf
 }
 
 #[test]
 fn a_levels_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
-    let data = read("sub_pieces.json");
+    let (whole, shallow, deep) = pieces("sub_pieces.json");
+    assert!(whole >= 4 && shallow >= 5 && deep >= 10, "{whole} whole levels, {shallow} shallow, {deep} deep");
+}
+
+#[test]
+fn the_smooth_monkeys_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
+    let (whole, shallow, deep) = pieces("sub_pieces_smooth.json");
+    assert!(whole >= 3 && shallow >= 4 && deep >= 2, "{whole} whole levels, {shallow} shallow, {deep} deep");
+}
+
+/// The builds of a file against the Python's: how many whole levels, shallow and deep ones
+fn pieces(file: &str) -> (usize, usize, usize) {
+    let data = read(file);
     let texts: Vec<&str> = data["worlds"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
     let overbuilt = float(&data["overbuilt"]);
     let mut maps: BTreeMap<String, SubMap> = BTreeMap::new();
@@ -153,7 +190,7 @@ fn a_levels_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
         let what = format!("case {number} ({name}, {})", case["from"].as_str().unwrap());
         let map = maps.entry(name.to_owned()).or_insert_with(|| sub_map(name));
         let spec = &data["maps"][name];
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let text = texts[case["world"].as_u64().unwrap() as usize];
         let (levels_n, world) = World::from_text(text, map.rho, 2, &map.mesh).unwrap();
         assert_eq!(levels_n, case["levels"].as_i64().unwrap(), "{what}: the world's levels");
@@ -163,7 +200,8 @@ fn a_levels_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
         let d = case["d"].as_i64().unwrap();
         let center = point(&case["center"]);
         let radius = if case["radius"] == "inf" { f64::INFINITY } else { float(&case["radius"]) };
-        let cell = sub_pieces::cell_size(map.rule, map.rho, map.chart.edge_size(world.face), levels_n, d);
+        let edge = map.asked(|| chart.edge_size(world.face)).unwrap();
+        let cell = sub_pieces::cell_size(map.rule, map.rho, edge, levels_n, d);
         assert_eq!(cell, float(&case["cell"]), "{what}: the level's cells' size");
         let window = sub_pieces::tiles_window(radius, cell);
         assert_eq!(window, if case["window"] == "inf" { f64::INFINITY } else { float(&case["window"]) }, "{what}: the tiles' window");
@@ -171,8 +209,12 @@ fn a_levels_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
 
         // The level the build starts from is the Python's (its tiles, roots, center and scale; the window as far as it's a number)
         sub_pieces::want(&store, &here, d, center, radius, cell, 0.0);
-        let keep_world = eternal_return_engine::keep::World::of(&world, &chart, levels_n).unwrap();
-        let level = if radius.is_finite() { store.tiles(&of, &here, d, center, window, 0.0).unwrap().level } else { sub_pieces::whole_level(&of, &here, &keep_world, d, center).unwrap() };
+        let keep_world = map.asked(|| eternal_return_engine::keep::World::of(&world, &chart, levels_n)).unwrap();
+        let level = if radius.is_finite() {
+            map.asked(|| store.tiles(&of, &here, d, center, window, 0.0)).unwrap().level
+        } else {
+            map.asked(|| sub_pieces::whole_level(&of, &here, &keep_world, d, center)).unwrap()
+        };
         let got = summary(&level);
         let w = case["went_in"].as_array().unwrap();
         let wanted = (w[0].as_i64().unwrap(), w[1].as_u64().unwrap() as usize, w[2].as_u64().unwrap() as usize, [w[4][0].as_u64().unwrap(), w[4][1].as_u64().unwrap(), w[4][2].as_u64().unwrap()], w[5].as_u64().unwrap(), w[6].as_u64().unwrap(), w[7].as_u64().unwrap());
@@ -181,7 +223,9 @@ fn a_levels_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
         assert!(wf == gf || (wf - gf).abs() <= 1e-12 * wf.abs(), "{what}: that level's window: {gf} for {wf}");
         drop(level);
 
-        let built = sub_pieces::build(&of, &mesh, &store, &here, &solids(&spec["solids"]), case["posts"].as_bool().unwrap(), case["beams"].as_bool().unwrap(), d, center, radius, cell, 0.0).unwrap();
+        let built = map
+            .asked(|| sub_pieces::build(&of, &mesh, &store, &here, &solids(&spec["solids"]), case["posts"].as_bool().unwrap(), case["beams"].as_bool().unwrap(), d, center, radius, cell, 0.0))
+            .unwrap();
         let a = &case["answer"];
         let (pieces, laid) = (&built.pieces, &built.laid);
         let made_posts = pieces.kinds.iter().filter(|&&k| k == 0).count();
@@ -267,6 +311,6 @@ fn a_levels_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
         beams += made_beams;
         if radius.is_infinite() { whole += 1 } else if levels_n < eternal_return_engine::keep::FLOAT_N { shallow += 1 } else { deep += 1 }
     }
-    assert!(whole >= 4 && shallow >= 5 && deep >= 10, "{whole} whole levels, {shallow} shallow, {deep} deep");
     println!("{posts} posts and {beams} beams, {sampled} sampled, worst {:e}", worst.get());
+    (whole, shallow, deep)
 }
