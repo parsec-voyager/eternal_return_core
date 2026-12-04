@@ -35,6 +35,9 @@
 //! - [`rule_giants`]: a substitution map's giant levels' answers: which bar of a level too big to draw the point below is in,
 //!   and how far it is from their edges.
 //! - [`settle`]: a floor's tick in flight, its decisions: what to write, recolor, ask for, let go and cancel.
+//! - [`fractal`]: an endless digit fractal (a Sierpinski tetrahedron, Cantor dust) filling space: its cells kept by
+//!   their digits at an exact anchor, what each draws for the eye, the closest point on that, the levels built round
+//!   the eye and how a loop or a recenter relabels them, and the anchor's loops and made-up digits.
 //! - [`frames`]: the 3D frames' builds due in a tick: which levels, out to how far, round where, at what priority.
 //! - [`inside`]: which of a level's bars a point is in, and how far from their edges (the giant levels' tint).
 //! - [`smooth`]: a smooth chart's points in floats: regular faces' patches, irregular faces' trees walked down to the
@@ -91,6 +94,7 @@ pub mod chart;
 pub mod closest;
 pub mod faces;
 pub mod floor;
+pub mod fractal;
 pub mod frames;
 pub mod giants;
 pub mod giant;
