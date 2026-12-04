@@ -115,6 +115,14 @@ var instruments: Array[Control] = []
 ## flies (app fly_with). The Quest controllers as xr.gd reads them each frame (grips, triggers, sticks, the click's
 ## switch, the throttle), and a gamepad's as gamepad.gd does
 var headset := false
+## The number pad: a headset has no keys to type a number with, so a number's value pressed with the pointer opens
+## it (on the screen too with a test's --number-pad). What's typed so far, and what takes the number at OK
+var pad: PanelContainer
+var pad_title: Label
+var pad_field: Label
+var pad_text := ""
+var pad_take := Callable()
+var pad_always := false
 var quest_state := {}
 var pad_state := {}
 ## How many of the controller's axes can be mapped (the add-on's NUM_AXES)
@@ -164,6 +172,8 @@ func _ready() -> void:
 	for argument in Args.user():
 		if argument.begins_with("--profile="):
 			profile_path = argument.trim_prefix("--profile=")
+		elif argument == "--number-pad":
+			pad_always = true
 	var saved = read_json(profile_path)
 	if saved is Dictionary:
 		profile["settings"] = saved.get("settings", {})
@@ -171,6 +181,7 @@ func _ready() -> void:
 		profile["devices"] = saved.get("devices", {})
 		profile["app"] = saved.get("app", {})
 	build()
+	build_pad()
 	get_viewport().size_changed.connect(place)
 	place()
 	panel.visible = false
@@ -431,6 +442,7 @@ func set_open(open: bool, by_controller := false) -> void:
 		# Hidden once it's slid out, and no widget of it left with the keyboard's focus; an Assign under way given up
 		if learning != "":
 			stop_learn("")
+		pad.visible = false
 		get_viewport().gui_release_focus()
 		tween.tween_property(panel, "position:x", view.x + MARGIN, SLIDE_TIME)
 		tween.tween_callback(func() -> void: panel.visible = is_open)
@@ -661,6 +673,7 @@ func build_row(item: Dictionary, entry: Dictionary, accent: Color, page: Control
 				spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				spin.custom_minimum_size.x = 0
 				spin.value_changed.connect(func(_v: float) -> void: change(item["group"], item["id"], vector_value(boxes, factor)))
+				pad_on(spin.get_line_edit(), "%s %d" % [title, k + 1], func(typed: float) -> void: spin.value = typed)
 				boxes.add_child(spin)
 			show = func(v: Variant) -> void:
 				if v is Array:
@@ -717,6 +730,7 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent:
 		field.focus_exited.connect(func() -> void:
 			if field.text.is_valid_float():
 				send.call(field.text.to_float()))
+		pad_on(field, title, func(typed: float) -> void: send.call(typed))
 		exact = field
 		slider.min_value = log(maxf(float(low), 1e-30)) / log(10.0)
 		slider.max_value = log(maxf(float(high), 1e-30)) / log(10.0)
@@ -725,12 +739,17 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent:
 	else:
 		var spin := SpinBox.new()
 		spin.custom_minimum_size.x = 96
-		spin.min_value = float(entry.get("min", -1e12)) * factor
-		spin.max_value = float(entry.get("max", 1e12)) * factor
+		# (A number with no limit keeps its soft range's ends, and may pass them: a spin box counts its steps from its
+		# least value, and counted from -1e12, a step of 0.01 landed 6e-5 off: -9.81 typed was kept as -9.81006)
+		spin.min_value = float(entry.get("min", low)) * factor
+		spin.max_value = float(entry.get("max", high)) * factor
+		spin.allow_lesser = not entry.has("min")
+		spin.allow_greater = not entry.has("max")
 		spin.step = 1.0 if entry.get("kind") == "int" else pow(10.0, -float(entry.get("precision", 2)))
 		spin.suffix = item.get("suffix", "°" if entry.get("subtype", "") == "ANGLE" else ("%" if entry.get("subtype", "") == "PERCENTAGE"
 			else UNITS.get(entry.get("unit", ""), " m" if entry.get("subtype", "") == "DISTANCE" else ""))).strip_edges()
 		spin.value_changed.connect(func(v: float) -> void: send.call(v / factor))
+		pad_on(spin.get_line_edit(), title, func(typed: float) -> void: spin.value = typed)
 		exact = spin
 		slider.min_value = float(low) * factor
 		slider.max_value = float(high) * factor
@@ -746,6 +765,93 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent:
 		else:
 			(exact as Range).set_value_no_signal(float(value) * factor)
 			slider.set_value_no_signal(float(value) * factor)
+
+
+# ----- the number pad -----
+
+## The pad's keys, four a row: the digits, the point, the sign (the exponent's once there's an e), e for a power of ten
+## (the scale's 1e-6), back a character, give up, and take the number
+const PAD_KEYS := ["7", "8", "9", "⌫", "4", "5", "6", "±", "1", "2", "3", "e", "0", ".", "Cancel", "OK"]
+
+
+func build_pad() -> void:
+	pad = PanelContainer.new()
+	pad.add_theme_stylebox_override("panel", glass(Color(0.05, 0.06, 0.11, 0.97), 18.0, Color(1.0, 1.0, 1.0, 0.25)))
+	pad.visible = false
+	add_child(pad)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 10)
+	pad.add_child(column)
+	pad_title = name_label("")
+	pad_title.add_theme_color_override("font_color", DIM)
+	column.add_child(pad_title)
+	pad_field = Label.new()
+	pad_field.add_theme_font_size_override("font_size", 28)
+	pad_field.add_theme_color_override("font_color", TEXT)
+	pad_field.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pad_field.custom_minimum_size.y = 40
+	column.add_child(pad_field)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	column.add_child(grid)
+	for key in PAD_KEYS:
+		var button := pill(key, Color(0.45, 0.85, 0.6) if key == "OK" else (Color(0.9, 0.5, 0.5) if key == "Cancel" else Color(0.7, 0.75, 0.9)))
+		button.custom_minimum_size = Vector2(76, 56)
+		button.add_theme_font_size_override("font_size", 16 if key == "Cancel" else 20)
+		button.focus_mode = Control.FOCUS_NONE
+		button.pressed.connect(func() -> void: pad_key(key))
+		grid.add_child(button)
+
+
+## A number's text opens the pad when it's pressed where there are no keys (a headset; a test's --number-pad): title
+## the setting's name, take what's given the number typed (as the text shows it: an angle in degrees)
+func pad_on(edit: LineEdit, title: String, take: Callable) -> void:
+	# (no system keyboard asked for where the pad is: a headset's would cover the view)
+	edit.virtual_keyboard_enabled = not (headset or pad_always)
+	edit.gui_input.connect(func(event: InputEvent) -> void:
+		if (headset or pad_always) and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			open_pad(title, edit.text, take)
+			edit.accept_event())
+
+
+func open_pad(title: String, now: String, take: Callable) -> void:
+	pad_title.text = "%s (now %s)" % [title, now]
+	pad_text = ""
+	pad_take = take
+	pad_field.text = "_"
+	pad.visible = true
+	pad.reset_size()
+	# Over the panel's middle
+	pad.position = panel.position + 0.5 * (panel.size - pad.size)
+
+
+func pad_key(key: String) -> void:
+	match key:
+		"OK":
+			if pad_text.is_valid_float():
+				pad_take.call(pad_text.to_float())
+			pad.visible = false
+			return
+		"Cancel":
+			pad.visible = false
+			return
+		"⌫":
+			pad_text = pad_text.left(-1)
+		"±":
+			# The exponent's sign once there's one, else the number's
+			var at := pad_text.find("e") + 1
+			pad_text = pad_text.left(at) + (pad_text.substr(at + 1) if pad_text.substr(at, 1) == "-" else "-" + pad_text.substr(at))
+		".":
+			if not "." in pad_text and not "e" in pad_text:
+				pad_text += "0." if pad_text in ["", "-"] else "."
+		"e":
+			if not "e" in pad_text and pad_text.trim_prefix("-") != "":
+				pad_text += "e"
+		_:
+			pad_text += key
+	pad_field.text = pad_text if pad_text != "" else "_"
 
 
 ## What a number is shown times: degrees for an angle or a rotation (kept in radians)
