@@ -31,6 +31,10 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   headset's own throttle (GPU level 3 at 46 to 50 C).
 - [x] Planet image on the headset (`tools/quest_planet.sh`: its pyramid, 521 MB, in the app's storage; the cube
   planet sphere dives at 73 frames a second).
+- [ ] The plane of triangles in the headset: slow throughout, cool (63.5 at its start, 54 in a dive, its frame 13
+  to 15 ms, 347 meshes drawn): what binds it found, and fixed. (Item 1 isn't done until this and the next are.)
+- [ ] The 2 x 2 strapwork plane's start in the headset: 67 cool on the afternoon's build where the noon build read
+  72 warm. A change in the build, or the headset tracking after being handled: found out, and fixed if it's ours.
 
 ## 2. Spectator view: the flight at 1080p60 on the Mac, for VJ output
 
@@ -73,10 +77,7 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 - [~] Mostly gone on the 4 December build: the 3 x 3 Inferno plane and the Penrose plane start at 72 frames a
   second (plane maps started at 38 to 63 before the mesh upload and CPU fixes of that day).
-- [ ] The plane of triangles is slow throughout, cool: 63.5 at its start and 54 in a dive, its frame 13 to 15 ms
-  (347 meshes drawn).
-- [ ] The 2 x 2 strapwork plane's start: 67 cool on the afternoon's build where the noon build read 72 warm. A
-  change in the build, or the headset tracking after being handled: not known yet.
+- [ ] Its last two maps are under item 1: the plane of triangles, and the 2 x 2 strapwork plane's start.
 
 ## 5. Pointed throttle on the Quest controllers
 
