@@ -18,7 +18,7 @@
 //! - [`layout`]: the 3D frames' pieces laid out on a level's lattice points: posts and beams, their frames and sizes.
 //! - [`level`]: a level's tiles near the drone as arrays, and the next level's from them.
 //! - [`mandelbrot`]: a Mandelbrot floor's exact numbers: where it is in the complex plane, reference orbits in fixed
-//!   point, the skip-ahead tables made from one.
+//!   point and the search for a longer-lived one, the skip-ahead tables made from one.
 //! - [`levels`]: a substitution map's kept levels: each cut from the one above it once, shared by the tick and the builds.
 //! - [`mesh`]: a mesh's lattice near a point, face by face: what a surface map's frames stand on.
 //! - [`mesh_giants`]: a surface map's giant frames levels: the pieces reaching a window round the camera, exactly.

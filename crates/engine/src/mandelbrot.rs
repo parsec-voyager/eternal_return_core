@@ -1,10 +1,12 @@
 //! A Mandelbrot floor's exact numbers (the add-on's mandelbrot.py, its arithmetic): where the floor is in the complex
-//! plane, a reference orbit iterated in fixed point, and the skip-ahead tables made from one.
+//! plane, a reference orbit iterated in fixed point, the search for a longer-lived one near the drone, and the
+//! skip-ahead tables made from one.
 //!
 //! A point p of the floor is `c = center + units * (p - anchor)`, kept exactly ([`Mapping`]): the center in fixed point big integers with as many bits as the zoom needs
 //! ([`Fixed`]), the anchor a float64 point near the drone, the units (complex units a meter) a mantissa and an
 //! exponent. A host draws each pixel as a reference point's orbit ([`Orbit`]) plus a small offset it iterates in
-//! floats, many iterations at a jump where [`skip_tables`] say it may.
+//! floats, many iterations at a jump where [`skip_tables`] say it may. [`References`] keeps the reference near the
+//! point below the drone, iterating the next one and searching ([`Search`]) a chunk a frame.
 
 use crate::numbers::ldexp;
 use dashu::base::BitTest;
@@ -12,6 +14,29 @@ use dashu::integer::IBig;
 
 /// Fixed point bits the center has beyond what the zoom needs (a pixel is about 1/1000 of the view under the drone)
 pub const CENTER_MARGIN: i64 = 80;
+/// Fixed point bits a reference orbit has beyond what the zoom needs, which also covers its rounding errors growing
+/// along the orbit
+pub const ORBIT_MARGIN: i64 = 64;
+/// A reference whose orbit's bits fall within this many of what the zoom needs is replaced at once
+pub const ORBIT_MIN_MARGIN: i64 = 16;
+/// Reference orbit iterations a frame (the add-on's: about 0.6 ms a 1000 at 160 bits in Python)
+pub const ORBIT_STEPS: usize = 2000;
+/// The most iterations a pixel, or an orbit, is given
+pub const MAX_ITERATIONS: usize = 50000;
+/// The reference search: candidates in a disk SEARCH_RADIUS drone heights round the point below the drone, and the
+/// iterations a frame it spends on them
+pub const SEARCH_CANDIDATES: usize = 64;
+pub const SEARCH_RADIUS: f64 = 8.0;
+pub const SEARCH_STEPS: usize = 250;
+/// A new search for a better reference starts once the drone has moved SEARCH_MOVE heights or zoomed SEARCH_ZOOM times
+/// since the last (or at once, if the reference has to go): a dive changes the zoom by 10% every few frames, and a
+/// search every frame cost the add-on 3.6 ms of each
+pub const SEARCH_MOVE: f64 = 4.0;
+pub const SEARCH_ZOOM: f64 = 2.0;
+/// A reference further than REFERENCE_REACH drone heights from the point below the camera is searched away from, and
+/// one further than REFERENCE_LIMIT is replaced at once: a pixel's offset from it, in float32, would blur the view
+pub const REFERENCE_REACH: f64 = 30.0;
+pub const REFERENCE_LIMIT: f64 = 200.0;
 /// Skip-ahead (bilinear approximation): a jump is taken while the orbit's offset from the reference is small enough
 /// that its square, the part a jump leaves out, is under SKIP_EPSILON of the rest (2^-22: as close as float32 rounding
 /// leaves plain iterations)
@@ -38,6 +63,19 @@ pub fn shifted(value: &IBig, shift: i64) -> IBig {
     }
     let cut = (-shift) as usize;
     (value + (IBig::ONE << (cut - 1))) >> cut
+}
+
+/// value * 2^shift, rounded to nearest where bits are cut, a half to the even neighbor (Python's round())
+fn shifted_even(value: &IBig, shift: i64) -> IBig {
+    if shift >= 0 {
+        return value << shift as usize;
+    }
+    let cut = (-shift) as usize;
+    // (the floor and what's left of it, 0 to 2^cut: a negative value's too)
+    let floor = value >> cut;
+    let rest = value - (&floor << cut);
+    let half = IBig::ONE << (cut - 1);
+    if rest > half || (rest == half && floor.bit(0)) { floor + IBig::ONE } else { floor }
 }
 
 /// value / 2^bits as a float, for an integer of any size
@@ -113,6 +151,16 @@ impl Fixed {
         let bits = self.bits.max(other.bits);
         let (a, b) = (self.with_bits(bits), other.with_bits(bits));
         [to_float(&(a.re - b.re), bits + exponent), to_float(&(a.im - b.im), bits + exponent)]
+    }
+
+    /// self plus a float offset, exactly (a float is a binary fraction), rounded to self's bits as the add-on's
+    /// exact_plus() rounds them (Python's round(): a half to the even neighbor)
+    pub fn plus(&self, offset: Complex) -> Fixed {
+        let along = |x: f64| {
+            let (mantissa, power) = float_parts(x);
+            shifted_even(&mantissa, power + self.bits)
+        };
+        Fixed { re: &self.re + along(offset[0]), im: &self.im + along(offset[1]), bits: self.bits }
     }
 }
 
@@ -217,6 +265,190 @@ impl Orbit {
     }
 }
 
+/// A complex number as floats: its real and imaginary parts
+pub type Complex = [f64; 2];
+
+fn times(a: Complex, b: Complex) -> Complex {
+    [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+}
+
+/// a b as numpy multiplies complex arrays: each part a fused multiply-add (re = fma(ar, br, -ai bi), im = fma(ar, bi,
+/// ai br)), so the search's candidates escape where the add-on's do, to the bit (one rounding a part fewer would
+/// change an escape count now and then, which candidate wins with it). A single instruction on the Mac and the Quest.
+fn times_fused(a: Complex, b: Complex) -> Complex {
+    [a[0].mul_add(b[0], -(a[1] * b[1])), a[0].mul_add(b[1], a[1] * b[0])]
+}
+
+/// Looks for a better reference point, a few iterations a frame (the add-on's Search): the candidate in a disk round
+/// the point below the drone whose orbit lasts longest. Every pixel whose orbit outlasts the reference's has to go on
+/// from its start in plain float32, which loses the view's detail at depth, so the reference wants to be as close to
+/// the set as can be found. The candidates are iterated as offsets from the current reference's orbit, in float64,
+/// with rebasing, so the search works at any depth.
+pub struct Search {
+    /// The candidates' c, as offsets from the reference's: a sunflower spiral filling the disk evenly, its center first
+    pub offsets: Vec<Complex>,
+    /// Each candidate's z less the reference orbit's at m, and m (rebased to 0 as the add-on's pixels are)
+    pub d: Vec<Complex>,
+    pub m: Vec<usize>,
+    pub alive: Vec<bool>,
+    /// The iteration each candidate escaped at; the search's iterations for those that haven't
+    pub count: Vec<usize>,
+    /// Iterations made, and how many it makes at most
+    pub n: usize,
+    pub iterations: usize,
+}
+
+impl Search {
+    /// Candidates in a disk of radius round center (both as offsets from the reference's c), iterated up to iterations
+    pub fn new(center: Complex, radius: f64, iterations: usize) -> Search {
+        let offsets = (0..SEARCH_CANDIDATES)
+            .map(|k| {
+                // (in numpy's order: the angle is (k pi) (3 - sqrt 5), the point radius (along cos, along sin))
+                let along = (k as f64 / SEARCH_CANDIDATES as f64).sqrt();
+                let angle = k as f64 * std::f64::consts::PI * (3.0 - 5f64.sqrt());
+                [center[0] + radius * (along * angle.cos()), center[1] + radius * (along * angle.sin())]
+            })
+            .collect();
+        Search {
+            offsets,
+            d: vec![[0.0; 2]; SEARCH_CANDIDATES],
+            m: vec![0; SEARCH_CANDIDATES],
+            alive: vec![true; SEARCH_CANDIDATES],
+            count: vec![iterations; SEARCH_CANDIDATES],
+            n: 0,
+            iterations,
+        }
+    }
+
+    /// Iterate up to steps more on the reference's orbit (the one the search began on). The best candidate's offset
+    /// from the reference once it's done (every candidate escaped, or the iterations made), else None.
+    pub fn step(&mut self, orbit: &[Complex], steps: usize) -> Option<Complex> {
+        let last = orbit.len() - 1;
+        for _ in 0..steps {
+            if self.n >= self.iterations || !self.alive.contains(&true) {
+                // The first of the longest lived (numpy's argmax)
+                let best = (0..SEARCH_CANDIDATES).fold(0, |best, i| if self.count[i] > self.count[best] { i } else { best });
+                return Some(self.offsets[best]);
+            }
+            self.n += 1;
+            for i in 0..SEARCH_CANDIDATES {
+                if !self.alive[i] {
+                    continue;
+                }
+                // d -> 2 Z d + d^2 + dc, in the add-on's order: ((2 Z) d + d d) + dc
+                let (reference, d) = (orbit[self.m[i].min(last)], self.d[i]);
+                let (twice, square) = (times_fused([2.0 * reference[0], 2.0 * reference[1]], d), times_fused(d, d));
+                let d = [twice[0] + square[0] + self.offsets[i][0], twice[1] + square[1] + self.offsets[i][1]];
+                self.m[i] += 1;
+                let reference = orbit[self.m[i].min(last)];
+                let z = [reference[0] + d[0], reference[1] + d[1]];
+                let r2 = z[0] * z[0] + z[1] * z[1];
+                if r2 > 4.0 {
+                    (self.count[i], self.alive[i], self.d[i]) = (self.n, false, d);
+                } else if r2 < d[0] * d[0] + d[1] * d[1] || self.m[i] >= last {
+                    // Rebased: closer to 0 than to the reference orbit, or at its end
+                    (self.d[i], self.m[i]) = (z, 0);
+                } else {
+                    self.d[i] = d;
+                }
+            }
+        }
+        None
+    }
+}
+
+/// What an update did to the reference drawn by
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handover {
+    /// The point below's orbit, iterated all at once: there was no reference, or it was too far from the drone or too
+    /// imprecise for the zoom to draw by another frame
+    Replaced,
+    /// A finished orbit taken: the search's find (or the reference again, with more iterations)
+    Taken,
+}
+
+/// A floor's reference orbits (the add-on's Floor.update_reference()): the one each pixel is drawn as an offset from,
+/// kept near the point below the drone; the next one, iterated ORBIT_STEPS a frame; and the search for a longer-lived
+/// one near the drone, SEARCH_STEPS a frame, which starts once the drone has moved or zoomed enough since the last or
+/// the reference has to go (too far, too short for the iterations the zoom needs, or running low on bits).
+#[derive(Default)]
+pub struct References {
+    /// The reference drawn by: a finished orbit
+    pub reference: Option<Orbit>,
+    /// The next reference's orbit, being iterated
+    pub job: Option<Orbit>,
+    /// The reference can't stay, so the next is taken however long it lives
+    pub job_needed: bool,
+    pub search: Option<Search>,
+    /// Where the last search began (the c below the drone, the units a height), so a still drone doesn't keep searching
+    pub searched: Option<(Fixed, f64)>,
+}
+
+impl References {
+    /// A frame's update, below the exact c under the drone, at units_per_height complex units a drone height (a float
+    /// over 0: the add-on stops past float64's range) and the iteration limit the zoom needs. Says if the reference
+    /// changed.
+    pub fn update(&mut self, below: &Fixed, units_per_height: f64, max_iterations: usize) -> Option<Handover> {
+        let Some(reference) = self.reference.as_ref() else {
+            self.replace_now(below, units_per_height, max_iterations);
+            return Some(Handover::Replaced);
+        };
+        let from_reference = below.minus_scaled(&reference.c, 0);
+        let reach = from_reference[0].hypot(from_reference[1]) / units_per_height;
+        let precision_left = reference.c.bits - needed_bits(units_per_height.log2());
+        if reach > REFERENCE_LIMIT || precision_left < ORBIT_MIN_MARGIN {
+            self.replace_now(below, units_per_height, max_iterations);
+            return Some(Handover::Replaced);
+        }
+        // Too far, too short for the iterations the zoom needs now, or running low on bits: replaced as soon as the
+        // next one is ready
+        let length = reference.values.len();
+        self.job_needed = reach > REFERENCE_REACH
+            || precision_left < ORBIT_MARGIN / 2
+            || (!reference.escaped && length - 1 < max_iterations);
+        if let Some(job) = self.job.as_mut() {
+            if job.step(ORBIT_STEPS) {
+                let candidate = self.job.take().expect("the job");
+                if self.job_needed || candidate.values.len() >= length {
+                    self.reference = Some(candidate);
+                    return Some(Handover::Taken);
+                }
+            }
+            return None;
+        }
+        if self.search.is_none() {
+            if let Some((c, units)) = self.searched.as_ref()
+                && !self.job_needed
+            {
+                let moved = below.minus_scaled(c, 0);
+                let zoomed = units_per_height / units;
+                if moved[0].hypot(moved[1]) < SEARCH_MOVE * units && 1.0 / SEARCH_ZOOM < zoomed && zoomed < SEARCH_ZOOM {
+                    return None;
+                }
+            }
+            self.search = Some(Search::new(from_reference, SEARCH_RADIUS * units_per_height, max_iterations));
+            self.searched = Some((below.clone(), units_per_height));
+        }
+        let (Some(search), Some(reference)) = (self.search.as_mut(), self.reference.as_ref()) else { return None };
+        if let Some(found) = search.step(&reference.values, SEARCH_STEPS) {
+            // The reference's c in the new orbit's bits first, so the offset isn't rounded to the old ones
+            let precision = needed_bits(units_per_height.log2()) + ORBIT_MARGIN;
+            let c = reference.c.with_bits(precision).plus(found);
+            self.search = None;
+            self.job = Some(Orbit::new(&c, precision, max_iterations));
+        }
+        None
+    }
+
+    /// A reference at the point below the drone, iterated all at once (there's nothing to draw by until it's there)
+    fn replace_now(&mut self, below: &Fixed, units_per_height: f64, max_iterations: usize) {
+        let mut orbit = Orbit::new(below, needed_bits(units_per_height.log2()) + ORBIT_MARGIN, max_iterations);
+        orbit.step(MAX_ITERATIONS + 1);
+        self.reference = Some(orbit);
+        (self.job, self.search, self.searched) = (None, None, None);
+    }
+}
+
 /// Skip-ahead tables for a reference orbit, packed for a shader (skip_tables())
 pub struct SkipTables {
     /// A jump's factors, four floats an entry (A's parts, then B's), rows * SKIP_WIDTH entries
@@ -230,12 +462,6 @@ pub struct SkipTables {
     pub levels: usize,
     /// log2 of the biggest radius of any jump (level 1's), past which no jump holds
     pub max_log_r: f64,
-}
-
-type Complex = [f64; 2];
-
-fn times(a: Complex, b: Complex) -> Complex {
-    [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 }
 
 fn size(a: Complex) -> f64 {
