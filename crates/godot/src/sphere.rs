@@ -576,22 +576,32 @@ fn planet_tiles(
 }
 
 /// A planet's folder as a map names it ("planet"): "~/" the home folder's, res:// and user:// the project's and the
-/// user's data, an absolute path as it is, anything else from the map file's folder
+/// user's data, an absolute path as it is, anything else from the map file's folder. Where that isn't there (a headset
+/// has no home folder to share with the map's maker), the folder of its name among the user's data's planets
+/// (user://planets/<name>: tools/quest_planet.sh puts a pyramid there), so one map file flies on both.
 fn planet_folder(named: &str, map_path: &str) -> std::path::PathBuf {
     use godot::classes::ProjectSettings;
     let globalize = |path: &str| ProjectSettings::singleton().globalize_path(path).to_string();
-    if let Some(rest) = named.strip_prefix("~/") {
-        return std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest);
-    }
-    if named.starts_with("res://") || named.starts_with("user://") {
-        return std::path::PathBuf::from(globalize(named));
-    }
     let path = std::path::PathBuf::from(named);
-    if path.is_absolute() {
-        return path;
+    let folder = if let Some(rest) = named.strip_prefix("~/") {
+        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest)
+    } else if named.starts_with("res://") || named.starts_with("user://") {
+        std::path::PathBuf::from(globalize(named))
+    } else if path.is_absolute() {
+        path.clone()
+    } else {
+        let map = std::path::PathBuf::from(globalize(map_path));
+        map.parent().map_or(path.clone(), |folder| folder.join(&path))
+    };
+    if !folder.is_dir()
+        && let Some(name) = path.file_name().and_then(|name| name.to_str())
+    {
+        let kept = std::path::PathBuf::from(globalize(&format!("user://planets/{name}")));
+        if kept.is_dir() {
+            return kept;
+        }
     }
-    let map = std::path::PathBuf::from(globalize(map_path));
-    map.parent().map_or(path.clone(), |folder| folder.join(&path))
+    folder
 }
 
 /// A pass drawn before the view into a SubViewport of its own, whose picture the main pass reads, and the material it's
