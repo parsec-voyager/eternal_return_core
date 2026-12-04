@@ -13,12 +13,22 @@ to the faces (clip), also each face's frame's turn in the tiling's plane ("turn"
 ("first": a ring point): what joins the faces into frames (sub_pieces::lattice). Floats as their 64 bits, whole
 numbers of any size in decimal, fractions as [numerator, denominator].
 """
-import importlib, json, os, pickle, struct, sys, types
+import base64, importlib, json, os, pickle, struct, sys, types
 from fractions import Fraction
 import numpy as np
 
 bits = lambda x: struct.unpack("<Q", struct.pack("<d", float(x)))[0]
 B = lambda a: [bits(x) for x in np.asarray(a, dtype=float).ravel()]
+# A long array of floats as one string: their 64 bits each, little endian, in base64 (11 characters a float where B()'s
+# list is 21): what keeps a map of two thousand faces' file under the vectors' size limit (the tests' `floats()` reads both)
+PB = lambda a: base64.b64encode(np.asarray(a, dtype="<f8").ravel().tobytes()).decode().rstrip("=")
+def read_floats(value):
+    """A map file's float array (B()'s list of bits, or PB()'s string) as numpy floats"""
+    if isinstance(value, str):
+        return np.frombuffer(base64.b64decode(value + "=" * (-len(value) % 4)), dtype="<f8")
+    return np.array([struct.unpack("<d", struct.pack("<Q", w))[0] for w in value])
+
+
 I = lambda x: str(int(x))
 F = lambda f: [str(Fraction(f).numerator), str(Fraction(f).denominator)]
 Q = lambda pair: [F(pair[0]), F(pair[1])]
@@ -117,9 +127,11 @@ def ensure_labels(path, faces):
         print(os.path.basename(path), "labels written")
 
 
-def write_map(SS, path, world, faces, more=None):
-    """The whole surface of a map (see the module's notes); more: what else a recorder's tests read of it"""
+def write_map(SS, path, world, faces, more=None, packed=False):
+    """The whole surface of a map (see the module's notes); more: what else a recorder's tests read of it; packed: its
+    long float arrays (a face's or a vertex's numbers) as PB() strings, not B() lists"""
     top = world.topology
+    B = PB if packed else globals()["B"]
     smooth = top.chart_name != "bilinear"
     count = len(top.corners)
     shapes, shape_of, tile_sets, tiles_of = {}, [], {}, []
@@ -143,7 +155,7 @@ def write_map(SS, path, world, faces, more=None):
         # export writes beside it for the host is here too: sigma_lo and sigma_hi (the faces' bounds, a smooth chart's own),
         # the search's order and, of its patches (4x4x3 numbers a face: 800 kB written whole), every eighth face's, which
         # the test holds the supplier's own to (the search itself runs on the supplier's: the host's does too)
-        every = 8
+        every = 32 if packed else 8
         patches = np.asarray(top.chart._search_patches(), dtype=float).reshape(count, -1)
         data.update(chart=top.chart_name, mesh_sigma_lo=B(top.sigma_lo), mesh_sigma_hi=B(top.sigma_hi), ball_middle=B(top.middle),
                     ball_radius=B(top.radius), order=int(top.chart.order),
@@ -155,12 +167,17 @@ def write_map(SS, path, world, faces, more=None):
 
 
 if __name__ == "__main__":
-    # The smooth monkey's map (the add-on's tile_monkey_penrose), from the first of its recorded keep_near calls:
-    #   <Blender's python> -I tools/engine_maps.py <vectors/engine folder> <a built core's folder> [<recorded calls' folder>]
+    # A smooth map's file, from the first of its recorded keep_near calls:
+    #   <Blender's python> -I tools/engine_maps.py <vectors/engine folder> <a built core's folder> [<recorded calls' folder> [<map>]]
+    # <map>: monkey_penrose (the default: the add-on's tile_monkey_penrose, its calls in keep_tile_monkey_penrose) or
+    # darb_torus_smooth (the smooth Darb torus, Loop's chart on triangles: calls in darb_torus_smooth_frames). Only the
+    # one named is written, so the vectors recorded on another map's file stay what they were.
     out, core_folder = sys.argv[1], sys.argv[2]
     recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_calls")
+    folders = {"monkey_penrose": "keep_tile_monkey_penrose", "darb_torus_smooth": "darb_torus_smooth_frames"}
+    which = sys.argv[4] if len(sys.argv) > 4 else "monkey_penrose"
     bg, SS, _surface = load(core_folder)
-    for _file, call in calls(bg, os.path.join(recorded, "keep_tile_monkey_penrose"), "surface_substitution.Level.keep_near_"):
+    for _file, call in calls(bg, os.path.join(recorded, folders[which]), "surface_substitution.Level.keep_near_"):
         _level, (world, faces, _centers, _window, _center), _kwargs = bg.loads(call["before"])
-        write_map(SS, os.path.join(out, "map_monkey_penrose.json"), world, faces)
+        write_map(SS, os.path.join(out, f"map_{which}.json"), world, faces, packed=which == "darb_torus_smooth")
         break

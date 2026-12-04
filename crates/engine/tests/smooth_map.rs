@@ -23,7 +23,19 @@ fn apart(name: &str, got: &[f64], want: &[f64], tolerance: f64) -> f64 {
 
 #[test]
 fn the_monkeys_bounds_from_its_mesh_are_the_add_ons() {
-    let map = sub_map::sub_map("monkey_penrose");
+    bounds_of("monkey_penrose");
+}
+
+/// The smooth Darb torus's (vectors/engine/map_darb_torus_smooth.json: Loop's chart on 1,980 triangles, the girih mesh of the
+/// add-on's Darb builder): the same checks on a chart of triangles, whose order is 5 and whose special points are the 10
+/// corners of the outer rim and the 10 of the inner
+#[test]
+fn the_smooth_darb_torus_bounds_from_its_mesh_are_the_add_ons() {
+    bounds_of("darb_torus_smooth");
+}
+
+fn bounds_of(name: &str) {
+    let map = sub_map::sub_map(name);
     let smooth = map.smooth.as_ref().expect("a smooth map");
     let data = &map.data;
     assert_eq!(smooth.chart.order, data["order"].as_u64().unwrap() as usize);
@@ -54,6 +66,6 @@ fn the_monkeys_bounds_from_its_mesh_are_the_add_ons() {
     // The search runs on the supplier's own polynomials: the map the tests load made them from the same mesh
     assert_eq!(map.search.patches.as_ref().unwrap(), &found.search, "the map's search patches are the supplier's");
     let irregular = smooth.chart.regular.iter().filter(|r| !**r).count();
-    println!("{faces} faces, {irregular} irregular; apart: {}, search {search:e}", each.iter().map(|(n, w)| format!("{n} {w:e}")).collect::<Vec<_>>().join(", "));
+    println!("{name}: {faces} faces, {irregular} irregular; apart: {}, search {search:e}", each.iter().map(|(n, w)| format!("{n} {w:e}")).collect::<Vec<_>>().join(", "));
     assert!(irregular >= 6, "{irregular} irregular faces");
 }

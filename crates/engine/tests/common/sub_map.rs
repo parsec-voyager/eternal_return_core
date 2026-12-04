@@ -26,8 +26,30 @@ pub fn float(value: &Value) -> f64 {
     f64::from_bits(value.as_u64().unwrap())
 }
 
+/// An array of floats: a list of their 64 bits, or one string of them (little endian, base64 without its padding: the
+/// recorders' `PB()`, where a long array would make the file too big)
 pub fn floats(value: &Value) -> Vec<f64> {
-    value.as_array().unwrap().iter().map(float).collect()
+    match value.as_str() {
+        Some(text) => unpacked(text).chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect(),
+        None => value.as_array().unwrap().iter().map(float).collect(),
+    }
+}
+
+fn unpacked(text: &str) -> Vec<u8> {
+    let digit = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => panic!("not base64: {}", c as char),
+    };
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    for group in text.as_bytes().chunks(4) {
+        let bits = group.iter().fold(0u32, |all, &c| (all << 6) | digit(c) as u32) << (6 * (4 - group.len()));
+        out.extend_from_slice(&bits.to_be_bytes()[1..group.len()]);
+    }
+    out
 }
 
 pub fn point(value: &Value) -> [f64; 3] {
