@@ -238,16 +238,41 @@ chart's bend_norms()), drawing: &Drawing, constants: &cell_floor::BuildConstants
   platform detail of numpy's BLAS (another platform's add-on sums in another order); the engine only needs one fixed
   order, and this one is also the more exact.
 
-### 7. `giants.rs` for a rule (about 180 lines)
+### 7. `rule_giants.rs`, and `giants.rs` with a source of answers (DONE, 135 + 45 lines)
 
-`Giants::answer` takes its level's answer from a source: `inside::cell` (cells, as now) or
-`sub_floor::inside_bar(levels, centers, faces, rule, bars, here, d)`; `Giants::edge` asks
-`Levels::kept_levels(lowest = d)` first for a level not kept.
-- Ports: `SS.giant_answer` (the substitution branch), `inside_bar`, `bar_at`, `bars_by_kind`; the edge loop's
-  `kept_levels` in `FloorTick._take`; `giant_tint` and `Walked` are shared already (`Giants::tint`).
-- Verified: `inside.json` (bar_at's cases); for the whole answer, extend the add-on's
-  `tools/probes/giants_check.py` + `tint_exact.py` recordings to a Penrose plane deep dive (a recorder
-  `tools/record_engine_giants.py`: (below, level, centers) -> (found, clearance)).
+`giants::Source` (a trait: `ensure(d)`, `answer(d) -> (Found, clearance)`) and `Giants::{answer_with, edge_with,
+tint_with}` (the old `answer`, `edge`, `tint` call them with the cells' own source: no behavior changed, `tests/giants.rs`
+and `cell_floor.rs` hold). `rule_giants::inside_bar(rule, map, here, bars, face, level, centers, d)` (which bar of a giant
+level the point below is in, and the clearance), `rule_giants::RuleSource` (a `Source`: one tick's or one tint walk's, its
+`Centers` worked out the first time a level needs them; its `ensure` is the edge loop's `kept_levels(.., lowest=d)` for a
+level not kept; its `answer` takes the level from `Levels::level()`, made today's), `inside_reach(rule)` (the add-on's
+`INSIDE_REACH * radii.max() / PENROSE_RADIUS`: the exporter needn't write it, the engine has Penrose's). Made
+`pub(crate)`: `keep::exact_xy`.
+- Ports: `SS.giant_answer` (the substitution branch), `inside_bar`, `bar_at` (= `inside::bar_indexed` on `Kept::index`),
+  `bars_by_kind` (= `Motif::inside()` of the outlined motif), `level_tiles` (= `Kept::index`), and the edge loop's
+  `kept_levels`. The colors are the host's: an answer is `(strip, 0)` (a Hankin motif has one paint), `Giants::tint` hands
+  the host the level and whether it's a strip.
+- Spec corrected: the plan was one `Giants::answer` that takes a source. It's the same but as a trait and in three
+  methods, because the edge and the tint (the walk, `Walked`, the kept answers) call `answer` inside, and the edge asks the
+  source to `ensure` a level first even where its answer is kept. `giants::Here` stays the tick's cells-shaped struct (a
+  rule map passes an empty `CellMotif`); only `RuleSource` reads the rule's.
+- Verified: `tools/record_engine_giants.py` -> `vectors/engine/giants.json` (170 kB), `tests/rule_giants.rs`: 5 runs on the
+  whole maps of piece 5 (Penrose plane n 694 -> 706 and 706 -> 715; Penrose sphere n 18 -> 24 and 24 -> 33; Darb-i Imam
+  torus n 30 -> 66), each a fresh store: every level kept down from the top (up to 1,000 levels), 8 ticks (the edge loop of
+  `_take()`, then `giant_tint()` from the top: a nudge within what the answers hold, a move past it, the top two levels
+  deeper, then the same point in the second world, after a loop or recenter: answers placed, the last walk's taken from) and
+  single `giant_answer()` asks (and the level each was asked of: tiles and hash). 40 ticks (24 with a tint, 30 drawing a
+  giant level) and 40 asks: every answer worked out, in the Python's order (1,209: the level, what it found (none, an outline
+  strip, another bar) and the clearance), the coarsest level drawn after each edge, each tint's level and strip, each
+  ask's result: all exact but the clearances (and the `left` of an ask) which are the Python's to the rounding of the
+  places they come from. 19 answers found a bar (13 strips, 6 others: a giant level's bars are a thin share of the
+  plane).
+- Found on the way: a deep level's tiles are 1e10 and more units of the tile from their root (a root is moved only at
+  2^40), so the clearance of an answer is good only to a few last bits of that. The Python's clearance and the engine's
+  differ there (526 of the 1,209 clearances not to the bit) from `Kept::rel`'s order of summing
+  (see piece 6: `sub_floor::bar_places`); the test allows each answer 16 last bits of the point's place times the map units
+  of a level unit, both logged by the recorder, and a cached answer's `left` that of the answer it was worked out as.
+  With `Kept::places` in numpy's order they would be bit for bit (not tried: that module is not changed here).
 
 ### 8. The tick for a rule (about 160 lines changed)
 
@@ -310,15 +335,15 @@ rule's lattice are not. Needs pieces 1-5 (it reads the same kept levels: `want_t
 | 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers, index) | 30 + 220 | done, tested |
 | 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts) |
 | 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts) |
-| 7 | `giants.rs` for a rule (`inside_bar`) | 180 | |
+| 7 | `rule_giants.rs` + `giants::Source` | 135 + 45 | done, tested (flat charts) |
 | 8 | the tick for a rule (one floor type) | 160 | |
 | 9 | map file: exporter (Python) + loader | 90 + 170 | |
 | 10 | Godot node + workers | 220 | |
 | 11 | frames on substitution maps | 700 + 250 | later |
 
-Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-6, 1,300 lines, are done;
-7 to 10 remain, about 730), plus the recorder of piece 7 (`record_engine_giants.py`). Pieces 4, 5 and 6 needed no
-Blender to record (the recorded builds and calls carry their worlds); 8 needs headless Blender flights of the add-on.
+Floors flying in Godot: pieces 1-10, about 2,050 lines of Rust and 90 of Python (pieces 1-7, 1,450 lines, are done;
+8 to 10 remain, about 600). Pieces 4 to 7 needed no Blender to record (the recorded builds and calls carry their
+worlds); 8 needs headless Blender flights of the add-on.
 
 ## Risks seen while reading
 

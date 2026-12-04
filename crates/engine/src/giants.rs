@@ -1,10 +1,13 @@
-//! A cells map's giant levels (levels too big to draw, past tick::GIANT sights): the add-on's
+//! A floor's giant levels (levels too big to draw, past tick::GIANT sights): the add-on's
 //! surface_substitution.giant_answer(), the giant levels' edge in FloorTick._take() and giant_tint(), for maps whose
 //! levels are cells. A giant level's answer is the piece the point below is in (inside::cell()) and how far it is
 //! from any piece's edge, kept while the sight round the drone stays clear of them. The edge: a giant level one of
 //! whose pieces' edges is within sight is drawn, not left to the tint (it would show all or nothing, and change in a
 //! frame). The tint: the piece of the finest giant level the drone is in, walked down level by level, the walk kept
 //! whole (Walked) so a tick asks once however deep the map is.
+//!
+//! A substitution map's giant levels are the same walk with another [`Source`] of answers (its kept levels' bars:
+//! [`crate::rule_giants`]).
 //!
 //! The arithmetic is the add-on's term for term: math.dist's for whether an answer holds (settle::py_dist()), a
 //! square root of the squares summed left to right for how far it reaches.
@@ -50,6 +53,30 @@ pub struct Here<'a> {
     pub foot: V3,
     pub sight: f64,
     pub motif: &'a CellMotif,
+}
+
+/// Where a giant level's answer comes from when the one kept no longer holds: the piece the point below is in, and how
+/// far it is from any piece's edge ([`Found`], map units). A cells map's is [`cell`] ([`Giants::answer`]); a
+/// substitution map's is the bar of the level's kept tiles ([`crate::rule_giants::RuleSource`]).
+pub trait Source {
+    /// Called before level d is asked about in the edge (not in the tint): a substitution map keeps the level first
+    /// if it isn't kept (the add-on's `kept_levels(.., lowest=d)`), a cells map's levels are found anew
+    fn ensure(&mut self, _d: i64) -> Result<(), Stop> {
+        Ok(())
+    }
+
+    /// Level d's answer for the point below
+    fn answer(&mut self, d: i64) -> Result<(Found, f64), Stop>;
+}
+
+/// A cells map's answers: [`cell`] on the face below
+struct CellSource<'a, 'b>(&'a Here<'b>);
+
+impl Source for CellSource<'_, '_> {
+    fn answer(&mut self, d: i64) -> Result<(Found, f64), Stop> {
+        let here = self.0;
+        Ok(cell(&here.world.n, here.levels, here.k, here.world.rho, d, here.sides, here.base, here.d, here.sigma, here.motif))
+    }
 }
 
 /// What an answer was worked out for: its world's text, the foot then (that world's map units) and how far round it
@@ -154,13 +181,18 @@ impl Giants {
     /// Giant level d's answer for the point below (giant_answer()): the piece it's in, and how much further than the
     /// sight the nearest of the level's pieces' edges is (map units), the answer kept while it holds
     pub fn answer(&mut self, places: &mut Places, here: &Here, d: i64) -> Result<(Found, f64), Stop> {
+        self.answer_with(places, here, d, &mut CellSource(here))
+    }
+
+    /// [`Giants::answer`] with the answer, where the one kept doesn't hold, from `source`
+    pub fn answer_with(&mut self, places: &mut Places, here: &Here, d: i64, source: &mut dyn Source) -> Result<(Found, f64), Stop> {
         let kept = self.answers.get(&d).map(|(_, held)| held.clone());
         let holds = match kept {
             Some(held) => Self::covers(places, here, &held, here.foot, here.sight)?,
             None => false,
         };
         if !holds {
-            let (found, clearance) = cell(&here.world.n, here.levels, here.k, here.world.rho, d, here.sides, here.base, here.d, here.sigma, here.motif);
+            let (found, clearance) = source.answer(d)?;
             self.answers.insert(d, (found, Held { world: here.text.to_owned(), center: here.foot, window: clearance }));
         }
         let (found, held) = self.answers[&d].clone();
@@ -173,6 +205,11 @@ impl Giants {
     /// The coarsest level drawn, from drawable (tick::Measured's): a giant level one of whose pieces' edges is within
     /// EDGE_DRAW sights (EDGE_KEEP if it's drawn: drawn(d)) is drawn as a coarse level, up to EDGE_LEVELS of them
     pub fn edge(&mut self, places: &mut Places, here: &Here, drawable: i64, drawn: impl Fn(i64) -> bool) -> Result<i64, Stop> {
+        self.edge_with(places, here, drawable, drawn, &mut CellSource(here))
+    }
+
+    /// [`Giants::edge`] with the answers from `source`, which is asked to `ensure` each level first
+    pub fn edge_with(&mut self, places: &mut Places, here: &Here, drawable: i64, drawn: impl Fn(i64) -> bool, source: &mut dyn Source) -> Result<i64, Stop> {
         let mut drawable = drawable;
         if here.levels < FLOAT_N {
             return Ok(drawable);
@@ -182,7 +219,8 @@ impl Giants {
             if d < 0 {
                 break;
             }
-            let (_, left) = self.answer(places, here, d)?;
+            source.ensure(d)?;
+            let (_, left) = self.answer_with(places, here, d, source)?;
             if left > (if drawn(d) { EDGE_KEEP } else { EDGE_DRAW }) * here.sight {
                 break;
             }
@@ -196,6 +234,11 @@ impl Giants {
     /// kept whole, so while it holds a tick asks nothing, and when it lapses the levels whose answers still hold are
     /// taken from it in runs.
     pub fn tint(&mut self, places: &mut Places, here: &Here, top: i64) -> Result<Tint, Stop> {
+        self.tint_with(places, here, top, &mut CellSource(here))
+    }
+
+    /// [`Giants::tint`] with the answers from `answers`
+    pub fn tint_with(&mut self, places: &mut Places, here: &Here, top: i64, answers: &mut dyn Source) -> Result<Tint, Stop> {
         if here.levels < FLOAT_N || top <= 0 {
             return Ok(None);
         }
@@ -239,7 +282,7 @@ impl Giants {
                     continue;
                 }
             }
-            let (answer, left) = self.answer(places, here, d)?;
+            let (answer, left) = self.answer_with(places, here, d, answers)?;
             room = py_min(room, left);
             let held = self.answers[&d].1.clone();
             let (place, reach) = Self::placed(places, here, &held)?;

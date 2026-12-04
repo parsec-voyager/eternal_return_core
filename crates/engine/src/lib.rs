@@ -30,6 +30,8 @@
 //! - [`pieces`]: the 3D parts' giant pieces, each worked out for the camera (in floats or exactly) and cut to a window
 //!   round it.
 //! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
+//! - [`rule_giants`]: a substitution map's giant levels' answers: which bar of a level too big to draw the point below is in,
+//!   and how far it is from their edges.
 //! - [`settle`]: a floor's tick in flight, its decisions: what to write, recolor, ask for, let go and cancel.
 //! - [`frames`]: the 3D frames' builds due in a tick: which levels, out to how far, round where, at what priority.
 //! - [`inside`]: which of a level's bars a point is in, and how far from their edges (the giant levels' tint).
@@ -91,6 +93,7 @@ pub mod patch;
 pub mod pieces;
 pub mod records;
 pub mod rule;
+pub mod rule_giants;
 pub mod settle;
 pub mod tick;
 pub mod smooth;

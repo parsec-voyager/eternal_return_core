@@ -147,7 +147,7 @@ fn whole(x: &IBig) -> RBig {
 }
 
 /// A ring point's x, and its y over the stretch, exactly.
-fn exact_xy(rule: &Rule, z: &Element) -> (Q5, Q5) {
+pub(crate) fn exact_xy(rule: &Rule, z: &Element) -> (Q5, Q5) {
     let ((px, qx), (py, qy)) = rule.ring.xy_parts(z);
     let quarter = |v: &IBig| whole(v) / RBig::from(4);
     (Q5::new(quarter(&px), quarter(&qx)), Q5::new(quarter(&py), quarter(&qy)))
