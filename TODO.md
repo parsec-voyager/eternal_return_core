@@ -57,8 +57,12 @@ here.
 - [x] The radio's panel control after the first try in the headset: the page scrolls with the setting it's on,
   either stick works it from a tenth of its travel, the tabs are the row above a tab's first setting, and an X
   beside Pause shuts the panel.
-- [ ] Lens Clip on the radio's axis 6 tried in the headset (the radio's own report confirms the cause: that axis
-  runs 0 to 1 there, the other seven -1 to 1), and the reworked panel control.
+- [x] The panel by a controller, second round: the sticks only move (up, down, left and right to the nearest thing
+  that way, nothing out of reach; on a slider left and right change its number), the click (the radio's axis 7, a
+  gamepad's A) presses: a switch flipped, a button pressed, a tab shown, a number typed on its pad; a throttle
+  stick with no spring moves the panel by how far it's moved.
+- [ ] Tried with the radio: the panel as above (on the Mac now; in the headset once the build of 17:20 is
+  installed: the headset was off the cable), and Lens Clip on its axis 6 in the headset.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
