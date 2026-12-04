@@ -20,6 +20,8 @@
 //! - [`mesh`]: a mesh's lattice near a point, face by face: what a surface map's frames stand on.
 //! - [`mesh_giants`]: a surface map's giant frames levels: the pieces reaching a window round the camera, exactly.
 //! - [`mesh_pieces`]: a surface map's frames level built round a lattice point: its lattice, pieces and place.
+//! - [`motif`]: the floors' motifs: a rule's tiles (or a lattice's cells) painted with bars, strapwork cut at its
+//!   crossings, laid out as the floor builds take them.
 //! - [`numbers`]: exact numbers (the tilings' rings, exact points) and their way back to floats.
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
 //! - [`pieces`]: the 3D parts' giant pieces, each worked out for the camera (in floats or exactly) and cut to a window
@@ -35,6 +37,8 @@
 //!   offsets to the sphere and back with no cancellation at any depth, the domain's walls and folds.
 //! - [`sphere_exact`]: the cube's points placed on the sphere with as many digits as a depth needs, in decimal
 //!   arithmetic that is Python's to the last digit: what a giant level's pieces next to the drone stand on.
+//! - [`sphere_world`]: a cube sphere map's world (its anchor, fold and charts kept) and placement: the surface's
+//!   offsets, heights and ray hits from the anchor, the nearest lattice point, recenters, dives and climbs.
 //! - [`sphere_sierpinski`]: the sphere maps' Sierpinski motifs (the cube's carpet, the icosahedron's gasket): each
 //!   level's cell at the anchor exactly, its rows for a shader, and the views that are one color whole.
 //! - [`sphere_world`]: a cube sphere map's world (N, its anchor, rho) and what's placed on it: the surface under a
