@@ -58,14 +58,14 @@
 //! (low_pass::AutoResolution) if the map's "auto_resolution" says so, else in a headset only, so a screen draws every
 //! pixel unless asked; the run's --resolution=<share> holds it at that share, a test's set_resolution() too.
 //!
-//! The cube's 3D frames (the add-on's parts_sphere.py), if the map has them (its "frames", as a surface map's export
-//! writes them: tools/sphere_map.py carries them over): frames.rs's machinery on its sphere lattice, the level objects
-//! and giant levels under a node of the map's axes (Blender's, as a surface map's node is), ticked once the world is
-//! kept (process()) about the drone's camera, and that node moved right before the frame is drawn by how far the camera
-//! has moved since (sync_view()), so the frames stand where the floor's shader draws the floor's lattice. The
-//! icosahedron's frames aren't drawn yet: its map's are left out (said once).
+//! The 3D frames of either layout (the add-on's parts_sphere.py, with parts_ico.py on the icosahedron), if the map has
+//! them (its "frames", as a surface map's export writes them: tools/sphere_map.py carries them over): frames.rs's
+//! machinery on its sphere lattice, which tells the layout by the world's text, the level objects and giant levels
+//! under a node of the map's axes (Blender's, as a surface map's node is), ticked once the world is kept (process())
+//! about the drone's camera, and that node moved right before the frame is drawn by how far the camera has moved since
+//! (sync_view()), so the frames stand where the floor's shader draws the floor's lattice.
 //!
-//! Left out, all in the add-on: a planet's image under the motif, 3D tiles, and the icosahedron's 3D parts. The fog is
+//! Left out, all in the add-on: a planet's image under the motif and 3D tiles. The fog is
 //! the screen's (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows
 //! unset.
 
@@ -546,11 +546,11 @@ fn center(world: &Globe) -> Option<V3> {
     c.iter().all(|x| x.abs() <= f32::MAX as f64).then_some(c)
 }
 
-/// The cube's 3D frames (frames.rs's sphere lattice): their settings, the level objects and giant levels (under root,
-/// a node of the map's axes), what the frame's thread keeps of the worlds, the drone's motion over the sphere (which
-/// the builds are scheduled by), the map's builds' tunables, and the world (its text) and camera (map units) the last
-/// tick placed them about
-struct CubeFrames {
+/// The sphere's 3D frames, of either layout (frames.rs's sphere lattice): their settings, the level objects and giant
+/// levels (under root, a node of the map's axes), what the frame's thread keeps of the worlds, the drone's motion over
+/// the sphere (which the builds are scheduled by), the map's builds' tunables, and the world (its text) and camera (map
+/// units) the last tick placed them about
+struct SphereFrames {
     map: Arc<FramesMap>,
     frames: Frames,
     kept: SphereKept,
@@ -611,9 +611,9 @@ pub struct ErSphere {
     low_lens: Option<(f64, f64, Vector3)>,
     /// A test's: the drone held where it is, so the same view is drawn every frame
     frozen: bool,
-    /// The cube's 3D frames (None: a map without them, or the icosahedron's), and the host's Detail (a share of 1:
-    /// each level of them built out to that share of its cells)
-    frames: Option<CubeFrames>,
+    /// The 3D frames (None: a map without them), and the host's Detail (a share of 1: each level of them built out to
+    /// that share of its cells)
+    frames: Option<SphereFrames>,
     detail: f64,
     config: Option<Value>,
     config_frame: Configs,
@@ -843,33 +843,27 @@ impl ErSphere {
             material.set_shader_parameter("tileMask", &picture.to_variant());
         }
         self.tiles = Some(PassViewport { viewport, material: tile_material, drawn: None });
-        // The cube's 3D frames, if the map has them (the icosahedron's are left out: said, not warned)
+        // The 3D frames, if the map has them
         if let Some(mut frames_map) = frames::load(&data)? {
-            match &world {
-                Globe::Cube(_) => {
-                    // (level 0, the cube's corners alone, isn't a lattice the chart's domain allows: the coarsest is 1)
-                    frames_map.first = frames_map.first.max(1);
-                    let tunables = crate::map::tunables(field(&data, "constants")?)?;
-                    let mut root = Node3D::new_alloc();
-                    root.set_name("frames");
-                    // (the map's axes are Blender's, z up: turned to Godot's, y up)
-                    root.set_rotation_degrees(Vector3::new(-90.0, 0.0, 0.0));
-                    self.base_mut().add_child(&root);
-                    let made = Frames::new(&frames_map, &mut root, "ErSphere");
-                    self.frames = Some(CubeFrames {
-                        map: Arc::new(frames_map),
-                        frames: made,
-                        kept: SphereKept::default(),
-                        motion: Motion::default(),
-                        tunables,
-                        root,
-                        placed: None,
-                    });
-                }
-                Globe::Ico(_) => {
-                    godot_print!("ErSphere: {}: its frames left out (the icosahedron's aren't drawn yet)", self.name)
-                }
-            }
+            // (level 0, the cube's corners alone or the icosahedron's 12, isn't a lattice the chart's domain allows: the
+            // coarsest is 1)
+            frames_map.first = frames_map.first.max(1);
+            let tunables = crate::map::tunables(field(&data, "constants")?)?;
+            let mut root = Node3D::new_alloc();
+            root.set_name("frames");
+            // (the map's axes are Blender's, z up: turned to Godot's, y up)
+            root.set_rotation_degrees(Vector3::new(-90.0, 0.0, 0.0));
+            self.base_mut().add_child(&root);
+            let made = Frames::new(&frames_map, &mut root, "ErSphere");
+            self.frames = Some(SphereFrames {
+                map: Arc::new(frames_map),
+                frames: made,
+                kept: SphereKept::default(),
+                motion: Motion::default(),
+                tunables,
+                root,
+                placed: None,
+            });
         }
         // The view's uniforms set once every node has moved the view's camera (a headset's head too), right before
         // the frame is drawn
@@ -958,43 +952,43 @@ impl ErSphere {
         true
     }
 
-    /// The cube's frames ticked about the drone's camera (frames.rs's sphere lattice), once the world is kept: their
-    /// node at the camera, which follow_frames() moves by how far the camera goes before the frame is drawn
+    /// The frames ticked about the drone's camera (frames.rs's sphere lattice), once the world is kept: their node at
+    /// the camera, which follow_frames() moves by how far the camera goes before the frame is drawn
     fn tick_frames(&mut self) {
-        let (Some(globe @ Globe::Cube(world)), Some(cube)) = (self.world.as_ref(), self.frames.as_mut()) else { return };
+        let (Some(world), Some(frames)) = (self.world.as_ref(), self.frames.as_mut()) else { return };
         let camera = self.drone.shown().position;
-        let Some(below) = point_below(globe, camera) else { return };
+        let Some(below) = point_below(world, camera) else { return };
         let text = world.text();
         let here = frames::Here {
-            on: Lattice::Sphere(frames::Sphere { frames: &cube.map, rho: world.rho, kept: &cube.kept, below }),
+            on: Lattice::Sphere(frames::Sphere { frames: &frames.map, rho: world.rho(), kept: &frames.kept, below }),
             text: &text,
-            levels: world.n,
+            levels: world.n(),
             camera,
-            h: sphere::height(world, camera).abs().max(1e-300),
+            h: world.height(camera).abs().max(1e-300),
             clip_end: self.drone.features.clip_end,
             detail: self.detail,
         };
-        cube.frames.tick(&cube.map, &here, &mut cube.motion, &cube.tunables);
-        cube.placed = Some((text, camera));
+        frames.frames.tick(&frames.map, &here, &mut frames.motion, &frames.tunables);
+        frames.placed = Some((text, camera));
     }
 
     /// The frames' node where the camera the last tick placed them about is now (the fly script may move the drone after
     /// the node's tick, and a test may loop the world): from the camera now, in the world now, so the frames stand where
     /// the floor's shader draws the floor this frame
     fn follow_frames(&mut self) {
-        let (Some(Globe::Cube(world)), Some(cube)) = (self.world.as_ref(), self.frames.as_mut()) else { return };
-        let Some((text, camera)) = cube.placed.as_ref() else { return };
+        let (Some(world), Some(frames)) = (self.world.as_ref(), self.frames.as_mut()) else { return };
+        let Some((text, camera)) = frames.placed.as_ref() else { return };
         let now = world.text();
-        let moved = if *text == now { Some(([0.0; 3], 1.0)) } else { cube.kept.transform(&now, world.rho, text) };
+        let moved = if *text == now { Some(([0.0; 3], 1.0)) } else { frames.kept.transform(&now, world.rho(), text) };
         let Some((offset, scale)) = moved else {
-            cube.root.set_visible(false);
+            frames.root.set_visible(false);
             return;
         };
         let shown = self.drone.shown().position;
         let at = [0, 1, 2].map(|i| offset[i] + scale * camera[i] - shown[i]);
-        cube.root.set_position(godot_axes(at));
-        cube.root.set_scale(Vector3::splat(scale as f32));
-        cube.root.set_visible(true);
+        frames.root.set_position(godot_axes(at));
+        frames.root.set_scale(Vector3::splat(scale as f32));
+        frames.root.set_visible(true);
     }
 
     /// The view drawn: the plan for the camera drawing (the view's middle, between a headset's eyes) and the shader's

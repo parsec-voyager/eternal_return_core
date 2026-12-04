@@ -26,9 +26,9 @@ meters over the sphere, the same place about the center on both maps. Tidal lock
 config): the drone turns with its flight around the globe, as for the other smooth maps.
 
 The frames are the exported map's as they are (its pieces, colors and settings) but for the coarsest level, at least
-FIRST_LEVEL: level 0 is the cube's corners alone, which the sphere's chart has no lattice for. ErSphere draws the
-cube's (frames.rs's sphere lattice) and leaves the icosahedron's out for now; a map without "frames" has none. A map's
-name (its pictures' in the tests) is its layout's and motif's, with frames or without.
+FIRST_LEVEL: level 0 is the polyhedron's corners alone (the cube's 8, the icosahedron's 12), which the sphere's chart
+has no lattice for. ErSphere draws either layout's (frames.rs's sphere lattice); a map without "frames" has none. A
+map's name (its pictures' in the tests) is its layout's and motif's, with frames or without.
 """
 
 import json
@@ -48,7 +48,8 @@ DIRECTION = (0.3, -0.45, 1.0)
 DISTANCE = 3.0
 # The motifs by their names in a map (the add-on's map object's "motif" setting), the first the add-on's default
 MOTIFS = ("sierpinski", "stars")
-# The coarsest level of frames a sphere has (parts_sphere: the cube's level 0 isn't a lattice its chart's domain allows)
+# The coarsest level of frames a sphere has (parts_sphere: level 0, the polyhedron's corners alone, isn't a lattice its
+# chart's domain allows)
 FIRST_LEVEL = 1
 
 

@@ -20,13 +20,15 @@
 //! thread (never on the frame's: a level's tiles may wait for a cut), and its giant levels' windows are
 //! sub_giants::build on theirs. The pieces come out as a cells map's, and are instanced and placed the same way.
 //!
-//! A cube sphere map's (ErSphere: the add-on's parts_sphere.py) the same way again, with the engine's calls for the
-//! cube (the third lattice kind, [`Lattice::Sphere`]): a level's cells measured at the anchor in batches and kept by
-//! world text (sphere_pieces::cell_sizes, [`SphereKept`]), its pieces built round the lattice point nearest the point
-//! below the camera (sphere_pieces::build) on the level builder's thread, its giant levels' windows
-//! sphere_giants::build on theirs, each thread with a world of its own made from the text and its placers (the decimal
-//! places a coarse level's point is put at), and a build of another world placed by sphere_pieces::transform: exact
-//! from the two anchors, so a loop or a recenter doesn't move a piece. The pieces come out as a cells map's too.
+//! A sphere map's (ErSphere: the add-on's parts_sphere.py on the cube, with parts_ico.py on the icosahedron) the same
+//! way again, with the engine's calls for its layout (the third lattice kind, [`Lattice::Sphere`]; the two layouts'
+//! calls differ only in their chart's, so [`SphereWorld`] matches on the world once for each and the scheduling is the
+//! same): a level's cells measured at the anchor in batches and kept by world text (cell_sizes, [`SphereKept`]), its
+//! pieces built round the lattice point nearest the point below the camera (sphere_pieces::build,
+//! sphere_ico_pieces::build) on the level builder's thread, its giant levels' windows (sphere_giants::build,
+//! sphere_ico_giants::build) on theirs, each thread with a world of its own made from the text and its placers (the
+//! decimal places a coarse level's point is put at), and a build of another world placed by its layout's transform:
+//! exact from the two anchors, so a loop or a recenter doesn't move a piece. The pieces come out as a cells map's too.
 //!
 //! Not yet: a fade's sinking, and the view's reach (Blender's needs a map's builds on workers).
 
@@ -45,10 +47,12 @@ use eternal_return_engine::motion::Motion;
 use eternal_return_engine::settle;
 use eternal_return_engine::smooth::Stop;
 use eternal_return_engine::solids::{Measures, Piece};
+use eternal_return_engine::sphere_ico::{self, IcoWorld};
+use eternal_return_engine::sphere_ico_pieces::{self, IcoLazyPlacer, Icosahedron};
 use eternal_return_engine::sphere_pieces::{self, Cube, LazyPlacer};
-use eternal_return_engine::sphere_plan::Below as SphereBelow;
-use eternal_return_engine::sphere_world::{LEVEL_SHIFT, World as SphereWorld};
-use eternal_return_engine::{sphere_giants, sub_giants, sub_pieces};
+use eternal_return_engine::sphere_plan::Below as CubeBelow;
+use eternal_return_engine::sphere_world::{self as cube_world, World as CubeWorld};
+use eternal_return_engine::{sphere_giants, sphere_ico_giants, sub_giants, sub_pieces};
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node3D, Shader, ShaderMaterial};
 use godot::prelude::*;
@@ -272,15 +276,186 @@ const LEVEL_BATCH: i64 = 8;
 /// cell_sizes() raises): never measured, its cells taken as infinite
 const FLOAT_LEVELS: i64 = 1000;
 /// A sphere's giant level whose window is more than this many of its cells (by the add-on's measure in add_levels(),
-/// from the finest level's cells) isn't asked of sphere_giants: next to a cube corner the chart pinches the finest
-/// level's cells and a coarse level's window came to 1e13 of its cells, a lattice no walk finishes (the add-on's
-/// MemoryError). Its window is taken in with no faces.
+/// from the finest level's cells) isn't asked of its layout's giants: next to a cube corner the chart pinches the
+/// finest level's cells and a coarse level's window came to 1e13 of its cells, a lattice no walk finishes (the add-on's
+/// MemoryError). Its window is taken in with no faces. (The icosahedron's corners pinch too, less: the same guard.)
 const GIANT_CELLS_MOST: f64 = 64.0;
 
-/// The cube a sphere map's frames stand on, one for the process (it keeps the whole lattices of its coarse levels)
+/// How much further than asked an icosahedron's level is walked (its cells): the flat icosahedron's places are
+/// irrational floats, so a lattice point exactly a whole radius from the point a level is built round (on an edge
+/// through it, or at a corner) is in or out by the rounding of the walk's sums, which the add-on makes in another
+/// order. Half a cell further no point is at the radius, and a level's pieces are the add-on's walked as far
+/// (tools/sphere_frames_compare.py walks them so). The pieces keep the radius asked: frames::due builds a level again
+/// whose radius isn't the one it wants, and told the walk's, it asked for every level again every tick.
+const ICO_TIE: f64 = 0.5;
+
+/// The cube a cube sphere map's frames stand on, one for the process (it keeps the whole lattices of its coarse levels)
 fn cube() -> &'static Cube {
     static CUBE: OnceLock<Cube> = OnceLock::new();
     CUBE.get_or_init(Cube::new)
+}
+
+/// The icosahedron an icosahedron sphere map's frames stand on, one for the process (as the cube)
+fn ico() -> &'static Icosahedron {
+    static ICO: OnceLock<Icosahedron> = OnceLock::new();
+    ICO.get_or_init(Icosahedron::new)
+}
+
+/// A sphere map's layout, told by its world's text (the icosahedron's starts with its name, as the add-on's): what the
+/// frames' tick asks of it that needs no world
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    Cube,
+    Ico,
+}
+
+impl Layout {
+    fn of(text: &str) -> Layout {
+        if text.split_whitespace().next() == Some(sphere_ico::LAYOUT) { Layout::Ico } else { Layout::Cube }
+    }
+
+    /// The level whose cells are about a unit at the anchor of a world of n (SphereLattice.unit_level(): the cube's
+    /// cells are 2N / 2^level units, the icosahedron's N / 2^level)
+    fn unit_level(self, n: i64) -> i64 {
+        n + match self {
+            Layout::Cube => cube_world::LEVEL_SHIFT,
+            Layout::Ico => sphere_ico::LEVEL_SHIFT,
+        }
+    }
+
+    /// The first level's radius in cells (SphereLattice.first_radius()): every point if it's kept whole, else build
+    fn first_radius(self, level: i64, build: f64) -> f64 {
+        match self {
+            Layout::Cube => cube().first_radius(level, build),
+            Layout::Ico => ico().first_radius(level, build),
+        }
+    }
+}
+
+/// The engine's error as the frames' warnings say it
+fn stop_text(stop: Stop) -> String {
+    match stop {
+        Stop::Bad(why) => why,
+        other => format!("{other:?}"),
+    }
+}
+
+/// A sphere map's world of either layout, made from its text: the cube's (sphere_world) or the icosahedron's
+/// (sphere_ico), and the engine's calls the frames make in it, each layout's function of the same name (sphere_pieces
+/// and sphere_giants on the cube, sphere_ico_pieces and sphere_ico_giants on the icosahedron), as the add-on's
+/// SphereLattice calls its chart's
+enum SphereWorld {
+    Cube(CubeWorld),
+    Ico(IcoWorld),
+}
+
+/// A world's decimal placer, of its layout (made the first time a point is put with it). A thread keeps a few, one for
+/// each digits asked: their size doesn't matter.
+#[allow(clippy::large_enum_variant)]
+enum Placer {
+    Cube(LazyPlacer),
+    Ico(IcoLazyPlacer),
+}
+
+impl Placer {
+    fn digits(&self) -> usize {
+        match self {
+            Placer::Cube(placer) => placer.digits,
+            Placer::Ico(placer) => placer.digits,
+        }
+    }
+}
+
+impl SphereWorld {
+    /// The world a text holds, or None if it isn't a sphere's world
+    fn from_text(text: &str, rho: f64) -> Option<SphereWorld> {
+        match Layout::of(text) {
+            Layout::Cube => CubeWorld::from_text(text, rho).map(SphereWorld::Cube),
+            Layout::Ico => IcoWorld::from_text(text, rho).map(SphereWorld::Ico),
+        }
+    }
+
+    /// Levels' cells at the anchor (map units), measured together (cell_sizes()), or None where they can't be placed
+    fn cell_sizes(&mut self, levels: &[i64]) -> Option<Vec<f64>> {
+        match self {
+            SphereWorld::Cube(world) => sphere_pieces::cell_sizes(world, levels),
+            SphereWorld::Ico(world) => sphere_ico_pieces::cell_sizes(world, levels),
+        }
+    }
+
+    /// Where the map of the world of text `then` is in this one's: its origin and how much bigger map units are now
+    /// (transform())
+    fn transform(&mut self, then: &str) -> Option<(V3, f64)> {
+        match self {
+            SphereWorld::Cube(world) => sphere_pieces::transform(world, then),
+            SphereWorld::Ico(world) => sphere_ico_pieces::transform(world, then),
+        }
+    }
+
+    /// A placer for the drone h map units over the sphere (its digits for the world's depth and that height)
+    fn placer(&self, h: f64) -> Placer {
+        match self {
+            SphereWorld::Cube(world) => Placer::Cube(LazyPlacer::new(world.n, world.rho, h)),
+            SphereWorld::Ico(world) => Placer::Ico(IcoLazyPlacer::new(world.n, world.rho, h)),
+        }
+    }
+
+    /// A level's pieces round the lattice point nearest the point below the camera q (map units), out to radius of its
+    /// cells (the icosahedron's walked ICO_TIE further), and that point's key (center() then build())
+    fn build(
+        &mut self,
+        placer: &mut Placer,
+        frames: &FramesMap,
+        q: V3,
+        level: i64,
+        radius: f64,
+    ) -> Result<(Pieces, Key), String> {
+        let (solids, posts, beams) = (&frames.solids, frames.posts, frames.beams);
+        match (self, placer) {
+            (SphereWorld::Cube(world), Placer::Cube(placer)) => {
+                let below = CubeBelow::new(world, q).ok_or("no point below the drone")?;
+                let center = cube().center(world, &below, level).ok_or("no lattice point below the drone")?;
+                let pieces = sphere_pieces::build(cube(), world, level, &center, radius, solids, posts, beams, placer)
+                    .map_err(stop_text)?;
+                Ok((pieces.built, center))
+            }
+            (SphereWorld::Ico(world), Placer::Ico(placer)) => {
+                let below = sphere_ico_pieces::Below::new(world, q).ok_or("no point below the drone")?;
+                let center = ico().center(world, &below, level).ok_or("no lattice point below the drone")?;
+                let reach = radius + ICO_TIE;
+                let mut built =
+                    sphere_ico_pieces::build(ico(), world, level, &center, reach, solids, posts, beams, placer)
+                        .map_err(stop_text)?
+                        .built;
+                built.radius = radius;
+                Ok((built, center))
+            }
+            _ => Err("a placer of the other layout".into()),
+        }
+    }
+
+    /// The giant levels' faces in their windows round the camera (map units; levels: (level, window, its cells' size),
+    /// coarsest first), as the add-on's add_levels() and exact_build() work them out
+    fn giants(
+        &mut self,
+        placer: &mut Placer,
+        giant: &GiantShape,
+        camera: V3,
+        h: f64,
+        view: f64,
+        levels: &[(i64, f64, f64)],
+    ) -> Result<Vec<mesh_giants::Level>, String> {
+        match (self, placer) {
+            (SphereWorld::Cube(world), Placer::Cube(placer)) => {
+                sphere_giants::build(cube(), world, camera, camera, h, view, levels, giant, placer)
+            }
+            (SphereWorld::Ico(world), Placer::Ico(placer)) => {
+                sphere_ico_giants::build(ico(), world, camera, camera, h, view, levels, giant, placer)
+            }
+            _ => return Err("a placer of the other layout".into()),
+        }
+        .map_err(stop_text)
+    }
 }
 
 /// A lattice point's key as the add-on's recorders write it: its kind (0 a mesh corner, 1 on an edge, 2 inside a
@@ -314,7 +489,7 @@ impl Default for SphereKept {
 }
 
 impl SphereKept {
-    /// f of the world of text (made if it's another's than the last), or None if the text isn't a cube sphere's world
+    /// f of the world of text (made if it's another's than the last), or None if the text isn't a sphere's world
     fn with_world<T>(&self, text: &str, rho: f64, f: impl FnOnce(&mut SphereWorld) -> T) -> Option<T> {
         let mut kept = self.world.borrow_mut();
         if kept.as_ref().is_none_or(|(t, _)| t != text) {
@@ -323,8 +498,8 @@ impl SphereKept {
         kept.as_mut().map(|(_, world)| f(world))
     }
 
-    /// Levels' cells in the world of text measured together, those not yet (sphere_pieces::cell_sizes(); a level past
-    /// a float's range infinite, unmeasured; a batch that can't be placed, each level again alone, NaN if it can't be)
+    /// Levels' cells in the world of text measured together, those not yet (cell_sizes(); a level past a float's range
+    /// infinite, unmeasured; a batch that can't be placed, each level again alone, NaN if it can't be)
     fn measure(&self, text: &str, rho: f64, n: i64, levels: &[i64]) {
         let mut sizes = self.sizes.borrow_mut();
         if sizes.0 != text {
@@ -342,11 +517,11 @@ impl SphereKept {
         if batch.is_empty() {
             return;
         }
-        match self.with_world(text, rho, |world| sphere_pieces::cell_sizes(world, &batch)).flatten() {
+        match self.with_world(text, rho, |world| world.cell_sizes(&batch)).flatten() {
             Some(measured) => sizes.1.extend(batch.iter().copied().zip(measured)),
             None => {
                 for level in batch {
-                    let alone = self.with_world(text, rho, |world| sphere_pieces::cell_sizes(world, &[level])).flatten();
+                    let alone = self.with_world(text, rho, |world| world.cell_sizes(&[level])).flatten();
                     sizes.1.insert(level, alone.and_then(|s| s.first().copied()).unwrap_or(f64::NAN));
                 }
             }
@@ -367,9 +542,9 @@ impl SphereKept {
     }
 
     /// Where the map of the world of text `then` is in today's (text): its origin then and how much bigger map units are
-    /// now (sphere_pieces::transform())
+    /// now (its layout's transform())
     pub fn transform(&self, text: &str, rho: f64, then: &str) -> Option<(V3, f64)> {
-        self.with_world(text, rho, |world| sphere_pieces::transform(world, then)).flatten()
+        self.with_world(text, rho, |world| world.transform(then)).flatten()
     }
 }
 
@@ -379,24 +554,24 @@ impl SphereKept {
 #[derive(Default)]
 struct SphereWorlds {
     world: Option<(String, SphereWorld)>,
-    placers: Vec<(usize, LazyPlacer)>,
+    placers: Vec<(usize, Placer)>,
 }
 
 impl SphereWorlds {
     /// The world of text and its placer for the drone h map units over the sphere
-    fn get(&mut self, text: &str, rho: f64, h: f64) -> Result<(&mut SphereWorld, &mut LazyPlacer), String> {
+    fn get(&mut self, text: &str, rho: f64, h: f64) -> Result<(&mut SphereWorld, &mut Placer), String> {
         let SphereWorlds { world, placers } = self;
         if world.as_ref().is_none_or(|(t, _)| t != text) {
-            let made = SphereWorld::from_text(text, rho).ok_or_else(|| format!("no cube sphere's world in {text:?}"))?;
+            let made = SphereWorld::from_text(text, rho).ok_or_else(|| format!("no sphere's world in {text:?}"))?;
             *world = Some((text.to_string(), made));
             placers.clear();
         }
         let (_, world) = world.as_mut().expect("made above");
-        let placer = LazyPlacer::new(world.n, world.rho, h);
-        let at = match placers.iter().position(|(digits, _)| *digits == placer.digits) {
+        let placer = world.placer(h);
+        let at = match placers.iter().position(|(digits, _)| *digits == placer.digits()) {
             Some(at) => at,
             None => {
-                placers.push((placer.digits, placer));
+                placers.push((placer.digits(), placer));
                 placers.len() - 1
             }
         };
@@ -484,8 +659,8 @@ pub struct Here<'a> {
     pub detail: f64,
 }
 
-/// What a map's frames stand on: a surface map's mesh (its cells' lattice, or a substitution rule's tiles) or a cube
-/// sphere's cube (the add-on's surface.MeshLattice and parts_sphere.SphereLattice)
+/// What a map's frames stand on: a surface map's mesh (its cells' lattice, or a substitution rule's tiles) or a
+/// sphere's polyhedron, the cube or the icosahedron (the add-on's surface.MeshLattice and parts_sphere.SphereLattice)
 pub enum Lattice<'a> {
     Surface(Surface<'a>),
     Sphere(Sphere<'a>),
@@ -504,8 +679,8 @@ pub struct Surface<'a> {
     pub clock: Instant,
 }
 
-/// A cube sphere map's: its frames, the map units a unit, what the frame's thread keeps of its worlds, and the point
-/// of the sphere straight below the camera (map units)
+/// A sphere map's (either layout: its world's text says which): its frames, the map units a unit, what the frame's
+/// thread keeps of its worlds, and the point of the sphere straight below the camera (map units)
 pub struct Sphere<'a> {
     pub frames: &'a Arc<FramesMap>,
     pub rho: f64,
@@ -686,7 +861,7 @@ impl Frames {
         // level whose tiles are about a map unit at the anchor (its unit_level()), a level the rule's loop factor finer
         // than the next coarser. A sphere's measured at the anchor (parts_sphere's cell_sizes(): the chart changes
         // them smoothly and little between the anchor and the drone, which the anchor follows), from the level whose
-        // cells are about a unit there, measured alone as the add-on's are, 2 times the next finer's.
+        // cells are about a unit there (its layout's), measured alone as the add-on's are, 2 times the next finer's.
         let (from, ratio, size): (i64, f64, Box<dyn Fn(i64) -> f64 + '_>) = match (&here.on, rule) {
             (Lattice::Surface(s), Some(rule)) => {
                 let (b, w) = (s.below, s.world);
@@ -707,7 +882,7 @@ impl Frames {
                 (here.levels, k, Box::new(move |level: i64| unit * k.powf((levels - level) as f64)))
             }
             (Lattice::Sphere(s), _) => {
-                let unit = here.levels + LEVEL_SHIFT;
+                let unit = Layout::of(here.text).unit_level(here.levels);
                 s.kept.measure(here.text, s.rho, here.levels, &[unit]);
                 let (kept, text, rho, n) = (s.kept, here.text, s.rho, here.levels);
                 (unit, 2.0, Box::new(move |level: i64| kept.size(text, rho, n, level)))
@@ -899,7 +1074,7 @@ impl Frames {
                         map.first_reach,
                     ),
                     (Lattice::Surface(s), None) => self.first_radius(map, s, level, cells),
-                    (Lattice::Sphere(_), _) => cube().first_radius(level, tick.build),
+                    (Lattice::Sphere(_), _) => Layout::of(here.text).first_radius(level, tick.build),
                 };
                 Some(due::Level { level, size: size(level), early: None, first_radius, built })
             })
@@ -1224,7 +1399,7 @@ struct GiantJob {
 }
 
 /// What a window build's levels stand on: a surface map (its map, the world it's for, a substitution map's kept levels
-/// and the point below then), or a cube sphere (its frames and the map units a unit)
+/// and the point below then), or a sphere of either layout (its frames and the map units a unit)
 enum GiantOn {
     Surface { map: Arc<Map>, world: Arc<World>, kept: Arc<Levels>, below: Below },
     Sphere { frames: Arc<FramesMap>, rho: f64 },
@@ -1306,9 +1481,9 @@ fn rule_giants(
     Ok(giants.into_iter().map(|giant| giant.level).collect())
 }
 
-/// A sphere's window build (sphere_giants::build(), in the thread's own world of the job's text with its placer): a
-/// level whose window would be more than GIANT_CELLS_MOST of its cells, by the measure add_levels() takes (the finest
-/// level's cells, twice as big each level up), is taken in with no faces
+/// A sphere's window build (its layout's giants build(), in the thread's own world of the job's text with its placer):
+/// a level whose window would be more than GIANT_CELLS_MOST of its cells, by the measure add_levels() takes (the finest
+/// level's cells, twice as big each level up: both layouts'), is taken in with no faces
 fn sphere_giants(
     job: &GiantJob,
     frames: &FramesMap,
@@ -1326,12 +1501,7 @@ fn sphere_giants(
             asked.push((level, window, size));
         }
     }
-    let mut levels =
-        sphere_giants::build(cube(), world, job.camera, job.camera, job.h, job.view, &asked, &frames.giant, placer)
-            .map_err(|e| match e {
-                Stop::Bad(why) => why,
-                other => format!("{other:?}"),
-            })?;
+    let mut levels = world.giants(placer, &frames.giant, job.camera, job.h, job.view, &asked)?;
     levels.extend(empty);
     Ok(levels)
 }
@@ -1427,9 +1597,9 @@ enum Round {
     Foot { foot: V3, cell: f64, kept: Arc<Levels>, clock: Instant },
 }
 
-/// What a level's build stands on: a surface map (the map, the world asked in, and what it's built round), or a cube
-/// sphere (its frames, the map units a unit, the camera (map units) whose point below's nearest lattice point it's
-/// built round, and the drone's height, which the placer's digits are for)
+/// What a level's build stands on: a surface map (the map, the world asked in, and what it's built round), or a sphere
+/// of either layout (its frames, the map units a unit, the camera (map units) whose point below's nearest lattice point
+/// it's built round, and the drone's height, which the placer's digits are for)
 enum On {
     Surface { map: Arc<Map>, world: Arc<World>, round: Round },
     Sphere { frames: Arc<FramesMap>, rho: f64, q: V3, h: f64 },
@@ -1458,30 +1628,14 @@ struct Made {
 impl LevelJob {
     /// The level's pieces: a cells map's (mesh_pieces::build(), a level kept whole given its whole lattice, made once in
     /// wholes), a substitution map's (sub_pieces::build(): round the corner nearest the foot; with no corner near, an
-    /// error beginning sub_pieces::NO_CORNERS), a sphere's (sphere_pieces::build(), in the thread's world of the job's
+    /// error beginning sub_pieces::NO_CORNERS), a sphere's (its layout's build(), in the thread's world of the job's
     /// text with its placer: round the lattice point nearest the camera's point below)
     fn build(&self, wholes: &mut BTreeMap<i64, Whole>, worlds: &mut SphereWorlds) -> Result<Made, String> {
         let (map, world, round) = match &self.on {
             On::Sphere { frames, rho, q, h } => {
                 let (world, placer) = worlds.get(&self.text, *rho, *h)?;
-                let below = SphereBelow::new(world, *q).ok_or("no point below the drone")?;
-                let center = cube().center(world, &below, self.level).ok_or("no lattice point below the drone")?;
-                let pieces = sphere_pieces::build(
-                    cube(),
-                    world,
-                    self.level,
-                    &center,
-                    self.radius,
-                    &frames.solids,
-                    frames.posts,
-                    frames.beams,
-                    placer,
-                )
-                .map_err(|e| match e {
-                    Stop::Bad(why) => why,
-                    other => format!("{other:?}"),
-                })?;
-                return Ok(Made { pieces: pieces.built, corner: None, key: Some(key_text(&center)) });
+                let (pieces, center) = world.build(placer, frames, *q, self.level, self.radius)?;
+                return Ok(Made { pieces, corner: None, key: Some(key_text(&center)) });
             }
             On::Surface { map, world, round } => (map, world, round),
         };

@@ -1,6 +1,7 @@
 extends Node
-## A cube sphere map with 3D frames (tools/sphere_map.py carries a surface map's over) flown deep and back (main.gd
-## --map=res://maps/sphere_cube_sierpinski.sphere.json, or sphere_cube.sphere.json the stars',
+## A sphere map of either layout with 3D frames (tools/sphere_map.py carries a surface map's over) flown deep and back
+## (main.gd --map=res://maps/sphere_cube_sierpinski.sphere.json, or sphere_cube.sphere.json the stars',
+## sphere_ico_sierpinski.sphere.json and sphere_ico.sphere.json the icosahedron's,
 ## --test=res://tests/sphere_frames_flight.gd --out=<folder>, in a window: headless Godot draws nothing; with
 ## --rendering-method mobile, the Quest's renderer): fly.gd's autopilot (its free flight's dive, which this test steers
 ## by its dive and look, and ends) from the globe down through at least LOOPS of the map's loops, then back up to the
@@ -14,8 +15,10 @@ extends Node
 ## from, which the add-on's Python builds again); at RELABEL_AT the world is relabelled there too (relabel(): a loop,
 ## then a recenter, the view the same) and the view saved again once its builds are in (<map>_<name>_loop.png,
 ## _recenter.png), checked to differ from the one before in no more than SAME of its pixels: the frames don't jump at a
-## loop or a recenter. Prints the frame rate of the dive and of the climb (the display's sync off), then SPHERE FRAMES
-## PASS or FAIL, and quits.
+## loop or a recenter. A level shown whole (the coarsest, at the globe) is checked to close up round the sphere: its
+## posts and beams Euler's count for the layout's faces (SIDES), so none is missing or doubled where the polyhedron's
+## faces meet (the cube's 8 corners where three meet, the icosahedron's 12 where five do). Prints the frame rate of the
+## dive and of the climb (the display's sync off), then SPHERE FRAMES PASS or FAIL, and quits.
 
 const Args := preload("res://args.gd")
 
@@ -51,6 +54,9 @@ const STRIDE := 7
 ## anti-aliased lines move by a rounding)
 const SAME := 0.01
 const APART := 48
+## Each layout's faces' sides (ErSphere.layout()): a whole level's lattice is a polyhedron of them, its points (posts)
+## V and edges (beams) E with V - E + F = 2 and F = 2 E / sides
+const SIDES := {"cube": 4, "ico": 3}
 ## Seconds a leg may take before the flight is taken as stuck
 const LEG_LIMIT := 240.0
 ## The drone's true height (decades under the globe's radius) changes no faster than this many decades a second, and a
@@ -313,6 +319,20 @@ func save(title: String, image: Image, settled: bool) -> void:
 		file.close()
 
 
+## Each level shown whole checked to close up round the sphere: s V - (s - 2) E = 2 s for its posts V and beams E, the
+## layout's faces s-sided (a map whose pieces lack posts or beams isn't checked)
+func check_whole(title: String) -> void:
+	var sides: int = SIDES.get(main.map.layout(), 0)
+	for level in frames_now().get("shown", []):
+		var posts := int(level["posts"])
+		var beams := int(level["beams"])
+		if level["radius"] != null or sides == 0 or posts == 0 or beams == 0:
+			continue
+		check(sides * posts - (sides - 2) * beams == 2 * sides, "%s: level %d whole, %d posts %d beams: %s round the sphere" % [
+				title, int(level["level"]), posts, beams,
+				"closed" if sides * posts - (sides - 2) * beams == 2 * sides else "not closed"])
+
+
 ## The view held till the frames' builds are in, and saved; at RELABEL_AT, the world looped and recentered there and
 ## the view saved again each time, checked the same
 func shoot(title: String, look: float) -> void:
@@ -327,6 +347,7 @@ func shoot(title: String, look: float) -> void:
 	var settled := await settle()
 	var before := picture()
 	save(title, before, settled)
+	check_whole(title)
 	if title in RELABEL_AT:
 		for kind in ["loop", "recenter"]:
 			var depth: int = map.depth()
