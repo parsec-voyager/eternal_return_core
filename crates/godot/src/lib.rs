@@ -220,6 +220,7 @@ impl INode3D for ErSurfaceMap {
     }
 
     fn ready(&mut self) {
+        mesh_data::prime();
         let map = match Map::load(&self.map_path.to_string()) {
             Ok(map) => Arc::new(map),
             Err(error) => {

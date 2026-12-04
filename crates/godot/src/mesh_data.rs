@@ -251,6 +251,30 @@ impl Upload {
     }
 }
 
+/// One big mesh made the way Godot's own ArrayMesh makes them (add_surface_from_arrays) and dropped, once, before any
+/// surface is handed to the renderer directly (Upload): until one has been, each direct upload waits on the renderer
+/// for about a frame (15 ms measured on a 60 Hz screen, whatever the surface's size; under 2 ms after), which a
+/// dive's level a tick turned into a missed frame each. Found by measuring, not from Godot's source: a mesh of
+/// PRIME_QUADS quads made that way is enough and lasts the flight; a single triangle made that way isn't, nor is a
+/// mesh as big handed over directly, nor reading one back. (So most likely the renderer's memory for buffers that
+/// size, set up by the first that asks in one piece: not known.)
+const PRIME_QUADS: usize = 40_000;
+
+pub fn prime() {
+    static PRIMED: std::sync::Once = std::sync::Once::new();
+    PRIMED.call_once(|| {
+        let (mut vertices, mut indices) = (Vec::with_capacity(4 * PRIME_QUADS), Vec::with_capacity(6 * PRIME_QUADS));
+        for quad in 0..PRIME_QUADS {
+            let (x, first) = (quad as f32, 4 * quad as i32);
+            vertices.extend([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(a, b)| Vector3::new(x + a, b, 0.0)));
+            indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        let normals = vec![Vector3::new(0.0, 0.0, 1.0); vertices.len()];
+        let colors = vec![Color::from_rgba(1.0, 1.0, 1.0, 1.0); vertices.len()];
+        drop(crate::array_mesh(vertices, normals, colors, indices));
+    });
+}
+
 /// This layout held against Godot's own conversion (tests/dive_cost.gd prints it): polygons of 3 to 8 corners with
 /// normals every way and colors of every shade, as a mesh of one surface (a few thousand corners) and of several (over
 /// CHUNK), each made both ways and their surfaces' bytes compared (the several's surfaces end to end against Godot's
