@@ -43,7 +43,8 @@ here.
 
 - [x] A number pad in the headset's panel (point at a number's value and pull the trigger), and a number with no
   limits kept exact in its box (-9.81 was kept as -9.81006).
-- [x] The Earth's sky placed from the headset's eyes (from space, a plain blue disc stood beside the globe).
+- [x] The Earth's sky worked out for each of the headset's eyes (from space, a plain blue disc stood beside the
+  globe; placed from the head alone, it still sat a different way in each eye).
 - [x] The Earth's auto scale by the nearest surface again, as on every map (Scale By in the panel's Earth section;
   Valley Height still there).
 - [x] The fractal maps' jitter in flight: a rebuilt level's cells flashed out of place for a frame, some ten times
