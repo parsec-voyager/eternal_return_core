@@ -100,10 +100,9 @@ takes its faces' tiles in it, so `Kept::zero(.., near = &centers.order, ..)`), `
   order: the same. The first face's (u, v) and ideal point: exact. The 279 faces placed across sides (up to 55 a
   case): (u, v) and `extra` within 1e-12 of the window in map units (worst seen 8e-16, 2e-16; the Python's step is
   numpy's SVD).
-- Not covered by vectors: a smooth chart (the only smooth recording, `keep_tile_monkey_penrose`, needs its chart
-  made from the mesh in the test: `supply`). The smooth path differs in two calls, both held elsewhere:
-  `Chart::point_q5` (`smooth.json`) and `Chart::derivatives`. A `Stop::Need` restarts the whole call (nothing is
-  kept between). Piece 5's Blender recordings should include the monkey.
+- A smooth chart: held on the smooth monkey (`centers_smooth.json`, `tests/smooth_centers.rs`: see "Smooth charts"
+  below). The smooth path differs in two calls, `Chart::point_q5` (`smooth.json`) and `Chart::derivatives`. A
+  `Stop::Need` restarts the whole call (nothing is kept between).
 
 ### 4. The kept level's float half (DONE, 30 + 220 lines, in `kept.rs`)
 
@@ -197,9 +196,10 @@ d in today's world), `covers()`, `want_tiles()`, `wanted_window()`, `let_go()`, 
 - `tests/levels.rs` also: four threads asking for a level not kept get one cut (`two_builds_cut_a_level_once`), a
   first copy kept replaces the level and a second copy of the old one doesn't.
 - Not done: the Rust property test first planned (a descent's tiles against `keep_near` of the whole level): the
-  whole maps against the Python hold more. A smooth chart (`keep_tile_monkey_penrose`): `engine_maps.write_map()`
-  refuses one; it needs the chart made from the mesh in the test (`supply`) and the retry at `Stop::Need`. The
-  store's calls are safe to make again (nothing is kept half done: a cut's marks go, the roots placed stay).
+  whole maps against the Python hold more. A smooth chart: `engine_maps.write_map()` writes the monkey's map now (the
+  mesh; the chart is made in the test by the supplier, each call made again at `Stop::Need`), and `levels_smooth.json`
+  holds the store on it ("Smooth charts" below). The store's calls are safe to make again (nothing is kept half done:
+  a cut's marks go, the roots placed stay).
 - The suite's cost: `tests/levels.rs` runs 24 s unoptimized (the Darb torus's levels of a million tiles), most of
   the engine's tests' time.
 
@@ -320,7 +320,7 @@ what the add-on's `build()` does before it asks a worker). `finish` places the l
 - Not held: a tick whose edge draws a giant level (no flight here comes within a sight of a giant level's bar: such a
   tick needs the drone on a bar's edge to a sight, which a recorded world's fixed point never is; `rule_giants.rs`
   holds the edge on 8 ticks that do, and this tick calls it as the add-on does), the start tick's builds (the host's),
-  a smooth chart (as piece 5), and a build that failed.
+  and a build that failed. A smooth chart: held (`sub_tick_smooth.json`, "Smooth charts" below).
 
 ### 9. The map file: exporter and loader (about 90 lines Python, 170 lines Rust)
 
@@ -361,7 +361,8 @@ DONE (the add-on's `tools/export_map.py`, about 50 lines; `crates/godot/src/map.
 - `"constants"` gains `"fresh"` (the add-on's `FRESH`, the host's rule for a waiting build: piece 10); nothing else new.
 - `"frames": null` for a rule's map whatever the .blend has (piece 11), and the loader ignores any. (Since piece 11's
   Godot side: written and loaded as a cells map's, with each clipped face's `"turn"` and `"first"`.)
-- The exporter refuses a substitution map on a smooth chart (the engine's pieces 3-8 are held on flat charts only).
+- The exporter refuses a substitution map on a smooth chart. The engine's pieces are held on one now ("Smooth charts"
+  below, which says what taking the refusal out needs).
 - A cells map's file is as it was but for `"motif": null` and `"fresh"` (format 1).
 
 Exported: `~/blender_tests/penrose_surface/sphere_penrose.blend` (890 faces, 333 kB), `torus_penrose.blend` (1,990 faces,
@@ -393,7 +394,8 @@ DONE (`lib.rs`, `workers.rs`: about 150 lines). As built:
 - `ErSurfaceMap.levels_drawn()` (JSON): each level drawn with its bars and what it was built from (the ask, its world,
   the camera when asked), floats as their 64 bits: what the test writes where it holds the drone, and what the add-on's
   `tools/sub_floor_compare.py` builds again.
-- Not done here: 3D frames (piece 11: a rule's map has `frames: None`), smooth charts (the exporter refuses them).
+- Not done here: 3D frames (piece 11: a rule's map has `frames: None`), smooth charts (the exporter refuses them; the
+  engine's pieces are held on one: "Smooth charts" below).
 - Verified by flying, `godot/tests/sub_floor_flight.gd` (a free flight autopilot dive of 30 s at 0.8 heights a second,
   the climb back to the world it started in, pictures at 0, 10, 20 and 30 s and on the climb with the drone held till
   its floor settles), on this Mac, Forward+ and Mobile, all FLOOR PASS (no error, no second without a level drawn, no
@@ -470,7 +472,8 @@ ENGINE SIDE, as built (`sub_pieces.rs` 400 lines, `sub_giants.rs` 245, 8 lines i
   the bit (the test allows 1e-12 of 1 and the number's size, and a billionth of the sum of absolute values, for another
   platform's numpy); the recorded Python runs the same core kernels (`lattice_near`, the lay-out: held by `near.json` and
   `layout.json`), so what these hold is the glue: the tiles, the middle corner, the step, the inner corners and edges,
-  the assembly. Not covered: a smooth chart (as pieces 3-8).
+  the assembly. A smooth chart: held on the monkey (`sub_pieces_smooth.json`, "Smooth charts" below), where the cells'
+  size needed `Chart::edge_size`.
 
 `sub_giants`: the giant levels for a window round the camera, in one call.
 - `build(&Map, &near::Mesh, &Levels, &Here, &Below, &GiantShape, &Ask { windows: &[(level, window, cell)], camera, h, view })
@@ -490,7 +493,7 @@ ENGINE SIDE, as built (`sub_pieces.rs` 400 lines, `sub_giants.rs` 245, 8 lines i
   thousandth to a ten-billionth of it (float64 enough for all, for some (27 of 184) and for none of the pieces), the view's
   window splitting the faces or not: 33 levels with faces, 139,740 faces. Exactly: how many pieces reach each window and how
   many of those float64 does, how many faces and corners, the faces' sizes (hash in order). The corners, summed and 384
-  sampled faces: the Python's to 2.4e-16 of the level's window at worst (the test allows 1e-12). Not covered: a smooth chart.
+  sampled faces: the Python's to 2.4e-16 of the level's window at worst (the test allows 1e-12). A smooth chart: held on the monkey (`sub_giants_smooth.json`, "Smooth charts" below).
 - The Python's `giant_tiles` cache (a trimmed copy kept while the kept level has the same tiles) is not ported: it saves
   work, and the pieces' set doesn't depend on tiles past the window.
 
@@ -531,7 +534,9 @@ WHAT THE GODOT HOST CALLS (`crates/godot/src/frames.rs`, not touched; its cells 
    cell, now)`; its `pieces` go to `instances(&pieces)` and `Built` as `mesh_pieces::Pieces` do now (the placement
    `origin + scale * center.0`, `up`, `scale * center.2`). `radius` infinite builds the whole level (no `Whole` kept: the
    cells maps' `wholes` cache is not needed). A `Stop::Bad` beginning `sub_pieces::NO_CORNERS` is the add-on's ValueError
-   (the build is made again); `Stop::Need` is a smooth chart's (not reached).
+   (the build is made again); `Stop::Need` is a smooth chart's (`Map::asked()` gives the supplier's answer and asks again: the
+   engine's tests do the same round each call, "Smooth charts" below). A smooth chart's cells are sized by
+   `Chart::edge_size(face)` (its limit surface's corners), not `Bilinear::edge_size`.
 4. Each giant window build (`GiantJob`): `sub_giants::build(&levels_map, &lattice, &levels, &here, &below, &giant_shape,
    &Ask { windows, camera, h, view })` on the giant thread (it cuts the kept levels itself, as the add-on's tick does before
    queuing the job), each `Giant.level` as `mesh_giants::Level` is taken in now. `Here` is the same `levels::Here` as the floor's,
@@ -590,7 +595,8 @@ made public):
 - Cells maps unchanged: `tests/dive_cost.gd` (30 s at 0.5) with main's library and this one back to back:
   `torus_strapwork` tick mean 0.43 / 0.40 ms, worst 5.82 / 6.06 (the frames' writes), 13.1 levels written a second both;
   `monkey_smooth` 0.60 / 0.57, worst 2.25 / 2.02, 25.4 / 26.1 levels a second.
-- Not done: smooth charts (the exporter refuses them); the add-on's early levels (built before they're wanted, a cells
+- Not done: smooth charts (the exporter refuses them, and the host sizes a rule's cells by the mesh's corners: "Smooth
+  charts" below); the add-on's early levels (built before they're wanted, a cells
   map's frames haven't them either); one builder thread for every level (it kept up on these flights).
 
 ## Sizes
@@ -599,25 +605,102 @@ made public):
 |---|---|---|---|
 | 1 | `kept.rs`: zero / below / take / reroot | 170 | done, tested |
 | 2 | `faces.rs` + `keep::World::of` + `keep::exact_offset` | 115 | done, tested |
-| 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts) |
+| 3 | `centers.rs` + `Mesh::side_across` | 135 | done, tested (flat charts, and the smooth monkey) |
 | 4 | `Kept`'s float half (keep_near, params, sides, rebased, covers, index) | 30 + 220 | done, tested |
-| 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts) |
-| 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts) |
-| 7 | `rule_giants.rs` + `giants::Source` | 135 + 45 | done, tested (flat charts) |
-| 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts) |
+| 5 | `levels.rs` (the store, `tiles()`, `kept_levels()`) | 435 | done, tested (flat charts, and the smooth monkey) |
+| 6 | `sub_floor::build` (+ `cells::bars_floor`, `cell_floor::record`) | 190 + 40 | done, tested (flat charts, and the smooth monkey) |
+| 7 | `rule_giants.rs` + `giants::Source` | 135 + 45 | done, tested (flat charts, and the smooth monkey) |
+| 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts, and the smooth monkey) |
 | 9 | map file: exporter (Python) + loader | 50 + 120 | done, flown |
 | 10 | Godot node + workers | 150 | done, flown (flat charts) |
-| 11 | `sub_pieces.rs`, `sub_giants.rs` (engine); frames in the host | 650 + 300 | done, tested and flown (flat charts) |
+| 11 | `sub_pieces.rs`, `sub_giants.rs` (engine); frames in the host | 650 + 300 | done, tested (flat charts, and the smooth monkey) and flown (flat charts) |
 
 Floors and frames flying in Godot: pieces 1-11, all done: the Penrose and Darb-i Imam maps' floors and 3D frames fly in
-the Godot host on flat charts (smooth charts wait on recordings of their own). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
-worlds, and the add-on's tick runs on a stand-in map object).
+the Godot host on flat charts. The engine's pieces are held against the add-on on a smooth chart too (the smooth monkey:
+"Smooth charts" below); flying one waits on the exporter and one call of the host's. Pieces 4 to 8 needed no Blender to
+record (the recorded builds and calls carry their worlds, and the add-on's tick runs on a stand-in map object).
+
+## Smooth charts
+
+The pieces above are held on FLAT charts by the recordings of their own sections. The add-on flies the same rules on a
+smooth chart (the mesh as a Catmull-Clark surface: `tile_monkey_penrose`, Penrose rhombs on Suzanne: 872 quads, 192
+irregular faces); the engine's tests now hold every piece on that map too, against the add-on's Python on the calls
+recorded in flight on it. Nothing was recorded in Blender: the recorders run the add-on's modules outside it, as the flat
+ones do, each with `--smooth` for the monkey's file (the flat files are not written).
+
+The map: `vectors/engine/map_monkey_penrose.json` (417 kB, `tools/engine_maps.py` writes it: the mesh, the rule's faces data
+as for the flat maps, and what a smooth map's export has beside the mesh: `mesh_sigma_lo` / `mesh_sigma_hi` (the mesh's own
+bounds: the faces' `sigma_hi` of the rule keep their name), bend, the balls `ball_middle` / `ball_radius`, the chart's
+order). The chart is NOT in the file: `tests/common/sub_map.rs` makes it from the mesh with `Supplier` (`SubMap::chart()`),
+and `SubMap::asked()` makes a call again whole at each `Stop::Need`, after `supplier.give()`: every test round every engine
+call. The search's polynomials (4 x 4 x 3 numbers a face: 800 kB written whole) are the supplier's too (`search_patches`);
+the file keeps every eighth face's of the add-on's and `tests/smooth_map.rs` holds the supplier's bounds, balls, bend and
+those polynomials to the add-on's on all 872 faces (worst: bounds 3e-15, balls 1e-15, polynomials 6e-13, of their size; it
+allows 1e-9).
+
+Tolerances. A smooth chart's points are good to rounding times the inverse of a piece's size per derivative order, and the
+supplier's chart and the add-on's are the same surface to the rounding of their coefficients (1e-13 of a face at worst), so
+a float taken of it is off by that, times how many faces' worth it is; every count, decision, kind, level, order and hash
+is exact. What was seen, with the allowance:
+
+| Piece (vectors, test) | Held on the monkey | Exact | Floats |
+|---|---|---|---|
+| 3 `centers_smooth.json`, `smooth_centers.rs` | `near_faces` of 2 shallow worlds x 4 windows; 9 Centers (n 27, 42, 60; own, 0.5 and 1.5 faces' windows): 102 faces placed, 93 across sides | the faces taken, placed, their order, the anchor's exact point, the own face's (u, v) and ideal point, every ideal point again | the (u, v) of faces across within 1.4e-14 of the window, the left over 9e-17 (allowed 1e-12, the flat cases') |
+| 5 `levels_smooth.json`, `levels.rs` | 5 runs (n 0 to 93), 115 asks, 474 levels cut or changed, 5 worlds changed, 4 copies kept | every level's tiles in order, roots, center, scale, which levels changed or went | windows within 3.7e-16 (two last bits; allowed 1e-14), the point below's (u, v) and height within 2.2e-16 (allowed 1e-14) |
+| 6 `built_smooth.json`, `built.rs` | 17 builds (the 13 of the flight, n 0 to 99, plain, coarse, empty; 4 of wider levels): 162,481 bars | bars' count, sizes, codes; the record's flags, center, camera | 3,948 sampled corners: 76 a float32 step off, worst 5.8e-8 of the reach (the flat builds' 9e-8; allowed 1e-6); the record's heights within 5.3e-12 of their size (allowed 1e-10) |
+| 7 `giants_smooth.json`, `rule_giants.rs` | 3 runs (n 27 to 93), 24 ticks, 24 single answers, 377 answers worked out (13 in a strip, 10 in a bar) | every answer's level, find and order, the edge, the tint | clearances within the flat runs' slack (67 not to the bit) |
+| 8 `sub_tick_smooth.json`, `sub_tick.rs` | 4 runs (n 0 to 93), 56 ticks, 1,283 asks, 318 writes, 321 builds landed | everything, to the bit: the measures, the decisions, the kept levels' windows, the placements | none needed |
+| 11 `sub_pieces_smooth.json`, `sub_pieces.rs` | 8 recorded builds (n 0 to 42) and 2 whole levels: 12,789 posts, 25,096 beams; the lattice tables | counts, rows, lattice, the corner, the cells' size and window | 240 sampled pieces within 7e-15 (allowed 1e-12) |
+| 11 `sub_giants_smooth.json`, `sub_giants.rs` | 13 window builds (n 15 to 99), 19 levels with faces, 363,715 faces | pieces reaching, floats enough, faces and corners, sizes | corners within 1.8e-15 of the window (allowed 1e-12) |
+
+Found, and what it was:
+- ENGINE, fixed: a smooth chart's cells are sized by its limit surface's corners (the add-on's
+  `SubdivisionChart.edge_sizes()`), and the engine only had the mesh's (`Bilinear::edge_size`): the monkey's faces came out
+  0.02% (2e-4) larger, so every level's cell size, window and first radius was off. `Chart::edge_size(f)` in `chart.rs`
+  (the flat chart's own, or the limit points at the face's corners, each exact and rounded once) is the add-on's to the bit;
+  `sub_pieces_smooth.json` holds it. The host's frames still call `Bilinear::edge_size` (see below).
+- The add-on's `faces.sigma` and `sigma_hi` of the same smooth map differ by up to 5e-12 (relative) between two flights'
+  recordings (138 of the 872 faces): they are measures of the chart the add-on works out when it is used. A map's file is
+  one set, the engine takes the file's, and the recorders for the frames set the recorded faces' to the map file's before
+  running the Python, so that both are given the same.
+- A mistake of the tests' own, caught by the tick: the smooth map file's `sigma_hi` of the mesh overwrote the rule faces'
+  (same key); the mesh's are `mesh_sigma_*` now.
+
+Not covered on a smooth chart:
+- Any mesh but the monkey's: all quads, 192 irregular faces. Triangles, a mixed mesh, an open mesh and a rule whose tiles are
+  cut to the faces (Darb-i Imam, a clipped Penrose plane: `faces.clip`, a girih lattice with labels) are held on smooth
+  charts by the cells maps' tests (`smooth.json`, `supply.rs`) but not through these pieces; the smooth Darb torus has a
+  recording (`near_darb_torus_smooth_frames`) the pieces' tests do not use yet.
+- Depth: the recorded worlds go to n 99 (the floor and the giant windows) and 42 (the frames' pieces); nothing past 2^1024
+  or the smooth chart's exact trees at a thousand levels.
+- The trim of a wide level before a build (`built.rs` has no such case on the monkey: a capped level's window is not four
+  times what the build wants), a tick whose edge draws a giant level, a build that failed, and what the host does with the
+  time `Stop::Need` takes (the supplier's exact work at an irregular face's deep nodes: not timed here).
+- Whether a `Stop::Need` happens in every kind of call: the tests make each call again at one, but a call that never needs a
+  tree runs once.
+
+To fly a smooth rule map in the Godot host:
+- The exporter (`tools/addon/export_map.py`, the refusal "a substitution map on a smooth chart ... isn't flown by the host
+  yet", `if not chart.flat_cells: raise SystemExit`): take it out. The file already has what a smooth map needs (`mesh.chart`, `mesh.sigma_lo` / `sigma_hi` /
+  `bend` / `middle` / `radius`, `search`) and what a rule's map needs (`faces`, `motif`, `rule.name`); the host builds the
+  chart from the mesh. Then export `tile_monkey_penrose.blend` and fly it.
+- The host (`crates/godot/src/map.rs`, `frames.rs`: not touched here): the frames' cells size
+  (`frames.rs`, `here.map.chart.edge_size(..)`, three places) must be `here.map.asked(|| chart.edge_size(face))` with the
+  chart `Map::chart()` gives, as `Map::load` does for the smooth chart: the Bilinear one is 2e-4 off on the monkey and
+  sizes every level's cells, first radius and windows. The host's other calls of these pieces are wrapped in `Map::asked`
+  (by a search of `lib.rs`, `workers.rs`, `frames.rs`, not read line by line: the tick, `finish`, `run_rule`, the frames'
+  builds and windows), and `Map::load` already makes the smooth chart beside a rule's floor. Not tested by flying: the host's own path, its time per tick on the monkey (the Python's builds there held
+  its lock for seconds; the engine's have none), and a smooth map's `faces` data written by the exporter (the engine's tests
+  read the recorder's: `rule_faces()` writes the same numbers).
 
 ## Risks seen while reading
 
 - Smooth charts (`tile_monkey_penrose`, the smooth Darb torus): every chart call in pieces 3-7 can stop at
   `Stop::Need`; the Godot host's `Map::asked()` retry loop wraps whole calls, so each piece must be safe to call
-  again (as `CellFloor::tick` is: "placing one, a smooth chart may need something of the host").
+  again (as `CellFloor::tick` is: "placing one, a smooth chart may need something of the host"). The tests of the smooth
+  monkey make every call that way (`SubMap::asked()`), and the answers were the Python's, so the pieces are safe to call
+  again as far as these flights go: the giants' tests log each answer worked out across the retries once, and the tick's
+  floor, records and motion came out the same to the bit.
 - `Kept::reroot` picks the tile nearest the middle by floats; `kept.json` shows the same picks as numpy's on every
   root it moves, but a near-tie can go the other way. Both picks are valid roots (only the coefficients differ), so
   recordings downstream of a reroot should compare places, not coefficients.

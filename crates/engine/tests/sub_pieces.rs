@@ -26,7 +26,6 @@ mod common;
 mod sub_map;
 
 use eternal_return_engine::below::World;
-use eternal_return_engine::chart::Chart;
 use eternal_return_engine::layout::Solids;
 use eternal_return_engine::levels::{Here, Levels, Map};
 use eternal_return_engine::near::Mesh;

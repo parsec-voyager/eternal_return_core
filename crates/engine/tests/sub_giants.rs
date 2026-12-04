@@ -28,7 +28,6 @@ mod common;
 mod sub_map;
 
 use eternal_return_engine::below::{Below, World, below};
-use eternal_return_engine::chart::Chart;
 use eternal_return_engine::levels::{Here, Levels, Map};
 use eternal_return_engine::mesh_giants::GiantShape;
 use eternal_return_engine::solids::Piece;

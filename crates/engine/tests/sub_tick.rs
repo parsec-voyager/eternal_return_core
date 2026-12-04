@@ -29,7 +29,6 @@ mod sub_map;
 
 use eternal_return_engine::below::{Below, World};
 use eternal_return_engine::cell_floor::{Finished, Job, Ticked};
-use eternal_return_engine::chart::Chart;
 use eternal_return_engine::levels::{Here, Levels, Map};
 use eternal_return_engine::motif::rule_motifs;
 use eternal_return_engine::motion::Motion;

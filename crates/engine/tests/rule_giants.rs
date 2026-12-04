@@ -16,7 +16,6 @@ mod common;
 mod sub_map;
 
 use eternal_return_engine::below::{Below, Places, World};
-use eternal_return_engine::chart::Chart;
 use eternal_return_engine::giants::{Found, Giants, Here as GiantHere, Source};
 use eternal_return_engine::inside::CellMotif;
 use eternal_return_engine::levels::{Here, Levels, Map};
