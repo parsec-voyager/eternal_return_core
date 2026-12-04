@@ -6,10 +6,28 @@
 # displays are canted), <name>.eye.png its middle (the inner half of each eye) and <name>.png that made small.
 # A test's app is then restarted plain (the log before that is in <out>/all.txt): left running, the user flew on in it
 # with the test's args, a test profile among them, and what they set there went into that, not their own.
+# Off a face (its proximity sensor's last event PROX_OFF: on a table, no one need wear it) the headset is woken and held
+# awake as if worn, and its boundary paused, for the test only: lying still it never starts tracking, so it has no
+# boundary, and the boundary's setup screen blocks every launch ("a Guardian dialog is currently showing"). Both are
+# undone when this ends, however it ends but a kill -9: the headset then sleeps. Worn, it is left as it is.
 A=~/Library/Android/sdk/platform-tools/adb
 P=org.eternalreturn.flight
 out=$1; limit=$2; shift 2
 mkdir -p $out
+if $A shell dumpsys vrpowermanager | grep -q "LastEvent: PROX_OFF"; then
+  paused=$($A shell getprop debug.oculus.guardian_pause | tr -d '\r')
+  restore() {
+    $A shell setprop debug.oculus.guardian_pause ${paused:-0}
+    $A shell am broadcast -a com.oculus.vrpowermanager.automation_disable > /dev/null
+    echo "headset: boundary back as it was, left to sleep"
+  }
+  trap restore EXIT
+  trap 'exit 1' INT TERM HUP
+  $A shell setprop debug.oculus.guardian_pause 1
+  $A shell input keyevent KEYCODE_WAKEUP
+  $A shell am broadcast -a com.oculus.vrpowermanager.prox_close > /dev/null
+  echo "headset off a face: woken, held awake, its boundary paused for the test"
+fi
 follow=0
 if [[ $1 == --follow ]]; then
   follow=1
