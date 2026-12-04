@@ -10,6 +10,7 @@
 
 mod drone;
 mod earth;
+mod fractal;
 mod frames;
 mod low_pass;
 mod mandelbrot;

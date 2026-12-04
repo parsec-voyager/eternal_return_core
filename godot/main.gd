@@ -1,6 +1,7 @@
 extends Node3D
 ## The prototype's scene: the map (ErSurfaceMap: the Rust engine's floor, ErScene: a Blender scene of objects, or
-## ErEarth: the Earth's 3D tiles, a map named *.earth.json, or ErMandelbrot: a Mandelbrot floor, *.mandelbrot.json), a
+## ErEarth: the Earth's 3D tiles, a map named *.earth.json, ErMandelbrot: a Mandelbrot floor, *.mandelbrot.json, ErSphere:
+## a sphere map, *.sphere.json, or ErFractal: an endless fractal, *.fractal.json), a
 ## camera flown about it (fly.gd), a sun, the scene's sky (sky.gdshader: its fog color, the sun's disc and glow) and
 ## fog (fog.gdshader: Blender's Rendered fog), a readout (the map, the controller and its axes as Godot reads them, and
 ## the floor's stats), and the drone's HUD (hud.gd: the add-on's ring, gimbals, horizon, velocity marker and readouts,
@@ -213,7 +214,7 @@ func load_map(path: String) -> void:
 		if map != null:
 			map.queue_free()
 		map_path = path
-		map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSphere" if path.ends_with(".sphere.json") else "ErSurfaceMap")
+		map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSphere" if path.ends_with(".sphere.json") else "ErFractal" if path.ends_with(".fractal.json") else "ErSurfaceMap")
 		map.map_path = path
 		add_child(map)
 	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one
