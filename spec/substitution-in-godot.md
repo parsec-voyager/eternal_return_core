@@ -359,7 +359,8 @@ DONE (the add-on's `tools/export_map.py`, about 50 lines; `crates/godot/src/map.
   bars can't be left out by a forgotten flag (the Risks' point). The giant levels'
   reach is `rule_giants::inside_reach(rule)`, the engine's.
 - `"constants"` gains `"fresh"` (the add-on's `FRESH`, the host's rule for a waiting build: piece 10); nothing else new.
-- `"frames": null` for a rule's map whatever the .blend has (piece 11), and the loader ignores any.
+- `"frames": null` for a rule's map whatever the .blend has (piece 11), and the loader ignores any. (Since piece 11's
+  Godot side: written and loaded as a cells map's, with each clipped face's `"turn"` and `"first"`.)
 - The exporter refuses a substitution map on a smooth chart (the engine's pieces 3-8 are held on flat charts only).
 - A cells map's file is as it was but for `"motif": null` and `"fresh"` (format 1).
 
@@ -424,7 +425,7 @@ DONE (`lib.rs`, `workers.rs`: about 150 lines). As built:
   `dive_cost.gd` and this test run at the start), every surface the host uploads waits for the renderer, 10 to 24 ms
   of the tick on this Mac, on a cells map as on a rule's: main.gd doesn't run it, so a flight there pays it.
 
-### 11. Frames on substitution maps (engine DONE, 650 lines; Godot about 250, later)
+### 11. Frames on substitution maps (DONE: engine 650 lines, Godot about 300)
 
 `parts_substitution.py`: `SubstitutionPieces` (the level's lattice by `near::lattice_near`, laid out by `layout`),
 `built_pieces`, `tiles_pieces`, `levels_pieces` / `giant_levels_pieces` / `giant_faces` / `core_ring_faces` (giant
@@ -538,6 +539,60 @@ WHAT THE GODOT HOST CALLS (`crates/godot/src/frames.rs`, not touched; its cells 
 5. Not the engine's, the host's: the worker thread and its queue (`run_rule` in `workers.rs` for the floor's builds is the
    pattern), the colors (`piece_color(piece, phase)`), `level_windows` (`LEVEL_CELLS`, `views`), the map's frames settings.
 
+GODOT SIDE, as built (`frames.rs`, `map.rs`, `lib.rs`, `workers.rs`: about 300 lines; the engine unchanged, nothing in it
+made public):
+- Exporter: `tools/addon/export_map.py` in this repo, the add-on's `tools/export_map.py` with the additions, for its owner
+  to take in (with `export_common.py` beside it, unchanged; `$ETERNAL_RETURN` names the add-on's package folder when the
+  copy isn't in the add-on's repo): a rule's map's `"frames"` as a cells map's (`frames_of()`: settings, pieces,
+  constants), and in `"faces"` for faces the tiles are cut to `"turn"` (ints) and `"first"` (ring points as decimal text).
+  The floor maps of piece 9 have no frames in their .blend; the frames maps are the add-on's `parts/` copies:
+  `ETERNAL_RETURN=~/workspaces/eternal_return/eternal_return Blender -b <map.blend> --python-expr "import sys;
+  sys.dont_write_bytecode = True" --python tools/addon/export_map.py -- godot/maps/<name>.json` for
+  `~/blender_tests/penrose_surface/parts/sphere_penrose_frames.blend` (336 kB), `torus_penrose_frames.blend` (736 kB),
+  `~/blender_tests/darb_surface/parts/darb_torus_frames.blend` (666 kB), `darb_sphere_frames.blend` (682 kB),
+  `~/blender_tests/substitution_plane/plane_penrose_frames.blend` (11 kB) and `plane_darb_imam_frames.blend` (16 kB).
+- Loader: `RuleFloor` gains `labels` and `lattice` (`sub_pieces::lattice`, made at load when the file has frames: a file
+  whose girih faces have no labels then fails to load, plainly); `FramesMap.step` (`level_step`, 1 on a cells map) with
+  `drawn()` and `phase()`; `Map::levels_map()`, the kept levels' view of the map the tick, the floor's workers and the
+  frames' threads all take (it replaced two copies).
+- `frames.rs`, the same tick for both kinds: a rule's level's cells are `cell_size` at the point below's face, measured
+  from the add-on's `unit_level()` (`(ln(rho edge) + n ln 2) / log_loop` at the anchor's face) with the loop factor as the
+  ratio; the wanted levels one step either way; rising, instanced and giant levels only those `drawn()`; the colors'
+  phase `(level / step) % phases`. Every rule level's build is on the level builder's thread (the smooth maps' one; its
+  job's `Round::Foot`: the foot, the cells at the anchor's face, the `Arc<Levels>`, the clock), `want()` on the tick's
+  thread as the job is queued; `first_radius` the engine's; a `NO_CORNERS` stop is asked again (counted: `again`), any
+  other error as before (not asked again in that world). The giant windows: `rule_giants()`, `sub_giants::build` on the
+  giant levels' thread (`GiantJob` gained the world's text and the kept levels). The pieces instanced and placed as a cells
+  map's. A cells map's frames take the same path with step 1 (phase `level % phases`, as before).
+- `ErSurfaceMap.frames_drawn()` (JSON: each level shown with its posts, beams and what it was built from, the giant levels
+  and their faces, the builds' numbers); `tests/sub_floor_flight.gd` prints the frames each second and with each picture
+  (`<map>_<shot>_frames.json`), FAIL on a frames tick over 50 ms after the first second or a second after 3 s with no
+  frames level (instanced or giant) shown; on a map with frames a flat picture is reported, not failed (below).
+- Verified by flying (this Mac, both renderers, all FLOOR PASS: no node error, no frames tick over 50 ms, frames shown
+  every second after the first 3): `sphere_penrose_frames` (dive to n 46: 14-15 levels of 15,500-17,000 pieces and 3-5
+  giant levels of 1,000-5,000 faces at the bottom), whole tick worst 2.9 / 2.7 ms (Forward+ / Mobile), frames tick worst
+  1.1 / 0.9 ms; `torus_penrose_frames` (n 44, 14-15 levels, 3-4 giant), 4.3 / 3.6 ms, frames 1.1 / 1.0; `darb_torus_frames`
+  (n 44: 7-8 levels of 8,500-9,800 pieces, 1-2 giant), 2.7 / 1.6 ms, frames 0.9 / 1.0; `plane_penrose_frames` (n 694 to
+  743: 12 levels of 26,400 pieces, 3-5 giant levels at level 974 and finer), 4.3 / 5.2 ms, frames 2.4 / 2.2;
+  `darb_sphere_frames` (Forward+), 1.4 ms, frames 1.2; 55-60 fps throughout (the display's sync on). The longest level
+  build 32 ms (the Darb torus's whole level), window build 88 ms (the plane), off the frame's thread; no build found no
+  corner. The pictures: posts on the pattern's corners and arches on its edges at every depth, a coarser level's over
+  finer ones, giant pieces by the camera when deep, nothing off the floor, no holes. A dive that comes down onto a corner
+  is inside that corner's post at every coarser level, its walls all round: the sphere's dive and climb pictures were
+  mostly a giant post's inside at three spots (flat by the floor's test: hence reported, not failed). At the torus's start
+  height no frames level is wanted (level 0's cells are under h / fine), as in the add-on.
+- The pieces against the add-on's (`tools/sub_frames_compare.py`: each level the host showed at a picture built again by
+  `SubstitutionPieces` on tiles its own store cuts from what the host built it from, the map's faces and pieces from a build
+  recorded in flight): the Penrose plane 24 of 24 levels (n 694-743) and the Darb-i Imam torus 22 of 22 the same posts,
+  beams and corner (its place to 1e-8 of its size: the host's from kept levels rebased); the Penrose sphere 26 of 28, the
+  other 2 the same posts and beams round the mirror corner (the dive flies in the sphere's mirror plane, x = 4e-15: two
+  corners exactly as near the foot, either taken).
+- Cells maps unchanged: `tests/dive_cost.gd` (30 s at 0.5) with main's library and this one back to back:
+  `torus_strapwork` tick mean 0.43 / 0.40 ms, worst 5.82 / 6.06 (the frames' writes), 13.1 levels written a second both;
+  `monkey_smooth` 0.60 / 0.57, worst 2.25 / 2.02, 25.4 / 26.1 levels a second.
+- Not done: smooth charts (the exporter refuses them); the add-on's early levels (built before they're wanted, a cells
+  map's frames haven't them either); one builder thread for every level (it kept up on these flights).
+
 ## Sizes
 
 | # | Piece | Rust lines | State |
@@ -552,11 +607,10 @@ WHAT THE GODOT HOST CALLS (`crates/godot/src/frames.rs`, not touched; its cells 
 | 8 | `sub_tick.rs` (the tick for a rule, sharing the cells floor's) | 190 + 60 | done, tested (flat charts) |
 | 9 | map file: exporter (Python) + loader | 50 + 120 | done, flown |
 | 10 | Godot node + workers | 150 | done, flown (flat charts) |
-| 11 | `sub_pieces.rs`, `sub_giants.rs` (engine); frames in the host | 650 + 250 | engine done, tested (flat charts); Godot later |
+| 11 | `sub_pieces.rs`, `sub_giants.rs` (engine); frames in the host | 650 + 300 | done, tested and flown (flat charts) |
 
-Floors flying in Godot: pieces 1-10, about 1,970 lines of Rust and 50 of Python, all done: the Penrose and Darb-i
-Imam maps' floors fly in the Godot host on flat charts (their 3D frames: piece 11, the engine's side done, the host's not;
-smooth charts wait on recordings of their own). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
+Floors and frames flying in Godot: pieces 1-11, all done: the Penrose and Darb-i Imam maps' floors and 3D frames fly in
+the Godot host on flat charts (smooth charts wait on recordings of their own). Pieces 4 to 8 needed no Blender to record (the recorded builds and calls carry their
 worlds, and the add-on's tick runs on a stand-in map object).
 
 ## Risks seen while reading
