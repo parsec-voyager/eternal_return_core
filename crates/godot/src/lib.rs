@@ -13,6 +13,7 @@ mod frames;
 mod low_pass;
 mod mandelbrot;
 mod map;
+mod mesh_data;
 mod scene;
 mod sphere;
 mod workers;
@@ -32,6 +33,7 @@ use godot::classes::{ArrayMesh, INode3D, MeshInstance3D, Node3D, Shader, ShaderM
 use godot::init::InitStage;
 use godot::prelude::*;
 use map::Map;
+use mesh_data::{MeshData, Upload};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -58,6 +60,14 @@ unsafe impl ExtensionLibrary for EternalReturn {
 
 /// Worker threads for the builds
 const WORKERS: usize = 4;
+
+/// The finished builds' meshes waiting to be uploaded are uploaded a surface a tick (mesh_data::CHUNK corners), or
+/// all within so many ticks if that's more: a dive finishes a smooth map's levels a million corners a second and more,
+/// some 20,000 a tick, so a surface a tick keeps up but for bursts (a loop's levels finishing together), which this
+/// drains in a quarter of a second without uploading more than a couple of surfaces in a tick. (More a tick while
+/// there was time, under 1.5 ms of uploads, made the worst ticks worse on this Mac: a third surface in a tick was
+/// where the renderer stalled, 20 to 28 ms.)
+const UPLOAD_TICKS: usize = 16;
 
 /// The map's own surface is built about a base point out to this many clip ends each way (World::face_about()), and
 /// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
@@ -127,14 +137,17 @@ pub struct ErSurfaceMap {
     selected: bool,
     below: Option<Below>,
     height: f64,
-    /// Finished builds' bars until they're written
-    ready: BTreeMap<i64, workers::LevelMesh>,
+    /// Finished builds' meshes (uploaded: None if empty) and their triangles, until they're written
+    ready: BTreeMap<i64, (Option<Gd<ArrayMesh>>, usize)>,
+    /// Finished builds in the order they finished, their meshes being uploaded, till they're handed to the floor
+    uploads: std::collections::VecDeque<Pending>,
     nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
     surface: Option<Gd<MeshInstance3D>>,
     /// The map's 3D frames (frames.rs), if it has them
     frames: Option<frames::Frames>,
-    /// What it was last built for: the world's text, the base point (map units) and the reach
-    surface_base: Option<(String, V3, f64)>,
+    /// What it was last built for, placed in the world now (None: none built yet, or lost)
+    surface_base: Option<SurfaceShown>,
+    surface_builder: Option<SurfaceBuilder>,
     shader: Option<Gd<Shader>>,
     clock: Instant,
     /// The last tick's levels placed, and where it stopped short ("" if it didn't): trace()
@@ -176,10 +189,12 @@ impl INode3D for ErSurfaceMap {
             below: None,
             height: 1.0,
             ready: BTreeMap::new(),
+            uploads: Default::default(),
             nodes: BTreeMap::new(),
             surface: None,
             frames: None,
             surface_base: None,
+            surface_builder: None,
             shader: None,
             clock: Instant::now(),
             placed: 0,
@@ -515,9 +530,10 @@ impl ErSurfaceMap {
     }
 
     /// The last tick's cost (ms; tests/dive_cost.gd): its total and parts (below, decide, finish, surface, world,
-    /// writes, frames), the levels written and their triangles, the writes' parts (arrays, surface, set), the drone's
-    /// last frame (fly), and the frame thread's questions of a smooth chart asked again (retries) and their waits for
-    /// the supplier's lock and its gives
+    /// writes, frames), the levels written and their triangles and time, the corners uploaded and their time (their
+    /// bytes copied, taken by the renderer) and those left, the frames' writes, the drone's last frame (fly),
+    /// and the frame thread's questions of a smooth chart asked again (retries) and their waits for the supplier's
+    /// lock and its gives
     #[func]
     fn tick_cost(&self) -> VarDictionary {
         let c = &self.cost;
@@ -528,14 +544,27 @@ impl ErSurfaceMap {
         }
         out.set("written", c.written as i64);
         out.set("triangles", c.triangles as i64);
-        out.set("write_arrays", 1000.0 * c.arrays);
-        out.set("write_surface", 1000.0 * c.surface);
         out.set("write_set", 1000.0 * c.set);
+        out.set("uploaded", c.uploaded as i64);
+        out.set("upload", 1000.0 * c.upload);
+        out.set("upload_copy", 1000.0 * c.copy);
+        out.set("upload_take", 1000.0 * c.take);
+        out.set("upload_waiting", c.waiting as i64);
         out.set("fly", 1000.0 * self.fly_spent);
+        let (instanced, giant) = self.frames.as_ref().map_or((0.0, 0.0), |f| f.writes_ms());
+        out.set("frames_instanced", instanced);
+        out.set("frames_giant", giant);
         out.set("retries", c.asked.retries as i64);
         out.set("lock_wait", 1000.0 * c.asked.waited);
         out.set("give", 1000.0 * c.asked.given);
         out
+    }
+
+    /// The mesh layout this host writes levels in held against Godot's own conversion (mesh_data::check()): "" if
+    /// they agree, else what differs
+    #[func]
+    fn check_mesh_data() -> GString {
+        GString::from(mesh_data::check().as_str())
     }
 
     /// A line of what the floor is doing: levels drawn and waiting, builds waiting and under way, the tick's mean ms
@@ -575,18 +604,37 @@ impl ErSurfaceMap {
     }
 }
 
+/// A finished build on its way to the floor: its level, the world it was built in (its text), how long it ran (s),
+/// and its mesh being uploaded (None if the floor no longer waits for it) and record, or its failure
+struct Pending {
+    d: i64,
+    text: String,
+    ran: f64,
+    result: Result<(Option<Upload>, eternal_return_engine::records::Built), ()>,
+}
+
+impl Pending {
+    fn upload(&self) -> Option<&Upload> {
+        self.result.as_ref().ok().and_then(|(upload, _)| upload.as_ref())
+    }
+}
+
 /// A tick's cost (s), part by part (ErSurfaceMap::tick_cost())
 #[derive(Clone, Copy, Default)]
 struct TickCost {
     total: f64,
     parts: [f64; 7],
-    /// Levels written, their triangles, and the writes' own parts: the arrays handed to Godot, the surface made of
-    /// them, the node and material set
+    /// Levels written and their triangles, and the time they took (their nodes set); the corners uploaded and the
+    /// time that took
     written: usize,
     triangles: usize,
-    arrays: f64,
-    surface: f64,
     set: f64,
+    uploaded: usize,
+    upload: f64,
+    /// The upload's parts: the bytes copied into Godot's arrays, the renderer taking them; and the corners left
+    copy: f64,
+    take: f64,
+    waiting: usize,
     asked: map::AskedTally,
 }
 
@@ -619,43 +667,95 @@ impl ErSurfaceMap {
     }
 
     /// Level d's finished build written as a mesh (none if it came out empty), showing shown of its colors
-    fn write_level(&mut self, map: &Map, d: i64, level: workers::LevelMesh, shown: f64) {
-        if level.indices.is_empty() {
+    /// (its mesh uploaded already, take_builds(); a level written again keeps its node and material, its colors'
+    /// share set anew)
+    fn write_level(&mut self, map: &Map, d: i64, mesh: Option<Gd<ArrayMesh>>, triangles: usize, shown: f64) {
+        let Some(mesh) = mesh else {
             if let Some(mut node) = self.nodes.remove(&d) {
                 node.queue_free();
             }
             return;
-        }
-        let workers::LevelMesh { vertices, normals, colors, indices } = level;
-        let began = Instant::now();
-        self.cost.written += 1;
-        self.cost.triangles += indices.len() / 3;
-        let mut arrays = VarArray::new();
-        arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-        arrays.set(ArrayType::VERTEX.ord() as usize, &PackedVector3Array::from(vertices.as_slice()).to_variant());
-        arrays.set(ArrayType::NORMAL.ord() as usize, &PackedVector3Array::from(normals.as_slice()).to_variant());
-        arrays.set(ArrayType::COLOR.ord() as usize, &PackedColorArray::from(colors.as_slice()).to_variant());
-        arrays.set(ArrayType::INDEX.ord() as usize, &PackedInt32Array::from(indices.as_slice()).to_variant());
-        let surface = Instant::now();
-        self.cost.arrays += (surface - began).as_secs_f64();
-        let mut mesh = ArrayMesh::new_gd();
-        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+        };
         let set = Instant::now();
-        self.cost.surface += (set - surface).as_secs_f64();
-        let material = self.material(shown, map.colors.floor);
+        self.cost.written += 1;
+        self.cost.triangles += triangles;
         let mut node = match self.nodes.get(&d) {
             Some(node) => node.clone(),
             None => {
-                let node = MeshInstance3D::new_alloc();
+                let mut node = MeshInstance3D::new_alloc();
+                node.set_material_override(&self.material(shown, map.colors.floor));
                 self.base_mut().add_child(&node);
                 self.nodes.insert(d, node.clone());
                 node
             }
         };
         node.set_mesh(&mesh);
-        node.set_material_override(&material);
+        self.set_shown(d, shown);
         node.set_visible(false);
         self.cost.set += set.elapsed().as_secs_f64();
+    }
+
+    /// The builds finished since the last tick, handed to the floor once their meshes are uploaded (laid out on the
+    /// workers, a few surfaces a tick here: the floor writes a level as soon as it has it, and a smooth map's level
+    /// uploaded whole in one tick was 2 to 13 ms of it on this Mac), in the order they finished, a level's never
+    /// before an earlier one of its own; those the floor still waits for (it takes in only those) kept to write
+    fn take_builds(&mut self) -> Vec<Finished> {
+        let jobs: Vec<i64> = self.floor.jobs.iter().map(|(d, _)| *d).collect();
+        for done in self.workers.as_ref().map(|w| w.finished()).unwrap_or_default() {
+            let result = match done.result {
+                Ok((mesh, built)) => Ok((jobs.contains(&done.d).then(|| Upload::new(mesh)), built)),
+                Err(error) => {
+                    godot_warn!("ErSurfaceMap: level {} failed: {error}", done.d);
+                    Err(())
+                }
+            };
+            self.uploads.push_back(Pending { d: done.d, text: done.text, ran: done.ran, result });
+        }
+        // A surface a tick, more while a lot waits: all of it in UPLOAD_TICKS ticks
+        let began = Instant::now();
+        let waiting: usize = self.uploads.iter().filter_map(|p| p.upload()).map(|u| u.waiting()).sum();
+        let budget = mesh_data::CHUNK.max(waiting / UPLOAD_TICKS);
+        let mut uploaded = 0;
+        for pending in self.uploads.iter_mut() {
+            let Ok((Some(upload), _)) = &mut pending.result else { continue };
+            while uploaded < budget {
+                let (corners, copied, taken) = upload.step();
+                if corners == 0 {
+                    break;
+                }
+                uploaded += corners;
+                self.cost.copy += copied;
+                self.cost.take += taken;
+            }
+            if uploaded >= budget {
+                break;
+            }
+        }
+        self.cost.uploaded += uploaded;
+        self.cost.waiting = waiting - uploaded.min(waiting);
+        self.cost.upload += began.elapsed().as_secs_f64();
+        let (mut finished, mut held, mut kept) = (Vec::new(), Vec::new(), std::collections::VecDeque::new());
+        for pending in self.uploads.drain(..) {
+            let uploaded = pending.upload().is_none_or(|u| u.finished().is_some());
+            if !uploaded || held.contains(&pending.d) {
+                held.push(pending.d);
+                kept.push_back(pending);
+                continue;
+            }
+            match pending.result {
+                Ok((upload, built)) => {
+                    if let Some(upload) = upload
+                        && jobs.contains(&pending.d)
+                    {
+                        self.ready.insert(pending.d, (upload.finished().flatten(), upload.triangles()));
+                    }
+                    finished.push(Finished::Built { d: pending.d, world: pending.text, built, ran: Some(pending.ran) });
+                }
+                Err(()) => finished.push(Finished::Failed { d: pending.d }),
+            }
+        }
+        self.uploads = kept;
+        finished
     }
 
     fn set_shown(&mut self, d: i64, shown: f64) {
@@ -695,23 +795,9 @@ impl ErSurfaceMap {
             self.drone.set_host_clip_start(self.host_clip_start);
             self.started = true;
         }
-        // The builds finished since: kept to write if the floor still waits for them (it takes in only those)
-        let jobs: Vec<i64> = self.floor.jobs.iter().map(|(d, _)| *d).collect();
-        let mut finished = Vec::new();
-        for done in self.workers.as_ref().map(|w| w.finished()).unwrap_or_default() {
-            match done.result {
-                Ok((bars, built)) => {
-                    if jobs.contains(&done.d) {
-                        self.ready.insert(done.d, bars);
-                    }
-                    finished.push(Finished::Built { d: done.d, world: done.text, built, ran: Some(done.ran) });
-                }
-                Err(error) => {
-                    godot_warn!("ErSurfaceMap: level {} failed: {error}", done.d);
-                    finished.push(Finished::Failed { d: done.d });
-                }
-            }
-        }
+        let part = std::time::Instant::now();
+        let finished = self.take_builds();
+        self.part(5, part);
         let s = &map.settings;
         let settings = tick::Settings {
             focal: s.focal,
@@ -761,8 +847,8 @@ impl ErSurfaceMap {
         for action in &decided.actions {
             match action {
                 Action::Write { d, shown } => {
-                    if let Some(level) = self.ready.remove(d) {
-                        self.write_level(&map, *d, level, *shown);
+                    if let Some((mesh, triangles)) = self.ready.remove(d) {
+                        self.write_level(&map, *d, mesh, triangles, *shown);
                     }
                 }
                 Action::Drop { d } => {
@@ -773,14 +859,15 @@ impl ErSurfaceMap {
                     let (Some(ask), Some(workers)) = (self.floor.build_ask(action), self.workers.as_ref()) else {
                         continue;
                     };
-                    match workers.ask(Job {
-                        d: *d,
-                        priority: *priority,
-                        ask,
-                        world: world.clone(),
-                        text: text.clone(),
-                        levels: self.levels,
-                    }) {
+                    // (a build whose mesh is being uploaded is still under way to the floor)
+                    let uploading = self.uploads.iter().any(|p| p.d == *d && p.result.is_ok());
+                    let asked = if uploading {
+                        Asked::Running
+                    } else {
+                        let (world, text, levels) = (world.clone(), text.clone(), self.levels);
+                        workers.ask(Job { d: *d, priority: *priority, ask, world, text, levels })
+                    };
+                    match asked {
                         Asked::Submitted => self.floor.submitted(
                             *d,
                             cell_floor::Job {
@@ -851,31 +938,52 @@ impl ErSurfaceMap {
             }
             None => map.colors.floor,
         };
-        // The map's own surface, built about the camera (again once it's left where it was built), pushed under every
-        // level
+        // The map's own surface, built about the camera (again once it's left where it was built, or in another world),
+        // pushed under every level: built on its own thread, the last one drawn till the next is in
+        let part = std::time::Instant::now();
+        if let Some(done) = self.surface_builder.as_mut().and_then(|b| b.finished()) {
+            let placed = if done.text == self.text {
+                Some(([0.0; 3], 1.0))
+            } else {
+                map.asked(|| world.place_of(&chart, &done.world, map.k, self.levels, done.levels)).ok()
+            };
+            if let (Some((offset, scale)), Some(surface)) = (placed, self.surface.as_mut()) {
+                surface.set_mesh(&done.mesh.as_ref().map_or_else(ArrayMesh::new_gd, |m| m.mesh()));
+                let base = [0, 1, 2].map(|a| offset[a] + scale * done.base[a]);
+                self.surface_base = Some(SurfaceShown { built: done.text, base, reach: scale * done.reach, scale });
+            }
+        }
         let clip_end = self.drone.features.clip_end;
-        let stale = self.surface_base.as_ref().is_none_or(|(text, base, reach)| {
+        let stale = self.surface_base.as_ref().is_none_or(|shown| {
+            let (base, reach) = (shown.base, shown.reach);
             let moved =
                 ((base[0] - camera[0]).powi(2) + (base[1] - camera[1]).powi(2) + (base[2] - camera[2]).powi(2)).sqrt();
-            *text != self.text
+            shown.built != self.text
                 || moved > clip_end
                 || moved.is_nan()
-                || 2.0 * clip_end > *reach
-                || *reach > 10.0 * SURFACE_REACH * clip_end
+                || 2.0 * clip_end > reach
+                || reach > 10.0 * SURFACE_REACH * clip_end
         });
         if stale {
-            let part = std::time::Instant::now();
-            let reach = SURFACE_REACH * clip_end;
-            let mesh = surface_about(&map, &chart, &world, camera, reach);
-            self.part(3, part);
-            if let Some(surface) = self.surface.as_mut() {
-                surface.set_mesh(&mesh.unwrap_or_else(ArrayMesh::new_gd));
-            }
-            self.surface_base = Some((self.text.clone(), camera, reach));
+            let builder = self.surface_builder.get_or_insert_with(SurfaceBuilder::new);
+            builder.ask(SurfaceJob {
+                map: map.clone(),
+                world: world.clone(),
+                text: text.clone(),
+                levels: self.levels,
+                base: camera,
+                reach: SURFACE_REACH * clip_end,
+            });
         }
-        if let (Some(surface), Some((_, base, _))) = (self.surface.as_mut(), self.surface_base.as_ref()) {
+        self.part(3, part);
+        if let Some(surface) = self.surface.as_mut() {
+            surface.set_visible(self.surface_base.is_some());
+        }
+        if let (Some(surface), Some(shown)) = (self.surface.as_mut(), self.surface_base.as_ref()) {
+            let base = shown.base;
             let place = [base[0] - camera[0], base[1] - camera[1], base[2] - camera[2]];
             surface.set_position(Vector3::new(place[0] as f32, place[1] as f32, place[2] as f32));
+            surface.set_scale(Vector3::splat(shown.scale as f32));
             if let Some(material) = surface.get_material_override() {
                 let mut material = material.cast::<ShaderMaterial>();
                 material.set_shader_parameter("push", &deepest.to_variant());
@@ -1049,6 +1157,15 @@ impl ErSurfaceMap {
             }
         };
         self.drone.rescale(scale, offset);
+        // The surface drawn, built in an earlier world, placed in this one as the drone is till it's built again
+        if let Some(shown) = self.surface_base.as_mut() {
+            shown.base = [0, 1, 2].map(|a| offset[a] + scale * shown.base[a]);
+            shown.reach *= scale;
+            shown.scale *= scale;
+            if !(shown.scale.is_finite() && shown.scale > 0.0) {
+                self.surface_base = None;
+            }
+        }
         if levels == self.levels {
             self.recenters += 1;
         } else {
@@ -1153,27 +1270,89 @@ fn world_text(levels: i64, key: &Key) -> String {
 /// The map's own surface about base: each face within the cube reach map units each way, as its lattice's cells about
 /// the camera (World::face_about(): flat however deep, a bent face too), in map units from base; None if none of it is
 /// there
-fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> Option<Gd<ArrayMesh>> {
-    let (mut vertices, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> Option<MeshData> {
+    let mut mesh = mesh_data::MeshBuilder::default();
     for f in 0..map.corners.len() {
         let Ok(cells) = map.asked(|| world.face_about(chart, f, map.mesh.sides(f), base, reach, map.k as u32)) else { continue };
         for p in cells {
             let normal = polygon_normal(&p);
-            let first = vertices.len() as i32;
-            for q in &p {
-                vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
-                normals.push(normal);
-            }
-            for i in 1..p.len() as i32 - 1 {
-                indices.extend([first, first + i, first + i + 1]);
-            }
+            mesh.polygon(p.iter().map(|q| [q[0] as f32, q[1] as f32, q[2] as f32]), normal, Color::WHITE);
         }
     }
-    if indices.is_empty() {
+    if mesh.triangles() == 0 {
         return None;
     }
-    let colors = vec![Color::from_rgba(1.0, 1.0, 1.0, 1.0); vertices.len()];
-    Some(array_mesh(vertices, normals, colors, indices))
+    Some(mesh.finish())
+}
+
+/// The map's own surface as drawn: the world it was built in (its text), and its base point and reach placed in the
+/// world now, and how many times bigger its mesh's units are here (1 in the world it was built in)
+struct SurfaceShown {
+    built: String,
+    base: V3,
+    reach: f64,
+    scale: f64,
+}
+
+/// A surface build asked for: the map, the world (its text and levels), the base point and the reach (map units)
+struct SurfaceJob {
+    map: Arc<Map>,
+    world: Arc<World>,
+    text: String,
+    levels: i64,
+    base: V3,
+    reach: f64,
+}
+
+/// A surface built: what it was asked for, and its mesh's surface (None: none of it is there)
+struct SurfaceDone {
+    world: Arc<World>,
+    text: String,
+    levels: i64,
+    base: V3,
+    reach: f64,
+    mesh: Option<MeshData>,
+}
+
+/// The map's own surface built on a thread of its own, one build at a time: on a smooth map its faces' cells about the
+/// camera are the chart's exact points (World::face_about(), every face's), 16 to 155 ms a build on this Mac in a dive
+/// and asked again at every loop; built on the frame's thread, they were a dive's worst frames by far
+struct SurfaceBuilder {
+    jobs: std::sync::mpsc::Sender<SurfaceJob>,
+    done: std::sync::mpsc::Receiver<SurfaceDone>,
+    busy: bool,
+}
+
+impl SurfaceBuilder {
+    fn new() -> SurfaceBuilder {
+        let (jobs, asked) = std::sync::mpsc::channel::<SurfaceJob>();
+        let (finished, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(job) = asked.recv() {
+                let chart = job.map.chart();
+                let mesh = surface_about(&job.map, &chart, &job.world, job.base, job.reach);
+                let SurfaceJob { world, text, levels, base, reach, .. } = job;
+                if finished.send(SurfaceDone { world, text, levels, base, reach, mesh }).is_err() {
+                    return;
+                }
+            }
+        });
+        SurfaceBuilder { jobs, done, busy: false }
+    }
+
+    /// A build asked for, unless one is under way (the next tick asks again if it's still wanted)
+    fn ask(&mut self, job: SurfaceJob) {
+        if !self.busy {
+            self.busy = self.jobs.send(job).is_ok();
+        }
+    }
+
+    /// The build finished since the last look, if one has
+    fn finished(&mut self) -> Option<SurfaceDone> {
+        let done = self.done.try_recv().ok()?;
+        self.busy = false;
+        Some(done)
+    }
 }
 
 pub(crate) fn polygon_normal(p: &[V3]) -> Vector3 {

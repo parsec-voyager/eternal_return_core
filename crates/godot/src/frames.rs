@@ -16,6 +16,7 @@
 
 use crate::map::Map;
 use crate::map::{field, number};
+use crate::mesh_data::{MeshBuilder, MeshData};
 use eternal_return_engine::below::{Below, World};
 use eternal_return_engine::chart::{Chart, V3};
 use eternal_return_engine::frames as due;
@@ -263,6 +264,15 @@ pub struct Frames {
     pub total_ms: f64,
     pub most_ms: f64,
     pub most_build_ms: f64,
+    /// The last tick's writes of its instanced levels (ms)
+    pub write_ms: f64,
+}
+
+impl Frames {
+    /// The last tick's writes (ms): its instanced levels' and its giant levels' meshes
+    pub fn writes_ms(&self) -> (f64, f64) {
+        (self.write_ms, self.giants.write_ms)
+    }
 }
 
 /// What the tick needs of the map this frame: its mesh and chart, the world now (its text and levels) and the point
@@ -348,6 +358,8 @@ impl Frames {
             numbers: 0,
             built: 0,
             most_ms: 0.0,
+            landed: BTreeMap::new(),
+            write_ms: 0.0,
         };
         Frames {
             slots,
@@ -363,6 +375,7 @@ impl Frames {
             total_ms: 0.0,
             most_ms: 0.0,
             most_build_ms: 0.0,
+            write_ms: 0.0,
         }
     }
 
@@ -371,6 +384,7 @@ impl Frames {
     /// in today's map about the camera
     pub fn tick(&mut self, map: &FramesMap, here: &Here, motion: &mut Motion, tunables: &settle::Tunables) {
         let start = Instant::now();
+        self.write_ms = 0.0;
         // The giant levels' window builds finished on their thread, taken in first: a level they hand over to the
         // giant levels is hidden in this same tick (sinking)
         let landed = self.giants.land();
@@ -442,11 +456,13 @@ impl Frames {
                 self.most_build_ms = self.most_build_ms.max(1000.0 * done.ran);
                 let Some(slot) = self.slots.iter_mut().find(|s| s.level == Some(done.level)) else { continue };
                 match done.built {
-                    Ok(pieces) => {
+                    Ok((pieces, buffers)) => {
                         let (kind, units) =
                             if done.radius.is_infinite() { ("parts whole", 1.0) } else { ("parts", done.radius * done.radius) };
                         motion.costs.took(kind, Some(done.ran), units);
-                        write(slot, &self.meshes, &pieces, (done.level.rem_euclid(map.phases as i64) as usize) * 2);
+                        let writing = Instant::now();
+                        write(slot, &self.meshes, &buffers, (done.level.rem_euclid(map.phases as i64) as usize) * 2);
+                        self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                         slot.built = Some(Built { pieces, world: done.world, levels: done.levels, placed: None });
                         slot.failed = None;
                         self.built += 1;
@@ -600,7 +616,10 @@ impl Frames {
                         ("parts", asked.radius * asked.radius)
                     };
                     motion.costs.took(kind, Some(ran), units);
-                    write(slot, &self.meshes, &pieces, (asked.level.rem_euclid(map.phases as i64) as usize) * 2);
+                    let writing = Instant::now();
+                    let ref_index = (asked.level.rem_euclid(map.phases as i64) as usize) * 2;
+                    write(slot, &self.meshes, &instances(&pieces), ref_index);
+                    self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                     slot.built = Some(Built {
                         pieces,
                         world: here.world.clone(),
@@ -688,12 +707,13 @@ fn clear(slot: &mut Slot) {
     slot.node.set_visible(false);
 }
 
-/// A level's pieces written into its slot's instances (parts.write_level()): its posts' and its beams', each its
-/// place and its frame times its size, in the level's own units; ref the level color's posts' mesh (its beams' next).
-/// Each kind in GRID x GRID chunks across the surface round the point built round (along two ways square to its up),
-/// so that the camera's view culls those it doesn't see: a MultiMesh is culled whole, and with a lens as wide as the
-/// drone's, most of a coarse level is outside it.
-fn write(slot: &mut Slot, meshes: &[Gd<ArrayMesh>], pieces: &Pieces, ref_index: usize) {
+/// A level's pieces as its slot's instances (parts.write_level()): its posts' and its beams', each its place and its
+/// frame times its size, in the level's own units, a 3 x 4 transform each. Each kind in GRID x GRID chunks across the
+/// surface round the point built round (along two ways square to its up), so that the camera's view culls those it
+/// doesn't see: a MultiMesh is culled whole, and with a lens as wide as the drone's, most of a coarse level is outside
+/// it. Made on the level builder's thread for a smooth map (a level is tens of thousands of pieces: worked out on the
+/// frame's thread, a few ms of it).
+fn instances(pieces: &Pieces) -> Vec<Vec<f32>> {
     let (from, up) = (pieces.center.0, pieces.center.1);
     let helper = if up[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
     let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -723,7 +743,12 @@ fn write(slot: &mut Slot, meshes: &[Gd<ArrayMesh>], pieces: &Pieces, ref_index: 
             buffer.extend([(f[3 * r] * s) as f32, (f[3 * r + 1] * s) as f32, (f[3 * r + 2] * s) as f32, p[r] as f32]);
         }
     }
-    for (c, (chunk, buffer)) in slot.chunks.iter_mut().zip(&buffers).enumerate() {
+    buffers
+}
+
+/// A level's instances (instances()) written into its slot; ref the level color's posts' mesh (its beams' next)
+fn write(slot: &mut Slot, meshes: &[Gd<ArrayMesh>], buffers: &[Vec<f32>], ref_index: usize) {
+    for (c, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
         let Some(mut multimesh) = chunk.get_multimesh() else { continue };
         multimesh.set_instance_count(0);
         if let Some(mesh) = meshes.get(ref_index + c / (GRID * GRID)) {
@@ -791,13 +816,15 @@ struct GiantJob {
     windows: Vec<(i64, f64, f64)>,
 }
 
-/// A window build finished: what it was asked for, and its levels (or why it failed) and how long it ran (s)
+/// A window build finished: what it was asked for, and its levels (or why it failed), each level's faces laid out as
+/// its mesh's surface (on the thread: a giant level is tens of thousands of faces, and laid out on the frame's thread
+/// it was a dive's worst frame), and how long it ran (s)
 struct GiantDone {
     world: Arc<World>,
     levels: i64,
     camera: V3,
     view: f64,
-    built: Result<Vec<mesh_giants::Level>, String>,
+    built: Result<(Vec<mesh_giants::Level>, BTreeMap<i64, MeshData>), String>,
     ran: f64,
 }
 
@@ -830,6 +857,10 @@ struct Giants {
     numbers: u64,
     built: u64,
     most_ms: f64,
+    /// The levels taken in and not yet written: their meshes' surfaces, laid out on the thread
+    landed: BTreeMap<i64, MeshData>,
+    /// The last tick's writes of their meshes (ms)
+    pub write_ms: f64,
 }
 
 /// The giant levels' builds stop being asked for once this many in a row have failed (parts.EXACT_FAILURES)
@@ -865,9 +896,19 @@ fn giant_worker(jobs: mpsc::Receiver<GiantJob>, done: mpsc::Sender<GiantDone>) {
                 h: job.h,
                 view: job.view,
             };
-            job.map
+            let levels = job
+                .map
                 .asked(|| mesh_giants::build(&here, &frames.giant, &job.windows, &|level| wholes.get(&level).cloned()))
-                .map_err(|e| format!("{e:?}"))
+                .map_err(|e| format!("{e:?}"))?;
+            let meshes = levels
+                .iter()
+                .filter_map(|l| {
+                    let (corners, sizes, index) = l.faces.as_ref()?;
+                    let phase = l.level.rem_euclid(frames.phases as i64) as usize;
+                    Some((l.level, giant_mesh(frames, corners, sizes, index, phase)))
+                })
+                .collect();
+            Ok((levels, meshes))
         })();
         let ran = began.elapsed().as_secs_f64();
         let answer = GiantDone { world: job.world, levels: job.levels, camera: job.camera, view: job.view, built, ran };
@@ -890,14 +931,15 @@ struct LevelJob {
     center: (usize, dashu::integer::IBig, dashu::integer::IBig, dashu::integer::IBig),
 }
 
-/// A level's build come back: the world it was built in, the pieces (or why not), and how long it ran (s)
+/// A level's build come back: the world it was built in, the pieces and their instances (or why not), and how long
+/// it ran (s)
 struct LevelDone {
     world: Arc<World>,
     levels: i64,
     text: String,
     level: i64,
     radius: f64,
-    built: Result<Pieces, String>,
+    built: Result<(Pieces, Vec<Vec<f32>>), String>,
     ran: f64,
 }
 
@@ -946,7 +988,12 @@ impl LevelBuilder {
                         })
                         .map_err(|e| format!("{e:?}"))
                 })();
+                // (the build's own time, what the frames' scheduling rates builds by; the instances made after it)
                 let ran = began.elapsed().as_secs_f64();
+                let built = built.map(|pieces| {
+                    let buffers = instances(&pieces);
+                    (pieces, buffers)
+                });
                 let answer = LevelDone { world: job.world, levels: job.levels, text: job.text, level: job.level, radius: job.radius, built, ran };
                 if answers.send(answer).is_err() {
                     return;
@@ -979,7 +1026,8 @@ impl Giants {
         while let Ok(done) = self.done.try_recv() {
             self.pending = false;
             match done.built {
-                Ok(levels) => {
+                Ok((levels, meshes)) => {
+                    self.landed.extend(meshes);
                     self.failures = 0;
                     self.built += 1;
                     self.most_ms = self.most_ms.max(1000.0 * done.ran);
@@ -1093,9 +1141,11 @@ impl Giants {
             };
             self.pending = self.jobs.send(job).is_ok();
         }
-        // The levels taken in or let go: their faces written, or their nodes made free
+        // The levels taken in or let go: their faces written (laid out on the thread), or their nodes made free
+        let writing = Instant::now();
         for level in changed {
-            let faces = self.exact.get(&level).and_then(|b| b.built[&level].faces.clone());
+            let faces = self.exact.get(&level).and_then(|b| b.built[&level].faces.as_ref());
+            let laid = self.landed.remove(&level);
             let Some((corners, sizes, index)) = faces else {
                 if let Some(mut node) = self.nodes.remove(&level) {
                     node.set_visible(false);
@@ -1104,7 +1154,7 @@ impl Giants {
                 continue;
             };
             let phase = level.rem_euclid(map.phases as i64) as usize;
-            let mesh = giant_mesh(map, &corners, &sizes, &index, phase);
+            let mesh = laid.unwrap_or_else(|| giant_mesh(map, corners, sizes, index, phase)).mesh();
             let mut node = match self.nodes.remove(&level).or_else(|| self.free.pop()) {
                 Some(node) => node,
                 None => {
@@ -1117,6 +1167,7 @@ impl Giants {
             node.set_mesh(&mesh);
             self.nodes.insert(level, node);
         }
+        self.write_ms = 1000.0 * writing.elapsed().as_secs_f64();
         // Each placed where its build is in today's map, about the camera
         let levels: Vec<i64> = self.nodes.keys().copied().collect();
         for level in levels {
@@ -1137,10 +1188,10 @@ impl Giants {
     }
 }
 
-/// A giant level's faces as a mesh: each face (convex: a solid's side or cap triangle, cut to cubes) fanned from its
-/// first corner, its normal flat, its piece's color at the level's phase
-fn giant_mesh(map: &FramesMap, corners: &[f64], sizes: &[i64], index: &[i64], phase: usize) -> Gd<ArrayMesh> {
-    let (mut vertices, mut normals, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+/// A giant level's faces as a mesh's surface: each face (convex: a solid's side or cap triangle, cut to cubes) fanned
+/// from its first corner, its normal flat, its piece's color at the level's phase
+fn giant_mesh(map: &FramesMap, corners: &[f64], sizes: &[i64], index: &[i64], phase: usize) -> MeshData {
+    let mut mesh = MeshBuilder::default();
     let mut at = 0usize;
     for (face, &count) in sizes.iter().enumerate() {
         let count = count as usize;
@@ -1151,15 +1202,7 @@ fn giant_mesh(map: &FramesMap, corners: &[f64], sizes: &[i64], index: &[i64], ph
         let c =
             map.colors.get(index[face].max(0) as usize).map_or([0.8, 0.8, 0.8, 1.0], |list| list[phase % list.len()]);
         let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
-        let base = vertices.len() as i32;
-        for p in &points {
-            vertices.push(Vector3::new(p[0] as f32, p[1] as f32, p[2] as f32));
-            normals.push(normal);
-            colors.push(color);
-        }
-        for t in 1..count.saturating_sub(1) as i32 {
-            indices.extend([base, base + t, base + t + 1]);
-        }
+        mesh.polygon(points.iter().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]), normal, color);
     }
-    crate::array_mesh(vertices, normals, colors, indices)
+    mesh.finish()
 }

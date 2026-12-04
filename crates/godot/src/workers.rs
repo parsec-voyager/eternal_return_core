@@ -3,6 +3,7 @@
 //! Each build is the engine's (cell_floor::build()) on the map shared read-only.
 
 use crate::map::Map;
+use crate::mesh_data::{MeshBuilder, MeshData};
 use eternal_return_engine::below::World;
 use eternal_return_engine::cell_floor::{BuildAsk, BuildMap, build};
 use eternal_return_engine::cells::Floor;
@@ -23,23 +24,14 @@ pub struct Job {
     pub levels: i64,
 }
 
-/// A built level's mesh as Godot takes it (its bars' corners, each bar's normal and color on each, the triangles'
-/// corners), made on the worker: a smooth map's levels are tens of thousands of bars each, cut to follow the surface,
-/// and laid out on the frame's thread they took 6 to 17 ms of it a level
-pub struct LevelMesh {
-    pub vertices: Vec<godot::prelude::Vector3>,
-    pub normals: Vec<godot::prelude::Vector3>,
-    pub colors: Vec<godot::prelude::Color>,
-    pub indices: Vec<i32>,
-}
-
-/// A level's bars as its mesh's arrays, colored by its level's table
-pub fn level_mesh(map: &Map, d: i64, bars: &Floor) -> LevelMesh {
-    use godot::prelude::{Color, Vector3};
+/// A level's bars as its mesh's surface, colored by its level's table, laid out on the worker as Godot keeps it
+/// (mesh_data): a smooth map's levels are tens of thousands of bars each, cut to follow the surface; laid out on the
+/// frame's thread they took 6 to 17 ms of it a level, and Godot's own conversion of the arrays 9 to 17 ms more
+pub fn level_mesh(map: &Map, d: i64, bars: &Floor) -> MeshData {
+    use godot::prelude::Color;
     let table = map.level_colors(d);
     let corners: usize = bars.sizes.iter().map(|s| *s as usize).sum();
-    let (mut vertices, mut normals, mut colors, mut indices) =
-        (Vec::with_capacity(corners), Vec::with_capacity(corners), Vec::with_capacity(corners), Vec::with_capacity(3 * corners));
+    let mut mesh = MeshBuilder::with_capacity(corners);
     let mut at = 0usize;
     for (bar, &size) in bars.sizes.iter().enumerate() {
         let size = size as usize;
@@ -50,17 +42,9 @@ pub fn level_mesh(map: &Map, d: i64, bars: &Floor) -> LevelMesh {
         let normal = crate::polygon_normal(&p);
         let c = table.get(bars.codes[bar].max(0) as usize).copied().unwrap_or(map.colors.outline);
         let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
-        let first = vertices.len() as i32;
-        for q in &p {
-            vertices.push(Vector3::new(q[0] as f32, q[1] as f32, q[2] as f32));
-            normals.push(normal);
-            colors.push(color);
-        }
-        for i in 1..size as i32 - 1 {
-            indices.extend([first, first + i, first + i + 1]);
-        }
+        mesh.polygon(p.iter().map(|q| [q[0] as f32, q[1] as f32, q[2] as f32]), normal, color);
     }
-    LevelMesh { vertices, normals, colors, indices }
+    mesh.finish()
 }
 
 /// A build finished: its level, the world it was built in (its text), its mesh and record (or why it failed), and
@@ -68,7 +52,7 @@ pub fn level_mesh(map: &Map, d: i64, bars: &Floor) -> LevelMesh {
 pub struct Done {
     pub d: i64,
     pub text: String,
-    pub result: Result<(LevelMesh, Built), String>,
+    pub result: Result<(MeshData, Built), String>,
     pub ran: f64,
 }
 
