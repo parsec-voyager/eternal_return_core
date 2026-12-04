@@ -1,9 +1,10 @@
-// A sphere map's tile pass, whatever its layout (sphere_main.gdshaderinc's tileMain(): the add-on's shader with MASK):
-// for each tile of TILE x TILE pixels of the main pass, which levels the main pass has to walk there. Drawn by a canvas
-// item over the whole of a SubViewport of its own, one texel a tile, each of the main pass's eyes' tiles side by side
-// (uTiles.zw tiles an eye, the screen's one or the headset's left eye's first), before the main pass reads it
-// (sphere_pass.gdshaderinc's tileOf()). A layout's tile shader (sphere_tiles.gdshader, sphere_ico_tiles.gdshader)
-// includes its layout's include, then this.
+// A sphere map's tile pass, whatever its layout and motif (sphere_main.gdshaderinc's tileMain(): the add-on's shader
+// with MASK): for each tile of TILE x TILE pixels of the main pass, which levels the main pass has to walk there. Drawn
+// by a canvas item over the whole of a SubViewport of its own, one texel a tile, each of the main pass's eyes' tiles
+// side by side (uTiles.zw tiles an eye, the screen's one or the headset's left eye's first), before the main pass reads
+// it (sphere_pass.gdshaderinc's tileOf()). A tile shader (sphere_tiles.gdshader, the cube's stars';
+// sphere_head.gdshaderinc lists them all) includes its layout's include, its motif's and sphere_main.gdshaderinc, then
+// this.
 //
 // The picture: a SubViewport's HDR picture (use_hdr_2d), half floats a channel on every renderer that has it (Forward+
 // and Mobile), written as is (blend_disabled; a canvas item's color isn't tone mapped, nor converted). A half float

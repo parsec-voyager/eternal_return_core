@@ -1,9 +1,19 @@
 // What every layout's sphere floor starts with (the add-on's sphere.py: make_shader()'s uniform buffers and defines, and
-// SHADER_HEAD's functions): the uniforms, the defines both layouts share, the star motifs' constants (star_defines(),
-// both layouts' stars) and the complex arithmetic, the chart's series and its references. A layout's include
-// (sphere.gdshaderinc, the cube's; sphere_ico.gdshaderinc, the icosahedron's) defines its series first (TERMS, SERIES),
-// then includes this, its chart, sphere_helpers.gdshaderinc, its motif and sphere_main.gdshaderinc, in the add-on's
-// order (its fragment_source()).
+// SHADER_HEAD's functions): the uniforms, the defines every layout and motif shares, and the complex arithmetic, the
+// chart's series and its references. A floor's shader is put together from includes in the add-on's order (its
+// fragment_source(): SHADER_HEAD, the layout's chart, SHADER_HELPERS, the motif, SHADER_MAIN), one shader file for each
+// layout and motif (the add-on makes one for each too; Godot takes no defines from a material, and the motifs' functions
+// have the same names): first the layout's include (sphere.gdshaderinc, the cube's; sphere_ico.gdshaderinc, the
+// icosahedron's), which defines its series (TERMS, SERIES), includes this, its chart and sphere_helpers.gdshaderinc;
+// then the motif's (sphere_cube_stars.gdshaderinc and sphere_carpet.gdshaderinc on the cube,
+// sphere_ico_stars.gdshaderinc and sphere_gasket.gdshaderinc on the icosahedron); then sphere_main.gdshaderinc, and the
+// pass (sphere_pass.gdshaderinc, the main pass; sphere_tile_pass.gdshaderinc, the tile pass):
+//
+//   layout and motif         main pass                  tile pass
+//   the cube's stars         sphere.gdshader            sphere_tiles.gdshader
+//   the cube's carpet        sphere_carpet.gdshader     sphere_carpet_tiles.gdshader
+//   the icosahedron's stars  sphere_ico.gdshader        sphere_ico_tiles.gdshader
+//   its Sierpinski globe     sphere_gasket.gdshader     sphere_gasket_tiles.gdshader
 //
 // The uniform buffers are plain uniform arrays of rows, the rows in the add-on's order under the add-on's names (the
 // names are defines for the rows, as in make_shader()):
@@ -24,12 +34,12 @@
 //     21 uPixelSize     not read here (the view's own, er_view())
 //     22 uTiles         the main pass's size in pixels (an eye's in a headset), the tile pass's in tiles for each view
 //                       (0, 0 without a tile pass: every level is walked for every pixel)
-//     23 uMotif         Plan.base_cuts (the Sierpinski motifs' count: 0 for the stars), 1 (OPAQUE_ONE), 1 for the
+//     23 uMotif         Plan.base_cuts (the carpet's count: 0 for the stars and the gasket), 1 (OPAQUE_ONE), 1 for the
 //                       sphere's depth behind everything else 0, 0
 //     24..25 uPlanet, uPlanetGrid   the planet's rows: not read here
 //
 //   er_level_rows[LEVEL_ROWS * MAX_LEVELS], level_buffer(): LEVEL_ROWS (6) rows a level drawn, coarse to fine, the
-//   motif's level_rows() (the layout's include says what they hold), the first row's x and y kappa from the anchor and
+//   motif's level_rows() (the motif's include says what they hold), the first row's x and y kappa from the anchor and
 //   from the domain's corner (chart_sign 2^(e_delta + level) of each Reference: the chart's offset to the level's cells)
 //
 //   uFold            mat3, the anchor's fold G (World.G: the cube's a signed permutation, the icosahedron's a rotation or
@@ -45,8 +55,9 @@
 //
 //   er_low_fine      the host's own: the view's pixel over the pixel drawn, 1 but in the lower resolution pass
 //                    (sphere_pass.gdshaderinc), whose pixels are bigger: its levels stop where the view's would and its
-//                    thin lines fade as the view's would (sphere_helpers.gdshaderinc's tooFine() and band()), so its
-//                    picture scaled up has the view's levels and the same light, only softer
+//                    thin lines fade as the view's would (the motif's tooFine(), sphere_helpers.gdshaderinc's band(),
+//                    the Sierpinski motifs' showLevel() and outlineWidth()), so its picture scaled up has the view's
+//                    levels and the same light, only softer
 //
 // Float32 throughout, as on the add-on's GPU: the Mobile renderer's fragment shaders are highp, which this needs.
 
@@ -93,31 +104,6 @@ const float ROUGH = 0.000244140625;
 // tile's middle
 const float TILE = 8.0;
 const float SPREAD = 1.25;
-
-// Both layouts' star motifs' constants (star_defines()): their lines in cell units, dyadic fractions with few bits, and
-// their colors (linear)
-const float STAR = 0.359375;
-const float S_HALF = 0.25390625;
-const float LINE = 0.009765625;
-const float GAP = 0.0390625;
-const float RING = 0.025390625;
-const float RING_DIAGONAL = 0.01806640625;
-const float SUN_OUTER = 0.485;
-const float SUN_INNER = 0.39;
-const float FINEST_PIXELS = 0.3;
-const float HALF_RING = 0.0126953125;
-const float STAR_HALF_WIDTH = 0.012774878371046025;
-const float SUN_POINTS = 16.0;
-const vec3 SQUARE0 = vec3(0.010022825574869033, 0.07225258503890293, 1.0);
-const vec3 SQUARE1 = vec3(1.0, 0.010022825574869033, 0.5194113142348884);
-const vec3 SQUARE2 = vec3(1.0, 0.6072227991795407, 0.010022825574869033);
-const vec3 SQUARE3 = vec3(0.010022825574869033, 1.0, 0.10167652127950971);
-const vec3 TIP0 = vec3(0.006571403616195701, 0.26066998075057857, 0.5225215539683921);
-const vec3 TIP1 = vec3(0.3363362079315489, 0.006571403616195701, 0.5225215539683921);
-const vec3 TIP2 = vec3(0.5225215539683921, 0.06258842976749206, 0.006571403616195701);
-const vec3 TIP3 = vec3(0.03630648411819382, 0.5225215539683921, 0.006571403616195701);
-const vec3 GOLD = vec3(1.0, 0.6453085169194317, 0.03310476657088504);
-const vec3 SUN = vec3(1.0, 0.7530329415869131, 0.29569980462568257);
 
 // ----- SHADER_HEAD -----
 

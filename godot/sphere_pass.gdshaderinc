@@ -1,11 +1,13 @@
-// A sphere map's floor's main pass, whatever its layout (the add-on's sphere shader's main(), sphere_main.gdshaderinc's
-// floorColor()), drawn by a quad over the whole view: each pixel's ray meets the sphere or the pixel is left to the sky,
+// A sphere map's floor's main pass, whatever its layout and motif (the add-on's sphere shader's main(),
+// sphere_main.gdshaderinc's floorColor()), drawn by a quad over the whole view: each pixel's ray meets the sphere or the
+// pixel is left to the sky,
 // and its depth is the sphere's there (the add-on's write_depth), so frames and the HUD order against it and the
 // screen's fog (fog.gdshader, from the depth) covers it as it does a mesh. The headset's fog is its own, as every
 // material's (fog.gdshaderinc), in place of the add-on's fogged(); the Earth's air (the add-on's tiles3d.FOG_SOURCE)
 // isn't here. The quad: any mesh whose vertices' x and y span -1 to 1 (a QuadMesh of size 2), never culled (a custom
-// AABB or extra_cull_margin), on a node whose place doesn't matter. A layout's shader (sphere.gdshader,
-// sphere_ico.gdshader) includes its layout's include, then this.
+// AABB or extra_cull_margin), on a node whose place doesn't matter. A floor's shader (sphere.gdshader, the cube's
+// stars'; sphere_head.gdshaderinc lists them all) includes its layout's include, its motif's and
+// sphere_main.gdshaderinc, then this.
 //
 // The lower resolution pass (ErSphere's, as the Mandelbrot floor's): the same shader on a quad in a SubViewport of its
 // own, at a share of the view's pixels, seen by a camera where the view's is (a headset's: between its eyes, through

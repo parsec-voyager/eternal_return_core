@@ -1,9 +1,11 @@
-"""The views of godot/tests/sphere_shader_fixture.json (or sphere_ico_shader_fixture.json, the icosahedron's) drawn by
-the add-on's own sphere shader, for godot/tests/sphere_shader_check.gd to compare the Godot shaders' pictures with (its
---reference=<folder>): each view's world (its layout's: the add-on picks the shader by the world's text), camera and
-clip end given to the add-on's draw (sphere.py's Floor.draw_view(), into an offscreen: its plan, its tile pass and its
-main pass, no fog), its picture saved as <folder>/sphere_<name>.png, the sky the check's (magenta). Needs Blender with a
-window (the GPU), which it closes itself:
+"""The views of godot/tests/sphere_shader_fixture.json (or sphere_ico_shader_fixture.json, the icosahedron's;
+sphere_carpet_shader_fixture.json and sphere_gasket_shader_fixture.json, the Sierpinski motifs') drawn by the add-on's
+own sphere shader, for godot/tests/sphere_shader_check.gd to compare the Godot shaders' pictures with (its
+--reference=<folder>): each view's world (its layout's: the add-on picks the shader by the world's text and the map's
+"motif" setting, the views' plan's, the stars where it says none), camera and clip end given to the add-on's draw
+(sphere.py's Floor.draw_view(), into an offscreen: its plan, its tile pass and its main pass, no fog), its picture saved
+as <folder>/sphere_<name>.png, the sky the check's (magenta). Needs Blender with a window (the GPU), which it closes
+itself:
 
     Blender --factory-startup --no-window-focus --python tools/sphere_shader_reference.py -- \
         <the add-on's inner eternal_return folder> godot/tests/sphere_shader_fixture.json <folder>
@@ -92,7 +94,7 @@ def run():
             bpy.data.objects.remove(obj)
         empty = bpy.data.objects.new("Sphere", None)
         scene.collection.objects.link(empty)
-        empty[sphere.PROPERTY] = {"rho": views[0]["plan"]["rho"], "motif": "stars"}
+        empty[sphere.PROPERTY] = {"rho": views[0]["plan"]["rho"], "motif": views[0]["plan"].get("motif", "stars")}
         os.makedirs(OUT, exist_ok=True)
         for view in views:
             save_png(os.path.join(OUT, "sphere_%s.png" % view["name"]), draw(view, empty, scene))

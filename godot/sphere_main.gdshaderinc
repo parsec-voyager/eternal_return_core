@@ -1,8 +1,9 @@
 // What every layout's floor is drawn by (the add-on's sphere.py: SHADER_MAIN's functions): a pixel's ray to the sphere
 // (rayHit()), its point measured from the anchor (surfaceOffset()), folded into the chart's domain and taken through the
 // layout's chart (chartOf(): the layout's walls, inverseDifference() and foldInfo()), then the motif's levels painted
-// over the base, coarse to fine (floorColor(): the motif's levelAt() and paintAt()); and the tile pass (tileMain(): the
-// motif's tileClear()). Included last by a layout's include (sphere_head.gdshaderinc says in which order).
+// over the base, coarse to fine (floorColor(): the motif's levelAt(), tooFine() and paintAt()); and the tile pass
+// (tileMain(): the motif's tileClear()). Included by every floor's shader after its layout's include and its motif's,
+// before its pass (sphere_head.gdshaderinc says in which order, and lists the shaders).
 //
 // What differs from the add-on's, and why:
 // - A pixel's ray is the view's own (ErView, er_view()), not uRayMatrix's: the headset draws two eyes in one pass, each

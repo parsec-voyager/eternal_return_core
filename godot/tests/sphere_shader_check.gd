@@ -1,32 +1,41 @@
 extends Node
 ## The sphere maps' floor shaders drawn (main.gd --test=res://tests/sphere_shader_check.gd, in a window: headless Godot
-## draws nothing; with --rendering-method mobile, the Quest's renderer): each layout's shader (sphere.gdshader, the
-## cube's; sphere_ico.gdshader, the icosahedron's) on a quad in a SubViewport of its own, its uniforms set to the
-## add-on's own for a few views of a sphere map of that layout (tests/sphere_shader_fixture.json and
-## tests/sphere_ico_shader_fixture.json, made by tools/sphere_shader_fixture.py from the add-on's plan: the globe, its
+## draws nothing; with --rendering-method mobile, the Quest's renderer): each layout's shader for each motif
+## (sphere.gdshader, the cube's stars; sphere_ico.gdshader, the icosahedron's; sphere_carpet.gdshader, the cube's binary
+## carpet; sphere_gasket.gdshader, the icosahedron's Sierpinski globe) on a quad in a SubViewport of its own, its
+## uniforms set to the add-on's own for a few views of a sphere map of that layout and motif
+## (tests/sphere_shader_fixture.json, sphere_ico_shader_fixture.json, sphere_carpet_shader_fixture.json and
+## sphere_gasket_shader_fixture.json, made by tools/sphere_shader_fixture.py from the add-on's plan: the globe, its
 ## corner, a dive low over a face, a dive next to a corner of the cube or where five of the icosahedron's faces meet, a
-## dive 2^200 units deep), each drawn and saved as a PNG (--out=<folder>; the icosahedron's views' names start with
-## ico_). What's checked:
-## - no shader error is logged, each layout's tile pass (sphere_tiles.gdshader, sphere_ico_tiles.gdshader) drawn on its
-##   dive's view too, as ErSphere draws it: its picture whole numbers, its tiles keeping some levels and not others
-##   (sphere_tiles_check.gd checks the pass against none)
+## dive 2^200 units deep), each drawn and saved as a PNG (--out=<folder>; the views' names start with their fixture's
+## word, ico_, carpet_ or gasket_, the cube's stars' with none). What's checked:
+## - no shader error is logged, each shader's tile pass (sphere_tiles.gdshader, sphere_ico_tiles.gdshader,
+##   sphere_carpet_tiles.gdshader, sphere_gasket_tiles.gdshader) drawn on its dive's view too, as ErSphere draws it:
+##   its picture whole numbers, its tiles keeping some levels and not others (sphere_tiles_check.gd checks the pass
+##   against none)
 ## - every view shows the floor, in more than a few colors, where its rays meet the sphere and nowhere else (the
 ##   sphere's edge worked out here, where the sphere has a size a float holds)
 ## - with --reference=<folder> (the same views drawn by the add-on's own shader, tools/sphere_shader_reference.py):
 ##   each picture is the add-on's, but for a few edge pixels
-## - the depth it writes, each layout's: a box through the globe shows where it's nearer than the sphere and nowhere
+## - the depth it writes, each shader's: a box through the globe shows where it's nearer than the sphere and nowhere
 ##   else
-## - the headset's fog on it, each layout's: the dive's picture fogged is its plain picture times the light the fog
+## - the headset's fog on it, each shader's: the dive's picture fogged is its plain picture times the light the fog
 ##   leaves at each pixel's distance, plus the air's
 ## Prints each of those, then SPHERE SHADER PASS or FAIL, and quits.
 
 const Args := preload("res://args.gd")
 
-## The views (a missing file is said, and fails), and each layout's shader by its views' plan's layout (the cube's has
-## none)
-const FIXTURES := ["res://tests/sphere_shader_fixture.json", "res://tests/sphere_ico_shader_fixture.json"]
-const SHADERS := {"cube": "res://sphere.gdshader", "ico": "res://sphere_ico.gdshader"}
-const TILE_SHADERS := {"cube": "res://sphere_tiles.gdshader", "ico": "res://sphere_ico_tiles.gdshader"}
+## The views (a missing file is said, and fails), and each layout's shader for each motif by its views' plan's layout
+## and motif (kind_of(): the cube's has no layout, the stars' no motif)
+const FIXTURES := ["res://tests/sphere_shader_fixture.json", "res://tests/sphere_ico_shader_fixture.json",
+		"res://tests/sphere_carpet_shader_fixture.json", "res://tests/sphere_gasket_shader_fixture.json"]
+const SHADERS := {"cube stars": "res://sphere.gdshader", "ico stars": "res://sphere_ico.gdshader",
+		"cube sierpinski": "res://sphere_carpet.gdshader", "ico sierpinski": "res://sphere_gasket.gdshader"}
+const TILE_SHADERS := {"cube stars": "res://sphere_tiles.gdshader", "ico stars": "res://sphere_ico_tiles.gdshader",
+		"cube sierpinski": "res://sphere_carpet_tiles.gdshader", "ico sierpinski": "res://sphere_gasket_tiles.gdshader"}
+## Each fixture's word, its views' names' start (the cube's stars' none): its depth, fog and tile pass pictures are
+## sphere_<word>depth, ...
+const WORDS := ["", "ico_", "carpet_", "gasket_"]
 ## The tile pass's tiles (TILE x TILE pixels) and uTiles's row in the sphere's rows (sphere_head.gdshaderinc)
 const TILE := 8.0
 const TILES_ROW := 22
@@ -127,9 +136,10 @@ func vector3(a: Array) -> Vector3:
 	return Vector3(a[0], a[1], a[2])
 
 
-## A view's layout: "ico" for the icosahedron's, "cube" for the cube's
-func layout_of(view: Dictionary) -> String:
-	return view["plan"].get("layout", "cube")
+## A view's layout and motif, SHADERS' key: "ico" for the icosahedron's, "cube" for the cube's, then "stars" or
+## "sierpinski"
+func kind_of(view: Dictionary) -> String:
+	return "%s %s" % [view["plan"].get("layout", "cube"), view["plan"].get("motif", "stars")]
 
 
 ## A view's uniforms on material (sphere_head.gdshaderinc lists them), the map's axes being the world's
@@ -212,8 +222,8 @@ func run() -> void:
 	for view: Dictionary in all_views:
 		views[view["name"]] = view
 	var shaders := {}
-	for layout: String in SHADERS:
-		shaders[layout] = load(SHADERS[layout])
+	for kind: String in SHADERS:
+		shaders[kind] = load(SHADERS[kind])
 	# The fog's uniforms are this check's from here on (main.gd sets its map's every frame)
 	get_parent().set_process(false)
 	RenderingServer.global_shader_parameter_set("er_fog_in_materials", false)
@@ -238,7 +248,7 @@ func run() -> void:
 	var plain := {}
 	for view: Dictionary in all_views:
 		var title: String = view["name"]
-		material.shader = shaders[layout_of(view)]
+		material.shader = shaders[kind_of(view)]
 		set_uniforms(material, view)
 		place_camera(view)
 		var image := await picture("sphere_" + title)
@@ -283,14 +293,14 @@ func run() -> void:
 			check(different <= DIFFERENT * SIZE.x * SIZE.y, "%s: against the add-on's picture %d pixels (%.3f%%) are more than %d levels off, the worst %d, %.3f on average" % [
 					title, different, 100.0 * different / float(SIZE.x * SIZE.y), LEVELS, worst, total / float(SIZE.x * SIZE.y)])
 
-	# Each layout's depth and fog, the cube's pictures under their names from before the icosahedron was here
-	for prefix in ["", "ico_"]:
+	# Each shader's depth and fog, the cube's stars' pictures under their names from before the others were here
+	for prefix in WORDS:
 		if views.has(prefix + "globe") and views.has(prefix + "dive"):
-			material.shader = shaders[layout_of(views[prefix + "globe"])]
+			material.shader = shaders[kind_of(views[prefix + "globe"])]
 			await check_depth(material, views[prefix + "globe"], "sphere_%sdepth" % prefix)
 			await check_fog(material, views[prefix + "dive"], plain[prefix + "dive"], "sphere_%sfog" % prefix)
 
-	# Each layout's tile pass on its dive's view, drawn as ErSphere draws it (sphere_tile_pass.gdshaderinc): that it
+	# Each shader's tile pass on its dive's view, drawn as ErSphere draws it (sphere_tile_pass.gdshaderinc): that it
 	# compiles and its picture holds whole numbers (sphere_tiles_check.gd checks what they say, against the main pass)
 	floor_quad.visible = false
 	var tiles := SubViewport.new()
@@ -305,11 +315,11 @@ func run() -> void:
 	cover.material = tile_material
 	tiles.add_child(cover)
 	add_child(tiles)
-	for prefix in ["", "ico_"]:
+	for prefix in WORDS:
 		if views.has(prefix + "dive"):
 			var dive: Dictionary = views[prefix + "dive"]
 			place_camera(dive)
-			tile_material.shader = load(TILE_SHADERS[layout_of(dive)])
+			tile_material.shader = load(TILE_SHADERS[kind_of(dive)])
 			set_uniforms(tile_material, dive)
 			var rows: PackedVector4Array = tile_material.get_shader_parameter("er_sphere_rows")
 			rows[TILES_ROW] = Vector4(SIZE.x, SIZE.y, tiles.size.x, tiles.size.y)

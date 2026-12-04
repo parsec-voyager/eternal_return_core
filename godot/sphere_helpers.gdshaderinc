@@ -1,6 +1,6 @@
-// What every layout's motif paints with (the add-on's sphere.py: SHADER_HELPERS, and STAR_HELPERS, both layouts' star
-// motifs'): a line's cover of a pixel, a pixel's cell and its exact place from a line, and the stars' colors.
-// Included by a layout's include after its chart (sphere_head.gdshaderinc says in which order).
+// What every motif paints with (the add-on's sphere.py: SHADER_HELPERS): a line's cover of a pixel, a pixel's cell and
+// its exact place from a line. Included by a layout's include after its chart (sphere_head.gdshaderinc says in which
+// order); the stars' own helpers (STAR_HELPERS) are sphere_stars.gdshaderinc.
 
 // ----- SHADER_HELPERS -----
 
@@ -44,20 +44,4 @@ float cellOffset(vec3 w, float d) {
 // The pixel's own cell's coordinate minus a line's f: hi - (k + f) is exact for f with few bits, then the rest
 float lineAt(vec3 w, float k, float f, float d) {
 	return ((((w.x - (k + f)) * OPAQUE_ONE) + d) + w.y) + w.z;
-}
-
-// ----- STAR_HELPERS -----
-
-vec3 squareColor(int p) {
-	return p == 0 ? SQUARE0 : p == 1 ? SQUARE1 : p == 2 ? SQUARE2 : SQUARE3;
-}
-
-vec3 tipColor(int p) {
-	return p == 0 ? TIP0 : p == 1 ? TIP1 : p == 2 ? TIP2 : TIP3;
-}
-
-// Whether a level is too fine to draw for a pixel of footprint F (its cells): its star's outline under FINEST_PIXELS
-// of the view's pixels (er_low_fine: the lower resolution pass draws the view's levels)
-bool tooFine(float F) {
-	return RING < FINEST_PIXELS * F * er_low_fine;
 }
