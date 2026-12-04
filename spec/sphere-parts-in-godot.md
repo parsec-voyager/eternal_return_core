@@ -1,7 +1,50 @@
 # The cube sphere map's 3D frames in the Godot host: what to call, what to keep, what's left
 
-`crates/godot/src/sphere.rs` flies the sphere's floor today (its world, plan and shader, no frames).
-`crates/godot/src/frames.rs` draws a mesh map's frames. The engine now has the cube sphere's side of those frames,
+## Done: the host draws them
+
+`ErSphere` (`crates/godot/src/sphere.rs`) draws the cube's frames through `frames.rs`'s machinery, a third lattice kind
+beside a cells map's and a substitution rule's (`frames::Lattice::Sphere`): one `Frames::tick`, one level builder
+thread, one giant levels' thread, the same `due`, boundary, rising/sinking, instancing and giant meshes. What is the
+sphere's own:
+- sizes: `SphereKept` (frame thread) keeps the world of the last text (made from it) and each level's cells measured in
+  it, the unit level measured alone and then `LEVEL_BATCH` levels at a time going finer, as `parts.wanted_levels()`
+  measures them; a level more than `FLOAT_LEVELS` (1000) powers of 2 of a unit is infinite, never measured;
+- builds: always on the level builder's thread (`On::Sphere`: the camera, its height and the world's text), which keeps
+  its own world by text and its placers by digits (`SphereWorlds`) and calls `cube.center` + `sphere_pieces::build`;
+  one `Cube` for the process (`OnceLock`); the first level is whole if `Cube::is_whole`, else "build" (Detail-scaled);
+- placement: a build of another world placed by `sphere_pieces::transform` (`Here::place`), the giant windows too;
+- giant windows: `sphere_giants::build` on the giant thread with its own `SphereWorlds`; a level whose window would be
+  more than `GIANT_CELLS_MOST` (64) of its cells by `add_levels`' own measure is taken in with no faces (the corner
+  case below: guarded, not tried);
+- motion: the frames' tick measures the drone's motion (no floor tick does on a sphere), by the point below the camera,
+  and `due` measures how far the drone has moved from a build by that point too. The add-on measures the camera (its
+  `SphereLattice.ground()`), which is the point below's offset only while the drone is low: over the globe, radii up, a
+  level's centre half a cell off the point below put the camera cells off it, and level 3 was built again every tick.
+
+The frames hang under a node of the map's (Blender's) axes, ticked about the drone's camera after `keep_world()`, and that
+node moved right before the frame is drawn (`follow_frames()`, `frame_pre_draw`) to where that camera is now, through
+`transform` if a test relabelled the world in between: they stand where the floor's shader draws the floor's lattice.
+`tools/sphere_map.py` carries a mesh map's `"frames"` and `"constants"."tunables"` into the sphere map (`--no-frames`
+leaves them out; `first_level` at least 1). The icosahedron's map with frames prints that they're left out, and flies.
+
+Verified: `godot/tests/sphere_frames_flight.gd` (40 loops down and back, pictures with a loop and a recenter checked the
+same), `tools/sphere_frames_compare.py` (each instanced level shown, built again by the add-on's `parts_sphere.Pieces`:
+the lattice point, posts, beams, unit and point), the sphere maps without frames and the surface maps' frames unchanged.
+
+## Still left
+
+- The icosahedron (`parts_ico.py`, below).
+- Exact origins past a float's range for instanced levels: their point is the float of its decimals; a level whose point
+  isn't a number in today's map is hidden (none met: the anchor follows the drone, so instanced levels are near it).
+  The giant levels past 2^1024 are `sphere_giants`' and its tests'; the host flew 2^120.
+- The corner case below (a coarse level's window by a cube corner): guarded by `GIANT_CELLS_MOST`, not flown.
+- The fade's sinking, the view's reach (as for mesh maps), and the lay-out cache by (level, key, radius): builds are
+  1 to 5 ms on the builder's thread and the frames' tick under 2 ms, so not needed yet.
+
+## What the engine had (the plan this host followed)
+
+`crates/godot/src/sphere.rs` flew the sphere's floor (its world, plan and shader, no frames).
+`crates/godot/src/frames.rs` drew a mesh map's frames. The engine now has the cube sphere's side of those frames,
 verified against the add-on's `parts_sphere.py` (`tools/record_engine_sphere_pieces.py`, `..._giants.py`;
 `vectors/engine/sphere_pieces.json`, `sphere_giants.json`; `crates/engine/tests/sphere_pieces.rs`, `sphere_giants.rs`).
 A sphere host is `frames.rs` with these in place of `mesh_pieces` and `mesh_giants`. The icosahedron's twin of both is in the last section. Both modules return the mesh
@@ -60,6 +103,10 @@ Given the sphere node's `World` and the camera in map coordinates (its pose alre
   one thread end to end, as above.
 
 ## What of `parts.py` is not in the engine for spheres
+
+(All of it but the fade and the view's reach is now `frames.rs`'s for the cube as for mesh maps: see "Done". The corner
+case below is guarded by `GIANT_CELLS_MOST`, the levels past a float's range by `FLOAT_LEVELS`, level 0 by the map's
+loading and `tools/sphere_map.py`.)
 
 The kernels are; the scheduler glue round them is Python's and is what `crates/godot/src/frames.rs` has for mesh maps
 (it can be taken over with a sphere's `Lattice` in place of `Mesh`): `wanted_levels` (`unit_level`, `cell_sizes`,
