@@ -2,12 +2,13 @@
 //! level data and uniform answers (what each level has at the anchor, and whether it is one color over the view), the
 //! point below and its lattice points, the plan of a frame (which levels are drawn, the finest, the color under them,
 //! the chart's Newton steps) and the rows of the two uniform buffers the shader reads, function for function. What
-//! draws (the GPU's buffers, the matrices, the fog's numbers, a planet under the motif) isn't here: the rows are plain
-//! arrays for a host to put in its own buffers.
+//! draws (the GPU's buffers, the matrices, the fog's numbers, a planet's image and its tiles) isn't here: the rows are
+//! plain arrays for a host to put in its own buffers.
 //!
 //! The plan walks any motif's levels ([`Motif`]: what the add-on's Plan asks of its motif object), the stars'
 //! ([`CubeStars`], what [`Plan::new`] draws) or the binary carpet's ([`Carpet`], `Plan::<Carpet>::with_motif`); the
-//! icosahedron's plan ([`crate::sphere_ico::IcoPlan`]) walks its own two motifs the same way.
+//! icosahedron's plan ([`crate::sphere_ico::IcoPlan`]) walks its own two motifs the same way. Over a planet
+//! ([`Plan::with_planet`], [`crate::planet`]) it starts at the planet's handoff level instead of the motif's first.
 //!
 //! The shader walks a pixel's levels coarse to fine, each from the folded anchor's cell position at that level, kept
 //! exactly here and handed over as three float32 words a coordinate (their sum is it to about 2^-72 of 1), because a
@@ -21,7 +22,8 @@
 use crate::numbers::{float_rational, int_float, ldexp, quotient};
 use crate::sphere_chart::{Complex, Reference, V3};
 use crate::sphere_sierpinski::{hsv, srgb_to_linear, words, Carpet, CarpetLevel, Color, Uniform, LEVEL_ROWS};
-use crate::sphere_world::{self as world_math, World, WorldCharts, CHART_SIGN, LEVEL_SHIFT};
+use crate::planet::{self, Handoff};
+use crate::sphere_world::{self as world_math, World, WorldCharts, CHART_SIGN, LEVEL_SHIFT, UNIT_ANGLE};
 use dashu::base::{BitTest, UnsignedAbs};
 use dashu::integer::{IBig, UBig};
 use dashu::rational::RBig;
@@ -508,9 +510,10 @@ pub trait Motif<W> {
     fn level_rows(data: &Self::Level, kappa_anchor: f64, kappa_corner: f64, fine: bool) -> Vec<[f64; 4]>;
 
     /// Whether a level is one color over the view (offsets up to `extent` units from the folded anchor), asked for
-    /// the extent rounded up to a power of 2 ([`view_bucket`], the add-on's uniform()). None for an extent that is no
-    /// number, or past a float's range.
-    fn uniform(world: &W, level: usize, extent: f64) -> Option<Uniform>;
+    /// the extent rounded up to a power of 2 ([`view_bucket`], the add-on's uniform()). `cuts_offset`: the cut-outs
+    /// above a planet's handoff, not counted (only a motif that counts them, [`Motif::cuts`], is asked with any). None
+    /// for an extent that is no number, or past a float's range.
+    fn uniform(world: &W, level: usize, extent: f64, cuts_offset: u8) -> Option<Uniform>;
 
     /// How many times (mod 2) the folded anchor is cut out at the levels from the first to `level`: what the shader's
     /// count of a pixel's cut-outs starts from below a level that covers the view.
@@ -548,7 +551,8 @@ impl Motif<World> for CubeStars {
         CubeStars::level_rows(data, kappa_anchor, kappa_corner, fine).to_vec()
     }
 
-    fn uniform(world: &World, level: usize, extent: f64) -> Option<Uniform> {
+    /// (the stars count no cut-outs: no offset)
+    fn uniform(world: &World, level: usize, extent: f64, _cuts_offset: u8) -> Option<Uniform> {
         uniform(world, level, extent)
     }
 
@@ -590,9 +594,10 @@ impl Motif<World> for Carpet {
         Carpet::level_rows(data, kappa_anchor, kappa_corner).to_vec()
     }
 
-    fn uniform(world: &World, level: usize, extent: f64) -> Option<Uniform> {
+    fn uniform(world: &World, level: usize, extent: f64, cuts_offset: u8) -> Option<Uniform> {
         let extent = float_rational(view_bucket(extent)?)?;
-        Carpet::uniform(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?, &extent, 0)
+        let level = i64::try_from(level).ok()?;
+        Carpet::uniform(world.n, &world.folded[1], &world.folded[2], level, &extent, i64::from(cuts_offset))
     }
 
     fn cuts(world: &World, level: usize) -> Option<u8> {
@@ -626,8 +631,11 @@ pub fn newton_steps(reference: &Reference, mf: &[V3]) -> usize {
 /// What a frame draws of a motif (the stars unless said), from the drone camera's place: the chart's reference at the
 /// folded anchor, scaled for the view; the walls' distances; the levels drawn per pixel, coarse to fine, each with its
 /// level data; the color under them (the motif's base, or the color of a coarser level covering the view) and the
-/// shader's count of cut-outs to start from (the motif's cuts()). Without a planet under the motif (the add-on's plan
-/// with one starts at its handoff level).
+/// shader's count of cut-outs to start from (the motif's cuts()).
+/// Over a planet ([`Plan::with_planet`]), the motif starts at its handoff level ([`planet::handoff_level`]: handoff of
+/// the planet's finest texels a cell) and the planet is under it where no coarser level covers the view (on_planet);
+/// cut-outs are counted from the handoff, so the motif starts afresh on the planet whatever its hidden coarser levels
+/// did.
 #[derive(Clone, Debug)]
 pub struct Plan<M: Motif<World> = CubeStars> {
     pub n: i64,
@@ -648,16 +656,35 @@ pub struct Plan<M: Motif<World> = CubeStars> {
     pub finest: i64,
     /// Levels from here up are drawn with the pixel's place in its cell in plain float32.
     pub fine_from: i64,
+    /// The coarsest level the plan walks: the motif's first, or over a planet its handoff level.
     pub first: i64,
     /// The color under the levels drawn, sRGB.
     pub base: Color,
     /// The count of cut-outs above the levels drawn, mod 2 (the stars cut nothing: 0).
     pub base_cuts: i64,
+    /// Whether the planet is under the levels drawn (none of its motif's levels covers the view); false without one.
     pub on_planet: bool,
     /// The levels drawn, coarse to fine.
     pub levels: Vec<usize>,
     pub data: Vec<M::Level>,
     pub corner_data: Vec<M::Level>,
+}
+
+/// Where the plans of either layout start over a planet and what they count from there (the add-on's Plan's): the
+/// coarsest level walked (the motif's first, or the handoff level where that's finer), and the cut-outs above it not
+/// counted, mod 2 (the motif's count to the level just above the handoff). Without a planet, the motif's first and
+/// none. None where the add-on raises.
+pub(crate) fn planet_start<W, M: Motif<W>>(
+    world: &W,
+    level_shift: i64,
+    unit_angle: f64,
+    planet: Option<&Handoff>,
+) -> Option<(i64, u8)> {
+    let first_level = M::first_level();
+    let Some(planet) = planet else { return Some((first_level, 0)) };
+    let first = first_level.max(planet::handoff_level(first_level, level_shift, unit_angle, planet)?);
+    let offset = if first > first_level { M::cuts(world, usize::try_from(first - 1).ok()?)? % 2 } else { 0 };
+    Some((first, offset))
 }
 
 impl Plan<CubeStars> {
@@ -672,6 +699,12 @@ impl Plan<CubeStars> {
 impl<M: Motif<World>> Plan<M> {
     /// The plan of the motif M for a camera at map point `camera` (as [`Plan::new`]).
     pub fn with_motif(world: &mut World, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<Plan<M>> {
+        Self::with_planet(world, camera, pixel_angle, clip_end, None)
+    }
+
+    /// The plan of the motif M over a planet if there's one (the add-on's Plan with its planet and handoff), else as
+    /// [`Plan::with_motif`].
+    pub fn with_planet(world: &mut World, camera: V3, pixel_angle: f64, clip_end: f64, planet: Option<&Handoff>) -> Option<Plan<M>> {
         let normal = world.normal();
         let height = world_math::height(world, camera);
         let radius = if world.n < 1000 { ldexp(world.rho, world.n) } else { f64::INFINITY };
@@ -749,19 +782,22 @@ impl<M: Motif<World>> Plan<M> {
         .max(first_level);
         // Levels with cells under FINE_CELLS times the finest's are drawn in plain float32 (paintFine() in the shader)
         let fine_from = finest - FINE_LEVELS;
+        // Over a planet, from the handoff, the cut-outs above it not counted
+        let (first, offset) = planet_start::<World, M>(world, LEVEL_SHIFT, UNIT_ANGLE, planet)?;
         // Coarse to fine: walk up from the finest until a level covers the view
-        let (mut base, mut base_cuts, mut per_pixel) = (M::base(), 0i64, Vec::new());
+        let (mut base, mut base_cuts, mut per_pixel, mut on_planet) = (M::base(), 0i64, Vec::new(), planet.is_some());
         let covers = dyadic(COARSE) * float_rational(extent)?;
         let mut level = finest;
-        while level >= first_level {
+        while level >= first {
             let l = level as usize;
             if world.cell(l) >= covers {
-                match M::uniform(world, l, extent)? {
+                match M::uniform(world, l, extent, offset)? {
                     Uniform::Mixed => per_pixel.push(l),
                     Uniform::Uncut => {}
                     Uniform::Color(color) => {
                         base = color;
-                        base_cuts = i64::from(M::cuts(world, l)?) % 2;
+                        base_cuts = (i64::from(M::cuts(world, l)?) - i64::from(offset)).rem_euclid(2);
+                        on_planet = false;
                         break;
                     }
                 }
@@ -789,10 +825,10 @@ impl<M: Motif<World>> Plan<M> {
             extent,
             finest,
             fine_from,
-            first: first_level,
+            first,
             base,
             base_cuts,
-            on_planet: false,
+            on_planet,
             levels: per_pixel,
             data,
             corner_data,
@@ -854,7 +890,7 @@ pub struct Frame {
 }
 
 /// The sphere buffer's rows for a frame, 26 of 4 in [`SPHERE_ROWS`]' order, as float32 (clamped to fit): the
-/// planet's rows are as without a planet.
+/// planet's rows are as without a planet (a host drawing one puts [`crate::planet::planet_rows`] in their place).
 pub fn sphere_rows<M: Motif<World>>(plan: &Plan<M>, frame: &Frame) -> Vec<[f32; 4]> {
     let c = |v: V3| [clamp32(v[0]), clamp32(v[1]), clamp32(v[2]), 0.0];
     let base = srgb_to_linear(plan.base);

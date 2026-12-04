@@ -29,6 +29,8 @@
 //! - [`patch`]: polynomial patches, the pieces of a smooth chart's faces: their values, steps and nearest points.
 //! - [`pieces`]: the 3D parts' giant pieces, each worked out for the camera (in floats or exactly) and cut to a window
 //!   round it.
+//! - [`planet`]: a planet's image under a sphere map's motif: its tile pyramid's geometry, the motif level the plans
+//!   hand over at, the tiles a view needs, which tile is in which of the atlas's slots and the shader's page table.
 //! - [`rule`]: substitution rules (Penrose's rhombs, Darb-i Imam's girih tiles), as data and their tables.
 //! - [`rule_giants`]: a substitution map's giant levels' answers: which bar of a level too big to draw the point below is in,
 //!   and how far it is from their edges.
@@ -109,6 +111,7 @@ pub mod near;
 pub mod numbers;
 pub mod patch;
 pub mod pieces;
+pub mod planet;
 pub mod records;
 pub mod rule;
 pub mod rule_giants;

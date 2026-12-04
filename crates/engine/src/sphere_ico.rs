@@ -24,6 +24,7 @@
 //! an anchor that is no lattice point) these return `None`.
 
 use crate::numbers::{float_rational, int_float, ldexp};
+use crate::planet::Handoff;
 use crate::sphere_chart::{self as chart, Complex, IcoCharts, IcoReference, M3, V3, ICO_FOLD_STEPS, ICO_WALLS, ROOT3_HALF};
 use crate::sphere_plan::{
     self as plan, fraction_float, nan_max, py_max, py_min, row32, view_bucket, Frame, Motif, Side, StarDefines, COARSE, FINE_LEVELS,
@@ -852,7 +853,8 @@ impl Motif<IcoWorld> for IcoStars {
         IcoStars::level_rows(data, kappa_anchor, kappa_corner, fine).to_vec()
     }
 
-    fn uniform(world: &IcoWorld, level: usize, extent: f64) -> Option<Uniform> {
+    /// (the stars count no cut-outs: no offset)
+    fn uniform(world: &IcoWorld, level: usize, extent: f64, _cuts_offset: u8) -> Option<Uniform> {
         uniform(world, level, extent)
     }
 
@@ -894,7 +896,8 @@ impl Motif<IcoWorld> for Gasket {
         Gasket::level_rows(data, kappa_anchor, kappa_corner).to_vec()
     }
 
-    fn uniform(world: &IcoWorld, level: usize, extent: f64) -> Option<Uniform> {
+    /// (the gasket counts no cut-outs: no offset)
+    fn uniform(world: &IcoWorld, level: usize, extent: f64, _cuts_offset: u8) -> Option<Uniform> {
         let extent = float_rational(view_bucket(extent)?)?;
         Gasket::uniform(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?, &extent)
     }
@@ -930,8 +933,8 @@ pub fn newton_steps(reference: &IcoReference, mf: &[V3]) -> usize {
 /// What a frame draws of a motif on the icosahedron (the stars unless said), from the drone camera's place (as
 /// [`plan::Plan`]): the chart's reference at the folded anchor, scaled for the view; the walls' distances; the levels
 /// drawn per pixel, coarse to fine, each with its level data; the color under them (the motif's base, or the color of
-/// a coarser level covering the view) and the shader's count of cut-outs to start from. Without a planet under the
-/// motif.
+/// a coarser level covering the view) and the shader's count of cut-outs to start from. Over a planet
+/// ([`IcoPlan::with_planet`]) from its handoff level, as the cube's.
 #[derive(Clone, Debug)]
 pub struct IcoPlan<M: Motif<IcoWorld> = IcoStars> {
     pub n: i64,
@@ -953,11 +956,13 @@ pub struct IcoPlan<M: Motif<IcoWorld> = IcoStars> {
     /// Levels from here up are drawn with the pixel's place in its cell in plain float32 (the cube's: kept for a host
     /// that treats both alike).
     pub fine_from: i64,
+    /// The coarsest level the plan walks: the motif's first, or over a planet its handoff level.
     pub first: i64,
     /// The color under the levels drawn, sRGB.
     pub base: Color,
     /// The count of cut-outs above the levels drawn, mod 2 (neither motif here counts any: 0).
     pub base_cuts: i64,
+    /// Whether the planet is under the levels drawn (none of its motif's levels covers the view); false without one.
     pub on_planet: bool,
     /// The levels drawn, coarse to fine.
     pub levels: Vec<usize>,
@@ -977,6 +982,12 @@ impl IcoPlan<IcoStars> {
 impl<M: Motif<IcoWorld>> IcoPlan<M> {
     /// The plan of the motif M for a camera at map point `camera` (as [`IcoPlan::new`]).
     pub fn with_motif(world: &mut IcoWorld, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<IcoPlan<M>> {
+        Self::with_planet(world, camera, pixel_angle, clip_end, None)
+    }
+
+    /// The plan of the motif M over a planet if there's one (the add-on's Plan with its planet and handoff), else as
+    /// [`IcoPlan::with_motif`].
+    pub fn with_planet(world: &mut IcoWorld, camera: V3, pixel_angle: f64, clip_end: f64, planet: Option<&Handoff>) -> Option<IcoPlan<M>> {
         let normal = world.normal();
         let above_sphere = height(world, camera);
         let radius = if world.n < 1000 { ldexp(world.rho, world.n) } else { f64::INFINITY };
@@ -1053,19 +1064,22 @@ impl<M: Motif<IcoWorld>> IcoPlan<M> {
         }
         .max(first_level);
         let fine_from = finest - FINE_LEVELS;
+        // Over a planet, from the handoff, the cut-outs above it not counted
+        let (first, offset) = plan::planet_start::<IcoWorld, M>(world, LEVEL_SHIFT, UNIT_ANGLE, planet)?;
         // Coarse to fine: walk up from the finest until a level covers the view
-        let (mut base, mut base_cuts, mut per_pixel) = (M::base(), 0i64, Vec::new());
+        let (mut base, mut base_cuts, mut per_pixel, mut on_planet) = (M::base(), 0i64, Vec::new(), planet.is_some());
         let covers = plan::dyadic(COARSE) * float_rational(extent)?;
         let mut level = finest;
-        while level >= first_level {
+        while level >= first {
             let l = level as usize;
             if world.cell(l) >= covers {
-                match M::uniform(world, l, extent)? {
+                match M::uniform(world, l, extent, offset)? {
                     Uniform::Mixed => per_pixel.push(l),
                     Uniform::Uncut => {}
                     Uniform::Color(color) => {
                         base = color;
-                        base_cuts = i64::from(M::cuts(world, l)?) % 2;
+                        base_cuts = (i64::from(M::cuts(world, l)?) - i64::from(offset)).rem_euclid(2);
+                        on_planet = false;
                         break;
                     }
                 }
@@ -1093,10 +1107,10 @@ impl<M: Motif<IcoWorld>> IcoPlan<M> {
             extent,
             finest,
             fine_from,
-            first: first_level,
+            first,
             base,
             base_cuts,
-            on_planet: false,
+            on_planet,
             levels: per_pixel,
             data,
             corner_data,
@@ -1133,7 +1147,7 @@ pub fn fold_matrix(fold: &M3) -> [f32; 16] {
 }
 
 /// The sphere buffer's rows for a frame, 26 of 4 in [`plan::SPHERE_ROWS`]' order, as float32 (clamped to fit): the
-/// planet's rows are as without a planet.
+/// planet's rows are as without a planet (a host drawing one puts [`crate::planet::planet_rows`] in their place).
 pub fn sphere_rows<M: Motif<IcoWorld>>(plan: &IcoPlan<M>, frame: &Frame) -> Vec<[f32; 4]> {
     let c = |v: V3| [plan::clamp32(v[0]), plan::clamp32(v[1]), plan::clamp32(v[2]), 0.0];
     let base = crate::sphere_sierpinski::srgb_to_linear(plan.base);
