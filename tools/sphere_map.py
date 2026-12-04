@@ -1,30 +1,41 @@
-"""A cube sphere map's map file for the Godot host (ErSphere, crates/godot/src/sphere.rs), written by hand: the world
-and where the drone starts, the flight's settings and the sky taken from a map the add-on exported (its "scene", "rig",
-"config", "configs" and "sky").
+"""A sphere map's map file for the Godot host (ErSphere, crates/godot/src/sphere.rs), the cube's or with ico the
+icosahedron's, written by hand: the world and where the drone starts, the flight's settings and the sky taken from a map
+the add-on exported (its "scene", "rig", "config", "configs" and "sky").
 
     python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_cube.sphere.json
+    python3 tools/sphere_map.py godot/maps/torus_strapwork.json godot/maps/sphere_ico.sphere.json ico
 
-The world is the add-on's World.text(): n (N = 2^n), then the anchor's three numbers in hexadecimal, a point of the
-cube's surface (its largest number N); rho is the map units a unit, so the sphere's radius is rho N. "0 0 0 1" is the
-globe (N = 1, the top: nothing coarser to climb into) with the anchor at the middle of its +Z face. The camera is where
-the drone starts, in map coordinates (the cube's axes, map units, from the anchor's point on the sphere: the sphere's
-center is at -rho N n(A)); it starts DRONE_HEIGHT of its own meters over the sphere. Tidal lock is on (in the scene and
-the map's config): the drone turns with its flight around the globe, as for the other smooth maps.
+The world is the add-on's World.text(). The cube's: n (N = 2^n), then the anchor's three numbers in hexadecimal, a point
+of the cube's surface (its largest number N); "0 0 0 1" is the globe (N = 1, the top: nothing coarser to climb into)
+with the anchor at the middle of its +Z face. The icosahedron's (sphere_ico.IcoWorld.text()): "ico", n, the numbers of
+a face's three corners (sphere_chart.ICO_FACES), then the anchor's weights on them in hexadecimal, summing to N; "ico 0 0
+1 2 1 0 0" is the globe with the anchor at corner 0, where five faces meet, whose normal is +X (the icosahedron's
+vertices in sphere_chart.ico_geometry(): the globe's only lattice points are its 12 corners). rho is the map units a
+unit, so the sphere's radius is rho N. The camera is where the drone starts, in map coordinates (the layout's axes, map
+units, from the anchor's point on the sphere: the sphere's center is at -rho N n(A)); it starts DRONE_HEIGHT of its own
+meters over the sphere, the same place about the center on both maps. Tidal lock is on (in the scene and the map's
+config): the drone turns with its flight around the globe, as for the other smooth maps.
 """
 
 import json
 import math
 import sys
 
-# The globe, its anchor at the +Z face's middle; the drone 2 radii over the sphere, off toward a corner of that face so
-# the view takes in three faces
-WORLD = "0 0 0 1"
+# Each layout's globe, its map's name and the anchor's normal: the cube's anchor at the +Z face's middle, the
+# icosahedron's at its corner 0
+WORLDS = {
+    "cube": ("0 0 0 1", "sphere_cube", (0.0, 0.0, 1.0)),
+    "ico": ("ico 0 0 1 2 1 0 0", "sphere_ico", (1.0, 0.0, 0.0)),
+}
 RHO = 1.0
+# The drone 2 radii over the sphere, toward DIRECTION from its center: on the cube off toward a corner of the +Z face so
+# the view takes in three faces; on the icosahedron over the faces between corners 2 and 8
 DIRECTION = (0.3, -0.45, 1.0)
 DISTANCE = 3.0
 
 
-def main(flight_from, out):
+def main(flight_from, out, layout="cube"):
+    world, name, normal = WORLDS[layout]
     with open(flight_from) as file:
         exported = json.load(file)
     rig = dict(exported["rig"], drone_scale=1.0)
@@ -34,11 +45,10 @@ def main(flight_from, out):
     scene["control_settings"]["tidal_lock"] = True
     config = dict(exported.get("config") or {}, tidal_lock=True)
     length = math.sqrt(sum(x * x for x in DIRECTION))
-    # From the anchor's point (0, 0, rho N): the center is 1 unit under it, the camera DISTANCE from the center
-    camera = [DISTANCE * x / length for x in DIRECTION]
-    camera[2] -= RHO
+    # From the anchor's point: the center is 1 unit under it (N = 1), the camera DISTANCE from the center
+    camera = [-RHO * n + DISTANCE * x / length for n, x in zip(normal, DIRECTION)]
     data = {
-        "format": 1, "name": "sphere_cube", "world": WORLD, "rho": RHO, "camera": camera,
+        "format": 1, "name": name, "world": world, "rho": RHO, "camera": camera,
         "sky": exported.get("sky"), "config": config, "configs": exported["configs"], "scene": scene, "rig": rig,
     }
     with open(out, "w") as file:
@@ -46,4 +56,4 @@ def main(flight_from, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])

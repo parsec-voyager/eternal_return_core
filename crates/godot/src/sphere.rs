@@ -1,13 +1,17 @@
-//! A cube sphere map flown in Godot: the node ErSphere draws an endless sphere floor, the add-on's sphere.py with the
-//! cube's chart and its star motif, per pixel on the GPU (sphere.gdshader on a quad over the whole view), and flies the
-//! engine's drone over it (drone::Drone: the core's physics and flight features), the same calls for the scripts as the
-//! other maps' nodes. The world and the plan of each frame are the engine's (sphere_world, sphere_plan), the add-on's
-//! function for function.
+//! A sphere map flown in Godot: the node ErSphere draws an endless sphere floor, the add-on's sphere.py with either of
+//! its layouts' charts and star motifs, the cube's or the icosahedron's (sphere_ico.py), per pixel on the GPU
+//! (sphere.gdshader or sphere_ico.gdshader on a quad over the whole view), and flies the engine's drone over it
+//! (drone::Drone: the core's physics and flight features), the same calls for the scripts as the other maps' nodes. The
+//! world and the plan of each frame are the engine's (sphere_world and sphere_plan for the cube, sphere_ico for the
+//! icosahedron), the add-on's function for function. The map's world's text says which layout (the icosahedron's starts
+//! with its name, as the add-on's World.from_text() reads it); everything the node does with a world or a plan goes
+//! through Globe and Planned, which call the layout's own, so both fly and draw alike.
 //!
-//! The world is N = 2^n and an anchor A, a point of the cube's surface (sphere_world::World). Map coordinates are the
-//! cube's axes in map units from the anchor's point on the sphere, whose radius is rho N, so the numbers near the drone
-//! stay small however big the sphere grows; the drone's pose is float64 in them. The world keeps the drone near them as
-//! the add-on's flight does (its sphere.loop(), loop_factor() and recenter_move()):
+//! The world is N = 2^n and an anchor A, a lattice point of the cube's surface (sphere_world::World) or of the
+//! icosahedron's faces (sphere_ico::IcoWorld). Map coordinates are the layout's axes in map units from the anchor's point
+//! on the sphere, whose radius is rho N, so the numbers near the drone stay small however big the sphere grows; the
+//! drone's pose is float64 in them. The world keeps the drone near them as the add-on's flight does (its sphere.loop(),
+//! loop_factor() and recenter_move()):
 //! - a loop when the drone's height leaves LOW..LOW L^2 units, L the scene's loop factor made a power of 2: a dive (the
 //!   unit halves, N and A double: everything in map units L times bigger about the anchor's point) or a climb (the
 //!   anchor first onto the L times coarser lattice under the drone, then the unit doubles), none past the globe
@@ -24,7 +28,7 @@
 //! it was made (the add-on's plan_for()), and its rows go to the shader's uniforms (sphere.gdshaderinc lists them).
 //!
 //! Left out, all in the add-on: the tile pass, the lower resolution pass (the map's resolution is kept, not drawn by),
-//! the icosahedron and the Sierpinski motifs, a planet's image under the motif, 3D tiles and 3D parts. The fog is the
+//! the Sierpinski motifs (the carpet and the gasket), a planet's image under the motif, 3D tiles and 3D parts. The fog is the
 //! screen's (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows unset.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
@@ -33,6 +37,7 @@ use crate::map::{Configs, Live, Sky, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::numbers::ldexp;
+use eternal_return_engine::sphere_ico::{self as ico, IcoPlan, IcoWorld};
 use eternal_return_engine::sphere_plan::{Frame, MAX_LEVELS, Plan, level_buffer, sphere_rows};
 use eternal_return_engine::sphere_sierpinski::LEVEL_ROWS;
 use eternal_return_engine::sphere_world::{self as sphere, World};
@@ -47,8 +52,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-/// The floor's shader (its include, sphere.gdshaderinc, is the add-on's sphere shader)
-const SHADER_PATH: &str = "res://sphere.gdshader";
+/// The floor's shaders, the cube's and the icosahedron's (their includes, sphere.gdshaderinc and
+/// sphere_ico.gdshaderinc, are the add-on's sphere shader for each layout)
+const CUBE_SHADER: &str = "res://sphere.gdshader";
+const ICO_SHADER: &str = "res://sphere_ico.gdshader";
 /// The drone's height is kept between LOW and LOW L^2 units (L the loop's factor) by loops
 const LOW: f64 = 1.0;
 /// The loop's factor without the scene's, and the most loops a frame: a dive that left the drone far under LOW (a jump)
@@ -70,12 +77,176 @@ const CLIP_CORNER: f64 = 2.3;
 /// The sun without the scene's (the add-on's, map axes)
 const DEFAULT_SUN: V3 = [0.35, -0.45, 0.82];
 
+/// A sphere map's world of either layout: the cube's (sphere_world) or the icosahedron's (sphere_ico), the same
+/// functions of each, as the add-on calls its World's and IcoWorld's alike
+enum Globe {
+    Cube(World),
+    Ico(IcoWorld),
+}
+
+impl Globe {
+    /// The world a map's text holds: the icosahedron's if the text starts with its layout's name, else the cube's (the
+    /// add-on's World.from_text())
+    fn from_text(text: &str, rho: f64) -> Option<Globe> {
+        if text.split_whitespace().next() == Some(ico::LAYOUT) {
+            IcoWorld::from_text(text, rho).map(Globe::Ico)
+        } else {
+            World::from_text(text, rho).map(Globe::Cube)
+        }
+    }
+
+    /// The layout's name (the add-on's World.layout)
+    fn layout(&self) -> &'static str {
+        match self {
+            Globe::Cube(_) => "cube",
+            Globe::Ico(_) => ico::LAYOUT,
+        }
+    }
+
+    /// The layout's shader
+    fn shader(&self) -> &'static str {
+        match self {
+            Globe::Cube(_) => CUBE_SHADER,
+            Globe::Ico(_) => ICO_SHADER,
+        }
+    }
+
+    /// n: N = 2^n units (a cube face's half, an icosahedron's edge), the sphere's radius rho N
+    fn n(&self) -> i64 {
+        match self {
+            Globe::Cube(w) => w.n,
+            Globe::Ico(w) => w.n,
+        }
+    }
+
+    /// The map units a unit
+    fn rho(&self) -> f64 {
+        match self {
+            Globe::Cube(w) => w.rho,
+            Globe::Ico(w) => w.rho,
+        }
+    }
+
+    /// n(A), the anchor's normal in map axes
+    fn normal(&self) -> V3 {
+        match self {
+            Globe::Cube(w) => w.normal(),
+            Globe::Ico(w) => w.normal(),
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Globe::Cube(w) => w.text(),
+            Globe::Ico(w) => w.text(),
+        }
+    }
+
+    /// How far map point p is over the sphere (negative inside)
+    fn height(&self, p: V3) -> f64 {
+        match self {
+            Globe::Cube(w) => sphere::height(w, p),
+            Globe::Ico(w) => ico::height(w, p),
+        }
+    }
+
+    /// The unit direction from map point p toward the sphere's center
+    fn down(&self, p: V3) -> V3 {
+        match self {
+            Globe::Cube(w) => sphere::down(w, p),
+            Globe::Ico(w) => ico::down(w, p),
+        }
+    }
+
+    /// A dive loop by 2^k (the world as it was if it can't)
+    fn dive(&mut self, k: usize) {
+        match self {
+            Globe::Cube(w) => sphere::dive(w, k),
+            Globe::Ico(w) => ico::dive(w, k),
+        }
+    }
+
+    fn can_climb(&self, k: usize) -> bool {
+        match self {
+            Globe::Cube(w) => sphere::can_climb(w, k),
+            Globe::Ico(w) => ico::can_climb(w, k),
+        }
+    }
+
+    /// A climb loop by 2^k under map point p: the move of the map's origin before the loop (map units, at the old
+    /// scale), or None
+    fn climb(&mut self, k: usize, p: V3) -> Option<V3> {
+        match self {
+            Globe::Cube(w) => sphere::climb(w, k, p),
+            Globe::Ico(w) => ico::climb(w, k, p),
+        }
+    }
+
+    /// The anchor onto the lattice point below map point p once it's more than reach units from it: the move of the
+    /// map's origin, or None
+    fn recenter(&mut self, p: V3, reach: f64) -> Option<V3> {
+        match self {
+            Globe::Cube(w) => sphere::recenter(w, p, reach),
+            Globe::Ico(w) => ico::recenter(w, p, reach),
+        }
+    }
+
+    /// The plan for a camera at map point camera (Plan::new(), IcoPlan::new()) and its level rows (level_buffer()), or
+    /// None where the add-on raises
+    fn plan(&mut self, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<(Planned, Vec<[f32; 4]>)> {
+        match self {
+            Globe::Cube(w) => {
+                let plan = Plan::new(w, camera, pixel_angle, clip_end)?;
+                let rows = level_buffer(&plan)?;
+                Some((Planned::Cube(plan), rows))
+            }
+            Globe::Ico(w) => {
+                let plan = IcoPlan::new(w, camera, pixel_angle, clip_end)?;
+                let rows = ico::level_buffer(&plan)?;
+                Some((Planned::Ico(plan), rows))
+            }
+        }
+    }
+}
+
+/// A frame's plan of either layout (sphere_plan::Plan, sphere_ico::IcoPlan)
+enum Planned {
+    Cube(Plan),
+    Ico(IcoPlan),
+}
+
+impl Planned {
+    /// The shader's sphere rows for a frame (sphere_rows())
+    fn rows(&self, frame: &Frame) -> Vec<[f32; 4]> {
+        match self {
+            Planned::Cube(plan) => sphere_rows(plan, frame),
+            Planned::Ico(plan) => ico::sphere_rows(plan, frame),
+        }
+    }
+
+    /// The anchor's fold G by rows (the cube's a signed permutation, the icosahedron's in floats)
+    fn fold(&self) -> [[f32; 3]; 3] {
+        match self {
+            Planned::Cube(plan) => plan.fold.map(|row| row.map(|x| x as f32)),
+            Planned::Ico(plan) => plan.fold.map(|row| row.map(|x| x as f32)),
+        }
+    }
+
+    /// The levels drawn, the finest level and the Newton steps of the anchor's and the corner's inverses
+    fn summary(&self) -> (usize, i64, (usize, usize)) {
+        match self {
+            Planned::Cube(plan) => (plan.levels.len(), plan.finest, plan.newton),
+            Planned::Ico(plan) => (plan.levels.len(), plan.finest, plan.newton),
+        }
+    }
+}
+
 /// A frame's plan and its level rows (the shader's whole array, zero-padded), and what it was made for: the world (its
 /// text), the camera's height and place in steps of PLAN_MOVE, the pixel's angle and the clip end in eighths of an
 /// octave
 struct Drawn {
     key: (String, i64, [i64; 3], i64, i64),
-    plan: Plan,
+    plan: Planned,
     levels: PackedVector4Array,
 }
 
@@ -104,8 +275,8 @@ fn pixel_angle(viewport: &Gd<Viewport>, camera: &Gd<Camera3D>) -> Option<f64> {
 }
 
 /// The point of the sphere straight below map point p (the add-on's surface_vector() from p), with no cancellation
-fn point_below(world: &World, p: V3) -> Option<V3> {
-    let (h, d) = (sphere::height(world, p), sphere::down(world, p));
+fn point_below(world: &Globe, p: V3) -> Option<V3> {
+    let (h, d) = (world.height(p), world.down(p));
     let q = [0, 1, 2].map(|i| p[i] + h * d[i]);
     q.iter().all(|x| x.is_finite()).then_some(q)
 }
@@ -113,8 +284,8 @@ fn point_below(world: &World, p: V3) -> Option<V3> {
 /// The sphere's center, -R n(A) in map coordinates (the add-on's center_vector()), what zoom and orbit scale and turn
 /// the drone about; None past float32's range (2^128 units deep), where Blender's drone couldn't be turned about it
 /// either
-fn center(world: &World) -> Option<V3> {
-    let radius = if world.n < 1100 { ldexp(world.rho, world.n) } else { f64::INFINITY };
+fn center(world: &Globe) -> Option<V3> {
+    let radius = if world.n() < 1100 { ldexp(world.rho(), world.n()) } else { f64::INFINITY };
     let c = world.normal().map(|x| -radius * x);
     c.iter().all(|x| x.abs() <= f32::MAX as f64).then_some(c)
 }
@@ -126,7 +297,7 @@ pub struct ErSphere {
     #[export]
     map_path: GString,
     name: String,
-    world: Option<World>,
+    world: Option<Globe>,
     /// The scene's sky (None: the host's own) and the sun's direction (map axes, unit) the globe is shaded by
     sky: Option<Sky>,
     sun: V3,
@@ -158,7 +329,7 @@ pub struct ErSphere {
 
 /// What the drone flies over, for the core's features: the sphere
 struct Around<'a> {
-    world: &'a World,
+    world: &'a Globe,
     /// How near the sphere the drone may come (map units)
     keep: f64,
 }
@@ -181,14 +352,14 @@ impl Surroundings for Around<'_> {
     /// A step down through the sphere (the add-on's crossing()): the heights of its ends, the first over it and the
     /// last not
     fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
-        let (s, e) = (sphere::height(self.world, a), sphere::height(self.world, b));
+        let (s, e) = (self.world.height(a), self.world.height(b));
         (s > 0.0 && e <= 0.0).then_some((s, e))
     }
 
     /// The drone no lower than keep over the sphere: kept off a point straight under it, as far under the sphere as
     /// twice its height and keep, by that much and keep (the sphere flat there, at the drone's size)
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
-        let (h, d) = (sphere::height(self.world, p), sphere::down(self.world, p));
+        let (h, d) = (self.world.height(p), self.world.down(p));
         let under = 2.0 * h.abs() + self.keep;
         let point = [0, 1, 2].map(|i| p[i] + (h + under) * d[i]);
         point.iter().all(|x| x.is_finite()).then_some((point, under + self.keep))
@@ -238,8 +409,8 @@ impl INode3D for ErSphere {
         let began = Instant::now();
         self.keep_world();
         if let Some(world) = self.world.as_ref() {
-            let h = sphere::height(world, self.drone.shown().position);
-            self.zoom_log10 = world.n as f64 * std::f64::consts::LOG10_2 + (world.rho / h).log10();
+            let h = world.height(self.drone.shown().position);
+            self.zoom_log10 = world.n() as f64 * std::f64::consts::LOG10_2 + (world.rho() / h).log10();
         }
         self.spent += began.elapsed().as_secs_f64();
         self.ticks += 1;
@@ -255,9 +426,10 @@ impl ErSphere {
         let rho =
             field(&data, "rho")?.as_f64().filter(|r| *r > 0.0 && r.is_finite()).ok_or("rho: the map units a unit")?;
         let state = field(&data, "world")?.as_str().ok_or("the world: not a world's text")?;
-        let world = World::from_text(state, rho).ok_or_else(|| format!("the world {state:?} isn't a cube sphere's"))?;
+        let world = Globe::from_text(state, rho)
+            .ok_or_else(|| format!("the world {state:?} is neither a cube sphere's nor an icosahedron's"))?;
         let camera: V3 = floats(&data, "camera")?.try_into().map_err(|_| "the camera: not three numbers")?;
-        let over = sphere::height(&world, camera);
+        let over = world.height(camera);
         if !(over > 0.0 && over.is_finite()) {
             return Err("the camera isn't over the sphere".into());
         }
@@ -279,10 +451,11 @@ impl ErSphere {
         // The drone sized for its height: DRONE_HEIGHT of its meters over the sphere (auto scale keeps it there)
         self.drone = Drone::new(self.live.flight.as_ref().ok(), camera, over / DRONE_HEIGHT);
         self.drone.set_host_clip_start(self.host_clip_start);
+        let shader_path = world.shader();
         let shader = ResourceLoader::singleton()
-            .load(SHADER_PATH)
+            .load(shader_path)
             .and_then(|resource| resource.try_cast::<Shader>().ok())
-            .ok_or_else(|| format!("no shader at {SHADER_PATH}"))?;
+            .ok_or_else(|| format!("no shader at {shader_path}"))?;
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
         // The quad over the whole view (the shader puts its corners on the view's), never culled
@@ -301,7 +474,11 @@ impl ErSphere {
         // the frame is drawn
         let draw = self.base().callable("sync_view");
         RenderingServer::singleton().connect("frame_pre_draw", &draw);
-        godot_print!("ErSphere: {} (world {state}, rho {rho}, drone {over:.3} map units over the sphere)", self.name);
+        godot_print!(
+            "ErSphere: {} ({}, world {state}, rho {rho}, drone {over:.3} map units over the sphere)",
+            self.name,
+            world.layout()
+        );
         (self.world, self.quad, self.material) = (Some(world), Some(quad), Some(material));
         Ok(())
     }
@@ -324,22 +501,22 @@ impl ErSphere {
         let high = LOW * factor * factor;
         for _ in 0..MOST_LOOPS {
             let p = self.drone.pose.position;
-            let units = sphere::height(world, p) / world.rho;
+            let units = world.height(p) / world.rho();
             if units > 0.0 && units < LOW {
                 // A dive by 2^power about the map's origin, the anchor's point: everything in map units that many
                 // times bigger
-                let n = world.n;
-                sphere::dive(world, power);
-                if world.n == n {
+                let n = world.n();
+                world.dive(power);
+                if world.n() == n {
                     break;
                 }
                 self.drone.rescale(factor, [0.0; 3]);
                 self.dives += 1;
-            } else if units > high && world.n > 0 && sphere::can_climb(world, power.min(world.n as usize)) {
+            } else if units > high && world.n() > 0 && world.can_climb(power.min(world.n() as usize)) {
                 // A climb, as far as the globe: the anchor onto the coarser lattice under the drone first (the map's
                 // origin moves by offset, at the old scale), then everything in map units 2^k times smaller
-                let k = power.min(world.n as usize);
-                let Some(offset) = sphere::climb(world, k, p) else { break };
+                let k = power.min(world.n() as usize);
+                let Some(offset) = world.climb(k, p) else { break };
                 let s = ldexp(1.0, -(k as i64));
                 self.drone.rescale(s, offset.map(|o| -s * o));
                 self.climbs += 1;
@@ -348,9 +525,9 @@ impl ErSphere {
             }
         }
         let p = self.drone.pose.position;
-        let h = sphere::height(world, p);
-        let reach = RECENTER_UNITS.max(h.abs() / world.rho * RECENTER_HEIGHTS);
-        if let Some(offset) = sphere::recenter(world, p, reach) {
+        let h = world.height(p);
+        let reach = RECENTER_UNITS.max(h.abs() / world.rho() * RECENTER_HEIGHTS);
+        if let Some(offset) = world.recenter(p, reach) {
             self.drone.rescale(1.0, offset.map(|o| -o));
             self.recenters += 1;
         }
@@ -381,7 +558,7 @@ impl ErSphere {
         else {
             return;
         };
-        let h = sphere::height(world, at).abs().max(1e-300);
+        let h = world.height(at).abs().max(1e-300);
         let step = h * PLAN_MOVE;
         let octaves = |x: f64| (x.max(1e-300).log2() * 8.0).round() as i64;
         let key = (
@@ -393,10 +570,10 @@ impl ErSphere {
         );
         if self.drawn.as_ref().is_none_or(|drawn| drawn.key != key) {
             let began = Instant::now();
-            let made = Plan::new(world, at, pixel_angle, clip_end).and_then(|plan| Some((level_buffer(&plan)?, plan)));
+            let made = world.plan(at, pixel_angle, clip_end);
             self.plan_ms = 1000.0 * began.elapsed().as_secs_f64();
             self.drawn = match made {
-                Some((rows, plan)) => {
+                Some((plan, rows)) => {
                     let mut levels: Vec<Vector4> = rows.iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect();
                     levels.resize(LEVEL_ROWS * MAX_LEVELS, Vector4::ZERO);
                     self.plans += 1;
@@ -426,9 +603,8 @@ impl ErSphere {
             tiles: [width, tall, 0.0, 0.0],
             behind: false,
         };
-        let rows: Vec<Vector4> =
-            sphere_rows(&drawn.plan, &frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect();
-        let g = drawn.plan.fold.map(|row| row.map(|x| x as f32));
+        let rows: Vec<Vector4> = drawn.plan.rows(&frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect();
+        let g = drawn.plan.fold();
         // (by rows in the plan, a Basis is made of its columns)
         let fold = Basis::from_cols(
             Vector3::new(g[0][0], g[1][0], g[2][0]),
@@ -536,7 +712,7 @@ impl ErSphere {
     /// How far the camera is over the sphere (map units; 0 without a world)
     #[func]
     fn height(&self) -> f64 {
-        self.world.as_ref().map_or(0.0, |world| sphere::height(world, self.drone.shown().position))
+        self.world.as_ref().map_or(0.0, |world| world.height(self.drone.shown().position))
     }
 
     /// The drone's size: map units a drone meter (its shown pose's scale)
@@ -567,7 +743,7 @@ impl ErSphere {
     fn up(&self) -> Vector3 {
         self.world
             .as_ref()
-            .map_or(Vector3::ZERO, |world| godot_axes(sphere::down(world, self.drone.shown().position).map(|x| -x)))
+            .map_or(Vector3::ZERO, |world| godot_axes(world.down(self.drone.shown().position).map(|x| -x)))
     }
 
     /// The controller axis a control is mapped to (a flight stick or a feature control), -1 for none
@@ -677,15 +853,10 @@ impl ErSphere {
     #[func]
     fn stats(&self) -> GString {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
-        let (n, units) = self.world.as_ref().map_or((-1, f64::NAN), |w| (w.n, self.height() / w.rho));
+        let (n, units) = self.world.as_ref().map_or((-1, f64::NAN), |w| (w.n(), self.height() / w.rho()));
         let levels = self.drawn.as_ref().map_or(String::from("no plan"), |d| {
-            format!(
-                "{} levels to {} (newton {}/{})",
-                d.plan.levels.len(),
-                d.plan.finest,
-                d.plan.newton.0,
-                d.plan.newton.1
-            )
+            let (levels, finest, newton) = d.plan.summary();
+            format!("{levels} levels to {finest} (newton {}/{})", newton.0, newton.1)
         });
         GString::from(
             format!(
@@ -706,7 +877,7 @@ impl ErSphere {
     #[func]
     fn trace(&self) -> GString {
         let c = self.drone.shown().position;
-        let n = self.world.as_ref().map_or(-1, |w| w.n);
+        let n = self.world.as_ref().map_or(-1, |w| w.n());
         GString::from(
             format!("camera ({:.6e}, {:.6e}, {:.6e}) x{:.4e} at 2^{n}", c[0], c[1], c[2], self.drone.pose.scale)
                 .as_str(),
@@ -719,10 +890,17 @@ impl ErSphere {
         self.zoom_log10
     }
 
-    /// A test's: the world's depth, n (N = 2^n units across a face's half; 0 the globe), -1 without a world
+    /// A test's: the world's depth, n (N = 2^n units: a cube face's half, an icosahedron's edge; 0 the globe), -1
+    /// without a world
     #[func]
     fn depth(&self) -> i64 {
-        self.world.as_ref().map_or(-1, |w| w.n)
+        self.world.as_ref().map_or(-1, |w| w.n())
+    }
+
+    /// The world's layout: "cube" or "ico" (empty without a world)
+    #[func]
+    fn layout(&self) -> GString {
+        GString::from(self.world.as_ref().map_or("", |w| w.layout()))
     }
 
     /// A test's: the loops so far, dives less climbs

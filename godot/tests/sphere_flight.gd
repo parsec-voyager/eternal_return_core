@@ -1,13 +1,14 @@
 extends Node
-## A sphere map flown deep and back (main.gd --map=res://maps/sphere_cube.sphere.json
-## --test=res://tests/sphere_flight.gd --out=<folder>, in a window: headless Godot draws nothing; with --rendering-method
-## mobile, the Quest's renderer): fly.gd's autopilot (its free flight's dive, which this test steers by its dive and
-## look, and ends) from the globe down through at least LOOPS of the map's loops, then back up to the globe, every frame
-## watched: no error logged, the map's height a number, the drone's true height (its zoom) without a jump at the loops.
-## At a few depths on the way the drone is held (set_frozen), looking toward the horizon, and the view saved twice:
-## without the HUD and the text (sphere_<name>.png), checked not to be one flat color, and with them
-## (sphere_<name>_hud.png), to see the floor's horizon against the HUD's horizon line. Prints the frame rate of the dive
-## and of the climb (the display's sync off), then SPHERE PASS or FAIL, and quits.
+## A sphere map of either layout flown deep and back (main.gd --map=res://maps/sphere_cube.sphere.json, the cube's, or
+## sphere_ico.sphere.json, the icosahedron's, --test=res://tests/sphere_flight.gd --out=<folder>, in a window: headless
+## Godot draws nothing; with --rendering-method mobile, the Quest's renderer): fly.gd's autopilot (its free flight's
+## dive, which this test steers by its dive and look, and ends) from the globe down through at least LOOPS of the map's
+## loops, then back up to the globe, every frame watched: no error logged, the map's height a number, the drone's true
+## height (its zoom) without a jump at the loops. At a few depths on the way the drone is held (set_frozen), looking
+## toward the horizon, and the view saved twice: without the HUD and the text (<map>_<name>.png, the map's name, as
+## sphere_cube_globe.png), checked not to be one flat color, and with them (<map>_<name>_hud.png), to see the floor's
+## horizon against the HUD's horizon line. Prints the frame rate of the dive and of the climb (the display's sync off),
+## then SPHERE PASS or FAIL, and quits.
 
 const Args := preload("res://args.gd")
 
@@ -98,7 +99,7 @@ func run() -> void:
 		return
 	var camera: Camera3D = main.camera
 	var start_height: float = map.height()
-	print("SPHERE start: %s" % map.stats())
+	print("SPHERE start: %s, %s layout: %s" % [map.selected_name(), map.layout(), map.stats()])
 	await shoot("globe", GLOBE_LOOK)
 	# Down through LOOPS loops
 	camera.dive = DIVE
@@ -117,7 +118,7 @@ func run() -> void:
 		finish()
 		return
 	await shoot("top", GLOBE_LOOK)
-	print("SPHERE dive: %d loops, to 2^%d units a face's half, in %.1f s, %d frames, %.0f fps" % [
+	print("SPHERE dive: %d loops, to N = 2^%d units, in %.1f s, %d frames, %.0f fps" % [
 			LOOPS, deepest, dive[1], dive[0], dive[0] / dive[1]])
 	print("SPHERE climb: back to the globe in %.1f s, %d frames, %.0f fps" % [climb[1], climb[0], climb[0] / climb[1]])
 	check(deepest >= LOOPS, "the dive went %d of the unit's halvings deep" % deepest)
@@ -199,8 +200,8 @@ func shoot(title: String, look: float) -> void:
 	var with_hud := get_viewport().get_texture().get_image()
 	if out != "":
 		DirAccess.make_dir_recursive_absolute(out)
-		image.save_png(out.path_join("sphere_%s.png" % title))
-		with_hud.save_png(out.path_join("sphere_%s_hud.png" % title))
+		image.save_png(out.path_join("%s_%s.png" % [map.selected_name(), title]))
+		with_hud.save_png(out.path_join("%s_%s_hud.png" % [map.selected_name(), title]))
 	main.show_text(shown[0])
 	main.hud.visible = shown[1]
 	camera.look = looked
