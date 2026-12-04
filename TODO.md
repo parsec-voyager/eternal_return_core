@@ -46,6 +46,11 @@ here.
 - [x] The Earth's sky placed from the headset's eyes (from space, a plain blue disc stood beside the globe).
 - [x] The Earth's auto scale by the nearest surface again, as on every map (Scale By in the panel's Earth section;
   Valley Height still there).
+- [x] The fractal maps' jitter in flight: a rebuilt level's cells flashed out of place for a frame, some ten times
+  a second (its nodes were placed a frame late); a sphere map's frames stood a frame behind its floor the same way.
+- [ ] The panel worked by a gamepad that flies (while it's open, the pad works the panel) and by a radio (a switch
+  opens it, the sticks move through it, the momentary button presses; a binding for Next Map). Offered, not asked for
+  yet.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
