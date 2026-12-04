@@ -16,7 +16,10 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [~] Mandelbrot: the reference search, the rainbow palette, filaments, color cycling.
 - [~] Frames' view reach (arches of every size out to where the camera looks): built, behind a View Reach switch,
   off by default (12 times the pieces: 54 to 37 frames a second on an M1). To verify on a quiet machine, then commit.
-- [ ] Headset build with all of the above installed (the build through the smooth Darb fix is exported, not installed).
+- [~] Headset build with all of the above installed (installed: the build through the smooth Darb fix; the fractal
+  maps and what follows need a new one).
+- [ ] The smooth maps' dives in the headset read again with it cool (warm, at 48 to 50 C, the headset itself
+  dropped to 45 frames a second for 14 s stretches with the app's frame time under budget).
 - [ ] Planet image on the headset (its pyramid, 521 MB, pushed to the app's storage).
 
 ## 2. Cheaper frames far away and small on screen
@@ -32,7 +35,8 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 3. Plane maps' slow start in the headset
 
-- [ ] Measure why plane maps start at 38 to 63 frames a second, and fix it.
+- [x] Not seen on the 4 December build: three plane maps start at 72 frames a second in the headset and a plane
+  dive holds 71 (they started at 38 to 63 before the mesh upload and CPU fixes of that day).
 
 ## 4. Pointed throttle on the Quest controllers
 
