@@ -1,5 +1,6 @@
 extends Node
-## The bindings flown (main.gd --test=res://tests/bindings_check.gd, headless, with --profile=user://test_profile.json):
+## The bindings flown (main.gd --test=res://tests/bindings_check.gd with --profile=user://test_profile.json, in a
+## window: a headless run's window has no size, and the panel's things no places for the sticks to move between):
 ## a gamepad's (gamepad.gd fed a test's controls in place of a pad's: the throttle's switch by the bumpers and what the
 ## triggers add, the sticks, the D-pad, the click's and orbit's switches, the panel opened by the pad's button and worked by it (the pad at rest meanwhile), a
 ## radio's stick command and its sticks in the panel, what
@@ -115,19 +116,6 @@ func run() -> void:
 	check("RB: the next tab", main.ui.current_tab() == tab + 1, main.ui.current_tab())
 	await tap("lb")
 	check("LB: the tab before", main.ui.current_tab() == tab, main.ui.current_tab())
-	# (the Flight tab's first setting is its mode, a choice: right takes the next one, A the one after)
-	await tap("rb")
-	var choice := view.gui_get_focus_owner() as OptionButton
-	if choice != null:
-		var chosen := choice.selected
-		await hold("left_x", 1.0)
-		await hold("left_x", 0.0)
-		check("left stick right: the next choice", choice.selected == mini(chosen + 1, choice.item_count - 1), [chosen, choice.selected])
-		await hold("left_x", -1.0)
-		await hold("left_x", 0.0)
-		check("left stick left: back", choice.selected == chosen, [chosen, choice.selected])
-	else:
-		print("BINDINGS: the Flight tab's first setting isn't a choice (%s): its left and right not tried" % view.gui_get_focus_owner())
 	await tap("lb")
 	await tap("b")
 	check("B shuts the panel", not main.ui.is_open, main.ui.is_open)
@@ -151,13 +139,16 @@ func run() -> void:
 	await frames(3)
 	var radio_view: Viewport = main.ui.get_viewport()
 	var before: Control = radio_view.gui_get_focus_owner()
+	# (the sticks' rests are taken a moment after the panel opens: all four spring back here)
+	await get_tree().create_timer(0.4).timeout
+	before = radio_view.gui_get_focus_owner()
 	# Either stick, from a tenth of its travel: the right one a third of the way down, then the left one
 	main.gamepad.test_sticks = [0.0, -0.3, 0.0, 0.0]
 	await frames(3)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
 	await frames(3)
 	var second_setting: Control = radio_view.gui_get_focus_owner()
-	check("the right stick a third down: the next setting", second_setting != before and second_setting != null, [before, second_setting])
+	check("the right stick a third down: the next thing down", second_setting != before and second_setting != null, [before, second_setting])
 	main.gamepad.test_sticks = [0.0, 0.0, -0.3, 0.0]
 	await frames(3)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
@@ -165,8 +156,8 @@ func run() -> void:
 	check("the left stick a third down: the one after", radio_view.gui_get_focus_owner() != second_setting and radio_view.gui_get_focus_owner() != null, [second_setting, radio_view.gui_get_focus_owner()])
 	main.gamepad.test_sticks = [0.0, 0.05, 0.0, 0.0]
 	await frames(3)
-	check("a stick inside its deadzone: nothing", radio_view.gui_get_focus_owner() != second_setting and main.ui.nav_held == Vector2i.ZERO, main.ui.nav_held)
-	# Up past the tab's first setting: the tabs' row, where left and right change the tab
+	check("a stick inside its deadzone: nothing", main.ui.nav_held == Vector2i.ZERO, main.ui.nav_held)
+	# Up to the tabs' row: left and right move along it, the click shows the tab it's on
 	for _k in range(12):
 		main.gamepad.test_sticks = [0.0, 0.3, 0.0, 0.0]
 		await frames(2)
@@ -174,20 +165,83 @@ func run() -> void:
 		await frames(2)
 		if (radio_view.gui_get_focus_owner() is Button and main.ui.tab_buttons.has(radio_view.gui_get_focus_owner())):
 			break
-	check("up past the first setting: the tabs' row", (radio_view.gui_get_focus_owner() is Button and main.ui.tab_buttons.has(radio_view.gui_get_focus_owner())), radio_view.gui_get_focus_owner())
+	check("up from the settings: the tabs' row", (radio_view.gui_get_focus_owner() is Button and main.ui.tab_buttons.has(radio_view.gui_get_focus_owner())), radio_view.gui_get_focus_owner())
 	var radio_tab: int = main.ui.current_tab()
+	var on_tab: int = main.ui.tab_buttons.find(radio_view.gui_get_focus_owner())
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.3]
 	await frames(3)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
 	await frames(3)
-	check("on the tabs' row, a stick right: the next tab", main.ui.current_tab() == radio_tab + 1, main.ui.current_tab())
+	var next_tab: int = main.ui.tab_buttons.find(radio_view.gui_get_focus_owner())
+	check("on the tabs' row, a stick right: the tab beside it, not yet shown", next_tab == on_tab + 1 and main.ui.current_tab() == radio_tab, [on_tab, next_tab, main.ui.current_tab()])
+	main.gamepad.test_click = true
+	await frames(3)
+	main.gamepad.test_click = false
+	await frames(3)
+	check("the click: that tab shown", main.ui.current_tab() == next_tab, [next_tab, main.ui.current_tab()])
 	main.gamepad.test_sticks = [0.0, -0.3, 0.0, 0.0]
 	await frames(3)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
 	await frames(3)
-	check("down from the tabs' row: that tab's first setting", main.ui.pages[main.ui.current_tab()].is_ancestor_of(radio_view.gui_get_focus_owner()), radio_view.gui_get_focus_owner())
+	check("down from the tabs' row: into that tab", main.ui.pages[main.ui.current_tab()].is_ancestor_of(radio_view.gui_get_focus_owner()), radio_view.gui_get_focus_owner())
+	# A switch: the sticks' left and right leave it as it is, the click flips it
+	var switch: BaseButton = null
+	var stack: Array = [main.ui.pages[main.ui.current_tab()]]
+	while not stack.is_empty() and switch == null:
+		var node: Node = stack.pop_front()
+		if node is CheckButton and (node as Control).is_visible_in_tree():
+			switch = node
+		stack.append_array(node.get_children())
+	if switch != null:
+		switch.grab_focus()
+		var was_on := switch.button_pressed
+		for way in [0.3, -0.3]:
+			main.gamepad.test_sticks = [way, 0.0, 0.0, 0.0]
+			await frames(3)
+			main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+			await frames(3)
+		check("a switch: a stick left or right doesn't flip it", switch.button_pressed == was_on, switch.button_pressed)
+		switch.grab_focus()
+		main.gamepad.test_click = true
+		await frames(3)
+		main.gamepad.test_click = false
+		await frames(3)
+		check("the click flips it", switch.button_pressed != was_on, switch.button_pressed)
+		main.gamepad.test_click = true
+		await frames(3)
+		main.gamepad.test_click = false
+		await frames(3)
+		check("and again, back", switch.button_pressed == was_on, switch.button_pressed)
+	else:
+		print("BINDINGS: no switch on this tab to try the click on")
+	# A stick that stays where it's put (a throttle with no spring): the panel opened with it low, each tenth of
+	# its travel it's moved is a step
+	main.ui.shut_wanted.emit()
+	await frames(3)
+	main.gamepad.test_sticks = [-1.0, -1.0, -1.0, 1.0]
+	await get_tree().create_timer(1.0).timeout
+	main.gamepad.test_sticks = [0.0, 0.0, -1.0, 0.0]
+	await get_tree().create_timer(0.4).timeout
+	var low: Control = radio_view.gui_get_focus_owner()
+	main.gamepad.test_sticks = [0.0, 0.0, -1.0, 0.0]
+	await frames(3)
+	check("a stick resting low: it doesn't run through the panel", radio_view.gui_get_focus_owner() == low, [low, radio_view.gui_get_focus_owner()])
+	main.gamepad.test_sticks = [0.0, 0.0, -1.15 + 0.0, 0.0]
+	main.gamepad.test_sticks = [0.0, 0.0, -0.85, 0.0]
+	await frames(3)
+	var raised: Control = radio_view.gui_get_focus_owner()
+	main.gamepad.test_sticks = [0.0, 0.0, -1.0, 0.0]
+	await frames(3)
+	check("moved a tenth of its travel down again: a step down", radio_view.gui_get_focus_owner() != raised, [raised, radio_view.gui_get_focus_owner()])
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	main.gamepad.radio_rest = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
 	# The page scrolls with the setting the sticks are on (in the headset the panel's own viewport: its scroller is
 	# told, it doesn't follow by itself)
+	for k in range(main.ui.tab_buttons.size()):
+		if main.ui.tab_buttons[k].text == "Scaling":
+			main.ui.go_to_tab(k, false, false)
+	await frames(2)
 	for _k in range(30):
 		main.ui.nav("down")
 		await frames(1)
@@ -197,6 +251,53 @@ func run() -> void:
 	# (a headless run's window has no height: the panel's page neither)
 	if shown.size.y > 50.0:
 		check("and the setting it's on is in view", main.ui.nav_mark.visible and shown.grow(8.0).encloses(mark), [mark, shown])
+	# A number: the click on its slider opens the number pad, the sticks move between its keys, the click presses them
+	var slider: HSlider = null
+	var sliders: Array = [main.ui.pages[main.ui.current_tab()]]
+	while not sliders.is_empty() and slider == null:
+		var node: Node = sliders.pop_front()
+		if node is HSlider and (node as Control).is_visible_in_tree() and node.has_meta("pad"):
+			slider = node
+		sliders.append_array(node.get_children())
+	if slider != null:
+		slider.grab_focus()
+		main.ui.nav("press")
+		await frames(2)
+		check("the click on a number: its pad opens, a key marked", main.ui.pad.visible and main.ui.pad.is_ancestor_of(radio_view.gui_get_focus_owner()), radio_view.gui_get_focus_owner())
+		main.ui.nav("press")
+		main.ui.nav("up")
+		main.ui.nav("press")
+		check("5, then up to 8: typed", main.ui.pad_field.text == "58", main.ui.pad_field.text)
+		main.ui.nav("right")
+		main.ui.nav("right")
+		main.ui.nav("press")
+		check("right twice from 8: back a character", main.ui.pad_field.text == "5", main.ui.pad_field.text)
+		for _k in range(4):
+			main.ui.nav("down")
+		for _k in range(4):
+			main.ui.nav("right")
+		check("down and right to the end: OK", radio_view.gui_get_focus_owner() == main.ui.pad_keys["OK"], radio_view.gui_get_focus_owner())
+		main.ui.nav("press")
+		await frames(2)
+		check("OK: the pad shuts, back on the number", not main.ui.pad.visible and radio_view.gui_get_focus_owner() == slider, radio_view.gui_get_focus_owner())
+	else:
+		print("BINDINGS: no number on this tab to try the pad on")
+	# The Maps tab: left and right move between the maps' cards
+	for k in range(main.ui.tab_buttons.size()):
+		if main.ui.tab_buttons[k].text == "Maps":
+			main.ui.go_to_tab(k, false, false)
+	await frames(2)
+	var card: Control = radio_view.gui_get_focus_owner()
+	for _k in range(6):
+		if main.ui.map_cards.values().has(radio_view.gui_get_focus_owner()):
+			break
+		main.ui.nav("down")
+	card = radio_view.gui_get_focus_owner()
+	main.ui.nav("right")
+	var beside: Control = radio_view.gui_get_focus_owner()
+	check("on the maps, right: the card beside it", main.ui.map_cards.values().has(card) and main.ui.map_cards.values().has(beside) and beside != card and beside.global_position.x > card.global_position.x, [card, beside])
+	main.ui.nav("left")
+	check("and left: back", radio_view.gui_get_focus_owner() == card, radio_view.gui_get_focus_owner())
 	# The panel's X shuts it too
 	main.ui.shut_wanted.emit()
 	await frames(3)

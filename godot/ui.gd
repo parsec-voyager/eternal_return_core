@@ -125,6 +125,9 @@ var pad_field: Label
 var pad_text := ""
 var pad_take := Callable()
 var pad_always := false
+## The pad's keys by what they say, and what a controller was on when it opened the pad (the focus goes back there)
+var pad_keys := {}
+var pad_from: Control
 var quest_state := {}
 var pad_state := {}
 ## How many of the controller's axes can be mapped (the add-on's NUM_AXES)
@@ -516,77 +519,101 @@ var page_scroll: ScrollContainer
 
 
 ## The panel worked by a controller that flies (gamepad.gd: a gamepad's d-pad or left stick and buttons, a radio's
-## two sticks; on the screen and in the headset, where the panel's viewport gets no controller events of its own):
-## "up" and "down" move between the tab's settings, and up from its first to the tabs' row; "left" and "right" change
-## the setting that has the focus (a slider or number a step, a switch off and on, a choice the one before or after;
-## right presses a button; on the tabs' row, the tab before or after); "press" presses a button or switches a switch;
-## "tab_prev" and "tab_next" go to the tab before or after. The setting it's on is marked (nav_mark) and scrolled
-## into view. repeat: a held stick's further steps, which only move and change numbers (a button isn't pressed twice).
+## two sticks and its click; on the screen and in the headset, where the panel's viewport gets no controller events of
+## its own). The sticks only move: "up", "down", "left" and "right" go to the nearest thing that way, whatever it is
+## (a setting, a map's card, a tab, Pause, the X: nothing is out of reach), but on a slider left and right change its
+## number, a fiftieth of its travel a step. "press" does what the thing is for: a switch flipped, a button pressed, a
+## tab shown, a choice's next one taken, a number's pad opened (the number pad's keys are moved between and pressed the
+## same way while it's open). "tab_prev" and "tab_next" go to the tab before or after. What it's on is marked
+## (nav_mark) and scrolled into view. repeat: a held stick's further steps (a press isn't one).
 func nav(action: String, repeat := false) -> void:
 	if not is_open:
 		return
 	nav_on = true
 	if action in ["tab_prev", "tab_next"]:
-		go_to_tab(current_tab() + (-1 if action == "tab_prev" else 1), true, false)
+		if not pad.visible:
+			go_to_tab(current_tab() + (-1 if action == "tab_prev" else 1), true, false)
 		return
-	var page: Control = pages[current_tab()]
+	# What the sticks move within: the number pad while it's open, else the panel
+	var within: Control = pad if pad.visible else panel
 	var at: Control = get_viewport().gui_get_focus_owner()
-	# (the tabs' buttons are a list of buttons: asked of anything else, it's an error)
-	var on_tabs := at is Button and tab_buttons.has(at)
-	if at == null or not at.is_visible_in_tree() or not (on_tabs or page.is_ancestor_of(at)):
-		nav_to(first_setting(page))
+	if at == null or not at.is_visible_in_tree() or not within.is_ancestor_of(at):
+		nav_to(pad_keys.get("5") if pad.visible else first_setting(pages[current_tab()]))
 		return
-	if on_tabs:
+	if action == "press":
+		if not repeat:
+			nav_press(at)
+		return
+	if at is Range and action in ["left", "right"]:
+		# A fiftieth of a slider's travel, a whole number of its own steps
+		var slider := at as Range
+		var step := maxf(slider.step, 1e-9)
+		slider.value += (-1 if action == "left" else 1) * maxf(step, roundf((slider.max_value - slider.min_value) / 50.0 / step) * step)
+		return
+	nav_to(nav_neighbor(at, action, within))
+
+
+## The nearest thing a controller can be on (what takes the keyboard's focus, shown) from at, one way, within a part
+## of the panel: up or down, the nearest whose top is under at's middle (or bottom over it), one in line with it before
+## one aside; left or right, the nearest beside it in its own row, none if the row ends there. By the things' places
+## whether scrolled into view or not (Godot's own neighbor search stops at what a scroller shows: three settings
+## down a tab, there was no further)
+func nav_neighbor(at: Control, action: String, within: Control) -> Control:
+	var from := at.get_global_rect()
+	var middle := from.get_center()
+	var best: Control = null
+	var least := INF
+	var stack: Array = [within]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		for child in node.get_children():
+			if not (child is CanvasItem) or (child as CanvasItem).visible:
+				stack.append(child)
+		var control := node as Control
+		if control == null or control == at or control.focus_mode != Control.FOCUS_ALL:
+			continue
+		var to := control.get_global_rect()
+		var cost := INF
 		match action:
-			"left":
-				go_to_tab(current_tab() - 1, false, true)
-			"right":
-				go_to_tab(current_tab() + 1, false, true)
-			"down":
-				nav_to(first_setting(page))
-		return
-	match action:
-		"up", "down":
-			# The next setting that way (a number's own text is skipped: its slider changes it, and typing takes keys;
-			# a tab's Map Defaults too: a stick doesn't reach what would undo the tab's settings)
-			var to: Control = at
-			for _k in range(64):
-				to = to.find_next_valid_focus() if action == "down" else to.find_prev_valid_focus()
-				if to == null or to == at or not (to is LineEdit or to.has_meta("no_nav")):
-					break
-			if to != null and to != at and page.is_ancestor_of(to) and ((to.global_position.y > at.global_position.y) == (action == "down") or to.global_position.y == at.global_position.y):
-				nav_to(to)
-			elif action == "up":
-				# Past the tab's first setting: the tabs' row
-				nav_to(tab_buttons[current_tab()])
-		"left", "right", "press":
-			var way := -1 if action == "left" else 1
-			if at is OptionButton:
-				if repeat:
-					return
-				var option := at as OptionButton
-				var count := option.item_count
-				if count > 0:
-					var to: int = posmod(option.selected + way, count) if action == "press" else clampi(option.selected + way, 0, count - 1)
-					if to != option.selected:
-						option.select(to)
-						option.item_selected.emit(to)
-			elif at is BaseButton:
-				if repeat:
-					return
-				var button := at as BaseButton
-				if button.toggle_mode and button.button_group == null:
-					button.button_pressed = (not button.button_pressed) if action == "press" else way > 0
-				elif action != "left":
-					if button.toggle_mode:
-						button.button_pressed = true
-					else:
-						button.pressed.emit()
-			elif at is Range and action != "press":
-				# A fiftieth of a slider's travel, a whole number of its own steps
-				var slider := at as Range
-				var step := maxf(slider.step, 1e-9)
-				slider.value += way * maxf(step, roundf((slider.max_value - slider.min_value) / 50.0 / step) * step)
+			"down", "up":
+				var far: float = to.position.y - middle.y if action == "down" else middle.y - to.end.y
+				if far >= 0.0:
+					# (how far aside of at's width it is: in line with it costs nothing)
+					var aside: float = maxf(0.0, maxf(to.position.x - from.end.x, from.position.x - to.end.x))
+					cost = far + 4.0 * aside + 1e-3 * to.position.x
+			"right", "left":
+				var far: float = to.position.x - middle.x if action == "right" else middle.x - to.end.x
+				var in_row: bool = to.position.y < from.end.y and from.position.y < to.end.y
+				if far >= 0.0 and in_row:
+					cost = far
+		if cost < least:
+			least = cost
+			best = control
+	return best
+
+
+## What a press does to the thing a controller is on
+func nav_press(at: Control) -> void:
+	if at is OptionButton:
+		var option := at as OptionButton
+		if option.item_count > 0:
+			var to: int = posmod(option.selected + 1, option.item_count)
+			option.select(to)
+			option.item_selected.emit(to)
+	elif at is BaseButton:
+		var button := at as BaseButton
+		if button.toggle_mode and button.button_group == null:
+			button.button_pressed = not button.button_pressed
+		elif button.toggle_mode:
+			button.button_pressed = true
+		else:
+			button.pressed.emit()
+	elif at.has_meta("pad"):
+		# A number (its slider, or a vector's own box): typed on the number pad, back here when it shuts
+		var of: Array = at.get_meta("pad")
+		pad_from = at
+		open_pad(of[0], (of[1] as LineEdit).text, of[2])
+		nav_to(pad_keys.get("5"))
 
 
 ## The focus given to a setting, scrolled into view
@@ -612,7 +639,7 @@ func first_setting(page: Node) -> Control:
 	while not stack.is_empty():
 		var node: Node = stack.pop_front()
 		var control := node as Control
-		if control != null and control.focus_mode != Control.FOCUS_NONE and control.is_visible_in_tree() and not (control is LineEdit) and not control.has_meta("no_nav"):
+		if control != null and control.focus_mode == Control.FOCUS_ALL and control.is_visible_in_tree():
 			if control is Button and not (control is OptionButton) and not (control as Button).toggle_mode:
 				plain = control if plain == null else plain
 			else:
@@ -758,7 +785,6 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 	note.add_child(where)
 	if scopes.has("map"):
 		var back := pill("Map Defaults", accent)
-		back.set_meta("no_nav", true)
 		back.tooltip_text = "Put this tab's settings back to the map's own, as it was made, and forget your changes to them here"
 		back.pressed.connect(func() -> void: map_defaults(page))
 		note.add_child(back)
@@ -917,6 +943,9 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent:
 			if field.text.is_valid_float():
 				send.call(field.text.to_float()))
 		pad_on(field, title, func(typed: float) -> void: send.call(typed))
+		# (not a stop for a controller's sticks: the slider under it is, and its press opens the pad for this text)
+		field.focus_mode = Control.FOCUS_CLICK
+		slider.set_meta("pad", field.get_meta("pad"))
 		exact = field
 		slider.min_value = log(maxf(float(low), 1e-30)) / log(10.0)
 		slider.max_value = log(maxf(float(high), 1e-30)) / log(10.0)
@@ -936,6 +965,8 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent:
 			else UNITS.get(entry.get("unit", ""), " m" if entry.get("subtype", "") == "DISTANCE" else ""))).strip_edges()
 		spin.value_changed.connect(func(v: float) -> void: send.call(v / factor))
 		pad_on(spin.get_line_edit(), title, func(typed: float) -> void: spin.value = typed)
+		spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+		slider.set_meta("pad", spin.get_line_edit().get_meta("pad"))
 		exact = spin
 		slider.min_value = float(low) * factor
 		slider.max_value = float(high) * factor
@@ -986,14 +1017,16 @@ func build_pad() -> void:
 		var button := pill(key, Color(0.45, 0.85, 0.6) if key == "OK" else (Color(0.9, 0.5, 0.5) if key == "Cancel" else Color(0.7, 0.75, 0.9)))
 		button.custom_minimum_size = Vector2(76, 56)
 		button.add_theme_font_size_override("font_size", 16 if key == "Cancel" else 20)
-		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func() -> void: pad_key(key))
 		grid.add_child(button)
+		pad_keys[key] = button
 
 
 ## A number's text opens the pad when it's pressed where there are no keys (a headset; a test's --number-pad): title
 ## the setting's name, take what's given the number typed (as the text shows it: an angle in degrees)
 func pad_on(edit: LineEdit, title: String, take: Callable) -> void:
+	# (a controller's press on it opens the pad too: nav_press())
+	edit.set_meta("pad", [title, edit, take])
 	# (no system keyboard asked for where the pad is: a headset's would cover the view)
 	edit.virtual_keyboard_enabled = not (headset or pad_always)
 	edit.gui_input.connect(func(event: InputEvent) -> void:
@@ -1018,10 +1051,10 @@ func pad_key(key: String) -> void:
 		"OK":
 			if pad_text.is_valid_float():
 				pad_take.call(pad_text.to_float())
-			pad.visible = false
+			shut_pad()
 			return
 		"Cancel":
-			pad.visible = false
+			shut_pad()
 			return
 		"⌫":
 			pad_text = pad_text.left(-1)
@@ -1038,6 +1071,16 @@ func pad_key(key: String) -> void:
 		_:
 			pad_text += key
 	pad_field.text = pad_text if pad_text != "" else "_"
+
+
+## The pad shut: the focus back on what a controller opened it from
+func shut_pad() -> void:
+	pad.visible = false
+	if is_instance_valid(pad_from) and pad_from.is_visible_in_tree() and nav_on:
+		pad_from.grab_focus()
+	else:
+		get_viewport().gui_release_focus()
+	pad_from = null
 
 
 ## What a number is shown times: degrees for an angle or a rotation (kept in radians)

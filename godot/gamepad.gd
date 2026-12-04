@@ -8,14 +8,14 @@ extends Node
 ## button (the left bumper) backward (reverse thrust: 3D flight mode's); each trigger adds up to a third more; while
 ## it's on, a tap of either turns it off, and the next tap starts it that button's way.
 ## Its Panel button (Menu / Start unless bound otherwise) opens and shuts the panel. While the panel's open the pad
-## works it and flies nothing (the drone coasts): the d-pad or the left stick up and down between the settings, left
-## and right to change one, A to press or switch it, B to shut the panel, the bumpers to the tab before or after
-## (ui.gd's nav(); its table still shows each control live).
+## works it and flies nothing (the drone coasts): the d-pad or the left stick to the nearest thing up, down, left or
+## right (on a slider, left and right change its number), A to press or switch it, B to shut the panel, the bumpers
+## to the tab before or after (ui.gd's nav(); its table still shows each control live).
 ##
 ## A radio (Fly With: A radio) works the panel too: its stick command opens and shuts it (the panel's Radio Panel:
 ## both sticks held down and inward, as the HUD's gimbals show them, for RADIO_HOLD s), and while it's open either
-## stick moves through it as a pad's d-pad does (radio_panel()); the sticks fly nothing meanwhile (fly.gd's
-## radio_rests).
+## stick moves through it and its click presses (radio_panel()); the sticks and the click fly nothing meanwhile
+## (fly.gd's radio_rests).
 ## A press is taken from its event as well as the button's state each frame: a tap shorter than a frame still counts.
 ##
 ## Also says what flies (Fly With) to fly.gd: a radio's axes only while a radio does (joypad_flies).
@@ -32,8 +32,12 @@ const BUTTONS := {"lb": JOY_BUTTON_LEFT_SHOULDER, "rb": JOY_BUTTON_RIGHT_SHOULDE
 ## A radio's stick command: how far each stick is pushed, and for how long (s)
 const RADIO_PUSH := 0.85
 const RADIO_HOLD := 0.7
-## The share of a radio stick's travel round its middle that doesn't move the panel
+## The share of a radio stick's travel round its middle that doesn't move the panel (and that a stick without a
+## spring is moved for a step), how far off its middle a stick may rest and still be one that springs back, and how
+## long after the panel opens the sticks' rests are taken (s)
 const RADIO_DEAD := 0.1
+const RADIO_SPRUNG := 0.15
+const RADIO_SETTLE := 0.3
 
 var main
 var binds: RefCounted
@@ -52,8 +56,14 @@ var panel_was := {}
 ## How long a radio's stick command has been held, and whether it has done its work (until the sticks let go)
 var radio_held := 0.0
 var radio_done := false
-## Each radio stick axis ([right x, right y, left y, left x]) once it has been at its middle since the panel opened
-var radio_armed := [false, false, false, false]
+## Where each radio stick axis rests ([right x, right y, left y, left x]; empty until taken), where a stick without a
+## spring last moved the panel from, how long the panel has been open, and the click as it was last frame
+var radio_rest := []
+var radio_at := []
+var radio_since := 0.0
+var radio_clicked := false
+## A test's radio click in place of a radio's (null: the radio's own)
+var test_click = null
 ## A test's radio sticks in place of a radio's ([right x, right y, left y, left x], as the HUD's gimbals)
 var test_sticks := []
 
@@ -118,11 +128,13 @@ func radio_sticks() -> Array:
 	return out
 
 
-## A radio and the panel: its stick command opens and shuts it, and while it's open either stick works it (up and
-## down between the settings, left and right to change one), from RADIO_DEAD of its travel. A stick's way counts only
-## once it has been at its middle since the panel opened or the command was held: the sticks let go of the command
-## don't work the panel, and a throttle that rests at the bottom of its travel doesn't run through it. With both
-## sticks pushed at once nothing moves (the command's way in)
+## A radio and the panel: its stick command opens and shuts it, and while it's open its sticks move through it and
+## its click presses (ui.gd's nav(): either stick up, down, left and right to the nearest thing that way; the click
+## flips a switch, presses a button, opens a number's pad).
+## A stick that springs back to its middle moves the panel while it's held off it, past RADIO_DEAD of its travel, the
+## faster the further (both sticks off at once move nothing: the command's way in). One that stays where it's put
+## (a throttle without a spring: taken as such when it rests more than RADIO_SPRUNG off its middle once the panel has
+## been open RADIO_SETTLE s) moves it a step for every RADIO_DEAD of its travel it's moved, either way.
 func radio_panel(delta: float) -> void:
 	var sticks := radio_sticks()
 	var by_sticks: bool = main.ui.app("radio_panel") == "sticks"
@@ -140,19 +152,50 @@ func radio_panel(delta: float) -> void:
 	else:
 		radio_held = 0.0
 		radio_done = false
+	var pressed := radio_click()
 	if command or radio_done or not main.ui.is_open:
-		radio_armed = [false, false, false, false]
+		radio_rest = []
+		radio_since = 0.0
+		radio_clicked = pressed
 		return
+	# Where each stick rests, taken once the command's sticks have had time to spring back
+	radio_since += delta
+	if radio_rest.is_empty():
+		radio_clicked = pressed
+		if radio_since < RADIO_SETTLE:
+			return
+		radio_rest = sticks.duplicate()
+		radio_at = sticks.duplicate()
+	# The click: a press
+	if pressed and not radio_clicked:
+		main.ui.nav("press")
+	radio_clicked = pressed
+	var off := [0.0, 0.0, 0.0, 0.0]
 	for k in range(4):
-		if absf(sticks[k]) <= RADIO_DEAD:
-			radio_armed[k] = true
-	var of := func(k: int) -> float: return sticks[k] if radio_armed[k] else 0.0
-	var right := Vector2(of.call(0), of.call(1))
-	var left := Vector2(of.call(3), of.call(2))
+		if absf(radio_rest[k]) <= RADIO_SPRUNG:
+			off[k] = sticks[k]
+		elif absf(sticks[k] - radio_at[k]) >= RADIO_DEAD:
+			# A stick that stays put: a step for this much of its travel
+			var up_or_right: bool = sticks[k] > radio_at[k]
+			radio_at[k] = sticks[k]
+			main.ui.nav((("right" if up_or_right else "left") if k in [0, 3] else ("up" if up_or_right else "down")))
+	var right := Vector2(off[0], off[1])
+	var left := Vector2(off[3], off[2])
 	var right_out: bool = maxf(absf(right.x), absf(right.y)) > RADIO_DEAD
 	var left_out: bool = maxf(absf(left.x), absf(left.y)) > RADIO_DEAD
 	var push := Vector2.ZERO if right_out and left_out else (right if right_out else left)
 	main.ui.nav_sticks(push.x, push.y, delta, RADIO_DEAD)
+
+
+## Whether a radio's click is pressed (the flight's click control, by its own axis, invert and deadzone)
+func radio_click() -> bool:
+	if test_click != null:
+		return bool(test_click)
+	var pads := Pads.connected()
+	if pads.is_empty() or main.map == null or not main.map.has_method("click_pressed") or main.map.click_axis() < 0:
+		return false
+	var raw: float = main.camera.axis(pads[0], main.map.click_axis())
+	return not is_nan(raw) and main.map.click_pressed(raw)
 
 
 func _process(delta: float) -> void:

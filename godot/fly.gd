@@ -139,7 +139,8 @@ func _process(delta: float) -> void:
 			click_state = 2
 			print("let go at %.2f s: %s" % [flown, map.stats()])
 	var pads := Pads.connected()
-	if joypad_flies and map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
+	# (a radio's click is the panel's while its sticks are: radio_rests)
+	if joypad_flies and not radio_rests and map.has_method("click_pressed") and not pads.is_empty() and map.click_axis() >= 0:
 		var raw := axis(pads[0], map.click_axis())
 		var pressed: bool = not is_nan(raw) and map.click_pressed(raw)
 		if pressed and not clicked:
