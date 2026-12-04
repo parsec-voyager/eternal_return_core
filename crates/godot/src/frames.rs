@@ -278,6 +278,8 @@ pub struct Here<'a> {
     pub camera: V3,
     pub h: f64,
     pub clip_end: f64,
+    /// The host's Detail (a share of 1): each level built out to that share of its cells
+    pub detail: f64,
 }
 
 impl Frames {
@@ -487,8 +489,8 @@ impl Frames {
             descent: motion.descent,
             n: here.levels,
             margin: map.margin,
-            build: map.build,
-            ahead: map.ahead,
+            build: map.build * here.detail,
+            ahead: map.ahead * here.detail,
             first,
             in_view: false,
             wait: 0.0,

@@ -182,6 +182,9 @@ func app_changed(id: String, value: Variant) -> void:
 		"clip_start":
 			if map != null and map.has_method("set_clip_start"):
 				map.set_clip_start(float(value))
+		"detail":
+			if map != null and map.has_method("set_detail"):
+				map.set_detail(float(value) / 100.0)
 		"fps":
 			hud.show_fps = value
 		"fog":
@@ -269,6 +272,14 @@ func load_map(path: String) -> void:
 	# Godot's own clip start on every map (the panel's Clip Start, drone lengths), in place of the scene's
 	if map.has_method("set_clip_start"):
 		map.set_clip_start(float(ui.app("clip_start")))
+	# And the panel's Detail: how much of a map's finest geometry is drawn
+	if map.has_method("set_detail"):
+		var detail := float(ui.app("detail"))
+		# (a test's --detail=<percent> in place of the panel's)
+		for argument in Args.user():
+			if argument.begins_with("--detail="):
+				detail = float(argument.trim_prefix("--detail="))
+		map.set_detail(detail / 100.0)
 
 
 ## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn

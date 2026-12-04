@@ -110,6 +110,9 @@ pub struct ErSurfaceMap {
     motion: Motion,
     /// The host's clip start (drone meters; None: the scene's: set_clip_start())
     host_clip_start: Option<f64>,
+    /// The host's Detail (main.gd's, a share of 1): each level of the floor and of the frames drawn out to that share
+    /// of its cells
+    detail: f64,
     /// The drone as the core flies it (its place is the camera's)
     drone: Drone,
     workers: Option<Workers>,
@@ -157,6 +160,7 @@ impl INode3D for ErSurfaceMap {
             floor: CellFloor::default(),
             motion: Motion::default(),
             host_clip_start: None,
+            detail: 1.0,
             drone: Drone::default(),
             workers: None,
             started: false,
@@ -454,6 +458,16 @@ impl ErSurfaceMap {
         self.drone.set_host_clip_start(self.host_clip_start);
     }
 
+    /// The host's Detail (a share of 1, main.gd's: the panel's): each level of the floor and of the frames is drawn
+    /// out to that share of the cells the map gives it round the drone, so every level thins out alike, at every
+    /// scale, and what's drawn falls as the share's square. A dive draws a dozen levels and more at once, each out
+    /// to its own cells whatever the view's reach: where the frame rate matters more than the levels' far cells (a
+    /// headset), this is what there is less of.
+    #[func]
+    fn set_detail(&mut self, share: f64) {
+        self.detail = if share.is_finite() { share.clamp(0.05, 1.0) } else { 1.0 };
+    }
+
     #[func]
     fn clip_end(&self) -> f64 {
         self.drone.shown_clip().1
@@ -628,7 +642,7 @@ impl ErSurfaceMap {
             focal: s.focal,
             bar: 2.0 * s.half_width,
             outline: s.outline,
-            radius: s.radius,
+            radius: s.radius * self.detail,
             min_bar_px: s.min_bar_px,
             sight: s.window * self.drone.features.clip_end,
             fade: s.fade.clone(),
@@ -809,6 +823,7 @@ impl ErSurfaceMap {
                 camera,
                 h: self.height,
                 clip_end,
+                detail: self.detail,
             };
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);
         }

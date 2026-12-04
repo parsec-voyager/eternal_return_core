@@ -130,6 +130,8 @@ pub struct ErEarth {
     config_frame: Configs,
     live: Live,
     host_clip_start: Option<f64>,
+    /// The host's Detail (main.gd's, a share of 1): the tiles' error that much coarser
+    detail: f64,
     drone: Drone,
     /// How far the lens clip reaches over its clip start (its corners' distance: the view's tangents)
     corner: f64,
@@ -224,6 +226,7 @@ impl INode3D for ErEarth {
             config_frame: configs(None),
             live: Live::none(),
             host_clip_start: None,
+            detail: 1.0,
             drone: Drone::default(),
             corner: 2.3,
             pixels: 800.0,
@@ -422,7 +425,7 @@ impl ErEarth {
         };
         self.corner = (1.0 + tangent_x * tangent_x + tangent_y * tangent_y).sqrt();
         self.pixels = pixels;
-        self.target = self.error * if headset_view { HEADSET_ERROR } else { 1.0 };
+        self.target = self.error * if headset_view { HEADSET_ERROR } else { 1.0 } / self.detail;
         let side = |axis: V3, tangent: f64, sign: f64| -> [f64; 4] {
             let n = unit(add(times(ahead, tangent * SELECT_MARGIN), times(axis, sign)));
             [n[0], n[1], n[2], 0.0]
@@ -958,6 +961,13 @@ impl ErEarth {
         self.selection += 1;
         self.drone.rescale_about_camera(after / before);
         self.origin = None;
+    }
+
+    /// The host's Detail (a share of 1, main.gd's: the panel's): the tiles' error that much bigger, so fewer and
+    /// coarser tiles (as a surface map's levels are drawn out to that share of their cells)
+    #[func]
+    fn set_detail(&mut self, share: f64) {
+        self.detail = if share.is_finite() { share.clamp(0.05, 1.0) } else { 1.0 };
     }
 
     /// The map flown again from its start, as it was loaded (the panel's Back to Start), on the tiles it has: a new
