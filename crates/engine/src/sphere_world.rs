@@ -76,7 +76,7 @@ fn unfold(g: &[[i64; 3]; 3], v: V3) -> V3 {
 
 /// The power of 2 at or under a view's size, a view of 0 taken as the smallest there is. None where the add-on's
 /// raises: a NaN view, or one past a float's range.
-fn view_power(units: f64) -> Option<i64> {
+pub(crate) fn view_power(units: f64) -> Option<i64> {
     let size = if 1e-300 > units { 1e-300 } else { units };
     let power = size.log2().floor();
     if power.is_finite() && power < 1024.0 { Some(power as i64) } else { None }
@@ -344,7 +344,7 @@ pub fn fold_matrix_exact(r: &M3) -> [[i64; 3]; 3] {
 }
 
 /// A fraction rounded to the nearest whole number, halves to the even one (Python's round()).
-fn round_half_even(x: &RBig) -> IBig {
+pub(crate) fn round_half_even(x: &RBig) -> IBig {
     let denominator = IBig::from(x.denominator().clone());
     let (whole, rest) = x.numerator().div_rem_euclid(&denominator);
     let twice = IBig::from(rest) << 1;

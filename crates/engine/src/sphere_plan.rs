@@ -130,17 +130,17 @@ pub fn defines() -> StarDefines {
 // ----- Python's min and max, which keep the first of two where a NaN is compared -----
 
 /// Python's min(a, b): b only where it is less.
-fn py_min(a: f64, b: f64) -> f64 {
+pub(crate) fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
 /// Python's max(a, b): b only where it is greater.
-fn py_max(a: f64, b: f64) -> f64 {
+pub(crate) fn py_max(a: f64, b: f64) -> f64 {
     if b > a { b } else { a }
 }
 
 /// numpy's max of a list: NaN if any is (a list of none is 0, which the callers never meet).
-fn nan_max(values: impl Iterator<Item = f64>) -> f64 {
+pub(crate) fn nan_max(values: impl Iterator<Item = f64>) -> f64 {
     let mut best = f64::NEG_INFINITY;
     for x in values {
         if x.is_nan() {
@@ -171,15 +171,15 @@ fn cross(a: V3, b: V3) -> V3 {
 }
 
 /// A fraction as the nearest float (ties to even), whatever its parts' sizes: Python's float(Fraction).
-fn fraction_float(value: &RBig) -> f64 {
+pub(crate) fn fraction_float(value: &RBig) -> f64 {
     quotient(value.numerator(), &IBig::from(value.denominator().clone()))
 }
 
-fn abs(x: &RBig) -> RBig {
+pub(crate) fn abs(x: &RBig) -> RBig {
     if *x < RBig::ZERO { RBig::ZERO - x } else { x.clone() }
 }
 
-fn dyadic(x: f64) -> RBig {
+pub(crate) fn dyadic(x: f64) -> RBig {
     float_rational(x).unwrap_or(RBig::ZERO)
 }
 
@@ -687,7 +687,7 @@ pub fn fold_matrix(fold: &[[i64; 3]; 3]) -> [f32; 16] {
     out
 }
 
-fn row32(row: [f64; 4]) -> [f32; 4] {
+pub(crate) fn row32(row: [f64; 4]) -> [f32; 4] {
     row.map(|x| clamp32(x) as f32)
 }
 
