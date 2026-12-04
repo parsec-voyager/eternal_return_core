@@ -78,9 +78,17 @@ func _input(event: InputEvent) -> void:
 		reported[Vector2i(event.device, event.axis)] = true
 
 
-## An axis's raw position, NAN until it has reported one (the core takes that as the control at rest)
+## An axis's raw position, NAN until it has reported one (the core takes that as the control at rest). Reported: its
+## event seen (_input), or its position read as anything but the 0 Godot gives an axis that hasn't moved yet. Not by
+## the event alone: the panel takes a flying controller's events before this node sees them (ui.gd's _input, so
+## Godot's own way with a controller doesn't work the panel too), and on the screen the radio then never flew
 func axis(device: int, a: int) -> float:
-	return Pads.position(device, a) if reported.has(Vector2i(device, a)) else NAN
+	var key := Vector2i(device, a)
+	if not reported.has(key):
+		if Input.get_joy_axis(device, a) == 0.0:
+			return NAN
+		reported[key] = true
+	return Pads.position(device, a)
 
 
 func _unhandled_input(event: InputEvent) -> void:
