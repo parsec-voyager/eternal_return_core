@@ -20,14 +20,39 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   frames take up to 3.9 ms where 1 ms is the budget).
 - [x] Frames' view reach (arches of every size out to where the camera looks): behind a View Reach switch in
   View > Performance, off by default (some ten times the pieces: 54 to 37 frames a second on an M1 on a Penrose
-  sphere, and on a smooth map two ticks over 50 ms: see item 2).
+  sphere, and on a smooth map two ticks over 50 ms: see item 3).
 - [~] Headset build with all of the above installed (installed: the build through the smooth Darb fix; the fractal
   maps and what follows need a new one).
 - [ ] The smooth maps' dives in the headset read again with it cool (warm, at 48 to 50 C, the headset itself
   dropped to 45 frames a second for 14 s stretches with the app's frame time under budget).
 - [ ] Planet image on the headset (its pyramid, 521 MB, pushed to the app's storage).
 
-## 2. Cheaper frames far away and small on screen
+## 2. Spectator view: the flight at 1080p60 on the Mac, for VJ output
+
+The Mac runs the app as a follower (`--spectator`). The pilot (the headset, or a second window for tests) sends its
+flight's state every frame: the map, the world's exact text, the drone's pose, size and clip, what's selected, the
+head's turn. The Mac's map follows it and builds at the Mac's own detail. It never flies the drone itself, so the two
+can't drift apart (their math libraries, their builds' timing and the Earth's tile loads all differ).
+
+- [ ] Every map kind reports its flight state and follows one (surface, scene, fractal, sphere, Mandelbrot, Earth),
+  from the worlds' exact texts. Checked by a following map drawing the same frames as an autopilot flight through
+  loops, recenters and the deepest dives (a fractal 24 loops deep, the sphere past 2^1000, a deep Mandelbrot, the
+  Earth on the synthetic tiles).
+- [ ] The link: UDP over Wi-Fi (the Mac announces itself), TCP through `adb reverse` over the cable (adb tunnels only
+  TCP). Each packet the whole state, so a lost one costs nothing; the map files checked alike at the start;
+  timestamps for the delay. Checked with two windows on the Mac, packets dropped on purpose.
+- [ ] Spectator mode: 1920x1080 at 60 frames a second (50 a setting) whatever the window, fullscreen on a chosen
+  display, smoothed by waiting one update (not predicting: fast stick turns would overshoot). One camera, four
+  presets (drone, head, chase, head orbit) by distance behind, head gain and smoothing, cycled and held from a Quest
+  button; a placeholder drone body; no HUD. Frame times per map at 1080p, and a 30-minute run on the fanless M1 Air.
+- [ ] Syphon out to Resolume or VDMX, written in the extension (no Godot 4 Syphon plugin exists). Tried early, beside
+  the first item; the fallbacks are fullscreen straight to the projector, or OBS. Spout or NDI later for the
+  Framework Desktop (no Syphon on Windows or Linux).
+- [ ] In the headset: the Quest sends its state and the head's turn; its frame rate with and without; the delay over
+  the cable and over Wi-Fi; flown, and the presets tuned.
+- [ ] The drone's body for the chase views, chosen once spectator mode works.
+
+## 3. Cheaper frames far away and small on screen
 
 Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 frames a second).
 
@@ -39,16 +64,16 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 - [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
   Sierpinski sphere from 67 to 72 frames a second.
 
-## 3. Plane maps' slow start in the headset
+## 4. Plane maps' slow start in the headset
 
 - [x] Not seen on the 4 December build: three plane maps start at 72 frames a second in the headset and a plane
   dive holds 71 (they started at 38 to 63 before the mesh upload and CPU fixes of that day).
 
-## 4. Pointed throttle on the Quest controllers
+## 5. Pointed throttle on the Quest controllers
 
 - [ ] The hand whose grip is squeezed points the throttle; grip pressure is the amount, the triggers add more.
 
-## 5. The look
+## 6. The look
 
 - [ ] Outlines and materials against Blender's.
 - [ ] A late fine level fading in over a few frames, not appearing at once.
@@ -56,12 +81,12 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 - [ ] The fractal maps' colors as Blender's (its emission, MatCap and sun term; Godot lights them with its own sun).
 - [ ] Should the frames count as ground for auto scale?
 
-## 6. New combinations
+## 7. New combinations
 
 - [ ] Frames on the Earth maps (standing on the tiles' ground).
 - [ ] Google's 3D tiles on a sphere map.
 
-## 7. Smaller port pieces
+## 8. Smaller port pieces
 
 - [ ] Exact places past a float's range for a sphere map's instanced frames levels (very deep dives).
 - [ ] The frames' fade (no exported map uses it).
@@ -70,7 +95,7 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 - [ ] Panel leftovers: "Saved for this map" note on the View tab, long attribution wrapping, `--tiles=` and
   `--over=` read through `Args.user()`, cycling maps onto the Earth starting a new Google session.
 
-## 8. Blender on the Rust engine
+## 9. Blender on the Rust engine
 
 Godot already calls the engine; this makes Blender call it too, so each feature is written once.
 
@@ -81,14 +106,14 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 - [ ] Each Python module deleted once its Rust version has flown in Blender; `build_process.py` and
   `background.py` removed.
 
-## 9. Housekeeping
+## 10. Housekeeping
 
 - [ ] Map format and host interface written up as a spec with vectors.
 - [ ] An aarch64 (Quest) CI job; a 72 to 90 Hz budget as a formal target.
 - [ ] PC VR confirmed.
 - [ ] Old agent worktrees cleared out.
 
-## 10. Later ideas
+## 11. Later ideas
 
 - [ ] Faces of five or more sides taken as they are (today a build script cuts them into triangles).
 - [ ] Cosmetics, if seen: beam ends on uneven meshes, pinholes on bent quads' floors, speckled crossings far away,
