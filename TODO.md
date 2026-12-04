@@ -23,6 +23,9 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 
 Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 frames a second).
 
+- [ ] First, measure in the headset what binds a frames map: triangles, pixels filled or draw calls (an upper-bound
+  flight with the pieces' solids replaced by the plainest ones). A piece is 12 to about 110 triangles already, and
+  only the finest two or three levels' pieces are small on screen, so the gain has to be shown before it's built.
 - [ ] Levels of detail for the frames' pieces: fewer triangles for pieces small on screen.
 - [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
   Sierpinski sphere from 67 to 72 frames a second.
