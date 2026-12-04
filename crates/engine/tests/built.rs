@@ -32,6 +32,7 @@ mod sub_map;
 use eternal_return_engine::below::{Below, World, below};
 use eternal_return_engine::cell_floor::{BuildAsk, BuildConstants};
 use eternal_return_engine::levels::{Here, Levels, Map, SLACK, TRIM_MIN};
+use eternal_return_engine::keep::MAX_TILES;
 use eternal_return_engine::motif::rule_motifs;
 use eternal_return_engine::sub_floor::{BuildMap, Drawing, build};
 use serde_json::Value;
@@ -42,6 +43,15 @@ use sub_map::{SubMap, big, float, floats, hash_words, point, read, sub_map, summ
 const CORNER_SHARE: f64 = 1e-6;
 /// The sums of corners (float32 each, summed in float64): as a share of the sum of their absolute values
 const SUM_SHARE: f64 = 1e-6;
+/// The smooth Darb torus's (built_smooth_darb.json): 13 of its 19 builds are the Python's to CORNER_SHARE and SUM_SHARE (most to
+/// the bit), build 0141 (world n 210, level 68) is not: its bars lie up to 30 reaches from the build's middle, where a float32
+/// step is 3.1e-6 of the reach, and its sampled corners are 1, 2 or 4 steps off (the worst 1.2e-5 of the reach, the sum
+/// 1.6e-6 of the absolute sum): the same count, sizes and codes, the float64 places a few 1e-7 apart before the cast. The
+/// Darb torus's Loop patches are singular at its irregular vertices (a Jacobian whose two singular values are 1e-7 and 1e-12
+/// there: see smooth_centers.rs), and a bar's place from a face's root through such a Jacobian is only as good as the two
+/// charts' evaluation of it, which agree to 1e-12 and are multiplied by the conditioning. The allowance is twice the worst.
+const DARB_CORNER_SHARE: f64 = 2.5e-5;
+const DARB_SUM_SHARE: f64 = 4e-6;
 /// A smooth chart's record heights (see its use): the supplier's chart and the add-on's are the same surface to the
 /// rounding of their coefficients, and a height over the surface carries that rounding times how small the tiles are
 /// against their face (the worst seen, a level 98 deep, is 5e-12; the tolerance is twenty times that)
@@ -72,15 +82,24 @@ fn optional(value: &Value) -> Option<f64> {
 
 #[test]
 fn a_levels_build_is_pythons_plain_and_coarse() {
-    let found = replay("built.json", 12);
+    let found = replay("built.json", 12, (CORNER_SHARE, SUM_SHARE, false));
     assert!(found.coarse >= 4 && found.coarse < found.builds, "plain and coarse builds both");
     assert!(found.sampled >= 100 && found.trimmed >= 2, "builds that trim a level first, shallow and deep");
 }
 
 #[test]
 fn a_levels_build_on_a_smooth_chart_is_pythons_plain_and_coarse() {
-    let found = replay("built_smooth.json", 17);
+    let found = replay("built_smooth.json", 17, (CORNER_SHARE, SUM_SHARE, false));
     assert!(found.coarse >= 5 && found.coarse < found.builds, "plain and coarse builds both");
+    assert!(found.sampled >= 100, "bars one by one");
+}
+
+/// built_smooth_darb.json: the same builds on the smooth Darb torus (Loop's chart on triangles, tiles cut to the faces: a
+/// flight with the build processes on, n 0 to 246)
+#[test]
+fn a_levels_build_on_the_smooth_darb_torus_is_pythons_plain_and_coarse() {
+    let found = replay("built_smooth_darb.json", 19, (DARB_CORNER_SHARE, DARB_SUM_SHARE, true));
+    assert!(found.coarse >= 4 && found.coarse < found.builds, "plain and coarse builds both");
     assert!(found.sampled >= 100, "bars one by one");
 }
 
@@ -92,7 +111,7 @@ struct Found {
 }
 
 /// A file of builds, each against the Python's answer
-fn replay(file: &str, least: usize) -> Found {
+fn replay(file: &str, least: usize, (corner_share, sum_share, capped_any_order): (f64, f64, bool)) -> Found {
     let data = read(file);
     let builds = data["builds"].as_array().unwrap();
     assert!(builds.len() >= least);
@@ -139,7 +158,13 @@ fn replay(file: &str, least: usize) -> Found {
         let got = summary(&went_in.level);
         let w = b["went_in"].as_array().unwrap();
         let wanted = (w[0].as_i64().unwrap(), w[1].as_u64().unwrap() as usize, w[2].as_u64().unwrap() as usize, [w[4][0].as_u64().unwrap(), w[4][1].as_u64().unwrap(), w[4][2].as_u64().unwrap()], w[5].as_u64().unwrap(), w[6].as_u64().unwrap(), w[7].as_u64().unwrap());
-        assert_eq!((got.0, got.1, got.2, got.4, got.5, got.6, got.7), wanted, "{what}: the level it starts from");
+        // (a level that kept MAX_TILES may come in another order: the same tiles, which the unordered hash holds; where the file
+        // says so, as the kept levels' tests do)
+        let mut wanted = wanted;
+        if capped_any_order && got.1 == MAX_TILES {
+            wanted.5 = got.6;
+        }
+        assert_eq!((got.0, got.1, got.2, got.4, got.5, got.6, got.7), wanted, "{what}: the level it starts from (d, tiles, roots, center, scale, hash, unordered hash)");
         let (wf, gf) = (f64::from_bits(w[3].as_u64().unwrap()), went_in.level.window);
         assert!((wf - gf).abs() <= 1e-12 * wf.abs(), "{what}: that level's window: {gf} for {wf}");
         // (a level kept wider than the build wants, and many tiles: the build trims it first. Only the Darb-i Imam
@@ -184,8 +209,8 @@ fn replay(file: &str, least: usize) -> Found {
         }
         let (want_sum, want_abs) = (floats(&a["sum"]), floats(&a["sum_abs"]));
         for k in 0..3 {
-            assert!((sum[k] - want_sum[k]).abs() <= SUM_SHARE * want_abs[k], "{what}: the corners' sum of axis {k}: {} for {}", sum[k], want_sum[k]);
-            assert!((sum_abs[k] - want_abs[k]).abs() <= SUM_SHARE * want_abs[k], "{what}: the corners' sum of axis {k}, absolute");
+            assert!((sum[k] - want_sum[k]).abs() <= sum_share * want_abs[k], "{what}: the corners' sum of axis {k}: {} for {}", sum[k], want_sum[k]);
+            assert!((sum_abs[k] - want_abs[k]).abs() <= sum_share * want_abs[k], "{what}: the corners' sum of axis {k}, absolute");
         }
 
         // The sample of bars, one by one
@@ -203,7 +228,7 @@ fn replay(file: &str, least: usize) -> Found {
                 worst = worst.max(off);
                 apart += (*x != y) as usize;
                 corners += 1;
-                assert!(off <= CORNER_SHARE, "{what}: bar {at}'s corner: {x} for {y} (reach {})", ask.reach);
+                assert!(off <= corner_share, "{what}: bar {at}'s corner: {x} for {y} (reach {})", ask.reach);
             }
             sampled += 1;
         }

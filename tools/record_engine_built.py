@@ -25,7 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
-SMOOTH = sys.argv[1] == "--smooth"
+SMOOTH = sys.argv[1] in ("--smooth", "--smooth-darb")
+DARB = sys.argv[1] == "--smooth-darb"   # the smooth Darb torus (Loop's chart on triangles) in place of the monkey
 if SMOOTH:
     del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
@@ -53,6 +54,11 @@ BUILDS += [("plane_penrose", "plane_penrose_frames", "0001", 15.0), ("plane_penr
 if SMOOTH:
     BUILDS = [("monkey_penrose", "tile_monkey_penrose", n, None) for n in ("0001", "0037", "0044", "0048", "0051", "0053", "0055", "0057", "0058", "0059", "0060", "0061", "0062")]
     BUILDS += [("monkey_penrose", "tile_monkey_penrose", n, wide) for n, wide in (("0001", 10.0), ("0037", 8.0), ("0048", 15.0), ("0053", 10.0))]
+if DARB:
+    # (the smooth Darb torus, from a flight with the build processes on: n 0 to 246, plain and coarse, and four of wider levels)
+    BUILDS = [("darb_torus_smooth", "darb_torus_smooth_frames", n, None) for n in
+              ("0001", "0053", "0073", "0085", "0093", "0101", "0105", "0113", "0117", "0123", "0127", "0131", "0137", "0141", "0145")]
+    BUILDS += [("darb_torus_smooth", "darb_torus_smooth_frames", n, wide) for n, wide in (("0001", 10.0), ("0053", 8.0), ("0093", 15.0), ("0123", 10.0))]
 SAMPLE = 30
 
 # tiles() reads the clock for the builds' needs: none here, so any
@@ -102,7 +108,11 @@ for name, folder, number, wide in BUILDS:
     world, faces, level, motifs, coarse, foot, center, reach, camera, outline_within, height, below = args
     if name not in maps:
         data = json.load(open(os.path.join(here, f"map_{name}.json")))
-        assert data["sigma"] == B(faces.sigma) and len(data["faces"]) == len(world.topology.corners), f"map_{name}.json isn't this map"
+        if DARB:
+            # A smooth map's faces' sigma and sigma_hi are the add-on's own measures of its chart, and come out some 5e-12 apart from
+            # one flight's recording to another: the map file has one recording's, so these builds are made with those (as the engine is)
+            faces.sigma[:], faces.sigma_hi[:] = engine_maps.read_floats(data["sigma"]), engine_maps.read_floats(data["sigma_hi"])
+        assert np.array_equal(engine_maps.read_floats(data["sigma"]), faces.sigma) and len(data["faces"]) == len(world.topology.corners), f"map_{name}.json isn't this map"
         maps[name] = data
     outlined, cores = motifs
     assert cores is not outlined and type(outlined).__name__ == "Hankin"
