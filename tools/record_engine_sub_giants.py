@@ -4,7 +4,10 @@ that reach a window round the camera, worked out for it and cut to it: sub_giant
 of window builds recorded in flight (the add-on's tools/probes/record_builds.py: each levels_pieces call carries its
 world, the map's faces, the camera, the windows, the drone's height, the settings and the shape).
 
-    <Blender's python> -I tools/record_engine_sub_giants.py vectors/engine/sub_giants.json <a built core's folder> [<the recorded builds' folder>]
+    <Blender's python> -I tools/record_engine_sub_giants.py [--smooth] vectors/engine/sub_giants.json <a built core's folder> [<the recorded builds' folder>]
+
+With --smooth, the cases of the smooth monkey (vectors/engine/sub_giants_smooth.json, on the map map_monkey_penrose.json): the 10
+window builds recorded in flight (tile_monkey_penrose) and three of them with the drone smaller over the surface, no plane worlds.
 
 No Blender, and no level stored: each build's kept levels are cut anew from the faces down by the Python's own store (State,
 kept_levels(): the engine's Levels::kept_levels is held to it by levels.json), as add_levels_job() does in the tick, then
@@ -18,12 +21,15 @@ absolute values of every corner, a sample of faces with all their corners). Floa
 in decimal. The view's window (where the faces are split at cubes round the camera) is taken here, a share of the least window
 (or past the biggest, for no split): the recorded calls don't have it.
 """
-import importlib, json, math, os, sys, types
+import importlib, json, math, os, struct, sys, types
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
+SMOOTH = sys.argv[1] == "--smooth"
+if SMOOTH:
+    del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
 recorded = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser("~/blender_tests/recorded_builds")
 bg, SS, surface = engine_maps.load(core_folder)
@@ -53,6 +59,12 @@ SMALLER = [("plane_penrose", "plane_penrose_frames", "0044", 0.02, 1e-3), ("plan
 # the first level's cells (x, y, height), the view's share of the least window)
 SYNTH = [("plane_penrose", "plane_penrose_frames", "0001", "6 2 0 d 5", (2, 3, 5), (4.0, 7.0, 40.0), (2.3, 1.1, 0.05), 0.02),
          ("plane_penrose", "plane_penrose_frames", "0001", "11 2 0 3c1 17b", (6, 9), (3.0, 5.0), (0.4, 3.1, 0.002), 0.1)]
+if SMOOTH:
+    CASES = [("monkey_penrose", "tile_monkey_penrose", n, share) for n, share in
+             (("0001", 0.02), ("0023", None), ("0030", 0.05), ("0034", 0.01), ("0037", 0.3), ("0039", 0.02), ("0041", 0.1), ("0043", None), ("0044", 0.02), ("0045", 0.05))]
+    SMALLER = [("monkey_penrose", "tile_monkey_penrose", "0001", 0.02, 1e-3), ("monkey_penrose", "tile_monkey_penrose", "0037", 0.3, 1e-9),
+               ("monkey_penrose", "tile_monkey_penrose", "0044", 0.02, 1e-7)]
+    SYNTH = []
 SAMPLE = 12
 EXACT_SHARE = parts.EXACT_SHARE
 
@@ -109,6 +121,12 @@ def make(name, folder, number, view_share, synth=None, smaller=None):
     if smaller is not None:
         h = h * smaller
     mapfile = os.path.join(here, f"map_{name}.json")
+    if SMOOTH:
+        # A smooth map's faces' sigma and sigma_hi come out some 5e-12 apart from one flight's recording to another: the map file has
+        # one recording's, so these calls are made with those, as the engine is
+        data = json.load(open(mapfile))
+        unbits = lambda words: np.array([struct.unpack("<d", struct.pack("<Q", w))[0] for w in words])
+        faces.sigma[:], faces.sigma_hi[:] = unbits(data["sigma"]), unbits(data["sigma_hi"])
     if name not in maps:
         data = json.load(open(mapfile))
         assert data["sigma"] == B(faces.sigma) and len(data["faces"]) == len(world.topology.corners), f"map_{name}.json isn't this map"

@@ -16,6 +16,12 @@
 //! offset (rounded once from numbers of hundreds of digits) and numpy's order of summation. The tolerances leave room for
 //! another platform's: the sums to a trillionth of the sum of absolute values, each sampled corner to a trillionth of its
 //! level's window.
+//!
+//! sub_giants_smooth.json: the same on the smooth monkey (a Penrose map on a subdivision surface: its chart made from the
+//! mesh by the supplier, each call made again whole at a `Stop::Need`): the 10 window builds recorded in flight (worlds
+//! n 15 to 99) and three of them with the drone smaller over the surface, held by the same checks and tolerances: every
+//! count and size exactly, the corners within 1.8e-15 of their level's window at worst (the pieces' places, which come
+//! from the supplier's chart here and the add-on's there, are the same to the last bit or two: sub_pieces.rs).
 
 mod common;
 #[path = "common/sub_map.rs"]
@@ -59,7 +65,27 @@ fn pieces(v: &Value) -> Vec<Piece> {
 
 #[test]
 fn the_giant_levels_are_pythons_in_floats_and_exact_split_or_not() {
-    let data = read("sub_giants.json");
+    let c = replay("sub_giants.json");
+    assert!(c.with_faces >= 20 && c.split >= 5 && c.mixed >= 1 && c.all_exact >= 5 && c.all_float >= 10, "{} levels with faces, {} split, {} mixed, {} all exact, {} all float", c.with_faces, c.split, c.mixed, c.all_exact, c.all_float);
+}
+
+#[test]
+fn the_giant_levels_on_a_smooth_chart_are_pythons_in_floats_and_exact_split_or_not() {
+    let c = replay("sub_giants_smooth.json");
+    assert!(c.with_faces >= 12 && c.split >= 3 && c.mixed >= 1 && c.all_exact >= 3 && c.all_float >= 8, "{} levels with faces, {} split, {} mixed, {} all exact, {} all float", c.with_faces, c.split, c.mixed, c.all_exact, c.all_float);
+}
+
+struct Counted {
+    with_faces: usize,
+    split: usize,
+    mixed: usize,
+    all_exact: usize,
+    all_float: usize,
+}
+
+/// A file of window builds, each against the Python's levels
+fn replay(file: &str) -> Counted {
+    let data = read(file);
     let texts: Vec<&str> = data["worlds"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
     let overbuilt = float(&data["overbuilt"]);
     assert_eq!(sub_giants::EXACT_SHARE, float(&data["exact_share"]), "the share of the drone's height float64 may be off by");
@@ -72,7 +98,7 @@ fn the_giant_levels_are_pythons_in_floats_and_exact_split_or_not() {
         let map = maps.entry(name.to_owned()).or_insert_with(|| sub_map(name));
         let spec = &data["maps"][name];
         let giant = GiantShape::of(&pieces(&spec["pieces"]));
-        let chart = Chart::Flat(&map.chart);
+        let chart = map.chart();
         let text = texts[case["world"].as_u64().unwrap() as usize];
         let (levels_n, world) = World::from_text(text, map.rho, 2, &map.mesh).unwrap();
         assert_eq!(levels_n, case["levels"].as_i64().unwrap(), "{what}: the world's levels");
@@ -84,7 +110,7 @@ fn the_giant_levels_are_pythons_in_floats_and_exact_split_or_not() {
         let windows: Vec<(i64, f64, f64)> =
             case["windows"].as_array().unwrap().iter().map(|w| (w[0].as_i64().unwrap(), float(&w[1]), float(&w[2]))).collect();
         // The point below the camera: the engine finds the Python's
-        let found = below(&map.mesh, &chart, &map.search, &world, camera, None).unwrap();
+        let found = map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, None)).unwrap();
         let b = &case["below"];
         let under = Below {
             face: b["face"].as_u64().unwrap() as usize,
@@ -98,7 +124,7 @@ fn the_giant_levels_are_pythons_in_floats_and_exact_split_or_not() {
         assert_eq!((found.face, &found.base), (under.face, &under.base), "{what}: the point below");
         let store = Levels::default();
         let ask = Ask { windows: &windows, camera, h, view };
-        let made = sub_giants::build(&of, &lattice, &store, &here, &under, &giant, &ask).unwrap();
+        let made = map.asked(|| sub_giants::build(&of, &lattice, &store, &here, &under, &giant, &ask)).unwrap();
         let answers = case["answers"].as_array().unwrap();
         assert_eq!(made.len(), answers.len(), "{what}: how many levels");
         for (got, wanted) in made.iter().zip(answers) {
@@ -148,6 +174,6 @@ fn the_giant_levels_are_pythons_in_floats_and_exact_split_or_not() {
             }
         }
     }
-    assert!(with_faces >= 20 && split >= 5 && mixed >= 1 && all_exact >= 5 && all_float >= 10, "{with_faces} levels with faces, {split} split, {mixed} mixed, {all_exact} all exact, {all_float} all float");
     println!("{with_faces} levels with faces, {faces_made} faces, {sampled} sampled, worst {worst:e}");
+    Counted { with_faces, split, mixed, all_exact, all_float }
 }
