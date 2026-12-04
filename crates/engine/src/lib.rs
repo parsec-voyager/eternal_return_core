@@ -58,6 +58,9 @@
 //! - [`sphere_ico`]: an icosahedron sphere map's world, stars and plan, as the cube's three are: the lattice anchor on a
 //!   face, the nearest lattice point, the rosettes' levels, the plan of either motif (the stars, the gasket), and the
 //!   rows of its two uniform buffers.
+//!   face, the nearest lattice point, the rosettes' levels, and the rows of its two uniform buffers.
+//! - [`sphere_ico_pieces`]: the icosahedron sphere map's 3D frames level built round a lattice point: its 20 triangles
+//!   walked, points placed from their weights through the chart's walls, in floats or decimals, the pieces laid out.
 //! - [`sub_floor`]: a substitution map's floor level built in one call: its tiles from the kept levels, trimmed and
 //!   re-rooted, their bars, cut near the camera, and the record of what it was built for.
 //! - [`sub_giants`]: a substitution map's giant frames levels: the pieces reaching a window round the camera, worked out
@@ -114,6 +117,7 @@ pub mod sphere_chart;
 pub mod sphere_exact;
 pub mod sphere_giants;
 pub mod sphere_ico;
+pub mod sphere_ico_pieces;
 pub mod sphere_pieces;
 pub mod sphere_plan;
 pub mod sphere_sierpinski;
