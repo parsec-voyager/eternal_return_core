@@ -28,7 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits, I
 
-SMOOTH = sys.argv[1] == "--smooth"
+SMOOTH = sys.argv[1] in ("--smooth", "--smooth-darb")
+DARB = sys.argv[1] == "--smooth-darb"   # the smooth Darb torus (Loop's chart on triangles) in place of the monkey
 if SMOOTH:
     del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
@@ -57,6 +58,12 @@ if SMOOTH:
     CASES = [("monkey_penrose", "near_tile_monkey_penrose", n) for n in ("00001", "00005", "00009", "00014", "00018", "00024", "00028", "00032")]
     WHOLE = [("monkey_penrose", "near_tile_monkey_penrose", "00001", 0), ("monkey_penrose", "near_tile_monkey_penrose", "00001", 2)]
     SYNTH = []
+if DARB:
+    # (a flight on the smooth Darb torus: its six builds, n 0 to 18, six of a deep one's, n 39 to 147 (a flight with the build
+    # processes on), and the whole first level)
+    CASES = [("darb_torus_smooth", "near_darb_torus_smooth_frames", n) for n in ("00001", "00003", "00005", "00007", "00009", "00012")]
+    CASES += [("darb_torus_smooth", "near_darb_torus_smooth_frames_deep", n) for n in ("00009", "00033", "00074", "00090", "00132", "00180")]
+    WHOLE = [("darb_torus_smooth", "near_darb_torus_smooth_frames", "00001", 0)]
 SAMPLE = 24
 
 # tiles() reads the clock for the builds' needs: none here, so any
@@ -147,13 +154,12 @@ def make(name, folder, number, whole_level=None, synth=None):
         # one flight's recording to another (138 of the monkey's 872 faces between the two recordings of it): the map file has
         # one recording's, so these calls are made with those, as the engine is
         data = json.load(open(mapfile))
-        unbits = lambda words: np.array([struct.unpack("<d", struct.pack("<Q", w))[0] for w in words])
-        faces.sigma[:], faces.sigma_hi[:] = unbits(data["sigma"]), unbits(data["sigma_hi"])
+        faces.sigma[:], faces.sigma_hi[:] = engine_maps.read_floats(data["sigma"]), engine_maps.read_floats(data["sigma_hi"])
     if name not in maps:
         if faces.clip:
             engine_maps.ensure_labels(mapfile, faces)
         data = json.load(open(mapfile))
-        assert data["sigma"] == B(faces.sigma) and len(data["faces"]) == len(world.topology.corners), f"map_{name}.json isn't this map"
+        assert np.array_equal(engine_maps.read_floats(data["sigma"]), faces.sigma) and len(data["faces"]) == len(world.topology.corners), f"map_{name}.json isn't this map"
         kind, digests = lattice_hash(world, faces)
         maps[name] = {"kind": kind, "hashes": digests, "step": int(lattice.level_step),
                       "solids": solids_of(shape), "pieces": json.loads(json.dumps(settings["pieces"], default=parts._plain))}
@@ -199,7 +205,8 @@ for name, folder, number, level in WHOLE:
 
 # What SubstitutionLattice says of the levels, for each rule: the step, and the first build's radius for some asks
 radii = {}
-for name, folder, number in ((("monkey_penrose", "near_tile_monkey_penrose", "00001"),) if SMOOTH else
+for name, folder, number in ((("darb_torus_smooth", "near_darb_torus_smooth_frames", "00001"),) if DARB else
+                             (("monkey_penrose", "near_tile_monkey_penrose", "00001"),) if SMOOTH else
                              (("plane_penrose", "near_plane_penrose_frames", "00002"), ("sphere_penrose", "near_sphere_penrose_frames", "00001"),
                               ("darb_torus", "near_darb_torus_frames", "00001"))):
     call = next(c for _f, c in engine_maps.calls(bg, os.path.join(recorded, folder), f"parts_substitution.built_pieces_0{number}"))

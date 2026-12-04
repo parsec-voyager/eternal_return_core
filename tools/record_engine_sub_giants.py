@@ -27,7 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_maps
 from engine_maps import B, bits
 
-SMOOTH = sys.argv[1] == "--smooth"
+SMOOTH = sys.argv[1] in ("--smooth", "--smooth-darb")
+DARB = sys.argv[1] == "--smooth-darb"   # the smooth Darb torus (Loop's chart on triangles) in place of the monkey
 if SMOOTH:
     del sys.argv[1]
 out, core_folder = sys.argv[1], sys.argv[2]
@@ -65,6 +66,13 @@ if SMOOTH:
     SMALLER = [("monkey_penrose", "tile_monkey_penrose", "0001", 0.02, 1e-3), ("monkey_penrose", "tile_monkey_penrose", "0037", 0.3, 1e-9),
                ("monkey_penrose", "tile_monkey_penrose", "0044", 0.02, 1e-7)]
     SYNTH = []
+if DARB:
+    # (the smooth Darb torus, from a flight with the build processes on: n 24 to 246 and three of them with the drone smaller)
+    CASES = [("darb_torus_smooth", "darb_torus_smooth_frames", n, share) for n, share in
+             (("0001", 0.02), ("0009", None), ("0017", 0.05), ("0025", 0.01), ("0033", 0.3), ("0045", 0.02), ("0053", 0.1), ("0063", None), ("0071", 0.02), ("0081", 0.05),
+              ("0017", None), ("0025", None), ("0033", None), ("0049", 0.3), ("0057", None), ("0061", None), ("0065", 0.3), ("0073", None), ("0077", None))]
+    SMALLER = [("darb_torus_smooth", "darb_torus_smooth_frames", "0001", 0.02, 1e-3), ("darb_torus_smooth", "darb_torus_smooth_frames", "0033", 0.3, 1e-9),
+               ("darb_torus_smooth", "darb_torus_smooth_frames", "0071", 0.02, 1e-7)]
 SAMPLE = 12
 EXACT_SHARE = parts.EXACT_SHARE
 
@@ -125,11 +133,10 @@ def make(name, folder, number, view_share, synth=None, smaller=None):
         # A smooth map's faces' sigma and sigma_hi come out some 5e-12 apart from one flight's recording to another: the map file has
         # one recording's, so these calls are made with those, as the engine is
         data = json.load(open(mapfile))
-        unbits = lambda words: np.array([struct.unpack("<d", struct.pack("<Q", w))[0] for w in words])
-        faces.sigma[:], faces.sigma_hi[:] = unbits(data["sigma"]), unbits(data["sigma_hi"])
+        faces.sigma[:], faces.sigma_hi[:] = engine_maps.read_floats(data["sigma"]), engine_maps.read_floats(data["sigma_hi"])
     if name not in maps:
         data = json.load(open(mapfile))
-        assert data["sigma"] == B(faces.sigma) and len(data["faces"]) == len(world.topology.corners), f"map_{name}.json isn't this map"
+        assert np.array_equal(engine_maps.read_floats(data["sigma"]), faces.sigma) and len(data["faces"]) == len(world.topology.corners), f"map_{name}.json isn't this map"
         maps[name] = {"solids": solids_of(shape), "pieces": json.loads(json.dumps(settings["pieces"], default=parts._plain))}
     st = SS.State(0, f"record sub_giants {name}")
     world.substitution = (faces, st)

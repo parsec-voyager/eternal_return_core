@@ -74,6 +74,15 @@ fn the_giant_levels_on_a_smooth_chart_are_pythons_in_floats_and_exact_split_or_n
     assert!(c.with_faces >= 12 && c.split >= 3 && c.mixed >= 1 && c.all_exact >= 3 && c.all_float >= 8, "{} levels with faces, {} split, {} mixed, {} all exact, {} all float", c.with_faces, c.split, c.mixed, c.all_exact, c.all_float);
 }
 
+/// sub_giants_smooth_darb.json: the same on the smooth Darb torus (Loop's chart on triangles, tiles cut to the faces: window
+/// builds of a flight with the build processes on, n 15 to 240)
+#[test]
+fn the_giant_levels_on_the_smooth_darb_torus_are_pythons_in_floats_and_exact_split_or_not() {
+    let c = replay("sub_giants_smooth_darb.json");
+    // (a few hundred faces reach each window of a level that has any: none is split between float64 and exact, as the monkey's are)
+    assert!(c.with_faces >= 5, "{} levels with faces, {} split, {} mixed, {} all exact, {} all float", c.with_faces, c.split, c.mixed, c.all_exact, c.all_float);
+}
+
 struct Counted {
     with_faces: usize,
     split: usize,

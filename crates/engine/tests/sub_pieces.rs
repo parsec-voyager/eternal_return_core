@@ -112,6 +112,24 @@ fn the_smooth_monkeys_lattice_tables_are_pythons() {
     assert_eq!(lattice_tables("sub_pieces_smooth.json"), vec!["rhombs"]);
 }
 
+/// sub_pieces_smooth_darb.json: the same on the smooth Darb torus (Loop's chart on triangles, tiles cut to the faces: a girih
+/// mesh with labels, which the add-on's own frames fly on it): the 6 builds of a flight (n 0 to 18) and the whole first level
+#[test]
+fn the_smooth_darb_toruss_lattice_tables_are_pythons() {
+    assert_eq!(lattice_tables("sub_pieces_smooth_darb.json"), vec!["girih"]);
+}
+
+#[test]
+fn the_smooth_darb_toruss_first_radius_and_cell_sizes_are_pythons() {
+    assert!(first_radii("sub_pieces_smooth_darb.json") >= 1, "whole levels asked");
+}
+
+#[test]
+fn the_smooth_darb_toruss_pieces_are_pythons_shallow_and_deep_whole_and_out_to_a_radius() {
+    let (whole, shallow, deep) = pieces("sub_pieces_smooth_darb.json");
+    assert!(whole >= 1 && shallow >= 3 && deep >= 2, "{whole} whole levels, {shallow} shallow, {deep} deep");
+}
+
 /// The tables the engine makes of each map of a file, against the Python's: the kinds of mesh they are
 fn lattice_tables(file: &str) -> Vec<&'static str> {
     let data = read(file);
