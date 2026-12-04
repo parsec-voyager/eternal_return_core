@@ -16,6 +16,11 @@
 // - showLevel(), tooFine() and the outlines' width take the view's footprint, F er_low_fine
 //   (sphere_sierpinski.gdshaderinc says why), the add-on's where er_low_fine is 1 (every pass but the lower resolution
 //   one)
+// - in the lower resolution pass, a pixel's ink is its three middle lines' covers' union, not the largest of them: the
+//   lines cross everywhere (every two families at a point of every triangle), and in a pixel bigger than the view's
+//   the largest cover leaves out more of each crossing, so the pass's picture came out lighter than the view's (by 3
+//   to 4 of 255 on average at half the pixels, a quarter of its 16 x 16 blocks more than 6 apart: sphere_modes.gd).
+//   The union is near the lines' true share of the pixel; the view's pixels keep the add-on's largest cover.
 //
 // A level's LEVEL_ROWS (6) rows of er_level_rows, sphere_sierpinski.Gasket.level_rows() (the engine's Gasket's):
 //   0  kappa from the anchor and from V (2^(e_delta + level) of each IcoReference: dxi~ to the level's triangles), how
@@ -96,8 +101,12 @@ vec3 paintAt(vec3 color, Level L, vec2 d, vec2 ga, vec2 gb, vec4 info, inout flo
 	color = mix(color, up ? L.bright : L.dim, show * cover);
 	// Its outline: the middle lines, about a pixel wide
 	vec3 w = clamp(vec3(OUTLINE_SKEW), OUTLINE_MIN * Fk * er_low_fine, OUTLINE_MAX * Fk * er_low_fine);
-	float ink = max(max(spanCover(h.x + w.x, w.x - h.x, Fk.x), spanCover(h.y + w.y, w.y - h.y, Fk.y)),
+	vec3 lines = vec3(spanCover(h.x + w.x, w.x - h.x, Fk.x), spanCover(h.y + w.y, w.y - h.y, Fk.y),
 			spanCover(h.z + w.z, w.z - h.z, Fk.z));
+	float ink = max(max(lines.x, lines.y), lines.z);
+	if (er_low_fine < 1.0) {
+		ink = 1.0 - (1.0 - lines.x) * (1.0 - lines.y) * (1.0 - lines.z);
+	}
 	return mix(color, INK, show * ink);
 }
 
