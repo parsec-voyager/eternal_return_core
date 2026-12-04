@@ -22,8 +22,8 @@
 //     15..19 uFog, uAir, uUp, uHaze, uClearAir   the add-on's fog rows (fog_rows()): not read here
 //     20 uSun           the sun's direction in map coordinates (unit), 0
 //     21 uPixelSize     not read here (the view's own, er_view())
-//     22 uTiles         the main pass's size in pixels, the tile pass's in tiles (0, 0 without a tile pass: every level
-//                       is walked for every pixel)
+//     22 uTiles         the main pass's size in pixels (an eye's in a headset), the tile pass's in tiles for each view
+//                       (0, 0 without a tile pass: every level is walked for every pixel)
 //     23 uMotif         Plan.base_cuts (the Sierpinski motifs' count: 0 for the stars), 1 (OPAQUE_ONE), 1 for the
 //                       sphere's depth behind everything else 0, 0
 //     24..25 uPlanet, uPlanetGrid   the planet's rows: not read here
@@ -36,16 +36,26 @@
 //                    reflection in floats; values_buffer()'s fourth matrix)
 //   uMapFromWorld    mat3, world directions to map directions (to_map()'s M inverse)
 //
+//   er_tile_rows[TILE_ROWS * TILE_VIEWS], the host's own (the add-on's tile pass had the main pass's uRayMatrix): the
+//   views the tile pass works its tiles out for, one for each of the main pass's (the screen's one, the headset's two
+//   eyes, by VIEW_INDEX), as the host's camera stood right before the frame was drawn, TILE_ROWS (6) rows each:
+//      0..2  the view's rays in map coordinates by columns: a pixel at the view's clip coordinates (x, y), x right and
+//            y up, looks along them times (x, y, 1); w: the view's eye from uCamera's place (map units), x, y, z
+//      3..5  the rays' inverse by columns: a point from the view's eye times it is (x, y, 1) times its distance
+//
 // Float32 throughout, as on the add-on's GPU: the Mobile renderer's fragment shaders are highp, which this needs.
 
 const int SPHERE_ROWS = 26;
 const int LEVEL_ROWS = 6;
 const int MAX_LEVELS = 48;
+const int TILE_ROWS = 6;
+const int TILE_VIEWS = 2;
 
 uniform vec4 er_sphere_rows[SPHERE_ROWS];
 uniform vec4 er_level_rows[LEVEL_ROWS * MAX_LEVELS];
 uniform mat3 uFold;
 uniform mat3 uMapFromWorld;
+uniform vec4 er_tile_rows[TILE_ROWS * TILE_VIEWS];
 
 #define uCamera er_sphere_rows[0]
 #define uNormal er_sphere_rows[1]

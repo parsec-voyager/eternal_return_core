@@ -9,7 +9,8 @@
 
 #include "res://fog.gdshaderinc"
 
-// The tile pass's picture (sphere_tiles.gdshader, uTiles.zw tiles), read only if uTiles says there is one
+// The tile pass's picture (sphere_tile_pass.gdshaderinc: uTiles.zw tiles for each eye, side by side), read only if
+// uTiles says there is one
 uniform sampler2D tileMask : filter_nearest, repeat_disable;
 
 // The depth the sphere is drawn at under 3D tiles, behind everything (uMotif.z): the add-on's BEHIND_DEPTH, 0.9999995
@@ -45,14 +46,19 @@ void fragment() {
 
 	vec3 m, dm1, dm2, nn;
 	surfaceOffset(view, dir, t, m, dm1, dm2, nn);
-	// The levels the pixel's tile may have lines of (tileMain()), if there's a tile pass
-	bool every = uTiles.z < 0.5;
-	vec3 mask = vec3(0.0);
+	// The levels the pixel's tile may have lines of (tileMain()), if there's a tile pass, the pixel is in one of its
+	// tiles (tileOf()) and its picture is as big as uTiles says (a frame it was resized for is drawn without it)
+	ivec2 texel;
+	bool every = !tileOf(view, VIEW_INDEX, dir, t, VIEWPORT_SIZE, texel);
+	uvec4 words = uvec4(0u);
 	if (!every) {
-		ivec2 tile = ivec2(floor((ndc * 0.5 + 0.5) * uTiles.xy / TILE));
-		mask = texelFetch(tileMask, clamp(tile, ivec2(0), ivec2(uTiles.zw) - 1), 0).rgb;
+		ivec2 size = textureSize(tileMask, 0);
+		every = texel.x >= size.x || size.y != int(uTiles.w + 0.5);
+		if (!every) {
+			words = tileWords(texelFetch(tileMask, texel, 0));
+		}
 	}
-	vec3 color = floorColor(m, dm1, dm2, nn, mask, every);
+	vec3 color = floorColor(m, dm1, dm2, nn, words, every);
 	// The headset's fog (the screen's is drawn over the view from this depth): each channel's light times its share
 	// left, plus the air, as the screen's
 	if (er_fog_in_materials && er_fog_distance > 0.0) {

@@ -7,8 +7,9 @@ extends Node
 ## corner, a dive low over a face, a dive next to a corner of the cube or where five of the icosahedron's faces meet, a
 ## dive 2^200 units deep), each drawn and saved as a PNG (--out=<folder>; the icosahedron's views' names start with
 ## ico_). What's checked:
-## - no shader error is logged, the tile pass's shader (sphere_tiles.gdshader) drawn once too, only to see that it
-##   compiles
+## - no shader error is logged, each layout's tile pass (sphere_tiles.gdshader, sphere_ico_tiles.gdshader) drawn on its
+##   dive's view too, as ErSphere draws it: its picture whole numbers, its tiles keeping some levels and not others
+##   (sphere_tiles_check.gd checks the pass against none)
 ## - every view shows the floor, in more than a few colors, where its rays meet the sphere and nowhere else (the
 ##   sphere's edge worked out here, where the sphere has a size a float holds)
 ## - with --reference=<folder> (the same views drawn by the add-on's own shader, tools/sphere_shader_reference.py):
@@ -25,6 +26,10 @@ const Args := preload("res://args.gd")
 ## none)
 const FIXTURES := ["res://tests/sphere_shader_fixture.json", "res://tests/sphere_ico_shader_fixture.json"]
 const SHADERS := {"cube": "res://sphere.gdshader", "ico": "res://sphere_ico.gdshader"}
+const TILE_SHADERS := {"cube": "res://sphere_tiles.gdshader", "ico": "res://sphere_ico_tiles.gdshader"}
+## The tile pass's tiles (TILE x TILE pixels) and uTiles's row in the sphere's rows (sphere_head.gdshaderinc)
+const TILE := 8.0
+const TILES_ROW := 22
 const SIZE := Vector2i(960, 540)
 const FRAMES := 6
 ## A view shows the floor if the sphere covers this share of it at least, in this many colors at least (8-bit)
@@ -285,17 +290,33 @@ func run() -> void:
 			await check_depth(material, views[prefix + "globe"], "sphere_%sdepth" % prefix)
 			await check_fog(material, views[prefix + "dive"], plain[prefix + "dive"], "sphere_%sfog" % prefix)
 
-	# The tile pass, the cube's dive's view: only that its shader compiles (see sphere_tiles.gdshader)
-	var dive: Dictionary = views["dive"]
-	place_camera(dive)
+	# Each layout's tile pass on its dive's view, drawn as ErSphere draws it (sphere_tile_pass.gdshaderinc): that it
+	# compiles and its picture holds whole numbers (sphere_tiles_check.gd checks what they say, against the main pass)
 	floor_quad.visible = false
-	var tile_quad := quad("res://sphere_tiles.gdshader")
-	viewport.add_child(tile_quad)
-	var tile_material: ShaderMaterial = tile_quad.mesh.material
-	set_uniforms(tile_material, dive)
-	tile_material.set_shader_parameter("main_inv_projection", camera.get_camera_projection().inverse())
-	tile_material.set_shader_parameter("main_inv_view", camera.global_transform)
-	await picture("sphere_tiles")
+	var tiles := SubViewport.new()
+	tiles.disable_3d = true
+	tiles.use_hdr_2d = true
+	tiles.transparent_bg = true
+	tiles.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	tiles.size = Vector2i(ceili(SIZE.x / TILE), ceili(SIZE.y / TILE))
+	var cover := ColorRect.new()
+	cover.size = Vector2(tiles.size)
+	var tile_material := ShaderMaterial.new()
+	cover.material = tile_material
+	tiles.add_child(cover)
+	add_child(tiles)
+	for prefix in ["", "ico_"]:
+		if views.has(prefix + "dive"):
+			var dive: Dictionary = views[prefix + "dive"]
+			place_camera(dive)
+			tile_material.shader = load(TILE_SHADERS[layout_of(dive)])
+			set_uniforms(tile_material, dive)
+			var rows: PackedVector4Array = tile_material.get_shader_parameter("er_sphere_rows")
+			rows[TILES_ROW] = Vector4(SIZE.x, SIZE.y, tiles.size.x, tiles.size.y)
+			tile_material.set_shader_parameter("er_sphere_rows", rows)
+			tile_material.set_shader_parameter("er_tile_rows", tile_rows())
+			await frames(FRAMES)
+			check_tiles(tiles.get_texture().get_image(), "sphere_%stiles" % prefix)
 	errors.lock.lock()
 	var logged := errors.found.duplicate()
 	errors.lock.unlock()
@@ -305,6 +326,48 @@ func run() -> void:
 	print("SPHERE SHADER %s" % ("FAIL" if failed else "PASS"))
 	OS.remove_logger(errors)
 	get_tree().quit(1 if failed else 0)
+
+
+## The tile pass's view rows for the camera (er_tile_rows: its rays by columns, then their inverse; the world's axes
+## are the map's here), as ErSphere's tile_rows() makes them
+func tile_rows() -> PackedVector4Array:
+	var p := camera.get_camera_projection()
+	var b := camera.global_transform.basis
+	var rays := Basis(b * Vector3(1.0 / p.x.x, 0.0, 0.0), b * Vector3(0.0, 1.0 / p.y.y, 0.0),
+			b * Vector3(p.z.x / p.x.x, p.z.y / p.y.y, -1.0))
+	var back := rays.inverse()
+	var rows := PackedVector4Array()
+	rows.resize(12)
+	for j in 3:
+		rows[j] = Vector4(rays[j].x, rays[j].y, rays[j].z, 0.0)
+		rows[3 + j] = Vector4(back[j].x, back[j].y, back[j].z, 0.0)
+	return rows
+
+
+## A tile pass's picture: every channel a whole number from -2048 to 2047, and some tiles keeping some levels and
+## leaving out others
+func check_tiles(image: Image, title: String) -> void:
+	var wrong := 0
+	var kept := 0
+	var some := 0
+	for y in image.get_height():
+		for x in image.get_width():
+			var c := image.get_pixel(x, y)
+			var count := 0
+			for v: float in [c.r, c.g, c.b, c.a]:
+				if v != roundf(v) or v < -2048.0 or v > 2047.0:
+					wrong += 1
+				else:
+					var word := int(v) + 2048
+					while word != 0:
+						count += word & 1
+						word >>= 1
+			kept += count
+			if count > 0 and count < 48:
+				some += 1
+	var texels := image.get_width() * image.get_height()
+	check(wrong == 0 and some > 0, "%s: %d channels of the tile pass's picture aren't whole numbers from -2048 to 2047; %d of %d tiles keep some levels, not all, %.1f on average" % [
+			title, wrong, some, texels, kept / float(maxi(texels, 1))])
 
 
 ## The depth: a box about the globe's center, its faces' middles inside the sphere and its corners out of it

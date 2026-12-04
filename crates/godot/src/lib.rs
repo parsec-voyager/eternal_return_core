@@ -1018,6 +1018,19 @@ pub(crate) fn read_file(path: &str) -> Result<Vec<u8>, String> {
     Ok(bytes.to_vec())
 }
 
+/// The run's own arguments as the project's scripts take them (args.gd's user(): the command line's after --, and in
+/// the Quest the lines of user://launch_args too, which args.gd reads once and deletes, so a node asks args.gd, not the
+/// file); the command line's alone if args.gd isn't there
+pub(crate) fn user_args() -> Vec<String> {
+    use godot::classes::{Os, ResourceLoader, Script};
+    let words = ResourceLoader::singleton()
+        .load("res://args.gd")
+        .and_then(|resource| resource.try_cast::<Script>().ok())
+        .and_then(|mut script| script.call("user", &[]).try_to::<PackedStringArray>().ok())
+        .unwrap_or_else(|| Os::singleton().get_cmdline_user_args());
+    words.as_slice().iter().map(|word| word.to_string()).collect()
+}
+
 /// A scene's sky for main.gd's sky and fog (sky.gdshader, fog.gdshader): color (linear), and with a sun its direction
 /// (Godot's axes), color, whole and starts (the cosines where its disc is whole and starts), brightness, and glow
 /// strengths and widths; with fog, its extinction and airlight distances (fog distances)

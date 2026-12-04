@@ -25,11 +25,21 @@
 //!
 //! Right before each frame is drawn, the plan for the camera drawing (sphere_plan::Plan: which levels, their data, the
 //! chart's references scaled for the view) is made, kept while the camera stays within PLAN_MOVE of its height of where
-//! it was made (the add-on's plan_for()), and its rows go to the shader's uniforms (sphere.gdshaderinc lists them).
+//! it was made (the add-on's plan_for()), and its rows go to the shader's uniforms (sphere_head.gdshaderinc lists them).
 //!
-//! Left out, all in the add-on: the tile pass, the lower resolution pass (the map's resolution is kept, not drawn by),
-//! the Sierpinski motifs (the carpet and the gasket), a planet's image under the motif, 3D tiles and 3D parts. The fog is the
-//! screen's (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows unset.
+//! The tile pass (the add-on's, sphere_tile_pass.gdshaderinc) is drawn before the view, into a SubViewport of its own
+//! (TilePass): a texel for each tile of TILE x TILE of the view's pixels, which levels can show anything there, so the
+//! main pass walks only those. The levels it leaves out are the ones every pixel of a tile would leave at its first
+//! test, so what it saves is those tests: a tenth to a fifth of a deep view's frame at a Quest eye's size on an M1
+//! (sphere_tiles_check.gd), less on the icosahedron's, whose tiles keep more levels. Its tiles are worked out
+//! for each eye the view has (the screen's camera, a headset's two eyes) in the eye's view as it stands right before
+//! the frame is drawn (tile_views()), and the main pass finds a pixel's tile by where the point it sees is in that view:
+//! its own tile on a screen; in a headset whose head turned a little since, the one that holds its point, or none
+//! (every level walked). On unless the map's "tile_pass" is false or the run's --tile-pass=0.
+//!
+//! Left out, all in the add-on: the lower resolution pass (the map's resolution is kept, not drawn by), the Sierpinski
+//! motifs (the carpet and the gasket), a planet's image under the motif, 3D tiles and 3D parts. The fog is the screen's
+//! (fog.gdshader, from the sphere's depth) and the headset's (fog.gdshaderinc), the add-on's fog rows unset.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::earth::HEADSET_HALF_HEIGHT;
@@ -43,9 +53,10 @@ use eternal_return_engine::sphere_sierpinski::LEVEL_ROWS;
 use eternal_return_engine::sphere_world::{self as sphere, World};
 use godot::classes::camera_3d::KeepAspect;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
+use godot::classes::sub_viewport::UpdateMode;
 use godot::classes::{
-    Camera3D, INode3D, MeshInstance3D, Node3D, QuadMesh, RenderingServer, ResourceLoader, Shader, ShaderMaterial,
-    Viewport, XrServer,
+    Camera3D, ColorRect, INode3D, MeshInstance3D, Node3D, QuadMesh, RenderingServer, ResourceLoader, Shader,
+    ShaderMaterial, SubViewport, Viewport, XrInterface, XrServer,
 };
 use godot::prelude::*;
 use serde_json::Value;
@@ -56,6 +67,15 @@ use std::time::Instant;
 /// sphere_ico.gdshaderinc, are the add-on's sphere shader for each layout)
 const CUBE_SHADER: &str = "res://sphere.gdshader";
 const ICO_SHADER: &str = "res://sphere_ico.gdshader";
+/// Each layout's tile pass (sphere_tile_pass.gdshaderinc says how it's drawn)
+const CUBE_TILES: &str = "res://sphere_tiles.gdshader";
+const ICO_TILES: &str = "res://sphere_ico_tiles.gdshader";
+/// The tile pass's tiles, TILE x TILE of the main pass's pixels (sphere_head.gdshaderinc's TILE); its rows for each
+/// view (er_tile_rows), at most TILE_VIEWS views (a headset's eyes); and uTiles's row in the sphere's rows
+const TILE: f32 = 8.0;
+const TILE_ROWS: usize = 6;
+const TILE_VIEWS: usize = 2;
+const TILES_ROW: usize = 22;
 /// The drone's height is kept between LOW and LOW L^2 units (L the loop's factor) by loops
 const LOW: f64 = 1.0;
 /// The loop's factor without the scene's, and the most loops a frame: a dive that left the drone far under LOW (a jump)
@@ -108,6 +128,14 @@ impl Globe {
         match self {
             Globe::Cube(_) => CUBE_SHADER,
             Globe::Ico(_) => ICO_SHADER,
+        }
+    }
+
+    /// The layout's tile pass's shader
+    fn tile_shader(&self) -> &'static str {
+        match self {
+            Globe::Cube(_) => CUBE_TILES,
+            Globe::Ico(_) => ICO_TILES,
         }
     }
 
@@ -250,12 +278,140 @@ struct Drawn {
     levels: PackedVector4Array,
 }
 
+/// The headset, while the view is a headset's
+fn headset() -> Option<Gd<XrInterface>> {
+    XrServer::singleton().find_interface("OpenXR").filter(|xr| xr.is_initialized())
+}
+
 /// The headset's render target's size (an eye's pixels), while the view is a headset's
 fn headset_size() -> Option<Vector2> {
-    XrServer::singleton()
-        .find_interface("OpenXR")
-        .filter(|xr| xr.is_initialized())
-        .map(|xr| xr.get_render_target_size())
+    headset().map(|xr| xr.get_render_target_size())
+}
+
+/// The main pass's size in pixels (its VIEWPORT_SIZE, which the tile pass's tiles divide): a headset's eye's, else the
+/// view's, at the viewport's 3D scale as Godot sizes its 3D buffers (the main pass walks every level if it's another)
+fn main_size(viewport: &Gd<Viewport>) -> Vector2 {
+    let size = headset_size().unwrap_or_else(|| viewport.get_visible_rect().size);
+    let scale = viewport.get_scaling_3d_scale();
+    if scale == 1.0 { size } else { Vector2::new((size.x * scale).floor().max(1.0), (size.y * scale).floor().max(1.0)) }
+}
+
+/// A view the tile pass works its tiles out in, one of the main pass's eyes as it stands right before the frame is
+/// drawn: its rays in map coordinates by columns (a pixel at the view's clip coordinates (x, y), y up, looks along them
+/// times (x, y, 1)) and its eye's place from the camera's (map units)
+struct TileView {
+    rays: [[f64; 3]; 3],
+    eye: V3,
+}
+
+/// The rows of a Basis, in float64
+fn basis_rows(b: &Basis) -> [[f64; 3]; 3] {
+    b.rows.map(|r| [r.x as f64, r.y as f64, r.z as f64])
+}
+
+fn times(m: &[[f64; 3]; 3], v: V3) -> V3 {
+    m.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
+}
+
+/// A 3 x 3 matrix's inverse, both by columns (or both by rows), or None if it has none
+fn inverse3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let [a, b, c] = *m;
+    let (bc, ca, ab) = (cross(b, c), cross(c, a), cross(a, b));
+    let det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
+    if !(det.abs() > 0.0 && det.is_finite()) {
+        return None;
+    }
+    // (the rows of the inverse of the matrix whose rows are a, b, c are bc, ca and ab over det, by columns)
+    let inv = [0, 1, 2].map(|i| [bc[i] / det, ca[i] / det, ab[i] / det]);
+    inv.iter().flatten().all(|x| x.is_finite()).then_some(inv)
+}
+
+/// A perspective projection's rays in its view's space by columns: a pixel at clip coordinates (x, y) looks along them
+/// times (x, y, 1). Only its x and y rows' scales and offsets say where a pixel looks (its depth's rows don't), as
+/// Projection's set_perspective() and set_frustum() make them: x_clip = sx x + ox z, y_clip = sy y + oy z, w = -z.
+fn projection_rays(p: &Projection) -> Option<[[f64; 3]; 3]> {
+    let (sx, sy, ox, oy) = (p.cols[0].x as f64, p.cols[1].y as f64, p.cols[2].x as f64, p.cols[2].y as f64);
+    let rays = [[1.0 / sx, 0.0, 0.0], [0.0, 1.0 / sy, 0.0], [ox / sx, oy / sy, -1.0]];
+    rays.iter().flatten().all(|x| x.is_finite()).then_some(rays)
+}
+
+/// The views the tile pass works its tiles out in, one for each of the main pass's (VIEW_INDEX): a headset's eyes (the
+/// headset's own transforms and projections for them, as Godot draws them with), else the screen's camera; map_from
+/// takes world directions to map directions (by rows), the eyes' places measured from the camera's, which is
+/// uCamera's. The headset's are as its head was last tracked: if it's tracked again before the frame is drawn, the
+/// main pass finds each pixel's tile by its point all the same (tileOf()).
+fn tile_views(camera: &Gd<Camera3D>, map_from: &[[f64; 3]; 3], size: Vector2) -> Option<Vec<TileView>> {
+    let place = camera.get_global_position();
+    let view = |transform: Transform3D, projection: Projection| -> Option<TileView> {
+        let local = projection_rays(&projection)?;
+        let to_world = basis_rows(&transform.basis);
+        let rays = local.map(|column| times(map_from, times(&to_world, column)));
+        let from = transform.origin - place;
+        let eye = times(map_from, [from.x as f64, from.y as f64, from.z as f64]);
+        rays.iter().flatten().chain(&eye).all(|x| x.is_finite()).then_some(TileView { rays, eye })
+    };
+    let Some(xr) = headset() else {
+        return Some(vec![view(camera.get_global_transform(), camera.get_camera_projection())?]);
+    };
+    let count = xr.get_view_count() as usize;
+    if count == 0 || count > TILE_VIEWS || !(size.x >= 1.0 && size.y >= 1.0) {
+        return None;
+    }
+    let origin = XrServer::singleton().get_world_origin();
+    let (aspect, near, far) = ((size.x / size.y) as f64, camera.get_near() as f64, camera.get_far() as f64);
+    (0..count as u32)
+        .map(|e| view(xr.get_transform_for_view(e, origin), xr.get_projection_for_view(e, aspect, near, far)))
+        .collect()
+}
+
+/// The tile views' rows (er_tile_rows: sphere_head.gdshaderinc), TILE_ROWS a view, zero-padded to TILE_VIEWS views
+fn tile_rows(views: &[TileView]) -> Option<PackedVector4Array> {
+    let mut rows = vec![Vector4::ZERO; TILE_ROWS * TILE_VIEWS];
+    for (view, rows) in views.iter().zip(rows.chunks_mut(TILE_ROWS)) {
+        let back = inverse3(&view.rays)?;
+        for j in 0..3 {
+            let (c, b) = (view.rays[j], back[j]);
+            rows[j] = Vector4::new(c[0] as f32, c[1] as f32, c[2] as f32, view.eye[j] as f32);
+            rows[3 + j] = Vector4::new(b[0] as f32, b[1] as f32, b[2] as f32, 0.0);
+        }
+    }
+    Some(PackedVector4Array::from(rows.as_slice()))
+}
+
+/// The tile pass (sphere_tile_pass.gdshaderinc): a SubViewport of its own, 2D only, its picture half floats (HDR 2D),
+/// a canvas item over all of it with the layout's tile shader; its picture is the main pass's tileMask
+struct TilePass {
+    viewport: Gd<SubViewport>,
+    material: Gd<ShaderMaterial>,
+    /// The picture's size when the last frame was drawn with the pass on (None: off then). The main pass reads the
+    /// picture only when it's the same size this frame: a picture just made or resized is drawn this frame, but where
+    /// Godot defers that, the main pass would read last frame's, or none.
+    drawn: Option<Vector2i>,
+}
+
+impl TilePass {
+    /// The pass drawn this frame, across x up tiles for each of the views (eyes): whether the main pass can read its
+    /// picture (drawn at that size last frame too)
+    fn run(&mut self, views: usize, across: f32, up: f32) -> bool {
+        let size = Vector2i::new(views as i32 * across as i32, up as i32);
+        let ready = self.drawn == Some(size);
+        if !ready {
+            if self.viewport.get_size() != size {
+                self.viewport.set_size(size);
+            }
+            self.viewport.set_update_mode(UpdateMode::ALWAYS);
+        }
+        self.drawn = Some(size);
+        ready
+    }
+
+    /// The pass not drawn this frame
+    fn stop(&mut self) {
+        if self.drawn.take().is_some() {
+            self.viewport.set_update_mode(UpdateMode::DISABLED);
+        }
+    }
 }
 
 /// The radians a pixel spans in the middle of the view: a headset's eye's (its pixels counted over the tangents of
@@ -304,6 +460,10 @@ pub struct ErSphere {
     quad: Option<Gd<MeshInstance3D>>,
     material: Option<Gd<ShaderMaterial>>,
     drawn: Option<Drawn>,
+    /// The tile pass, and whether it's on (the map's "tile_pass", the run's --tile-pass=0 or 1, a test's
+    /// set_tile_pass())
+    tiles: Option<TilePass>,
+    tile_pass: bool,
     /// The world text a plan last couldn't be made for (said once)
     failed: Option<String>,
     /// The map's resolution and auto resolution, kept for the panel: the lower resolution pass is left out
@@ -378,6 +538,8 @@ impl INode3D for ErSphere {
             quad: None,
             material: None,
             drawn: None,
+            tiles: None,
+            tile_pass: true,
             failed: None,
             resolution: 1.0,
             auto_resolution: true,
@@ -439,6 +601,13 @@ impl ErSphere {
         self.sun = if length > 0.0 { sun.map(|x| x / length) } else { [0.0, 0.0, 1.0] };
         self.resolution = data.get("resolution").and_then(|x| x.as_f64()).unwrap_or(1.0);
         self.auto_resolution = data.get("auto_resolution").and_then(|x| x.as_bool()).unwrap_or(true);
+        // The tile pass: the map's say, then a test's --tile-pass=0 (or 1)
+        self.tile_pass = data.get("tile_pass").and_then(|x| x.as_bool()).unwrap_or(true);
+        for argument in crate::user_args() {
+            if let Some(on) = argument.strip_prefix("--tile-pass=") {
+                self.tile_pass = on != "0";
+            }
+        }
         self.config = data.get("config").filter(|c| c.is_object()).cloned();
         self.config_frame = configs(data.get("configs"));
         let scene = data.get("scene").filter(|s| s.is_object()).cloned();
@@ -470,14 +639,40 @@ impl ErSphere {
         quad.set_visible(false);
         quad.set_name("sphere");
         self.base_mut().add_child(&quad);
+        // The tile pass: a canvas item far bigger than its picture can be, so it covers all of it at any size from
+        // the frame the picture is resized on (a Control's own resize would only be drawn a frame later)
+        let tile_path = world.tile_shader();
+        let tile_shader = ResourceLoader::singleton()
+            .load(tile_path)
+            .and_then(|resource| resource.try_cast::<Shader>().ok())
+            .ok_or_else(|| format!("no shader at {tile_path}"))?;
+        let mut tile_material = ShaderMaterial::new_gd();
+        tile_material.set_shader(&tile_shader);
+        let mut viewport = SubViewport::new_alloc();
+        viewport.set_name("tiles");
+        viewport.set_disable_3d(true);
+        viewport.set_use_hdr_2d(true);
+        viewport.set_transparent_background(true);
+        viewport.set_size(Vector2i::new(1, 1));
+        viewport.set_update_mode(UpdateMode::DISABLED);
+        let mut cover = ColorRect::new_alloc();
+        cover.set_material(&tile_material);
+        cover.set_size(Vector2::splat(65536.0));
+        viewport.add_child(&cover);
+        self.base_mut().add_child(&viewport);
+        if let Some(picture) = viewport.get_texture() {
+            material.set_shader_parameter("tileMask", &picture.to_variant());
+        }
+        self.tiles = Some(TilePass { viewport, material: tile_material, drawn: None });
         // The view's uniforms set once every node has moved the view's camera (a headset's head too), right before
         // the frame is drawn
         let draw = self.base().callable("sync_view");
         RenderingServer::singleton().connect("frame_pre_draw", &draw);
         godot_print!(
-            "ErSphere: {} ({}, world {state}, rho {rho}, drone {over:.3} map units over the sphere)",
+            "ErSphere: {} ({}, world {state}, rho {rho}, drone {over:.3} map units over the sphere, tile pass {})",
             self.name,
-            world.layout()
+            world.layout(),
+            if self.tile_pass { "on" } else { "off" }
         );
         (self.world, self.quad, self.material) = (Some(world), Some(quad), Some(material));
         Ok(())
@@ -534,14 +729,18 @@ impl ErSphere {
     }
 
     /// The view drawn: the plan for the camera drawing (the view's middle, between a headset's eyes) and the shader's
-    /// uniforms for it
+    /// uniforms for it, and the tile pass's for its views
     fn draw(&mut self) {
         let Some(viewport) = self.base().get_viewport() else { return };
         let Some(camera) = viewport.get_camera_3d() else { return };
         let Some(pixel_angle) = pixel_angle(&viewport, &camera) else { return };
-        let size = viewport.get_visible_rect().size;
+        let size = main_size(&viewport);
         // The map's units and axes from the world's: the node is drawn about the drone's camera, at the headset's scale
         let to_map = self.base().get_global_transform().affine_inverse();
+        // (world directions to map directions by rows, map_axes() of to_map's: for the tile pass's views)
+        let b = basis_rows(&to_map.basis);
+        let views = if self.tile_pass { tile_views(&camera, &[b[0], b[2].map(|x| -x), b[1]], size) } else { None };
+        let tile_rows = views.as_deref().and_then(tile_rows);
         let column = |v: Vector3| {
             let m = map_axes(v);
             Vector3::new(m[0] as f32, m[1] as f32, m[2] as f32)
@@ -591,16 +790,31 @@ impl ErSphere {
         }
         let Some(drawn) = self.drawn.as_ref() else {
             quad.set_visible(false);
+            if let Some(pass) = self.tiles.as_mut() {
+                pass.stop();
+            }
             return;
         };
         let (width, tall) = (size.x as f64, size.y as f64);
+        // The tile pass's tiles for each view (uTiles.zw), if it's on and its views could be worked out, and whether the
+        // main pass reads its picture this frame (TilePass.drawn)
+        let (across, up) = ((size.x / TILE).ceil(), (size.y / TILE).ceil());
+        let mut tiles = [width, tall, 0.0, 0.0];
+        let mut ready = false;
+        match (self.tiles.as_mut(), views.as_ref(), tile_rows.as_ref()) {
+            (Some(pass), Some(views), Some(_)) => {
+                tiles = [width, tall, across as f64, up as f64];
+                ready = pass.run(views.len(), across, up);
+            }
+            (Some(pass), ..) => pass.stop(),
+            _ => {}
+        }
         let frame = Frame {
             camera: at,
             pixel_size: [2.0 / width.max(1.0), 2.0 / tall.max(1.0)],
             fog: [[0.0; 4]; 5],
             sun_direction: sun,
-            // (no tile pass: every level walked for every pixel)
-            tiles: [width, tall, 0.0, 0.0],
+            tiles,
             behind: false,
         };
         let rows: Vec<Vector4> = drawn.plan.rows(&frame).iter().map(|r| Vector4::new(r[0], r[1], r[2], r[3])).collect();
@@ -611,10 +825,24 @@ impl ErSphere {
             Vector3::new(g[0][1], g[1][1], g[2][1]),
             Vector3::new(g[0][2], g[1][2], g[2][2]),
         );
-        material.set_shader_parameter("er_sphere_rows", &PackedVector4Array::from(rows.as_slice()).to_variant());
+        // The main pass's rows say there's no tile pass until its picture is drawn at its size
+        let mut main_rows = rows.clone();
+        if let Some(row) = main_rows.get_mut(TILES_ROW).filter(|_| !ready) {
+            (row.z, row.w) = (0.0, 0.0);
+        }
+        material.set_shader_parameter("er_sphere_rows", &PackedVector4Array::from(main_rows.as_slice()).to_variant());
         material.set_shader_parameter("er_level_rows", &drawn.levels.to_variant());
         material.set_shader_parameter("uFold", &fold.to_variant());
         material.set_shader_parameter("uMapFromWorld", &map_from_world.to_variant());
+        if let (Some(pass), Some(tile_rows)) = (self.tiles.as_mut().filter(|pass| pass.drawn.is_some()), tile_rows) {
+            let tile_rows = tile_rows.to_variant();
+            material.set_shader_parameter("er_tile_rows", &tile_rows);
+            let tiles = &mut pass.material;
+            tiles.set_shader_parameter("er_sphere_rows", &PackedVector4Array::from(rows.as_slice()).to_variant());
+            tiles.set_shader_parameter("er_level_rows", &drawn.levels.to_variant());
+            tiles.set_shader_parameter("uFold", &fold.to_variant());
+            tiles.set_shader_parameter("er_tile_rows", &tile_rows);
+        }
         quad.set_visible(true);
     }
 
@@ -672,6 +900,31 @@ impl ErSphere {
     #[func]
     fn set_frozen(&mut self, on: bool) {
         self.frozen = on;
+    }
+
+    /// The tile pass on or off (on: the main pass reads its picture from the frame after next, once it's drawn)
+    #[func]
+    fn set_tile_pass(&mut self, on: bool) {
+        self.tile_pass = on;
+    }
+
+    #[func]
+    fn tile_pass(&self) -> bool {
+        self.tile_pass
+    }
+
+    /// A test's: the drone straight down toward the sphere, 2^octaves times nearer it and as many times smaller
+    /// (scaled about the point below it: the view the same but for the sphere's curve and the levels), the world's
+    /// loops and recenter at once; at most 24 octaves a call, so through the loops the drone's place stays well within
+    /// a float64 of the anchor's point
+    #[func]
+    fn descend(&mut self, octaves: f64) {
+        let Some(below) = self.world.as_ref().and_then(|world| point_below(world, self.drone.pose.position)) else {
+            return;
+        };
+        let s = 2f64.powf(-octaves.clamp(0.0, 24.0));
+        self.drone.rescale(s, below.map(|b| (1.0 - s) * b));
+        self.keep_world();
     }
 
     /// The click pressed: the sphere is all there is to select, its scaling config applied again
@@ -860,7 +1113,7 @@ impl ErSphere {
         });
         GString::from(
             format!(
-                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}, {} plans (last {:.2} ms), height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms",
+                "depth 2^{n} (zoom 1e{:.1}), {} loops ({} dives, {} climbs), {} recenters, {levels}, {} plans (last {:.2} ms), tile pass {}, height {units:.3e} units, drone x{:.3e}, tick {ms:.2} ms",
                 self.zoom_log10,
                 self.dives as i64 - self.climbs as i64,
                 self.dives,
@@ -868,6 +1121,11 @@ impl ErSphere {
                 self.recenters,
                 self.plans,
                 self.plan_ms,
+                match (self.tile_pass, self.tiles.as_ref().is_some_and(|pass| pass.drawn.is_some())) {
+                    (true, true) => "on",
+                    (true, false) => "on (not drawn)",
+                    _ => "off",
+                },
                 self.drone.pose.scale,
             )
             .as_str(),

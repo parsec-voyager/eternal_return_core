@@ -9,7 +9,7 @@
 // cancellation, in float32). Every level's motif is painted over the coarser ones' from the pixel's nearest lattice
 // corner (paintAt()): a 12-point rosette's outline at every corner (a 10-point sun where five faces meet) and gold bars
 // along the triangles' edges, their sides and ends exact in skew coordinates (I along the face's first edge, J along
-// its second). sphere_ico.gdshader is the pass that draws it.
+// its second). sphere_ico.gdshader is the pass that draws it; sphere_ico_tiles.gdshader the tile pass (tileMain()).
 //
 // What both layouts share is included here in the add-on's order: sphere_head.gdshaderinc (the uniforms, which it lists,
 // the shared defines and SHADER_HEAD), sphere_helpers.gdshaderinc (SHADER_HELPERS, STAR_HELPERS) and
@@ -17,9 +17,8 @@
 //
 // The defines (sphere_ico.chart_defines() and star_defines(), the engine's sphere_ico::chart_defines() and
 // IcoStars::defines(), the same numbers bit for bit) are written here as constants, each the add-on's repr(), as its
-// make_shader() puts them in its source. Left out: the gasket (sphere_sierpinski.py's GASKET), the planet's image under
-// the motif and the tile pass's shader (sphere_tiles.gdshader is the cube's; tileClear() is here all the same, for
-// tileMain()).
+// make_shader() puts them in its source. Left out: the gasket (sphere_sierpinski.py's GASKET) and the planet's image
+// under the motif.
 //
 // Where the add-on's GLSL had to change for Godot's language (everything else is token for token):
 // - a struct's members one to a declaration (Level's wI, wJ, wS, wX, wY and wM were one declaration)
@@ -67,6 +66,13 @@ const vec3 V_DOMAIN1 = vec3(0.4472135954999578, 0.894427190999916, 0.0);
 const vec3 V_DOMAIN2 = vec3(0.4472135954999578, 0.27639320225002095, 0.8506508083520401);
 // Within a corner's own hexagon, only its own lines and rosette show while a tile reaches less than this
 const float TILE_REACH = 0.1;
+// How many times more or less a pixel's footprint along the cells' axes (the larger: tileMain()'s) may be on the far
+// side of a wall than its tile's middle's. Not the add-on's (it had none: 1, as the cube's): the icosahedron's walls
+// cross a face at 30 degrees to its edges, so a fold turns a pixel's steps by 60 degrees, which makes that footprint
+// up to 1.37 times more or less, past SPREAD. With 1, next to a corner where five faces meet (where ten walls do),
+// lines a pixel's edge just covers were left out of its tile: a few dozen pixels in a Quest eye's view. sqrt(2):
+// any turn.
+const float FOLD_SPREAD = 1.4142135623730951;
 
 #include "res://sphere_head.gdshaderinc"
 

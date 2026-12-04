@@ -44,6 +44,9 @@ const vec3 WALL0 = vec3(0.0, 0.0, 1.0);
 const vec3 WALL1 = vec3(0.0, 0.7071067811865476, -0.7071067811865476);
 const vec3 WALL2 = vec3(0.7071067811865476, -0.7071067811865476, 0.0);
 const int FOLD_STEPS = 12;
+// How many times more or less a pixel's footprint along the cells' axes (the larger: tileMain()'s) may be on the far
+// side of a wall than its tile's middle's: the cube's folds only swap and flip a face's axes, which leaves it as it was
+const float FOLD_SPREAD = 1.0;
 
 #include "res://sphere_head.gdshaderinc"
 
