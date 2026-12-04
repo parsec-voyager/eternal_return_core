@@ -1,9 +1,13 @@
-//! What the sphere floor's shader is given for a cube sphere map's star motif, the CPU side: the add-on's sphere.py,
-//! the stars' level data and uniform answers (what each level has at the anchor, and whether it is one color over the
-//! view), the point below and its lattice points, the plan of a frame (which levels are drawn, the finest, the color
-//! under them, the chart's Newton steps) and the rows of the two uniform buffers the shader reads, function for
-//! function. What draws (the GPU's buffers, the matrices, the fog's numbers, a planet under the motif) isn't here: the
-//! rows are plain arrays for a host to put in its own buffers.
+//! What the sphere floor's shader is given for a cube sphere map, the CPU side: the add-on's sphere.py, the stars'
+//! level data and uniform answers (what each level has at the anchor, and whether it is one color over the view), the
+//! point below and its lattice points, the plan of a frame (which levels are drawn, the finest, the color under them,
+//! the chart's Newton steps) and the rows of the two uniform buffers the shader reads, function for function. What
+//! draws (the GPU's buffers, the matrices, the fog's numbers, a planet under the motif) isn't here: the rows are plain
+//! arrays for a host to put in its own buffers.
+//!
+//! The plan walks any motif's levels ([`Motif`]: what the add-on's Plan asks of its motif object), the stars'
+//! ([`CubeStars`], what [`Plan::new`] draws) or the binary carpet's ([`Carpet`], `Plan::<Carpet>::with_motif`); the
+//! icosahedron's plan ([`crate::sphere_ico::IcoPlan`]) walks its own two motifs the same way.
 //!
 //! The shader walks a pixel's levels coarse to fine, each from the folded anchor's cell position at that level, kept
 //! exactly here and handed over as three float32 words a coordinate (their sum is it to about 2^-72 of 1), because a
@@ -16,7 +20,7 @@
 
 use crate::numbers::{float_rational, int_float, ldexp, quotient};
 use crate::sphere_chart::{Complex, Reference, V3};
-use crate::sphere_sierpinski::{hsv, srgb_to_linear, words, Color, Uniform, LEVEL_ROWS};
+use crate::sphere_sierpinski::{hsv, srgb_to_linear, words, Carpet, CarpetLevel, Color, Uniform, LEVEL_ROWS};
 use crate::sphere_world::{self as world_math, World, WorldCharts, CHART_SIGN, LEVEL_SHIFT};
 use dashu::base::{BitTest, UnsignedAbs};
 use dashu::integer::{IBig, UBig};
@@ -400,19 +404,24 @@ pub fn uniform_exact(world: &World, level: usize, extent: f64) -> Option<Uniform
     Some(pieces.iter().find(|(at, _)| *at == Side::Inside).map_or(Uniform::Uncut, |(_, color)| Uniform::Color(*color)))
 }
 
-/// [`uniform_exact`] for the view's extent rounded up to a power of 2 (bigger is safe: a level one color over a bigger
-/// square is one color over a smaller one). None for an extent that is no number, or past a float's range.
-pub fn uniform(world: &World, level: usize, extent: f64) -> Option<Uniform> {
+/// A view's extent rounded up to a power of 2, which the uniform answers are asked for (bigger is safe: a level one
+/// color over a bigger square is one color over a smaller one; the add-on keeps its answers by it). None for an extent
+/// that is no number, or past a float's range.
+pub fn view_bucket(extent: f64) -> Option<f64> {
     let bucket = py_max(extent, 1e-300).log2().ceil();
-    if !bucket.is_finite() {
-        return None;
-    }
-    uniform_exact(world, level, ldexp(1.0, bucket as i64))
+    bucket.is_finite().then(|| ldexp(1.0, bucket as i64))
+}
+
+/// [`uniform_exact`] for the view's extent rounded up to a power of 2 ([`view_bucket`]). None for an extent that is
+/// no number, or past a float's range.
+pub fn uniform(world: &World, level: usize, extent: f64) -> Option<Uniform> {
+    uniform_exact(world, level, view_bucket(extent)?)
 }
 
 /// The cube's star motif, as a motif for the plan and the shader: its name and layout, the coarsest level with
 /// anything on it, the color under every level, the most cells a pixel spans at the finest level drawn, and the
 /// functions below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CubeStars;
 
 impl CubeStars {
@@ -463,6 +472,134 @@ impl CubeStars {
     }
 }
 
+// ----- a motif, as the plan walks its levels -----
+
+/// A sphere map's motif on a layout's world `W` (the cube's [`World`], the icosahedron's
+/// [`crate::sphere_ico::IcoWorld`]): what the plan asks of it as it walks the levels, the add-on's motif objects'
+/// interface (its Plan asks the same of whichever motif it draws). Each motif's own functions take what its own module
+/// has (the stars' a world, the Sierpinski motifs' plain numbers); these are them under one signature, a level as the
+/// plan counts it, None where the motif's own answer is None (where the add-on raises).
+pub trait Motif<W> {
+    /// What the shader is given of a level, at the folded anchor or measured from the domain's corner.
+    type Level: Clone + std::fmt::Debug + PartialEq;
+
+    /// The motif's name among a map's (its "motif" setting).
+    fn name() -> &'static str;
+
+    /// The coarsest level with anything on it.
+    fn first_level() -> i64;
+
+    /// A pixel's footprint in the finest level drawn, in its cells, at most: finer levels don't show yet.
+    fn finest_footprint() -> f64;
+
+    /// The color under every level, sRGB.
+    fn base() -> Color;
+
+    /// What the shader is given of a level at the folded anchor (the add-on's level_data_exact()).
+    fn level_data(world: &W, level: usize) -> Option<Self::Level>;
+
+    /// The same measured from the domain's corner.
+    fn corner_level_data(level: usize) -> Option<Self::Level>;
+
+    /// A level's rows for the shader's levelAt(), at most [`LEVEL_ROWS`] of 4 (the buffer pads a level's with zeros):
+    /// first the chart's steps to the level's cells from the anchor and from the corner (the plan's, signed), then the
+    /// level's data; `fine`: whether the level is drawn with the pixel's place in plain float32 (only the cube's stars
+    /// tell their shader).
+    fn level_rows(data: &Self::Level, kappa_anchor: f64, kappa_corner: f64, fine: bool) -> Vec<[f64; 4]>;
+
+    /// Whether a level is one color over the view (offsets up to `extent` units from the folded anchor), asked for
+    /// the extent rounded up to a power of 2 ([`view_bucket`], the add-on's uniform()). None for an extent that is no
+    /// number, or past a float's range.
+    fn uniform(world: &W, level: usize, extent: f64) -> Option<Uniform>;
+
+    /// How many times (mod 2) the folded anchor is cut out at the levels from the first to `level`: what the shader's
+    /// count of a pixel's cut-outs starts from below a level that covers the view.
+    fn cuts(world: &W, level: usize) -> Option<u8>;
+}
+
+impl Motif<World> for CubeStars {
+    type Level = StarLevel;
+
+    fn name() -> &'static str {
+        CubeStars::NAME
+    }
+
+    fn first_level() -> i64 {
+        CubeStars::FIRST_LEVEL
+    }
+
+    fn finest_footprint() -> f64 {
+        CubeStars::FINEST_FOOTPRINT
+    }
+
+    fn base() -> Color {
+        palette().floor
+    }
+
+    fn level_data(world: &World, level: usize) -> Option<StarLevel> {
+        Some(level_data(world, level))
+    }
+
+    fn corner_level_data(level: usize) -> Option<StarLevel> {
+        Some(corner_level_data(level))
+    }
+
+    fn level_rows(data: &StarLevel, kappa_anchor: f64, kappa_corner: f64, fine: bool) -> Vec<[f64; 4]> {
+        CubeStars::level_rows(data, kappa_anchor, kappa_corner, fine).to_vec()
+    }
+
+    fn uniform(world: &World, level: usize, extent: f64) -> Option<Uniform> {
+        uniform(world, level, extent)
+    }
+
+    /// The stars cut nothing out.
+    fn cuts(_world: &World, _level: usize) -> Option<u8> {
+        Some(0)
+    }
+}
+
+/// The cube's binary carpet ([`crate::sphere_sierpinski`]'s) at the folded anchor (N, a, b).
+impl Motif<World> for Carpet {
+    type Level = CarpetLevel;
+
+    fn name() -> &'static str {
+        Carpet::NAME
+    }
+
+    fn first_level() -> i64 {
+        Carpet::FIRST_LEVEL
+    }
+
+    fn finest_footprint() -> f64 {
+        Carpet::FINEST_FOOTPRINT
+    }
+
+    fn base() -> Color {
+        Carpet::BASE
+    }
+
+    fn level_data(world: &World, level: usize) -> Option<CarpetLevel> {
+        Carpet::level_data(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?)
+    }
+
+    fn corner_level_data(level: usize) -> Option<CarpetLevel> {
+        Carpet::corner_level_data(i64::try_from(level).ok()?)
+    }
+
+    fn level_rows(data: &CarpetLevel, kappa_anchor: f64, kappa_corner: f64, _fine: bool) -> Vec<[f64; 4]> {
+        Carpet::level_rows(data, kappa_anchor, kappa_corner).to_vec()
+    }
+
+    fn uniform(world: &World, level: usize, extent: f64) -> Option<Uniform> {
+        let extent = float_rational(view_bucket(extent)?)?;
+        Carpet::uniform(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?, &extent, 0)
+    }
+
+    fn cuts(world: &World, level: usize) -> Option<u8> {
+        Carpet::cuts(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?)
+    }
+}
+
 // ----- the plan -----
 
 /// The fewest Newton steps the GPU's inverse of the chart's series needs for the folded offsets `mf` (the view's
@@ -486,12 +623,13 @@ pub fn newton_steps(reference: &Reference, mf: &[V3]) -> usize {
     GPU_NEWTON
 }
 
-/// What a frame draws of the stars, from the drone camera's place: the chart's reference at the folded anchor,
-/// scaled for the view; the walls' distances; the levels drawn per pixel, coarse to fine, each with its level data;
-/// the color under them (the motif's base, or the color of a coarser level covering the view). Without a planet under
-/// the motif (the add-on's plan with one starts at its handoff level).
+/// What a frame draws of a motif (the stars unless said), from the drone camera's place: the chart's reference at the
+/// folded anchor, scaled for the view; the walls' distances; the levels drawn per pixel, coarse to fine, each with its
+/// level data; the color under them (the motif's base, or the color of a coarser level covering the view) and the
+/// shader's count of cut-outs to start from (the motif's cuts()). Without a planet under the motif (the add-on's plan
+/// with one starts at its handoff level).
 #[derive(Clone, Debug)]
-pub struct Plan {
+pub struct Plan<M: Motif<World> = CubeStars> {
     pub n: i64,
     pub rho: f64,
     pub kappa: f64,
@@ -513,19 +651,27 @@ pub struct Plan {
     pub first: i64,
     /// The color under the levels drawn, sRGB.
     pub base: Color,
-    /// The count of cut-outs above the levels drawn (0: the stars cut nothing).
+    /// The count of cut-outs above the levels drawn, mod 2 (the stars cut nothing: 0).
     pub base_cuts: i64,
     pub on_planet: bool,
     /// The levels drawn, coarse to fine.
     pub levels: Vec<usize>,
-    pub data: Vec<StarLevel>,
-    pub corner_data: Vec<StarLevel>,
+    pub data: Vec<M::Level>,
+    pub corner_data: Vec<M::Level>,
 }
 
-impl Plan {
-    /// The plan for a camera at map point `camera` (pixel_angle: radians a pixel spans; clip_end: how far the view
-    /// reaches). None where the add-on raises: a view that is no number or is past a float's range, no finest level.
+impl Plan<CubeStars> {
+    /// The stars' plan for a camera at map point `camera` (pixel_angle: radians a pixel spans; clip_end: how far the
+    /// view reaches). None where the add-on raises: a view that is no number or is past a float's range, no finest
+    /// level.
     pub fn new(world: &mut World, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<Plan> {
+        Self::with_motif(world, camera, pixel_angle, clip_end)
+    }
+}
+
+impl<M: Motif<World>> Plan<M> {
+    /// The plan of the motif M for a camera at map point `camera` (as [`Plan::new`]).
+    pub fn with_motif(world: &mut World, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<Plan<M>> {
         let normal = world.normal();
         let height = world_math::height(world, camera);
         let radius = if world.n < 1000 { ldexp(world.rho, world.n) } else { f64::INFINITY };
@@ -589,10 +735,10 @@ impl Plan {
                 least = Some(footprint);
             }
         }
-        let first_level = CubeStars::FIRST_LEVEL;
+        let first_level = M::first_level();
         let finest = match least {
             Some(footprint) => {
-                let level = world.n as f64 + LEVEL_SHIFT as f64 + (CubeStars::FINEST_FOOTPRINT / footprint).log2();
+                let level = world.n as f64 + LEVEL_SHIFT as f64 + (M::finest_footprint() / footprint).log2();
                 if !level.is_finite() {
                     return None;
                 }
@@ -604,18 +750,18 @@ impl Plan {
         // Levels with cells under FINE_CELLS times the finest's are drawn in plain float32 (paintFine() in the shader)
         let fine_from = finest - FINE_LEVELS;
         // Coarse to fine: walk up from the finest until a level covers the view
-        let (mut base, mut base_cuts, mut per_pixel) = (CubeStars::base(), 0i64, Vec::new());
+        let (mut base, mut base_cuts, mut per_pixel) = (M::base(), 0i64, Vec::new());
         let covers = dyadic(COARSE) * float_rational(extent)?;
         let mut level = finest;
         while level >= first_level {
             let l = level as usize;
             if world.cell(l) >= covers {
-                match uniform(world, l, extent)? {
+                match M::uniform(world, l, extent)? {
                     Uniform::Mixed => per_pixel.push(l),
                     Uniform::Uncut => {}
                     Uniform::Color(color) => {
                         base = color;
-                        base_cuts = i64::from(CubeStars::cuts(world, l)) % 2;
+                        base_cuts = i64::from(M::cuts(world, l)?) % 2;
                         break;
                     }
                 }
@@ -628,8 +774,8 @@ impl Plan {
             level -= 1;
         }
         per_pixel.reverse();
-        let data = per_pixel.iter().map(|l| level_data(world, *l)).collect();
-        let corner_data = per_pixel.iter().map(|l| CubeStars::corner_level_data(*l)).collect();
+        let data = per_pixel.iter().map(|l| M::level_data(world, *l)).collect::<Option<Vec<_>>>()?;
+        let corner_data = per_pixel.iter().map(|l| M::corner_level_data(*l)).collect::<Option<Vec<_>>>()?;
         Some(Plan {
             n: world.n,
             rho: world.rho,
@@ -709,7 +855,7 @@ pub struct Frame {
 
 /// The sphere buffer's rows for a frame, 26 of 4 in [`SPHERE_ROWS`]' order, as float32 (clamped to fit): the
 /// planet's rows are as without a planet.
-pub fn sphere_rows(plan: &Plan, frame: &Frame) -> Vec<[f32; 4]> {
+pub fn sphere_rows<M: Motif<World>>(plan: &Plan<M>, frame: &Frame) -> Vec<[f32; 4]> {
     let c = |v: V3| [clamp32(v[0]), clamp32(v[1]), clamp32(v[2]), 0.0];
     let base = srgb_to_linear(plan.base);
     let mut rows: Vec<[f64; 4]> = vec![
@@ -735,7 +881,7 @@ pub fn sphere_rows(plan: &Plan, frame: &Frame) -> Vec<[f32; 4]> {
 /// MAX_LEVELS levels with zeros): first kappa, the reference's dz~ to the level's cells, from the anchor and from the
 /// corner (signed: the cube's chart measures from the face's corner, against the axes), then the motif's. None for a
 /// level whose kappa is past a float's range (the add-on raises).
-pub fn level_buffer(plan: &Plan) -> Option<Vec<[f32; 4]>> {
+pub fn level_buffer<M: Motif<World>>(plan: &Plan<M>) -> Option<Vec<[f32; 4]>> {
     let (anchor, corner) = (&plan.charts.anchor, &plan.charts.corner);
     let mut out = Vec::with_capacity(plan.levels.len() * LEVEL_ROWS);
     for (level, data) in plan.levels.iter().zip(&plan.data) {
@@ -743,7 +889,7 @@ pub fn level_buffer(plan: &Plan) -> Option<Vec<[f32; 4]>> {
             let k = ldexp(1.0, reference.e_delta + *level as i64);
             k.is_finite().then(|| CHART_SIGN as f64 * k)
         };
-        let rows = CubeStars::level_rows(data, kappa(anchor)?, kappa(corner)?, *level as i64 >= plan.fine_from);
+        let rows = M::level_rows(data, kappa(anchor)?, kappa(corner)?, *level as i64 >= plan.fine_from);
         for k in 0..LEVEL_ROWS {
             out.push(row32(rows.get(k).copied().unwrap_or([0.0; 4])));
         }

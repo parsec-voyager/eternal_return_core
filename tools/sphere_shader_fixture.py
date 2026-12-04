@@ -1,12 +1,18 @@
-"""The uniforms godot/tests/sphere_shader_check.gd draws godot/sphere.gdshader (the cube's) and godot/sphere_ico.gdshader
-(the icosahedron's) with: a few views of a sphere map of each layout, each one's rows exactly as the add-on fills its
-shader's uniform buffers for it (sphere.py's Plan, values_buffer() and level_buffer(), run here without Blender), so the
-Godot shaders are checked on the add-on's own numbers, and the engine's port of the plan has them to compare its own with.
+"""The uniforms godot/tests/sphere_shader_check.gd draws each layout's shader for each motif with (godot/sphere.gdshader,
+the cube's stars; sphere_ico.gdshader, the icosahedron's; sphere_carpet.gdshader, the cube's binary carpet;
+sphere_gasket.gdshader, the icosahedron's Sierpinski globe): a few views of a sphere map of each, each one's rows exactly
+as the add-on fills its shader's uniform buffers for it (sphere.py's Plan, values_buffer() and level_buffer(), run here
+without Blender), so the Godot shaders are checked on the add-on's own numbers, and the engine's port of the plan has
+them to compare its own with.
 
     <Blender's Python> tools/sphere_shader_fixture.py <the add-on's inner eternal_return folder> \
         > godot/tests/sphere_shader_fixture.json
     <Blender's Python> tools/sphere_shader_fixture.py <the add-on's inner eternal_return folder> ico \
         > godot/tests/sphere_ico_shader_fixture.json
+    <Blender's Python> tools/sphere_shader_fixture.py <the add-on's inner eternal_return folder> carpet \
+        > godot/tests/sphere_carpet_shader_fixture.json
+    <Blender's Python> tools/sphere_shader_fixture.py <the add-on's inner eternal_return folder> gasket \
+        > godot/tests/sphere_gasket_shader_fixture.json
 
 (Blender's Python for its numpy: /Applications/Blender.app/Contents/Resources/<version>/python/bin/python3.x.)
 
@@ -15,8 +21,9 @@ a level); "fold", World.G by rows; and the camera the rows were made for, the ma
 the sphere) being the world's: its place "camera", the way it "looks", its "up", its vertical field of view "fov"
 (degrees), its picture's "height" (pixels), which the plan's finest level follows, and its clip end "far"; the sphere's
 "radius" (map units; none where it has no float); and "plan", what the add-on's plan was made of and came to (an
-icosahedron's: its "layout", its anchor's "face" and its weights as the "anchor"). The icosahedron's views' names start
-with ico_, so their pictures are apart from the cube's.
+icosahedron's: its "layout", its anchor's "face" and its weights as the "anchor"; a Sierpinski motif's: its "motif",
+the stars' saying none). The views' names start with their fixture's word (ico_, carpet_, gasket_; the cube's stars'
+none), so their pictures are apart.
 tools/sphere_shader_reference.py draws the same views with the add-on's own shader, for the check to compare with.
 """
 
@@ -29,10 +36,15 @@ import numpy as np
 sys.path.insert(0, sys.argv[1])
 import sphere  # noqa: E402
 import sphere_ico  # noqa: E402
+import sphere_sierpinski  # noqa: E402
 
 FOV = 75.0
 HEIGHT = 540
 SUN = (0.35, -0.45, 0.82)
+# The fixture's word (its views' names' start): the cube's stars have none
+WORD = {"cube": "", "ico": "ico_", "carpet": "carpet_", "gasket": "gasket_"}
+# The motif drawn (Sierpinski's on both layouts: the carpet's or the gasket's by the world's)
+SIERPINSKI = False
 
 
 def unit(v):
@@ -43,9 +55,14 @@ def unit(v):
 def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0, face=None):
     """A view of World(n, anchor, rho) (with a face, the icosahedron's IcoWorld(n, (face, anchor), rho)) from
     height_units map units over the anchor's point (back map units back along the way it looks), looking tilt degrees
-    below the horizon there, heading degrees around the normal"""
+    below the horizon there, heading degrees around the normal; of the stars, or with SIERPINSKI the layout's
+    Sierpinski motif"""
     ico = face is not None
     world = sphere_ico.IcoWorld(n, (tuple(face), anchor), rho) if ico else sphere.World(n, anchor, rho)
+    if SIERPINSKI:
+        motif = sphere_sierpinski.GASKET if ico else sphere_sierpinski.CARPET
+    else:
+        motif = sphere_ico.STARS if ico else sphere.CUBE_STARS
     normal = world.normal()
     east = unit(np.cross(normal, (0.0, 0.0, 1.0) if abs(normal[2]) < 0.9 else (0.0, 1.0, 0.0)))
     north = np.cross(east, normal)
@@ -57,7 +74,7 @@ def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0, face=None)
     radius = rho * world.N if n < 1000 else math.inf
     clip_end = 1.0e4 * max(height_units, 1.0)
     pixel_angle = 2.0 * math.tan(math.radians(FOV) / 2.0) / HEIGHT
-    plan = sphere.Plan(world, camera, pixel_angle, clip_end, sphere_ico.STARS if ico else sphere.CUBE_STARS)
+    plan = sphere.Plan(world, camera, pixel_angle, clip_end, motif)
     rows = {name: (0.0, 0.0, 0.0, 0.0) for name in sphere.SPHERE_ROWS}
     rows.update({
         "uCamera": (*camera, world.kappa),
@@ -92,6 +109,8 @@ def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0, face=None)
             "fine_from": plan.fine_from, "newton": list(plan.newton)}
     if ico:
         made.update(layout=sphere_ico.LAYOUT, face=list(face))
+    if SIERPINSKI:
+        made.update(motif=motif.name)
     return {
         "name": name,
         "rows": [row32(rows[name]) for name in sphere.SPHERE_ROWS],
@@ -110,7 +129,7 @@ def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0, face=None)
 
 def ico_views():
     """The icosahedron's views, on the face of the first three corners (sphere_chart.ICO_FACES' first), its weights on
-    them summing to N"""
+    them summing to N (the gasket's from the same places as the stars')"""
     N20, N30, N200 = 1 << 20, 1 << 30, 1 << 200
     face = (0, 1, 2)
     return [
@@ -134,8 +153,14 @@ def ico_views():
 
 
 def main():
-    if sys.argv[2:3] == ["ico"]:
+    global SIERPINSKI
+    which = (sys.argv[2:3] or ["cube"])[0]
+    SIERPINSKI = which in ("carpet", "gasket")
+    if which in ("ico", "gasket"):
         views = ico_views()
+        # (the gasket's views named as the icosahedron's stars', their word swapped)
+        for v in views:
+            v["name"] = WORD[which] + v["name"][len("ico_"):]
         sys.stdout.write('{"views": [\n' + ",\n".join(json.dumps(v) for v in views) + "\n]}\n")
         return
     N20, N30, N200 = 1 << 20, 1 << 30, 1 << 200
@@ -153,6 +178,8 @@ def main():
         # 2^200 units deep, where 1 / R is below any float32: the sphere flat under the view, its numbers all scaled
         view("deep", 200, [N200 // 3 + 5, -N200, N200 // 5], 1.0, 3.0, 35.0, 110.0),
     ]
+    for v in views:
+        v["name"] = WORD[which] + v["name"]
     # A view a line
     sys.stdout.write('{"views": [\n' + ",\n".join(json.dumps(v) for v in views) + "\n]}\n")
 

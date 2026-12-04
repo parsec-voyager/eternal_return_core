@@ -26,10 +26,10 @@
 use crate::numbers::{float_rational, int_float, ldexp};
 use crate::sphere_chart::{self as chart, Complex, IcoCharts, IcoReference, M3, V3, ICO_FOLD_STEPS, ICO_WALLS, ROOT3_HALF};
 use crate::sphere_plan::{
-    self as plan, fraction_float, nan_max, py_max, py_min, row32, Frame, Side, StarDefines, COARSE, FINE_LEVELS, FINEST_PIXELS, GPU_NEWTON,
-    GPU_TERMS, MAX_LEVELS, NEWTON_ERROR, RING,
+    self as plan, fraction_float, nan_max, py_max, py_min, row32, view_bucket, Frame, Motif, Side, StarDefines, COARSE, FINE_LEVELS,
+    FINEST_PIXELS, GPU_NEWTON, GPU_TERMS, MAX_LEVELS, NEWTON_ERROR, RING,
 };
-use crate::sphere_sierpinski::{words, Color, Gasket, Uniform};
+use crate::sphere_sierpinski::{words, Color, Gasket, GasketLevel, Uniform};
 use crate::sphere_world::{round_half_even, view_power, GUESS_GROWTH, GUESS_SLACK, GUESS_TRIES};
 use dashu::base::{BitTest, DivRemEuclid, UnsignedAbs};
 use dashu::integer::{IBig, UBig};
@@ -636,11 +636,7 @@ pub fn corner_level_data(level: usize) -> IcoLevel {
 /// [`uniform_exact`] for the view's extent rounded up to a power of 2 (bigger is safe: a level one color over a bigger
 /// square is one color over a smaller one). None for an extent that is no number, or past a float's range.
 pub fn uniform(world: &IcoWorld, level: usize, extent: f64) -> Option<Uniform> {
-    let bucket = py_max(extent, 1e-300).log2().ceil();
-    if !bucket.is_finite() {
-        return None;
-    }
-    uniform_exact(world, level, ldexp(1.0, bucket as i64))
+    uniform_exact(world, level, view_bucket(extent)?)
 }
 
 /// Whether a level is one color over the view, every offset up to `extent` units from the folded anchor: Mixed if an
@@ -761,6 +757,7 @@ pub struct IcoStarDefines {
 /// The icosahedron's star motif, as a motif for the plan and the shader: its name and layout, the coarsest level with
 /// anything on it, the color under every level, the most cells a pixel spans at the finest level drawn, and the
 /// functions below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IcoStars;
 
 impl IcoStars {
@@ -824,6 +821,90 @@ impl IcoStars {
     }
 }
 
+impl Motif<IcoWorld> for IcoStars {
+    type Level = IcoLevel;
+
+    fn name() -> &'static str {
+        IcoStars::NAME
+    }
+
+    fn first_level() -> i64 {
+        IcoStars::FIRST_LEVEL
+    }
+
+    fn finest_footprint() -> f64 {
+        IcoStars::FINEST_FOOTPRINT
+    }
+
+    fn base() -> Color {
+        plan::palette().floor
+    }
+
+    fn level_data(world: &IcoWorld, level: usize) -> Option<IcoLevel> {
+        level_data_exact(world, level)
+    }
+
+    fn corner_level_data(level: usize) -> Option<IcoLevel> {
+        Some(corner_level_data(level))
+    }
+
+    fn level_rows(data: &IcoLevel, kappa_anchor: f64, kappa_corner: f64, fine: bool) -> Vec<[f64; 4]> {
+        IcoStars::level_rows(data, kappa_anchor, kappa_corner, fine).to_vec()
+    }
+
+    fn uniform(world: &IcoWorld, level: usize, extent: f64) -> Option<Uniform> {
+        uniform(world, level, extent)
+    }
+
+    /// The stars cut nothing out.
+    fn cuts(_world: &IcoWorld, _level: usize) -> Option<u8> {
+        Some(0)
+    }
+}
+
+/// The icosahedron's Sierpinski globe ([`crate::sphere_sierpinski`]'s) at the folded anchor (N - i - j, i, j).
+impl Motif<IcoWorld> for Gasket {
+    type Level = GasketLevel;
+
+    fn name() -> &'static str {
+        Gasket::NAME
+    }
+
+    fn first_level() -> i64 {
+        Gasket::FIRST_LEVEL
+    }
+
+    fn finest_footprint() -> f64 {
+        Gasket::FINEST_FOOTPRINT
+    }
+
+    fn base() -> Color {
+        Gasket::BASE
+    }
+
+    fn level_data(world: &IcoWorld, level: usize) -> Option<GasketLevel> {
+        Gasket::level_data(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?)
+    }
+
+    fn corner_level_data(level: usize) -> Option<GasketLevel> {
+        Some(Gasket::corner_level_data(i64::try_from(level).ok()?))
+    }
+
+    fn level_rows(data: &GasketLevel, kappa_anchor: f64, kappa_corner: f64, _fine: bool) -> Vec<[f64; 4]> {
+        Gasket::level_rows(data, kappa_anchor, kappa_corner).to_vec()
+    }
+
+    fn uniform(world: &IcoWorld, level: usize, extent: f64) -> Option<Uniform> {
+        let extent = float_rational(view_bucket(extent)?)?;
+        Gasket::uniform(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?, &extent)
+    }
+
+    /// The gasket counts no cut-outs: a cut-out's brightness is its triangle's orientation.
+    fn cuts(world: &IcoWorld, level: usize) -> Option<u8> {
+        Some(Gasket::cuts(world.n, &world.folded[1], &world.folded[2], i64::try_from(level).ok()?))
+    }
+}
+
 // ----- the plan -----
 
 /// The fewest Newton steps the GPU's inverse of the chart's series needs for the folded offsets `mf` (the view's
@@ -846,12 +927,13 @@ pub fn newton_steps(reference: &IcoReference, mf: &[V3]) -> usize {
     GPU_NEWTON
 }
 
-/// What a frame draws of the stars on the icosahedron, from the drone camera's place (as [`plan::Plan`]): the chart's
-/// reference at the folded anchor, scaled for the view; the walls' distances; the levels drawn per pixel, coarse to
-/// fine, each with its level data; the color under them (the motif's base, or the color of a coarser level covering
-/// the view). Without a planet under the motif.
+/// What a frame draws of a motif on the icosahedron (the stars unless said), from the drone camera's place (as
+/// [`plan::Plan`]): the chart's reference at the folded anchor, scaled for the view; the walls' distances; the levels
+/// drawn per pixel, coarse to fine, each with its level data; the color under them (the motif's base, or the color of
+/// a coarser level covering the view) and the shader's count of cut-outs to start from. Without a planet under the
+/// motif.
 #[derive(Clone, Debug)]
-pub struct IcoPlan {
+pub struct IcoPlan<M: Motif<IcoWorld> = IcoStars> {
     pub n: i64,
     pub rho: f64,
     pub kappa: f64,
@@ -874,19 +956,27 @@ pub struct IcoPlan {
     pub first: i64,
     /// The color under the levels drawn, sRGB.
     pub base: Color,
-    /// The count of cut-outs above the levels drawn (0: the stars cut nothing).
+    /// The count of cut-outs above the levels drawn, mod 2 (neither motif here counts any: 0).
     pub base_cuts: i64,
     pub on_planet: bool,
     /// The levels drawn, coarse to fine.
     pub levels: Vec<usize>,
-    pub data: Vec<IcoLevel>,
-    pub corner_data: Vec<IcoLevel>,
+    pub data: Vec<M::Level>,
+    pub corner_data: Vec<M::Level>,
 }
 
-impl IcoPlan {
-    /// The plan for a camera at map point `camera` (pixel_angle: radians a pixel spans; clip_end: how far the view
-    /// reaches). None where the add-on raises: a view that is no number or is past a float's range, no finest level.
+impl IcoPlan<IcoStars> {
+    /// The stars' plan for a camera at map point `camera` (pixel_angle: radians a pixel spans; clip_end: how far the
+    /// view reaches). None where the add-on raises: a view that is no number or is past a float's range, no finest
+    /// level.
     pub fn new(world: &mut IcoWorld, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<IcoPlan> {
+        Self::with_motif(world, camera, pixel_angle, clip_end)
+    }
+}
+
+impl<M: Motif<IcoWorld>> IcoPlan<M> {
+    /// The plan of the motif M for a camera at map point `camera` (as [`IcoPlan::new`]).
+    pub fn with_motif(world: &mut IcoWorld, camera: V3, pixel_angle: f64, clip_end: f64) -> Option<IcoPlan<M>> {
         let normal = world.normal();
         let above_sphere = height(world, camera);
         let radius = if world.n < 1000 { ldexp(world.rho, world.n) } else { f64::INFINITY };
@@ -950,10 +1040,10 @@ impl IcoPlan {
                 least = Some(footprint);
             }
         }
-        let first_level = IcoStars::FIRST_LEVEL;
+        let first_level = M::first_level();
         let finest = match least {
             Some(footprint) => {
-                let level = world.n as f64 + LEVEL_SHIFT as f64 + (IcoStars::FINEST_FOOTPRINT / footprint).log2();
+                let level = world.n as f64 + LEVEL_SHIFT as f64 + (M::finest_footprint() / footprint).log2();
                 if !level.is_finite() {
                     return None;
                 }
@@ -964,18 +1054,18 @@ impl IcoPlan {
         .max(first_level);
         let fine_from = finest - FINE_LEVELS;
         // Coarse to fine: walk up from the finest until a level covers the view
-        let (mut base, mut base_cuts, mut per_pixel) = (IcoStars::base(), 0i64, Vec::new());
+        let (mut base, mut base_cuts, mut per_pixel) = (M::base(), 0i64, Vec::new());
         let covers = plan::dyadic(COARSE) * float_rational(extent)?;
         let mut level = finest;
         while level >= first_level {
             let l = level as usize;
             if world.cell(l) >= covers {
-                match uniform(world, l, extent)? {
+                match M::uniform(world, l, extent)? {
                     Uniform::Mixed => per_pixel.push(l),
                     Uniform::Uncut => {}
                     Uniform::Color(color) => {
                         base = color;
-                        base_cuts = i64::from(IcoStars::cuts(world, l)) % 2;
+                        base_cuts = i64::from(M::cuts(world, l)?) % 2;
                         break;
                     }
                 }
@@ -988,8 +1078,8 @@ impl IcoPlan {
             level -= 1;
         }
         per_pixel.reverse();
-        let data = per_pixel.iter().map(|l| level_data_exact(world, *l)).collect::<Option<Vec<_>>>()?;
-        let corner_data = per_pixel.iter().map(|l| IcoStars::corner_level_data(*l)).collect();
+        let data = per_pixel.iter().map(|l| M::level_data(world, *l)).collect::<Option<Vec<_>>>()?;
+        let corner_data = per_pixel.iter().map(|l| M::corner_level_data(*l)).collect::<Option<Vec<_>>>()?;
         Some(IcoPlan {
             n: world.n,
             rho: world.rho,
@@ -1044,7 +1134,7 @@ pub fn fold_matrix(fold: &M3) -> [f32; 16] {
 
 /// The sphere buffer's rows for a frame, 26 of 4 in [`plan::SPHERE_ROWS`]' order, as float32 (clamped to fit): the
 /// planet's rows are as without a planet.
-pub fn sphere_rows(plan: &IcoPlan, frame: &Frame) -> Vec<[f32; 4]> {
+pub fn sphere_rows<M: Motif<IcoWorld>>(plan: &IcoPlan<M>, frame: &Frame) -> Vec<[f32; 4]> {
     let c = |v: V3| [plan::clamp32(v[0]), plan::clamp32(v[1]), plan::clamp32(v[2]), 0.0];
     let base = crate::sphere_sierpinski::srgb_to_linear(plan.base);
     let mut rows: Vec<[f64; 4]> = vec![
@@ -1069,7 +1159,7 @@ pub fn sphere_rows(plan: &IcoPlan, frame: &Frame) -> Vec<[f32; 4]> {
 /// The level buffer's rows of the levels drawn, LEVEL_ROWS of 4 a level, as float32 (the add-on's buffer pads to
 /// MAX_LEVELS levels with zeros): first kappa, the reference's dxi~ to the level's cells, from the anchor and from V,
 /// then the motif's. None for a level whose kappa is past a float's range (the add-on raises).
-pub fn level_buffer(plan: &IcoPlan) -> Option<Vec<[f32; 4]>> {
+pub fn level_buffer<M: Motif<IcoWorld>>(plan: &IcoPlan<M>) -> Option<Vec<[f32; 4]>> {
     let (anchor, corner) = (&plan.charts.anchor, &plan.charts.corner);
     let mut out = Vec::with_capacity(plan.levels.len() * LEVEL_ROWS);
     for (level, data) in plan.levels.iter().zip(&plan.data) {
@@ -1077,8 +1167,9 @@ pub fn level_buffer(plan: &IcoPlan) -> Option<Vec<[f32; 4]>> {
             let k = ldexp(1.0, reference.e_delta + *level as i64);
             k.is_finite().then(|| CHART_SIGN as f64 * k)
         };
-        for row in IcoStars::level_rows(data, kappa(anchor)?, kappa(corner)?, *level as i64 >= plan.fine_from) {
-            out.push(row32(row));
+        let rows = M::level_rows(data, kappa(anchor)?, kappa(corner)?, *level as i64 >= plan.fine_from);
+        for k in 0..LEVEL_ROWS {
+            out.push(row32(rows.get(k).copied().unwrap_or([0.0; 4])));
         }
     }
     Some(out)

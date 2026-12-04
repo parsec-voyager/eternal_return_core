@@ -288,6 +288,7 @@ pub struct CarpetLevel {
 
 /// The cube's binary carpet (see the module's words), for a sphere map's plan and its shader: level ell's cells are
 /// 2N / 2^ell units, and its pattern's index (its color's) is ell - 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Carpet;
 
 impl Carpet {
@@ -420,6 +421,7 @@ pub struct GasketLevel {
 /// triangles are N / 2^ell units on a side, and its pattern's index is ell. Places are in skew coordinates (I, J,
 /// and I + J, of which a triangle's height is 1): the middle lines of a level's triangles are where any of them is
 /// k + 1/2, and a triangle points as its face does where I + J's cell is I's plus J's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gasket;
 
 impl Gasket {
