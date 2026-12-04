@@ -14,8 +14,9 @@
 //! trimmed or re-rooted, and with them the grid the giant levels' tint finds a point's tiles by ([`Kept::index`]).
 //!
 //! The roots, tiles and re-rooting are whole numbers, the add-on's to the last digit (which tile a face is re-rooted
-//! at too). The places are the coefficients times the ring's basis, summed left to right: the add-on's to a last
-//! bit (its numpy hands that product to a BLAS, whose order is its own).
+//! at too). The places are the coefficients times the ring's basis, summed in numpy's order ([`places`]): the
+//! add-on's to the bit in all but about 1 of 5,000 (its numpy hands that product to a BLAS, whose kernel sums a few
+//! rows another way).
 
 use crate::chart::{Chart, V3};
 use crate::faces::Faces;
@@ -114,9 +115,18 @@ pub struct In<'a> {
     pub rho: f64,
 }
 
-/// Each tile's place from its face's root as floats: its coefficients times the ring's basis powers' x and y
-fn places(rule: &Rule, coef: &[i64]) -> Vec<[f64; 2]> {
-    let dot = |c: &[i64], basis: &[f64; 4]| c[0] as f64 * basis[0] + c[1] as f64 * basis[1] + c[2] as f64 * basis[2] + c[3] as f64 * basis[3];
+/// Each tile's place from its face's root as floats: its four coefficients times the ring's basis powers' x and y,
+/// summed as two interleaved fused pairs (the even terms, then the odd, added). That is the order of the add-on's
+/// numpy matrix product on the macOS its vectors are recorded on (found, not guessed: every place of a recorded
+/// level is the same to the last bit), and the engine's only one: a Darb-i Imam bar lies along its face's side to
+/// the last digit, and whether its clip keeps a corner twice there is decided by those last bits. Shared by the
+/// kept levels and the bars' builds ([`crate::sub_floor`]).
+pub(crate) fn places(rule: &Rule, coef: &[i64]) -> Vec<[f64; 2]> {
+    let dot = |c: &[i64], basis: &[f64; 4]| {
+        let even = (c[2] as f64).mul_add(basis[2], c[0] as f64 * basis[0]);
+        let odd = (c[3] as f64).mul_add(basis[3], c[1] as f64 * basis[1]);
+        even + odd
+    };
     coef.chunks_exact(4).map(|c| [dot(c, &rule.basis_x), dot(c, &rule.basis_y)]).collect()
 }
 

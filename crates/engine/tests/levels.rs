@@ -27,44 +27,35 @@ fn map_of<'a>(map: &'a SubMap, chart: &'a Chart<'a>) -> Map<'a> {
 /// A store's level as the recorder lists it: its world, tiles, window, hash, and hash whatever its tiles' order
 type Row = (String, usize, u64, u64, u64);
 
-/// How far a window may be off the Python's where it isn't its to the bit (a share of it), in a run that has had a
-/// level of MAX_TILES and before.
+/// Windows are the Python's to the bit, in a run that has had a level of MAX_TILES too.
 ///
 /// A level that keeps MAX_TILES keeps the nearest, sorted by how far they are, and says it covers as far as the
 /// nearest left out: distances worked out from each tile's place from its root, the sum of four coefficients times
 /// the ring's basis. Before a level is re-rooted its coefficients are up to COEF_LIMIT times the loop factor (some
 /// 1e13 on the Darb-i Imam torus), the four terms cancel down to the hundreds of tiles the window is across, and
-/// what's left is good to a few thousandths of a tile, in the Python (numpy's product, its BLAS's order) and here
-/// (left to right) alike, each with its own rounding. So such a level's window is a few millionths off the
-/// Python's (the Python's own kernel, given places summed left to right, says this one's to the bit), tiles as far
-/// as each other to that rounding come in another order (the same tiles: held by a hash that doesn't mind their
-/// order), and the levels cut from it are the same again, in its order, holding no further than it does.
-const WINDOW_NEAR: f64 = 1e-12;
-const WINDOW_CAPPED: f64 = 1e-4;
+/// what's left is good to a few thousandths of a tile: the last bit of the sum's order shows (a window was a few
+/// millionths off the Python's when the places were summed left to right). With the places summed in numpy's order
+/// (kept.rs) every window is the Python's to the bit; what still differs, in about 1 of 5,000 places (kept.rs's
+/// test), is the order a few capped levels' tiles come in (the same tiles, held by a hash that doesn't mind their
+/// order), and the levels cut from them are the same again, in their order, holding no further than it does. Levels
+/// whose tiles come in another order are held to at most one in REORDERED_SHARE (10 in 46,623 now).
+const REORDERED_SHARE: usize = 1000;
 
-/// What's been held so far: windows to the bit and within WINDOW_NEAR, levels' tiles in the Python's order and in
-/// another, and whether this run has had a level of MAX_TILES
+/// What's been held so far: windows to the bit, levels' tiles in the Python's order and in another, and whether this
+/// run has had a level of MAX_TILES
 #[derive(Default)]
 struct Held {
     exact: Cell<usize>,
-    near: Cell<usize>,
     ordered: Cell<usize>,
     reordered: Cell<usize>,
     capped: Cell<bool>,
-    worst: Cell<f64>,
 }
 
 impl Held {
-    /// Whether a window is the Python's: to the bit, or as near as the run allows
+    /// Whether a window is the Python's: to the bit
     fn window_same(&self, got: u64, wanted: u64) -> bool {
-        if got == wanted {
-            self.exact.set(self.exact.get() + 1);
-            return true;
-        }
-        let (got, wanted) = (f64::from_bits(got), f64::from_bits(wanted));
-        self.near.set(self.near.get() + 1);
-        self.worst.set(self.worst.get().max((got - wanted).abs() / wanted.abs()));
-        (got - wanted).abs() <= if self.capped.get() { WINDOW_CAPPED } else { WINDOW_NEAR } * wanted.abs()
+        self.exact.set(self.exact.get() + 1);
+        got == wanted
     }
 
     /// Whether a level's tiles are the Python's: by the hash of them in order, or once the run has had a level of
@@ -201,16 +192,13 @@ fn the_kept_levels_are_pythons_ask_by_ask() {
         }
     }
     println!(
-        "{asks} asks, {cut} levels cut or changed, {rebased} made another world's, {kept_copies} copies kept; kept_levels {shallow} shallow, {deep} deep; {points} points below; windows {} to the bit, {} near (worst {:e}); levels' tiles {} in the Python's order, {} in another",
+        "{asks} asks, {cut} levels cut or changed, {rebased} made another world's, {kept_copies} copies kept; kept_levels {shallow} shallow, {deep} deep; {points} points below; windows {} to the bit; levels' tiles {} in the Python's order, {} in another",
         held.exact.get(),
-        held.near.get(),
-        held.worst.get(),
         held.ordered.get(),
         held.reordered.get()
     );
-    assert!(held.reordered.get() * 100 <= held.ordered.get(), "{} levels' tiles in another order", held.reordered.get());
+    assert!(held.reordered.get() * REORDERED_SHARE <= held.ordered.get(), "{} levels' tiles in another order", held.reordered.get());
     assert!(asks >= 150 && cut >= 2000 && rebased >= 6 && kept_copies >= 6 && shallow >= 4 && deep >= 12);
-    assert!(held.near.get() * 100 <= held.exact.get(), "{} windows a rounding off, {} to the bit", held.near.get(), held.exact.get());
     assert!(points >= 30);
 }
 

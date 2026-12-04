@@ -16,6 +16,7 @@ use crate::cell_floor::{BuildAsk, BuildConstants, record};
 use crate::cells::{BarsAsk, Floor, bars_floor};
 use crate::centers::centers;
 use crate::keep::{self, FLOAT_N};
+use crate::kept::places;
 use crate::levels::{Here, Levels, Map, SLACK, TRIM_MIN, apart, under};
 use crate::motif::{LevelBars, Motif};
 use crate::numbers::quotient;
@@ -27,22 +28,6 @@ use std::collections::BTreeMap;
 
 fn borrowed(all: &[LevelBars]) -> Vec<Bars<'_>> {
     all.iter().map(LevelBars::borrowed).collect()
-}
-
-/// Each tile's place from its face's root as the bars take it: its four coefficients times the ring's basis powers'
-/// x and y, the four products summed as two interleaved fused sums (the even terms, then the odd, added). That is the
-/// order of the add-on's numpy matrix product on the macOS its vectors are recorded on (found, not guessed: every
-/// place of a recorded level is the same to the last bit); [`crate::kept::Kept::rel`], the level's own, sums left to
-/// right and is a last bit off it in a share of the places. It matters here: a Darb-i Imam bar lies along its face's
-/// side to the last digit, and whether its clip keeps a corner twice there is decided by those last bits (the
-/// recorded builds come out with a few bars of one corner more, or fewer, otherwise).
-fn bar_places(rule: &Rule, coef: &[i64]) -> Vec<f64> {
-    let dot = |c: &[i64], basis: &[f64; 4]| {
-        let even = (c[2] as f64).mul_add(basis[2], c[0] as f64 * basis[0]);
-        let odd = (c[3] as f64).mul_add(basis[3], c[1] as f64 * basis[1]);
-        even + odd
-    };
-    coef.chunks_exact(4).flat_map(|c| [dot(c, &rule.basis_x), dot(c, &rule.basis_y)]).collect()
 }
 
 /// What a rule's levels are drawn with: its tables (the kinds in order, each turn and mirroring's matrix, each
@@ -136,7 +121,7 @@ pub fn build(map: &BuildMap, levels: &Levels, here: &Here, below: &Below, ask: &
     let kind: Vec<i64> = level.tiles.kind.iter().map(|&k| k as i64).collect();
     let rot: Vec<i64> = level.tiles.rot.iter().map(|&r| r as i64).collect();
     let mirror: Vec<u8> = level.tiles.mirror.iter().map(|&b| b as u8).collect();
-    let rel = bar_places(rule, &level.tiles.coef);
+    let rel: Vec<f64> = places(rule, &level.tiles.coef).into_iter().flatten().collect();
     let (ev_x, ev_y, sigma, sigma_hi, twist) = (of_face(&frames.ev_x), of_face(&frames.ev_y), of_face(&frames.sigma), of_face(&frames.sigma_hi), of_face(map.twist));
     debug_assert_eq!(rel.len(), 2 * count);
     let tiles = Tiles {

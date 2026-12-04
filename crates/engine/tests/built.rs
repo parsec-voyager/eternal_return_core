@@ -15,9 +15,10 @@
 //!
 //! What the build is given matters to the last bit, and this test says what it learned: a tile's place from its face's
 //! root is its four coefficients times the ring's basis, and the add-on's numpy sums them in an order of its own (two
-//! interleaved fused sums: sub_floor::bar_places), not left to right as `Kept::rel` does. A Darb-i Imam bar lies along
-//! its face's side to the last digit, and whether its clip keeps a corner twice there depends on that last bit: with
-//! the sum left to right, 16 bars of the first torus build had a corner more.
+//! interleaved fused sums: kept::places, the engine's one order). A Darb-i Imam bar lies along its face's side to the
+//! last digit, and whether its clip keeps a corner twice there depends on that last bit: with the sum left to right,
+//! 16 bars of the first torus build had a corner more. (The numbers above are the same as when the build had its own
+//! sum and the kept levels' was left to right: the build took its places from the coefficients either way.)
 
 mod common;
 #[path = "common/sub_map.rs"]

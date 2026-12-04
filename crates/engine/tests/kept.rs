@@ -28,7 +28,9 @@ fn ints(value: &Value) -> Vec<i64> {
 }
 
 /// A level held against the Python's after a step: its d, scale, roots and tiles to the last digit, its places to
-/// a few last bits (numpy's product of the coefficients and the basis is its BLAS's, whose order isn't ours)
+/// a last bit of the coefficients' size (the places are summed in numpy's order, kept.rs's `places`: 24,040 places
+/// of the vectors, 23,989 to the bit and the other 51, all of an x, off by 0.34 of that at most; the BLAS's own
+/// kernel sums a few rows another way, which no one fixed order of the four products reproduces)
 fn same(level: &Kept, wanted: &Value, what: &str) -> usize {
     assert_eq!(level.d, wanted["d"].as_i64().unwrap(), "{what}: d");
     assert_eq!(level.scale.to_bits(), wanted["scale"].as_u64().unwrap(), "{what}: scale");
@@ -51,7 +53,7 @@ fn same(level: &Kept, wanted: &Value, what: &str) -> usize {
         for k in 0..2 {
             let (got, want) = (place[k], rel[2 * t + k]);
             let size = level.tiles.coef[4 * t..4 * t + 4].iter().map(|c| c.unsigned_abs() as f64).sum::<f64>().max(1.0);
-            assert!((got - want).abs() <= 4.0 * f64::EPSILON * size, "{what}: tile {t}'s place: {got} for {want}");
+            assert!((got - want).abs() <= f64::EPSILON * size, "{what}: tile {t}'s place: {got} for {want}");
         }
     }
     level.tiles.len()
