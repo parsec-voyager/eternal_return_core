@@ -1,10 +1,12 @@
-"""The uniforms godot/tests/sphere_shader_check.gd draws godot/sphere.gdshader with: a few views of a sphere map, each
-one's rows exactly as the add-on fills its shader's uniform buffers for it (sphere.py's Plan, values_buffer() and
-level_buffer(), run here without Blender), so the Godot shader is checked on the add-on's own numbers, and the engine's
-port of the plan has them to compare its own with.
+"""The uniforms godot/tests/sphere_shader_check.gd draws godot/sphere.gdshader (the cube's) and godot/sphere_ico.gdshader
+(the icosahedron's) with: a few views of a sphere map of each layout, each one's rows exactly as the add-on fills its
+shader's uniform buffers for it (sphere.py's Plan, values_buffer() and level_buffer(), run here without Blender), so the
+Godot shaders are checked on the add-on's own numbers, and the engine's port of the plan has them to compare its own with.
 
     <Blender's Python> tools/sphere_shader_fixture.py <the add-on's inner eternal_return folder> \
         > godot/tests/sphere_shader_fixture.json
+    <Blender's Python> tools/sphere_shader_fixture.py <the add-on's inner eternal_return folder> ico \
+        > godot/tests/sphere_ico_shader_fixture.json
 
 (Blender's Python for its numpy: /Applications/Blender.app/Contents/Resources/<version>/python/bin/python3.x.)
 
@@ -12,7 +14,9 @@ A view: its name; "rows", values_buffer()'s SPHERE_ROWS; "levels", level_buffer(
 a level); "fold", World.G by rows; and the camera the rows were made for, the map's axes and origin (the anchor's point on
 the sphere) being the world's: its place "camera", the way it "looks", its "up", its vertical field of view "fov"
 (degrees), its picture's "height" (pixels), which the plan's finest level follows, and its clip end "far"; the sphere's
-"radius" (map units; none where it has no float); and "plan", what the add-on's plan was made of and came to.
+"radius" (map units; none where it has no float); and "plan", what the add-on's plan was made of and came to (an
+icosahedron's: its "layout", its anchor's "face" and its weights as the "anchor"). The icosahedron's views' names start
+with ico_, so their pictures are apart from the cube's.
 tools/sphere_shader_reference.py draws the same views with the add-on's own shader, for the check to compare with.
 """
 
@@ -24,6 +28,7 @@ import numpy as np
 
 sys.path.insert(0, sys.argv[1])
 import sphere  # noqa: E402
+import sphere_ico  # noqa: E402
 
 FOV = 75.0
 HEIGHT = 540
@@ -35,10 +40,12 @@ def unit(v):
     return v / np.linalg.norm(v)
 
 
-def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0):
-    """A view of World(n, anchor, rho) from height_units map units over the anchor's point (back map units back along
-    the way it looks), looking tilt degrees below the horizon there, heading degrees around the normal"""
-    world = sphere.World(n, anchor, rho)
+def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0, face=None):
+    """A view of World(n, anchor, rho) (with a face, the icosahedron's IcoWorld(n, (face, anchor), rho)) from
+    height_units map units over the anchor's point (back map units back along the way it looks), looking tilt degrees
+    below the horizon there, heading degrees around the normal"""
+    ico = face is not None
+    world = sphere_ico.IcoWorld(n, (tuple(face), anchor), rho) if ico else sphere.World(n, anchor, rho)
     normal = world.normal()
     east = unit(np.cross(normal, (0.0, 0.0, 1.0) if abs(normal[2]) < 0.9 else (0.0, 1.0, 0.0)))
     north = np.cross(east, normal)
@@ -50,7 +57,7 @@ def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0):
     radius = rho * world.N if n < 1000 else math.inf
     clip_end = 1.0e4 * max(height_units, 1.0)
     pixel_angle = 2.0 * math.tan(math.radians(FOV) / 2.0) / HEIGHT
-    plan = sphere.Plan(world, camera, pixel_angle, clip_end, sphere.CUBE_STARS)
+    plan = sphere.Plan(world, camera, pixel_angle, clip_end, sphere_ico.STARS if ico else sphere.CUBE_STARS)
     rows = {name: (0.0, 0.0, 0.0, 0.0) for name in sphere.SPHERE_ROWS}
     rows.update({
         "uCamera": (*camera, world.kappa),
@@ -81,6 +88,10 @@ def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0):
     def row32(row):
         return [float(np.float32(sphere.clamp32(v))) for v in row]
 
+    made = {"n": n, "anchor": [str(c) for c in anchor], "rho": rho, "levels": plan.levels, "finest": plan.finest,
+            "fine_from": plan.fine_from, "newton": list(plan.newton)}
+    if ico:
+        made.update(layout=sphere_ico.LAYOUT, face=list(face))
     return {
         "name": name,
         "rows": [row32(rows[name]) for name in sphere.SPHERE_ROWS],
@@ -93,12 +104,40 @@ def view(name, n, anchor, rho, height_units, tilt, heading, back=0.0):
         "fov": FOV,
         "height": HEIGHT,
         "far": clip_end,
-        "plan": {"n": n, "anchor": [str(c) for c in anchor], "rho": rho, "levels": plan.levels, "finest": plan.finest,
-                 "fine_from": plan.fine_from, "newton": list(plan.newton)},
+        "plan": made,
     }
 
 
+def ico_views():
+    """The icosahedron's views, on the face of the first three corners (sphere_chart.ICO_FACES' first), its weights on
+    them summing to N"""
+    N20, N30, N200 = 1 << 20, 1 << 30, 1 << 200
+    face = (0, 1, 2)
+    return [
+        # The whole globe from over a corner, where five faces meet, turned so a face's middle and five more corners show
+        view("ico_globe", 0, [1, 0, 0], 1.0, 1.3, 84.0, 30.0, face=face),
+        # The globe's corner up close, its 10-point sun with the five faces' rosettes and bars around it, straight down
+        view("ico_globe_corner", 0, [1, 0, 0], 1.0, 0.35, 90.0, 0.0, face=face),
+        # Low over a face a million units deep, toward the horizon: the lattice's rosettes and bars in perspective. The
+        # anchor's weights a third and a fifth of N, by a coarse level's rosette, whose band is green over much of the
+        # view
+        view("ico_dive", 20, [N20 - N20 // 3 - N20 // 5, N20 // 3, N20 // 5], 1.0, 6.0, 24.0, 35.0, face=face),
+        # Next to a corner where five faces meet, a billion units deep: measured from the corner's reference, folded
+        # across its walls
+        view("ico_corner", 30, [N30 - 5, 3, 2], 1.0, 14.0, 50.0, 200.0, face=face),
+        # 2^200 units deep, where 1 / R is below any float32: the sphere flat under the view, its numbers all scaled.
+        # The weights a fifth and a ninth of N, off every coarse level's rosette (a third and a fifth there lie in one's
+        # outline, which fills the view with its color)
+        view("ico_deep", 200, [N200 - N200 // 5 - N200 // 9 - 4, N200 // 5 + 3, N200 // 9 + 1], 1.0, 3.0, 35.0, 110.0,
+             face=face),
+    ]
+
+
 def main():
+    if sys.argv[2:3] == ["ico"]:
+        views = ico_views()
+        sys.stdout.write('{"views": [\n' + ",\n".join(json.dumps(v) for v in views) + "\n]}\n")
+        return
     N20, N30, N200 = 1 << 20, 1 << 30, 1 << 200
     views = [
         # The whole globe from over a face's middle, turned so three faces show

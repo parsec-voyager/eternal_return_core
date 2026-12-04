@@ -1,4 +1,4 @@
-// A sphere map's floor, per pixel: the add-on's sphere shader (its sphere.py: SHADER_HEAD, CUBE_CHART_SOURCE,
+// A cube sphere map's floor, per pixel: the add-on's sphere shader (its sphere.py: SHADER_HEAD, CUBE_CHART_SOURCE,
 // SHADER_HELPERS, STAR_HELPERS, CUBE_PAINT_SOURCE and SHADER_MAIN's functions) in Godot's shading language, function for
 // function under the add-on's names, for the cube's chart and its star motif (CubeStars). A pixel's ray meets the
 // sphere (rayHit()), its point is measured from the anchor scaled by N (surfaceOffset()), folded into the chart's domain
@@ -7,45 +7,21 @@
 // then every level's stars are painted over the coarser ones' from that offset in the level's cells (levelAt(),
 // paintAt()). sphere.gdshader is the pass that draws it; sphere_tiles.gdshader the tile pass (tileMain()).
 //
-// Left out: the icosahedron's chart and motifs (sphere_ico.py), the Sierpinski motifs (sphere_sierpinski.py: paintAt()'s
-// cuts is kept for them, the stars don't count any), the planet's image under the motif (planet.py's planetColor()),
-// the lower resolution pass scaled up (COMPOSITE) and the Earth's air (tiles3d.FOG_SOURCE's fogged(): the pass's fog is
-// fog.gdshaderinc's).
+// What both layouts share is included here in the add-on's order: sphere_head.gdshaderinc (the uniforms, which it lists,
+// the shared defines and SHADER_HEAD), sphere_helpers.gdshaderinc (SHADER_HELPERS, STAR_HELPERS) and
+// sphere_main.gdshaderinc (SHADER_MAIN); sphere_ico.gdshaderinc is the icosahedron's layout.
 //
-// What differs from the add-on's, and why:
-// - A pixel's ray is the view's own (ErView, er_view()), not uRayMatrix's: the headset draws two eyes in one pass, each
-//   with its own projection, so the rays' matrix is worked out in the shader from Godot's per-eye matrices and
-//   uMapFromWorld (the add-on's to_map()'s inverse, which it multiplied into uRayMatrix). rayHit() and surfaceOffset()
-//   take the view; uPixelSize is the view's too.
-// - The add-on's main() is the pass's fragment() (sphere.gdshader): its painting, from the chart to the sunlight, is
-//   floorColor() here. tileMain() returns its bits instead of writing them, tileHas() reads them, and starParity() is
-//   a star's color index, which the add-on writes out three times.
-// - The uniform buffers are plain uniform arrays of rows, the rows in the add-on's order under the add-on's names
-//   (the names are defines for the rows, as in make_shader()):
+// Left out: the Sierpinski motifs (sphere_sierpinski.py: paintAt()'s cuts is kept for them, the stars don't count any),
+// the planet's image under the motif (planet.py's planetColor()), the lower resolution pass scaled up (COMPOSITE) and
+// the Earth's air (tiles3d.FOG_SOURCE's fogged(): the pass's fog is fog.gdshaderinc's).
 //
-//   er_sphere_rows[26], values_buffer()'s SPHERE_ROWS, each value through clamp32():
-//      0 uCamera        the camera's place in map coordinates from the anchor's point on the sphere (the view's middle,
-//                       between the eyes), kappa = 1 / R in map units (World.kappa, 0 once below any float)
-//      1 uNormal        n(A) in cube axes (Plan.normal = World.normal()), rho (map units per unit)
-//      2 uWalls         the folded anchor's distances from the domain's three walls, N times (Plan.walls =
-//                       Reference.wall_distances()), 0
-//      3 uCornerOffset  the domain's corner's offset from the folded anchor (Charts.m_corner), 0
-//      4..8  uRefA0..4  reference_rows(plan.charts.anchor, plan.newton[0]), the folded anchor's Reference:
-//                       (z0.re, z0.im, Z0.re, Z0.im), (v0.re, v0.im, w0.re, w0.im), (n0.x, n0.y, n0.z, s0),
-//                       (t, r, rho1, sigma), (scale, the Newton steps, 0, 0)
-//      9..13 uRefC0..4  reference_rows(plan.charts.corner, plan.newton[1]), the same of the domain's corner's Reference
-//     14 uBase          the color under every level drawn (Plan.base, linear), how many levels are drawn
-//     15..19 uFog, uAir, uUp, uHaze, uClearAir   the add-on's fog rows (fog_rows()): not read here
-//     20 uSun           the sun's direction in map coordinates (unit), 0
-//     21 uPixelSize     not read here (the view's own, er_view())
-//     22 uTiles         the main pass's size in pixels, the tile pass's in tiles (0, 0 without a tile pass: every level
-//                       is walked for every pixel)
-//     23 uMotif         Plan.base_cuts (the Sierpinski motifs' count: 0 for the stars), 1 (OPAQUE_ONE), 1 for the
-//                       sphere's depth behind everything else 0, 0
-//     24..25 uPlanet, uPlanetGrid   the planet's rows: not read here
+// What differs from the add-on's here: starParity() is a star's color index, which the add-on writes out three times
+// (sphere_main.gdshaderinc says what differs there).
 //
-//   er_level_rows[LEVEL_ROWS * MAX_LEVELS], level_buffer(): LEVEL_ROWS (6) rows a level drawn, coarse to fine, the
-//   first five CubeStars.level_rows()'s:
+// The cube's rows of the uniforms:
+//   uRefA0..4, uRefC0..4  reference_rows() of a Reference: (z0.re, z0.im, Z0.re, Z0.im), (v0.re, v0.im, w0.re, w0.im),
+//                         (n0.x, n0.y, n0.z, s0), (t, r, rho1, sigma), (scale, the Newton steps, 0, 0)
+//   er_level_rows, a level's LEVEL_ROWS (6) rows, the first five CubeStars.level_rows()'s:
 //      0  kappa from the anchor and from the corner (chart_sign 2^(e_delta + level) of each Reference: dz~ to the
 //         level's cells), 1 on level 0 (its parity is the fold's), 1 if the level is drawn in plain float32 (fine)
 //      1  the folded anchor's place in its cell (level_data_exact()'s words, three float32s a value whose sum is it):
@@ -54,43 +30,9 @@
 //      3  fx + fy's third, fx - fy's three
 //      4  the anchor's cell's parities along a and b, the cube corner's cell from the anchor's in cells (a, b)
 //      5  nothing (the icosahedron's sixth)
-//
-//   uFold            mat3, the anchor's fold G (World.G, a signed permutation: values_buffer()'s fourth matrix)
-//   uMapFromWorld    mat3, world directions to map directions (to_map()'s M inverse)
-//
-// Float32 throughout, as on the add-on's GPU: the Mobile renderer's fragment shaders are highp, which this needs.
+//   uFold  a signed permutation
 
-const int SPHERE_ROWS = 26;
-const int LEVEL_ROWS = 6;
-const int MAX_LEVELS = 48;
-
-uniform vec4 er_sphere_rows[SPHERE_ROWS];
-uniform vec4 er_level_rows[LEVEL_ROWS * MAX_LEVELS];
-uniform mat3 uFold;
-uniform mat3 uMapFromWorld;
-
-#define uCamera er_sphere_rows[0]
-#define uNormal er_sphere_rows[1]
-#define uWalls er_sphere_rows[2]
-#define uCornerOffset er_sphere_rows[3]
-#define uRefA0 er_sphere_rows[4]
-#define uRefA1 er_sphere_rows[5]
-#define uRefA2 er_sphere_rows[6]
-#define uRefA3 er_sphere_rows[7]
-#define uRefA4 er_sphere_rows[8]
-#define uRefC0 er_sphere_rows[9]
-#define uRefC1 er_sphere_rows[10]
-#define uRefC2 er_sphere_rows[11]
-#define uRefC3 er_sphere_rows[12]
-#define uRefC4 er_sphere_rows[13]
-#define uBase er_sphere_rows[14]
-#define uSun er_sphere_rows[20]
-#define uTiles er_sphere_rows[22]
-#define uMotif er_sphere_rows[23]
-// A uniform 1 (see cellOffset())
-#define OPAQUE_ONE uMotif.y
-
-// The chart's and the fold's constants (cube_chart_defines()); PI is Godot's own
+// The chart's and the fold's constants (cube_chart_defines())
 const int TERMS = 14;
 const float SERIES[14] = float[14](0.0, 1.47713062600964, -0.38183510510174, -0.05573058001191, -0.00895883606818,
 		-0.00791315785221, -0.00486625437708, -0.00329251751279, -0.00235481488325, -0.00175870527475,
@@ -102,110 +44,8 @@ const vec3 WALL0 = vec3(0.0, 0.0, 1.0);
 const vec3 WALL1 = vec3(0.0, 0.7071067811865476, -0.7071067811865476);
 const vec3 WALL2 = vec3(0.7071067811865476, -0.7071067811865476, 0.0);
 const int FOLD_STEPS = 12;
-const float HALF_PI = 1.5707963267948966;
-const float SQRT_HALF = 0.7071067811865476;
-// How far off a rough place in a cell may be, per cell of the pixel's offset from the anchor (and one)
-const float ROUGH = 0.000244140625;
-// The tile pass's tiles (TILE x TILE pixels of the main pass), and how much more a pixel's footprint may be than at its
-// tile's middle
-const float TILE = 8.0;
-const float SPREAD = 1.25;
 
-// The star motif's constants (star_defines()): its lines in cell units, dyadic fractions with few bits, and its colors
-// (linear)
-const float STAR = 0.359375;
-const float S_HALF = 0.25390625;
-const float LINE = 0.009765625;
-const float GAP = 0.0390625;
-const float RING = 0.025390625;
-const float RING_DIAGONAL = 0.01806640625;
-const float SUN_OUTER = 0.485;
-const float SUN_INNER = 0.39;
-const float FINEST_PIXELS = 0.3;
-const float HALF_RING = 0.0126953125;
-const float STAR_HALF_WIDTH = 0.012774878371046025;
-const float SUN_POINTS = 16.0;
-const vec3 SQUARE0 = vec3(0.010022825574869033, 0.07225258503890293, 1.0);
-const vec3 SQUARE1 = vec3(1.0, 0.010022825574869033, 0.5194113142348884);
-const vec3 SQUARE2 = vec3(1.0, 0.6072227991795407, 0.010022825574869033);
-const vec3 SQUARE3 = vec3(0.010022825574869033, 1.0, 0.10167652127950971);
-const vec3 TIP0 = vec3(0.006571403616195701, 0.26066998075057857, 0.5225215539683921);
-const vec3 TIP1 = vec3(0.3363362079315489, 0.006571403616195701, 0.5225215539683921);
-const vec3 TIP2 = vec3(0.5225215539683921, 0.06258842976749206, 0.006571403616195701);
-const vec3 TIP3 = vec3(0.03630648411819382, 0.5225215539683921, 0.006571403616195701);
-const vec3 GOLD = vec3(1.0, 0.6453085169194317, 0.03310476657088504);
-const vec3 SUN = vec3(1.0, 0.7530329415869131, 0.29569980462568257);
-
-// ----- SHADER_HEAD -----
-
-vec2 cmul(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
-// a / b with both scaled by b's larger part first: deep down next to a domain's corner both are tiny, and their parts'
-// products fell below float32's normal range, which the GPU flushes to 0
-vec2 cdiv(vec2 a, vec2 b) {
-	float s = max(abs(b.x), abs(b.y));
-	a /= s;
-	b /= s;
-	return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / dot(b, b);
-}
-vec2 csq(vec2 a) { return cmul(a, a); }
-
-float seriesA(int k) {
-	return SERIES[k];
-}
-
-// dW/dZ for absolute Z
-vec2 seriesSlope(vec2 Z) {
-	vec2 dw = vec2(0.0);
-	for (int k = TERMS - 1; k >= 1; k--) {
-		dw = cmul(dw, Z) + vec2(float(k) * seriesA(k), 0.0);
-	}
-	return dw;
-}
-
-// (W(Z1) - W(Z0)) / (Z1 - Z0) for absolute Z0, Z1, with no cancellation
-vec2 seriesDivided(vec2 Z0, vec2 Z1) {
-	vec2 total = vec2(seriesA(1), 0.0);
-	vec2 divided = vec2(1.0, 0.0);
-	vec2 power0 = vec2(1.0, 0.0);
-	for (int k = 2; k < TERMS; k++) {
-		power0 = cmul(power0, Z0);
-		divided = cmul(divided, Z1) + power0;
-		total += seriesA(k) * divided;
-	}
-	return total;
-}
-
-// One of the chart's references (the engine's sphere_chart Reference), from the uniform rows
-struct Ref {
-	vec2 z0;
-	vec2 Z0;
-	vec2 v0;
-	vec2 w0;
-	vec3 n0;
-	float s0;
-	float t;
-	float r;
-	float rho1;
-	float sigma;
-	float scale;
-	int newton;
-};
-
-Ref anchorRef() {
-	Ref f;
-	f.z0 = uRefA0.xy; f.Z0 = uRefA0.zw; f.v0 = uRefA1.xy; f.w0 = uRefA1.zw; f.n0 = uRefA2.xyz; f.s0 = uRefA2.w;
-	f.t = uRefA3.x; f.r = uRefA3.y; f.rho1 = uRefA3.z; f.sigma = uRefA3.w; f.scale = uRefA4.x;
-	f.newton = int(uRefA4.y + 0.5);
-	return f;
-}
-
-Ref cornerRef() {
-	Ref f;
-	f.z0 = uRefC0.xy; f.Z0 = uRefC0.zw; f.v0 = uRefC1.xy; f.w0 = uRefC1.zw; f.n0 = uRefC2.xyz; f.s0 = uRefC2.w;
-	f.t = uRefC3.x; f.r = uRefC3.y; f.rho1 = uRefC3.z; f.sigma = uRefC3.w; f.scale = uRefC4.x;
-	f.newton = int(uRefC4.y + 0.5);
-	return f;
-}
+#include "res://sphere_head.gdshaderinc"
 
 // ----- CUBE_CHART_SOURCE: the cube's chart backward -----
 
@@ -258,62 +98,7 @@ vec2 inverseDifference(Ref f, vec3 m, vec3 dm1, vec3 dm2, out vec2 g1, out vec2 
 	return dz;
 }
 
-// ----- SHADER_HELPERS -----
-
-float clip01(float x) { return clamp(x, 0.0, 1.0); }
-
-float band(float loEdge, float hiEdge, float F, float halfWidth) {
-	F = max(F, 1.0e-30);
-	return clip01((min(0.5 * F, loEdge) + min(0.5 * F, hiEdge)) / F) * clip01(2.0 * halfWidth / F);
-}
-
-// band() and spanCover() for F already kept from 0, and its reciprocal
-float bandScaled(float loEdge, float hiEdge, float F, float invF, float halfWidth) {
-	return clip01((min(0.5 * F, loEdge) + min(0.5 * F, hiEdge)) * invF) * clip01(2.0 * halfWidth * invF);
-}
-
-float spanScaled(float low, float high, float F, float invF) {
-	return clip01((min(0.5 * F, low) + min(0.5 * F, high)) * invF);
-}
-
-float spanCover(float low, float high, float F) {
-	F = max(F, 1.0e-30);
-	return clip01((min(0.5 * F, low) + min(0.5 * F, high)) / F);
-}
-
-// cellOffset() and lineAt() take hi - (k + f), exact, through OPAQUE_ONE (a uniform 1) before adding the pixel's
-// offset d: a compiler with fast math (Metal's) is free to make (hi - (k + f)) + d into (hi + d) - (k + f), which rounds
-// d to hi's precision (2^-24 of a cell). On a coarse level whose line crosses a view a few millionths of a cell wide,
-// that smears the line over a hundred pixels.
-
-// The pixel's cell from the reference's (an integer), exactly near the cells' edges
-float cellOffset(vec3 w, float d) {
-	float k = floor(w.x + d + w.y + w.z);
-	float x0 = ((((w.x - k) * OPAQUE_ONE) + d) + w.y) + w.z;
-	if (x0 < 0.0) { k -= 1.0; }
-	else if (x0 >= 1.0) { k += 1.0; }
-	return k;
-}
-
-// The pixel's own cell's coordinate minus a line's f: hi - (k + f) is exact for f with few bits, then the rest
-float lineAt(vec3 w, float k, float f, float d) {
-	return ((((w.x - (k + f)) * OPAQUE_ONE) + d) + w.y) + w.z;
-}
-
-// ----- STAR_HELPERS -----
-
-vec3 squareColor(int p) {
-	return p == 0 ? SQUARE0 : p == 1 ? SQUARE1 : p == 2 ? SQUARE2 : SQUARE3;
-}
-
-vec3 tipColor(int p) {
-	return p == 0 ? TIP0 : p == 1 ? TIP1 : p == 2 ? TIP2 : TIP3;
-}
-
-// Whether a level is too fine to draw for a pixel of footprint F (its cells): its star's outline under FINEST_PIXELS
-bool tooFine(float F) {
-	return RING < FINEST_PIXELS * F;
-}
+#include "res://sphere_helpers.gdshaderinc"
 
 // ----- CUBE_PAINT_SOURCE: the cube's star motif, levels and fold colors -----
 
@@ -587,232 +372,4 @@ vec4 foldInfo(mat3 F) {
 			0.0, 0.0, 0.0);
 }
 
-// ----- SHADER_MAIN -----
-
-// A view's rays in map coordinates: a pixel at clip coordinates at looks along rays * vec3(at, 1) (the add-on's
-// uRayMatrix) from camera (uCamera's place, moved to the eye drawn), a pixel's step being pixel in clip coordinates
-// (uPixelSize)
-struct ErView {
-	mat3 rays;
-	vec3 camera;
-	vec2 pixel;
-};
-
-// A view's rays in view space, from a fragment's INV_PROJECTION_MATRIX and EYE_OFFSET: a pixel at clip coordinates at
-// looks along er_view_rays() * vec3(at, 1) from the eye. A clip point (at, 1, 1) is the view-space point h.xyz / h.w,
-// h = inv_projection (at, 1, 1), and the eye is at eye_offset there (0 on a screen; the headset's projections are each
-// from its own eye), so the ray's direction is h.xyz - h.w eye_offset: linear in at, whatever the projection, which
-// is what the pixel's steps need.
-mat3 er_view_rays(mat4 inv_projection, vec3 eye_offset) {
-	vec4 h0 = inv_projection[0], h1 = inv_projection[1], h2 = inv_projection[2] + inv_projection[3];
-	return mat3(h0.xyz - h0.w * eye_offset, h1.xyz - h1.w * eye_offset, h2.xyz - h2.w * eye_offset);
-}
-
-// The view drawn, from its rays in view space (er_view_rays()) and a fragment's INV_VIEW_MATRIX, EYE_OFFSET and
-// VIEWPORT_SIZE
-ErView er_view(mat3 view_rays, mat4 inv_view, vec3 eye_offset, vec2 viewport_size) {
-	mat3 from_view = uMapFromWorld * mat3(inv_view);
-	ErView er_v;
-	er_v.rays = from_view * view_rays;
-	er_v.camera = uCamera.xyz + from_view * eye_offset;
-	er_v.pixel = 2.0 / viewport_size;
-	return er_v;
-}
-
-// The sphere where the view's ray through clip coordinates at meets it (map coordinates, from the camera): the ray's
-// direction and the distance along it, or false if it misses (the nearer root as in the add-on's ray_hit())
-bool rayHit(ErView view, vec2 at, out vec3 dir, out float t) {
-	dir = view.rays * vec3(at, 1.0);
-	vec3 c = view.camera;
-	float k = uCamera.w;
-	vec3 nA = uNormal.xyz;
-	float a = k * dot(dir, dir);
-	float b = k * dot(dir, c) + dot(dir, nA);
-	float q = k * dot(c, c) + 2.0 * dot(c, nA);
-	float disc = b * b - a * q;
-	t = 0.0;
-	if (disc < 0.0 || b >= 0.0 || q <= 0.0) {
-		return false;
-	}
-	t = q / (-b + sqrt(disc));
-	return t > 0.0;
-}
-
-// N (n(p) - n(A)) for the point t along dir (the add-on's surface_offset()), its steps per pixel along the surface, and
-// the sphere's normal there
-void surfaceOffset(ErView view, vec3 dir, float t, out vec3 m, out vec3 dm1, out vec3 dm2, out vec3 nn) {
-	vec3 c = view.camera;
-	float k = uCamera.w;
-	vec3 nA = uNormal.xyz;
-	float rho = uNormal.w;
-	vec3 p = c + t * dir;
-	float pn = dot(p, nA);
-	float L = sqrt(max(0.0, 1.0 + k * (2.0 * pn + k * dot(p, p))));
-	float lift = (2.0 * pn + k * dot(p, p)) / (1.0 + L);
-	m = (p - lift * nA) / (rho * L);
-	vec3 nu = k * p + nA;
-	nn = nu / length(nu);
-	vec3 dr1 = view.rays[0] * view.pixel.x;
-	vec3 dr2 = view.rays[1] * view.pixel.y;
-	vec3 dp1 = t * (dr1 - dir * (dot(nu, dr1) / dot(nu, dir)));
-	vec3 dp2 = t * (dr2 - dir * (dot(nu, dr2) / dot(nu, dir)));
-	dm1 = (dp1 - nn * dot(nn, dp1)) / (rho * L);
-	dm2 = (dp2 - nn * dot(nn, dp2)) / (rho * L);
-}
-
-// m folded into the chart's domain (the engine's sphere_chart fold_offsets()), the anchor first, then across the
-// domain's walls, and measured from the anchor, or from the domain's corner when nearer it (Charts): dz~ and its steps
-// per pixel g1, g2, which reference, what the colors need of the fold (foldInfo()) and the folded m
-vec2 chartOf(vec3 m, vec3 dm1, vec3 dm2, out vec2 g1, out vec2 g2, out bool useCorner, out vec4 info, out vec3 mf) {
-	mat3 F = uFold;
-	m = F * m; dm1 = F * dm1; dm2 = F * dm2;
-	for (int i = 0; i < FOLD_STEPS; i++) {
-		// The wall it's furthest past, until its reflection doesn't move it
-		vec3 dWall = uWalls.xyz + vec3(dot(m, WALL0), dot(m, WALL1), dot(m, WALL2));
-		vec3 nu2 = WALL0;
-		float dk = dWall.x;
-		if (dWall.y < dk) { nu2 = WALL1; dk = dWall.y; }
-		if (dWall.z < dk) { nu2 = WALL2; dk = dWall.z; }
-		vec3 folded = m - 2.0 * dk * nu2;
-		if (!(dk < 0.0) || (folded.x == m.x && folded.y == m.y && folded.z == m.z)) { break; }
-		m = folded;
-		dm1 -= 2.0 * dot(dm1, nu2) * nu2;
-		dm2 -= 2.0 * dot(dm2, nu2) * nu2;
-		F = (mat3(1.0) - 2.0 * mat3(nu2.x * nu2, nu2.y * nu2, nu2.z * nu2)) * F;
-	}
-	info = foldInfo(F);
-	mf = m;
-	vec3 fromCorner = m - uCornerOffset.xyz;
-	useCorner = dot(fromCorner, fromCorner) < 0.25 * dot(m, m);
-	if (useCorner) {
-		return inverseDifference(cornerRef(), fromCorner, dm1, dm2, g1, g2);
-	}
-	return inverseDifference(anchorRef(), m, dm1, dm2, g1, g2);
-}
-
-// The tile pass: for each tile of TILE x TILE pixels of the main pass, which levels may have anything of the motif in
-// it (the motif's tileClear()), so the main pass walks only those. A level walked past its early-out costs a pixel as
-// much as painting one, and most pixels walk twenty or more levels to paint three, so this is most of the main pass's
-// time saved. Conservative: worked out at the tile's middle, every pixel's place in a level's cells is within r of it
-// (folds never move points apart, but a fold across a wall can turn a's spread into b's, so r is both), its footprint
-// within SPREAD of the middle's; where that can't be said (the limb, rays that turn too fast across the tile, the cube's
-// corner where the chart's stretch grows without bound) every level is walked. Bits: 16 levels in each of r, g, b, so
-// what it's drawn into has to hold whole numbers up to 65535 a channel (the add-on's is RGBA32F). view: the main pass's,
-// its pixel the main pass's; ndc: the tile pass's clip coordinates.
-vec4 tileMain(ErView view, vec2 ndc) {
-	vec2 size = uTiles.xy;
-	vec2 tile = floor((ndc * 0.5 + 0.5) * uTiles.zw);
-	vec2 at = ((tile + 0.5) * TILE) / size * 2.0 - 1.0;
-	vec3 every = vec3(65535.0);
-	vec3 dir;
-	vec3 cornerDir[4];
-	float t;
-	float cornerT[4];
-	bool middle = rayHit(view, at, dir, t);
-	int hits = 0;
-	for (int j = 0; j < 4; j++) {
-		vec2 corner = vec2(float(j & 1), float(j >> 1)) * 2.0 - 1.0;
-		vec3 dirJ;
-		float tJ;
-		if (rayHit(view, at + corner * (0.5 * TILE) * view.pixel, dirJ, tJ)) {
-			hits++;
-		}
-		cornerDir[j] = dirJ;
-		cornerT[j] = tJ;
-	}
-	if (hits == 0 && !middle) {
-		return vec4(0.0);
-	}
-	if (hits < 4 || !middle) {
-		return vec4(every, 1.0);
-	}
-	vec3 m, dm1, dm2, nn;
-	surfaceOffset(view, dir, t, m, dm1, dm2, nn);
-	// How much the tile's corners stray from the middle's linear steps, and their steps from the middle's
-	float stretch = 1.0;
-	for (int j = 0; j < 4; j++) {
-		vec2 corner = vec2(float(j & 1), float(j >> 1)) * 2.0 - 1.0;
-		vec3 mj, dm1j, dm2j, nnj;
-		surfaceOffset(view, cornerDir[j], cornerT[j], mj, dm1j, dm2j, nnj);
-		vec3 straight = (0.5 * TILE) * (corner.x * dm1 + corner.y * dm2);
-		if (length(mj - m - straight) > 0.25 * length(straight)) {
-			return vec4(every, 1.0);
-		}
-		stretch = max(stretch, max(length(dm1j) / length(dm1), length(dm2j) / length(dm2)));
-	}
-	if (stretch > 1.5) {
-		return vec4(every, 1.0);
-	}
-	vec2 g1, g2;
-	bool useCorner;
-	vec4 info;
-	vec3 mf;
-	vec2 dz = chartOf(m, dm1, dm2, g1, g2, useCorner, info, mf);
-	float reach = (0.5 * TILE) * (length(dm1) + length(dm2)) * stretch;
-	vec3 toCorner = mf - uCornerOffset.xyz;
-	if (dot(toCorner, toCorner) < 16.0 * reach * reach) {
-		return vec4(every, 1.0);
-	}
-	float spread = SPREAD * stretch;
-	vec3 bits = vec3(0.0);
-	int levels = int(uBase.w);
-	for (int i = 0; i < levels; i++) {
-		Level L = levelAt(i, useCorner);
-		float kappa = useCorner ? L.t0.y : L.t0.x;
-		vec2 d = kappa * dz;
-		float Fx = abs(kappa) * (abs(g1.x) + abs(g2.x));
-		float Fy = abs(kappa) * (abs(g1.y) + abs(g2.y));
-		// Every pixel of the tile is past its finest level (the main pass's break)
-		if (tooFine(max(Fx, Fy) / spread)) {
-			break;
-		}
-		float r = (0.5 * TILE) * (Fx + Fy) * spread;
-		if (!tileClear(L, d, max(Fx, Fy) * spread, r, useCorner)) {
-			float bit = exp2(float(i & 15));
-			if (i < 16) { bits.x += bit; }
-			else if (i < 32) { bits.y += bit; }
-			else { bits.z += bit; }
-		}
-	}
-	return vec4(bits, 1.0);
-}
-
-// Whether the tile pass's bits (a tile's texel of it, as tileMain() wrote it) have level i
-bool tileHas(vec3 mask, int i) {
-	uvec3 bits = uvec3(mask + 0.5);
-	uint word = i < 16 ? bits.x : i < 32 ? bits.y : bits.z;
-	return ((word >> uint(i & 15)) & 1u) != 0u;
-}
-
-// The floor's color at a pixel the view's ray hit (the add-on's main(), from its surfaceOffset() to its sunlight):
-// every level the tile pass left it (mask: its tile's texel, see tileHas(); every: no tile pass, every level walked)
-// painted over uBase, coarse to fine, then a little sunlight, so the globe reads as round. m, dm1, dm2 and nn are
-// surfaceOffset()'s.
-vec3 floorColor(vec3 m, vec3 dm1, vec3 dm2, vec3 nn, vec3 mask, bool every) {
-	vec2 g1, g2;
-	bool useCorner;
-	vec4 info;
-	vec3 mf;
-	vec2 dz = chartOf(m, dm1, dm2, g1, g2, useCorner, info, mf);
-	vec3 color = uBase.rgb;
-	// The times the pixel's been cut out above the levels drawn (a Sierpinski motif's count, Plan.base_cuts): a level
-	// the tile pass leaves out cuts out none of its pixels
-	float cuts = uMotif.x;
-	int levels = int(uBase.w);
-	for (int i = 0; i < levels; i++) {
-		if (!every && !tileHas(mask, i)) {
-			continue;
-		}
-		Level L = levelAt(i, useCorner);
-		float kappa = useCorner ? L.t0.y : L.t0.x;
-		vec2 d = kappa * dz;
-		vec2 h1 = kappa * g1, h2 = kappa * g2;
-		vec2 ga = vec2(h1.x, h2.x), gb = vec2(h1.y, h2.y);
-		float Fmax = max(abs(ga.x) + abs(ga.y), abs(gb.x) + abs(gb.y));
-		if (tooFine(Fmax)) {
-			break;
-		}
-		color = paintAt(color, L, d, ga, gb, info, cuts);
-	}
-	return color * (0.62 + 0.38 * max(0.0, dot(nn, uSun.xyz)));
-}
+#include "res://sphere_main.gdshaderinc"

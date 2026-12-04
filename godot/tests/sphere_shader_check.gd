@@ -1,23 +1,30 @@
 extends Node
-## The sphere maps' floor shader drawn (main.gd --test=res://tests/sphere_shader_check.gd, in a window: headless Godot
-## draws nothing; with --rendering-method mobile, the Quest's renderer): sphere.gdshader on a quad in a SubViewport of
-## its own, its uniforms set to the add-on's own for a few views of a sphere map (tests/sphere_shader_fixture.json,
-## made by tools/sphere_shader_fixture.py from the add-on's plan: the globe, its corner, a dive low over a face, a
-## dive next to a cube corner, a dive 2^200 units deep), each drawn and saved as a PNG (--out=<folder>). What's checked:
+## The sphere maps' floor shaders drawn (main.gd --test=res://tests/sphere_shader_check.gd, in a window: headless Godot
+## draws nothing; with --rendering-method mobile, the Quest's renderer): each layout's shader (sphere.gdshader, the
+## cube's; sphere_ico.gdshader, the icosahedron's) on a quad in a SubViewport of its own, its uniforms set to the
+## add-on's own for a few views of a sphere map of that layout (tests/sphere_shader_fixture.json and
+## tests/sphere_ico_shader_fixture.json, made by tools/sphere_shader_fixture.py from the add-on's plan: the globe, its
+## corner, a dive low over a face, a dive next to a corner of the cube or where five of the icosahedron's faces meet, a
+## dive 2^200 units deep), each drawn and saved as a PNG (--out=<folder>; the icosahedron's views' names start with
+## ico_). What's checked:
 ## - no shader error is logged, the tile pass's shader (sphere_tiles.gdshader) drawn once too, only to see that it
 ##   compiles
 ## - every view shows the floor, in more than a few colors, where its rays meet the sphere and nowhere else (the
 ##   sphere's edge worked out here, where the sphere has a size a float holds)
 ## - with --reference=<folder> (the same views drawn by the add-on's own shader, tools/sphere_shader_reference.py):
 ##   each picture is the add-on's, but for a few edge pixels
-## - the depth it writes: a box through the globe shows where it's nearer than the sphere and nowhere else
-## - the headset's fog on it: the dive's picture fogged is its plain picture times the light the fog leaves at each
-##   pixel's distance, plus the air's
+## - the depth it writes, each layout's: a box through the globe shows where it's nearer than the sphere and nowhere
+##   else
+## - the headset's fog on it, each layout's: the dive's picture fogged is its plain picture times the light the fog
+##   leaves at each pixel's distance, plus the air's
 ## Prints each of those, then SPHERE SHADER PASS or FAIL, and quits.
 
 const Args := preload("res://args.gd")
 
-const FIXTURE := "res://tests/sphere_shader_fixture.json"
+## The views (a missing file is said, and fails), and each layout's shader by its views' plan's layout (the cube's has
+## none)
+const FIXTURES := ["res://tests/sphere_shader_fixture.json", "res://tests/sphere_ico_shader_fixture.json"]
+const SHADERS := {"cube": "res://sphere.gdshader", "ico": "res://sphere_ico.gdshader"}
 const SIZE := Vector2i(960, 540)
 const FRAMES := 6
 ## A view shows the floor if the sphere covers this share of it at least, in this many colors at least (8-bit)
@@ -115,7 +122,12 @@ func vector3(a: Array) -> Vector3:
 	return Vector3(a[0], a[1], a[2])
 
 
-## A view's uniforms on material (sphere.gdshaderinc lists them), the map's axes being the world's
+## A view's layout: "ico" for the icosahedron's, "cube" for the cube's
+func layout_of(view: Dictionary) -> String:
+	return view["plan"].get("layout", "cube")
+
+
+## A view's uniforms on material (sphere_head.gdshaderinc lists them), the map's axes being the world's
 func set_uniforms(material: ShaderMaterial, view: Dictionary) -> void:
 	var rows := PackedVector4Array()
 	for row: Array in view["rows"]:
@@ -185,10 +197,18 @@ func run() -> void:
 		print("SPHERE SHADER FAIL: run it in a window (headless Godot draws nothing)")
 		get_tree().quit(1)
 		return
-	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FIXTURE))
+	var all_views := []
+	for path: String in FIXTURES:
+		var fixture = JSON.parse_string(FileAccess.get_file_as_string(path))
+		check(fixture is Dictionary, "%s: %s" % [path, "read" if fixture is Dictionary else "no views"])
+		if fixture is Dictionary:
+			all_views.append_array(fixture["views"])
 	var views := {}
-	for view: Dictionary in fixture["views"]:
+	for view: Dictionary in all_views:
 		views[view["name"]] = view
+	var shaders := {}
+	for layout: String in SHADERS:
+		shaders[layout] = load(SHADERS[layout])
 	# The fog's uniforms are this check's from here on (main.gd sets its map's every frame)
 	get_parent().set_process(false)
 	RenderingServer.global_shader_parameter_set("er_fog_in_materials", false)
@@ -211,8 +231,9 @@ func run() -> void:
 	camera.make_current()
 	var material: ShaderMaterial = floor_quad.mesh.material
 	var plain := {}
-	for view: Dictionary in fixture["views"]:
+	for view: Dictionary in all_views:
 		var title: String = view["name"]
+		material.shader = shaders[layout_of(view)]
 		set_uniforms(material, view)
 		place_camera(view)
 		var image := await picture("sphere_" + title)
@@ -257,78 +278,16 @@ func run() -> void:
 			check(different <= DIFFERENT * SIZE.x * SIZE.y, "%s: against the add-on's picture %d pixels (%.3f%%) are more than %d levels off, the worst %d, %.3f on average" % [
 					title, different, 100.0 * different / float(SIZE.x * SIZE.y), LEVELS, worst, total / float(SIZE.x * SIZE.y)])
 
-	# The depth: a box about the globe's center, its faces' middles inside the sphere and its corners out of it
-	var globe: Dictionary = views["globe"]
-	set_uniforms(material, globe)
-	place_camera(globe)
-	var radius: float = globe["radius"]
-	var center := -radius * Vector3(globe["rows"][1][0], globe["rows"][1][1], globe["rows"][1][2])
-	var box := MeshInstance3D.new()
-	box.mesh = BoxMesh.new()
-	box.mesh.size = Vector3.ONE * 1.9 * radius
-	var box_material := StandardMaterial3D.new()
-	box_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	box_material.albedo_color = BOX
-	box.mesh.material = box_material
-	box.position = center
-	viewport.add_child(box)
-	var data := (await picture("sphere_depth")).get_data()
-	var wrong := 0
-	var asked := 0
-	var counts := [0, 0, 0]
-	for y in range(0, SIZE.y, 2):
-		for x in range(0, SIZE.x, 2):
-			var pixel := Vector2(x + 0.5, y + 0.5)
-			var to_sphere := sphere_along(globe, pixel)
-			var to_box := box_along(center, 0.95 * radius, pixel)
-			# 0 the sky, 1 the floor, 2 the box
-			var expected := 2 if to_box > 0.0 and (to_sphere < 0.0 or to_box < to_sphere) else 1 if to_sphere > 0.0 else 0
-			var i := 3 * (y * SIZE.x + x)
-			var drawn := 2 if near_color(data, i, BOX) else 0 if near_color(data, i, SKY) else 1
-			counts[expected] += 1
-			asked += 1
-			if drawn != expected:
-				wrong += 1
-	check(wrong <= EDGE * asked and counts[1] > 0.02 * asked and counts[2] > 0.02 * asked,
-			"depth: %d of %d pixels aren't the nearer of the globe and a box through it (the box nearer at %d, the globe at %d)" % [
-			wrong, asked, counts[2], counts[1]])
-	box.queue_free()
+	# Each layout's depth and fog, the cube's pictures under their names from before the icosahedron was here
+	for prefix in ["", "ico_"]:
+		if views.has(prefix + "globe") and views.has(prefix + "dive"):
+			material.shader = shaders[layout_of(views[prefix + "globe"])]
+			await check_depth(material, views[prefix + "globe"], "sphere_%sdepth" % prefix)
+			await check_fog(material, views[prefix + "dive"], plain[prefix + "dive"], "sphere_%sfog" % prefix)
 
-	# The headset's fog, no sun in it: over the dive's floor, against its plain picture
+	# The tile pass, the cube's dive's view: only that its shader compiles (see sphere_tiles.gdshader)
 	var dive: Dictionary = views["dive"]
-	set_uniforms(material, dive)
 	place_camera(dive)
-	RenderingServer.global_shader_parameter_set("er_fog_in_materials", true)
-	RenderingServer.global_shader_parameter_set("er_fog_distance", FOG_DISTANCE)
-	RenderingServer.global_shader_parameter_set("er_fog_color", FOG_COLOR)
-	RenderingServer.global_shader_parameter_set("er_fog_extinction", FOG_EXTINCTION)
-	RenderingServer.global_shader_parameter_set("er_fog_airlight", FOG_EXTINCTION)
-	RenderingServer.global_shader_parameter_set("er_sun_direction", Vector3.ZERO)
-	data = (await picture("sphere_fog")).get_data()
-	RenderingServer.global_shader_parameter_set("er_fog_in_materials", false)
-	var before: PackedByteArray = plain["dive"].get_data()
-	wrong = 0
-	asked = 0
-	var worst := 0
-	for y in range(0, SIZE.y, 4):
-		for x in range(0, SIZE.x, 4):
-			var distance := sphere_along(dive, Vector2(x + 0.5, y + 0.5))
-			var i := 3 * (y * SIZE.x + x)
-			if distance <= 0.0 or near_color(before, i, SKY):
-				continue
-			asked += 1
-			var off := 0
-			for channel in range(3):
-				var kept: float = exp(-distance / (FOG_EXTINCTION[channel] * FOG_DISTANCE))
-				var light: float = Color(before[i + channel] / 255.0, 0.0, 0.0).srgb_to_linear().r * kept + FOG_COLOR[channel] * (1.0 - kept)
-				off = maxi(off, absi(Color(light, 0.0, 0.0).linear_to_srgb().r8 - data[i + channel]))
-			worst = maxi(worst, off)
-			if off > FOG_LEVELS:
-				wrong += 1
-	check(asked > 1000 and wrong <= EDGE * asked, "fog: %d of %d of the dive's pixels are more than %d levels off its plain picture fogged, the worst %d" % [
-			wrong, asked, FOG_LEVELS, worst])
-
-	# The tile pass, its view the last one's: only that its shader compiles (see sphere_tiles.gdshader)
 	floor_quad.visible = false
 	var tile_quad := quad("res://sphere_tiles.gdshader")
 	viewport.add_child(tile_quad)
@@ -346,3 +305,76 @@ func run() -> void:
 	print("SPHERE SHADER %s" % ("FAIL" if failed else "PASS"))
 	OS.remove_logger(errors)
 	get_tree().quit(1 if failed else 0)
+
+
+## The depth: a box about the globe's center, its faces' middles inside the sphere and its corners out of it
+func check_depth(material: ShaderMaterial, globe: Dictionary, title: String) -> void:
+	set_uniforms(material, globe)
+	place_camera(globe)
+	var radius: float = globe["radius"]
+	var center := -radius * Vector3(globe["rows"][1][0], globe["rows"][1][1], globe["rows"][1][2])
+	var box := MeshInstance3D.new()
+	box.mesh = BoxMesh.new()
+	box.mesh.size = Vector3.ONE * 1.9 * radius
+	var box_material := StandardMaterial3D.new()
+	box_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	box_material.albedo_color = BOX
+	box.mesh.material = box_material
+	box.position = center
+	viewport.add_child(box)
+	var data := (await picture(title)).get_data()
+	var wrong := 0
+	var asked := 0
+	var counts := [0, 0, 0]
+	for y in range(0, SIZE.y, 2):
+		for x in range(0, SIZE.x, 2):
+			var pixel := Vector2(x + 0.5, y + 0.5)
+			var to_sphere := sphere_along(globe, pixel)
+			var to_box := box_along(center, 0.95 * radius, pixel)
+			# 0 the sky, 1 the floor, 2 the box
+			var expected := 2 if to_box > 0.0 and (to_sphere < 0.0 or to_box < to_sphere) else 1 if to_sphere > 0.0 else 0
+			var i := 3 * (y * SIZE.x + x)
+			var drawn := 2 if near_color(data, i, BOX) else 0 if near_color(data, i, SKY) else 1
+			counts[expected] += 1
+			asked += 1
+			if drawn != expected:
+				wrong += 1
+	check(wrong <= EDGE * asked and counts[1] > 0.02 * asked and counts[2] > 0.02 * asked,
+			"%s: %d of %d pixels aren't the nearer of the globe and a box through it (the box nearer at %d, the globe at %d)" % [
+			title, wrong, asked, counts[2], counts[1]])
+	box.queue_free()
+
+
+## The headset's fog, no sun in it: over the dive's floor, against its plain picture
+func check_fog(material: ShaderMaterial, dive: Dictionary, plain: Image, title: String) -> void:
+	set_uniforms(material, dive)
+	place_camera(dive)
+	RenderingServer.global_shader_parameter_set("er_fog_in_materials", true)
+	RenderingServer.global_shader_parameter_set("er_fog_distance", FOG_DISTANCE)
+	RenderingServer.global_shader_parameter_set("er_fog_color", FOG_COLOR)
+	RenderingServer.global_shader_parameter_set("er_fog_extinction", FOG_EXTINCTION)
+	RenderingServer.global_shader_parameter_set("er_fog_airlight", FOG_EXTINCTION)
+	RenderingServer.global_shader_parameter_set("er_sun_direction", Vector3.ZERO)
+	var data := (await picture(title)).get_data()
+	RenderingServer.global_shader_parameter_set("er_fog_in_materials", false)
+	var before: PackedByteArray = plain.get_data()
+	var wrong := 0
+	var asked := 0
+	var worst := 0
+	for y in range(0, SIZE.y, 4):
+		for x in range(0, SIZE.x, 4):
+			var distance := sphere_along(dive, Vector2(x + 0.5, y + 0.5))
+			var i := 3 * (y * SIZE.x + x)
+			if distance <= 0.0 or near_color(before, i, SKY):
+				continue
+			asked += 1
+			var off := 0
+			for channel in range(3):
+				var kept: float = exp(-distance / (FOG_EXTINCTION[channel] * FOG_DISTANCE))
+				var light: float = Color(before[i + channel] / 255.0, 0.0, 0.0).srgb_to_linear().r * kept + FOG_COLOR[channel] * (1.0 - kept)
+				off = maxi(off, absi(Color(light, 0.0, 0.0).linear_to_srgb().r8 - data[i + channel]))
+			worst = maxi(worst, off)
+			if off > FOG_LEVELS:
+				wrong += 1
+	check(asked > 1000 and wrong <= EDGE * asked, "%s: %d of %d of the dive's pixels are more than %d levels off its plain picture fogged, the worst %d" % [
+			title, wrong, asked, FOG_LEVELS, worst])

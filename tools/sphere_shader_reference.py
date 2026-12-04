@@ -1,8 +1,9 @@
-"""The views of godot/tests/sphere_shader_fixture.json drawn by the add-on's own sphere shader, for
-godot/tests/sphere_shader_check.gd to compare the Godot shader's pictures with (its --reference=<folder>): each view's
-world, camera and clip end given to the add-on's draw (sphere.py's Floor.draw_view(), into an offscreen: its plan, its
-tile pass and its main pass, no fog), its picture saved as <folder>/sphere_<name>.png, the sky the check's (magenta).
-Needs Blender with a window (the GPU), which it closes itself:
+"""The views of godot/tests/sphere_shader_fixture.json (or sphere_ico_shader_fixture.json, the icosahedron's) drawn by
+the add-on's own sphere shader, for godot/tests/sphere_shader_check.gd to compare the Godot shaders' pictures with (its
+--reference=<folder>): each view's world (its layout's: the add-on picks the shader by the world's text), camera and
+clip end given to the add-on's draw (sphere.py's Floor.draw_view(), into an offscreen: its plan, its tile pass and its
+main pass, no fog), its picture saved as <folder>/sphere_<name>.png, the sky the check's (magenta). Needs Blender with a
+window (the GPU), which it closes itself:
 
     Blender --factory-startup --no-window-focus --python tools/sphere_shader_reference.py -- \
         <the add-on's inner eternal_return folder> godot/tests/sphere_shader_fixture.json <folder>
@@ -23,6 +24,7 @@ import bpy  # noqa: E402
 import gpu  # noqa: E402
 import numpy as np  # noqa: E402
 import sphere  # noqa: E402
+import sphere_ico  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 
 SKY = (255, 0, 255)
@@ -48,7 +50,11 @@ def srgb(linear):
 
 def draw(view, empty, scene):
     plan = view["plan"]
-    world = sphere.World(plan["n"], [int(c) for c in plan["anchor"]], plan["rho"])
+    weights = [int(c) for c in plan["anchor"]]
+    if plan.get("layout") == sphere_ico.LAYOUT:
+        world = sphere_ico.IcoWorld(plan["n"], (tuple(plan["face"]), weights), plan["rho"])
+    else:
+        world = sphere.World(plan["n"], weights, plan["rho"])
     empty[sphere.STATE] = world.text()
     sphere._worlds.clear()
     height = view["height"]
