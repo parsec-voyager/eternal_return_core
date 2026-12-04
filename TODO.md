@@ -1,0 +1,91 @@
+# Eternal Return: the to-do list
+
+One list for the add-on (`eternal_return`) and the engine and Godot host (`eternal_return_core`), in priority order:
+the top is worked on first. Nothing is parked, only lower down. The order follows what would be noticed most when
+flying, and changes as interests do. Kept current as items move.
+
+Last updated: 2026-12-04.
+
+Marks: `[x]` done, `[~]` under way, `[ ]` not started.
+
+## 1. Land what's in flight
+
+- [x] Smooth Darb-i Imam torus flies in Godot (a smooth chart's trees given ahead; deep coarse levels trimmed).
+- [x] Test flights' windows stay out of the way (`tools/godot_test.sh`: the app hidden as a test starts).
+- [~] Fractal maps (Sierpinski, gem galaxy) in Rust and Godot.
+- [~] Mandelbrot: the reference search, the rainbow palette, filaments, color cycling.
+- [~] Frames' view reach (arches of every size out to where the camera looks): built, behind a View Reach switch,
+  off by default (12 times the pieces: 54 to 37 frames a second on an M1). To verify on a quiet machine, then commit.
+- [ ] Headset build with all of the above installed (the build through the smooth Darb fix is exported, not installed).
+- [ ] Planet image on the headset (its pyramid, 521 MB, pushed to the app's storage).
+
+## 2. Cheaper frames far away and small on screen
+
+Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 frames a second).
+
+- [ ] Levels of detail for the frames' pieces: fewer triangles for pieces small on screen.
+- [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
+  Sierpinski sphere from 67 to 72 frames a second.
+
+## 3. Plane maps' slow start in the headset
+
+- [ ] Measure why plane maps start at 38 to 63 frames a second, and fix it.
+
+## 4. Pointed throttle on the Quest controllers
+
+- [ ] The hand whose grip is squeezed points the throttle; grip pressure is the amount, the triggers add more.
+
+## 5. The look
+
+- [ ] Outlines and materials against Blender's.
+- [ ] A late fine level fading in over a few frames, not appearing at once.
+- [ ] A coarse pillar filling the view at a map's start or low over a lattice.
+- [ ] Should the frames count as ground for auto scale?
+
+## 6. New combinations
+
+- [ ] Frames on the Earth maps (standing on the tiles' ground).
+- [ ] Google's 3D tiles on a sphere map.
+
+## 7. Smaller port pieces
+
+- [ ] Exact places past a float's range for a sphere map's instanced frames levels (very deep dives).
+- [ ] The frames' fade (no exported map uses it).
+- [ ] A waiting frames build asked again round a newer point.
+- [ ] The Mandelbrot's own auto resolution folded into the shared one.
+- [ ] Panel leftovers: "Saved for this map" note on the View tab, long attribution wrapping, `--tiles=` and
+  `--over=` read through `Args.user()`, cycling maps onto the Earth starting a new Google session.
+
+## 8. Blender on the Rust engine
+
+Godot already calls the engine; this makes Blender call it too, so each feature is written once.
+
+- [ ] Blender's tick as one call into the engine (the scheduler and worker threads in Rust).
+- [ ] The add-on's flight features as a thin caller over the core.
+- [ ] The giant functions redesigned (`parts.settle`, `surface_substitution.settle`, `level_bars`, `Tileset.walked`,
+  `build_level`).
+- [ ] Each Python module deleted once its Rust version has flown in Blender; `build_process.py` and
+  `background.py` removed.
+
+## 9. Housekeeping
+
+- [ ] Map format and host interface written up as a spec with vectors.
+- [ ] An aarch64 (Quest) CI job; a 72 to 90 Hz budget as a formal target.
+- [ ] PC VR confirmed.
+- [ ] Old agent worktrees cleared out.
+
+## 10. Later ideas
+
+- [ ] Faces of five or more sides taken as they are (today a build script cuts them into triangles).
+- [ ] Cosmetics, if seen: beam ends on uneven meshes, pinholes on bent quads' floors, speckled crossings far away,
+  strapwork bends on arbitrary meshes.
+- [ ] A hyperbolic map, as a separate place to fly.
+
+## Waiting on a verdict
+
+- Detail at 70% in the headset; half-resolution sphere maps.
+- The Penrose and Darb-i Imam maps' look in Godot against Blender's.
+- The sphere frames' departures from the add-on (motion measured from the point below, the first level at least 1,
+  the corner guard).
+- The deep trim on smooth maps (a coarse floor level deep down is cut to what's near the drone, where the add-on
+  would not).
