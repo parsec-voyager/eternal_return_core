@@ -1321,6 +1321,129 @@ impl Smooth {
     }
 }
 
+impl Smooth {
+    /// Face f's Jacobian's columns at its point (I, J) of a level of M cells across, and its mixed second derivative
+    /// there (the add-on's SubdivisionChart.frame(); a flat chart's is [`crate::chart::Bilinear::frame`]): how a step
+    /// of its parameters moves its point. Right at an extraordinary vertex there is no such thing (the surface's
+    /// parameters pinch there: a piece deep by it has columns of any size): its are the leaf's beside it, half a
+    /// step of the level in toward the face's middle, carried to the vertex. What a level's cells are sized by
+    /// where the drone is, and the drone is over a face's corner as often as not.
+    pub fn frame(&self, face: usize, i: &IBig, j: &IBig, m: &IBig) -> Result<(V3, V3, V3), Stop> {
+        if face >= self.len() || *m <= IBig::ZERO {
+            return bad(format!("face {face} of {}, or a level of no cells", self.len()));
+        }
+        let (u, v) = (RBig::from(i.clone()) / RBig::from(m.clone()), RBig::from(j.clone()) / RBig::from(m.clone()));
+        let float_at = |u: &RBig, v: &RBig| -> Result<(V3, V3, V3), Stop> {
+            let d = self.evaluate(&[face as i64], &[to_float(u)], &[to_float(v)], &[(1, 0), (0, 1), (1, 1)], None)?;
+            Ok(([d[0][0], d[0][1], d[0][2]], [d[1][0], d[1][1], d[1][2]], [d[2][0], d[2][1], d[2][2]]))
+        };
+        if self.regular[face] {
+            return float_at(&u, &v);
+        }
+        let h = RBig::ONE / RBig::from(m.clone());
+        let (mut leaf, _point) = self.exact_at(face, &u, &v)?;
+        if leaf.is_none() {
+            let middle = match self.kinds[face] {
+                Kind::Quad => half(),
+                Kind::Triangle => RBig::ONE / whole(3),
+            };
+            let inward = |x: &RBig| if *x < middle { x + &h * half() } else { x - &h * half() };
+            leaf = self.exact_at(face, &inward(&u), &inward(&v))?.0;
+        }
+        let Some(leaf) = leaf else {
+            let fit = self.difference_fit(face, &u, &v, &h)?;
+            let scale = crate::numbers::int_float(m);
+            return Ok((fit[0], fit[1], fit[3].map(|x| x * scale)));
+        };
+        let n = self.order;
+        let s0 = self.exact_point(face, &u, &v)?;
+        let (e, _c) = leaf.expansion(n, &u, &v, &h, &s0, [0.0, 0.0])?;
+        let at = |a: usize, b: usize| [0, 1, 2].map(|x| e[(a * n + b) * 3 + x]);
+        let scale = crate::numbers::int_float(m);
+        Ok((at(1, 0), at(0, 1), at(1, 1).map(|x| x * scale)))
+    }
+}
+
+impl Smooth {
+    /// By a border between quads and triangles (no polynomial piece there): the surface about face f's point (U, V)
+    /// in steps of h, its terms up to the second (of gi, gj, gi^2, gi gj, gj^2: three numbers each), a quadratic
+    /// fitted to its exact points a step or two round it, on the face (in toward it at a side): the add-on's
+    /// _difference_expansion(). Steps of h, or halves of it till a stencil of them fits on the face (a coarse
+    /// level's step is the face's side).
+    fn difference_fit(&self, face: usize, u: &RBig, v: &RBig, h: &RBig) -> Result<[V3; 5], Stop> {
+        let kind = self.kinds[face];
+        let mut stencils: Vec<Vec<(i64, i64)>> = vec![[-1, 0, 1].iter().flat_map(|&i| [-1, 0, 1].map(|j| (i, j))).collect()];
+        for d1 in [(1, 0), (-1, 0), (-1, 1), (1, -1)] {
+            for d2 in [(0, 1), (0, -1), (-1, 1), (1, -1)] {
+                if d1 != d2 && d1.0 * d2.1 - d1.1 * d2.0 != 0 {
+                    let points = (0..3i64).flat_map(|i| (0..3i64).filter(move |j| i + j <= 2).map(move |j| (i, j)));
+                    stencils.push(points.map(|(i, j)| (i * d1.0 + j * d2.0, i * d1.1 + j * d2.1)).collect());
+                }
+            }
+        }
+        let at = |i: i64, j: i64, delta: &RBig| (u + whole(i) * delta, v + whole(j) * delta);
+        let mut delta = h.clone();
+        let points = loop {
+            let fits = |stencil: &&Vec<(i64, i64)>| {
+                stencil.iter().all(|&(i, j)| {
+                    let (s, t) = at(i, j, &delta);
+                    kind.holds(&s, &t)
+                })
+            };
+            if let Some(stencil) = stencils.iter().find(fits) {
+                break stencil;
+            }
+            delta /= whole(2);
+        };
+        let s0 = self.exact_point(face, u, v)?;
+        // The normal equations of the fit (five unknowns, five to eight points)
+        let (mut gram, mut right) = ([[0.0f64; 5]; 5], [[0.0f64; 3]; 5]);
+        for &(i, j) in points.iter().filter(|&&p| p != (0, 0)) {
+            let (s, t) = at(i, j, &delta);
+            let p = self.exact_point(face, &s, &t)?;
+            let (gi, gj) = (to_float(&(whole(i) * &delta / h)), to_float(&(whole(j) * &delta / h)));
+            let row = [gi, gj, gi * gi, gi * gj, gj * gj];
+            let value = [0, 1, 2].map(|k| to_float(&((&p[k] - &s0[k]) / h)));
+            for a in 0..5 {
+                for b in 0..5 {
+                    gram[a][b] += row[a] * row[b];
+                }
+                for k in 0..3 {
+                    right[a][k] += row[a] * value[k];
+                }
+            }
+        }
+        // (Gauss's elimination, the biggest pivot first; a column with none left is a term the points don't tell: 0)
+        let mut fit = [[0.0f64; 3]; 5];
+        let mut order = Vec::new();
+        for column in 0..5 {
+            let from = order.len();
+            let Some(pivot) = (from..5).max_by(|&a, &b| gram[a][column].abs().total_cmp(&gram[b][column].abs())) else { break };
+            if !(gram[pivot][column].abs() > 1e-12) {
+                continue;
+            }
+            gram.swap(from, pivot);
+            right.swap(from, pivot);
+            for row in 0..5 {
+                if row != from {
+                    let factor = gram[row][column] / gram[from][column];
+                    for c in 0..5 {
+                        gram[row][c] -= factor * gram[from][c];
+                    }
+                    for k in 0..3 {
+                        right[row][k] -= factor * right[from][k];
+                    }
+                }
+            }
+            order.push(column);
+        }
+        for (row, &column) in order.iter().enumerate() {
+            fit[column] = right[row].map(|x| x / gram[row][column]);
+        }
+        Ok(fit)
+    }
+}
+
 fn turn_sign(turn: &RBig) -> i64 {
     if *turn < RBig::ZERO { -1 } else { 1 }
 }

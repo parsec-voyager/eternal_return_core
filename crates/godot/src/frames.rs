@@ -956,17 +956,16 @@ impl LevelBuilder {
 }
 
 /// A level-n cell's size at face f's point (I, J) of the world's level, in map units (mesh_pieces::level_cell()): on a
-/// smooth map, the geometric mean of the surface's derivatives' lengths there
+/// smooth map from the chart's frame there (Smooth::frame(): right at an extraordinary corner, where the drone is as
+/// often as not and the surface's own derivatives pinch, the leaf's beside it; taken from the derivatives there, a
+/// smooth Suzanne's cells came out a tenth of their size and no level of frames was wanted at all)
 fn level_cell(here: &Here, f: usize, i: &dashu::integer::IBig, j: &dashu::integer::IBig) -> f64 {
-    use eternal_return_engine::numbers::int_float;
     match here.map.chart() {
         Chart::Flat(flat) => mesh_pieces::level_cell(flat, here.world, f, i, j),
-        chart => {
-            let n = int_float(&here.world.n);
-            let (u, v) = (int_float(i) / n, int_float(j) / n);
-            let Ok(found) = here.map.asked(|| chart.derivatives(&[f as i64], &[u], &[v])) else { return f64::NAN };
-            let norm = |d: &[f64]| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            here.world.rho * (norm(&found[0]) * norm(&found[1])).sqrt()
+        Chart::Smooth(smooth) => {
+            let Ok((a, b, _twist)) = here.map.asked(|| smooth.frame(f, i, j, &here.world.n)) else { return f64::NAN };
+            let norm = |d: [f64; 3]| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            here.world.rho * (norm(a) * norm(b)).sqrt()
         }
     }
 }

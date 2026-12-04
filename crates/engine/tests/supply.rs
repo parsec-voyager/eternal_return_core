@@ -328,3 +328,50 @@ fn exact_questions_of_a_chart_from_the_mesh_alone() {
     println!("{points} points, {q5s} in Q(sqrt 5), {steps} lattices' steps, {tiles} tiles' steps, {nearest} nearest points");
     assert!(points >= 40 && q5s >= 40 && steps >= 12 && tiles >= 6 && nearest >= 25, "{points} points, {q5s} q5, {steps} steps, {tiles} tiles, {nearest} nearest");
 }
+
+/// Smooth::frame() against the add-on's SubdivisionChart.frame() (smooth_frame.json): a face's Jacobian's columns and
+/// twist at lattice points, its corners among them (at an extraordinary one, the leaf's beside it), from the face
+/// itself to 2^45 cells across.
+#[test]
+fn frames_as_the_add_on() {
+    use eternal_return_engine::smooth::{Smooth, Stop};
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/engine/smooth_frame.json")).unwrap();
+    let data: Value = serde_json::from_str(&text).unwrap();
+    fn asked<T>(chart: &Smooth, supplier: &mut Supplier, ask: impl Fn() -> Result<T, Stop>) -> Result<T, String> {
+        loop {
+            match ask() {
+                Ok(found) => return Ok(found),
+                Err(Stop::Need(need)) => supplier.give(chart, &need).map_err(|e| format!("giving {need:?}: {e:?}"))?,
+                Err(Stop::Bad(text)) => return Err(text),
+                Err(Stop::NotHere) => return Err("not worked out here".into()),
+            }
+        }
+    }
+    let (mut count, mut worst) = (0, 0.0f64);
+    for (name, (positions, faces)) in [("cube", cube()), ("torus of quads", torus()), ("tetrahedron", tetrahedron()), ("capped cylinder", cylinder())] {
+        let case = data["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).expect("the case");
+        let mut supplier = Supplier::new(positions, faces).unwrap();
+        let chart = supplier.chart().unwrap();
+        for ask in case["asks"].as_array().unwrap() {
+            let face = ask["face"].as_u64().unwrap() as usize;
+            let (i, j, m) = (whole(&ask["I"]), whole(&ask["J"]), whole(&ask["M"]));
+            let found = asked(&chart, &mut supplier, || chart.frame(face, &i, &j, &m));
+            let (a, b, w) = match found {
+                Ok(found) => found,
+                Err(error) => panic!("{name}: face {face}'s frame at ({i}, {j}) of {m}: {error}"),
+            };
+            let (wa, wb, ww) = (floats(&ask["a"]), floats(&ask["b"]), floats(&ask["w"]));
+            let size = wa.iter().chain(&wb).fold(0.0f64, |s, x| s.max(x.abs()));
+            let off = a.iter().zip(&wa).chain(b.iter().zip(&wb)).fold(0.0f64, |s, (x, y)| s.max((x - y).abs())) / size;
+            // (the columns: rounding only. The twist is a second derivative, a piece's size's inverse more of it)
+            assert!(off <= 1e-9, "{name}: face {face}'s frame at ({i}, {j}) of {m}: {off:e} off: {a:?} {b:?} against {wa:?} {wb:?}");
+            let twist = w.iter().zip(&ww).fold(0.0f64, |s, (x, y)| s.max((x - y).abs()));
+            let room = ww.iter().fold(size, |s, x| s.max(x.abs()));
+            assert!(twist <= 1e-6 * room, "{name}: face {face}'s twist at ({i}, {j}) of {m}: {w:?} against {ww:?}");
+            worst = worst.max(off);
+            count += 1;
+        }
+    }
+    println!("{count} frames as the add-on's (worst {worst:e} of their size)");
+    assert_eq!(count, 690);
+}
