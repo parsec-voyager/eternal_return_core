@@ -303,6 +303,15 @@ fn headset() -> Option<Gd<XrInterface>> {
     XrServer::singleton().find_interface("OpenXR").filter(|xr| xr.is_initialized())
 }
 
+/// How many times a second the headset's display refreshes (72 where it doesn't say)
+fn headset_refresh() -> f64 {
+    let rate = XrServer::singleton()
+        .find_interface("OpenXR")
+        .and_then(|xr| xr.try_cast::<godot::classes::OpenXrInterface>().ok())
+        .map_or(0.0, |openxr| openxr.get_display_refresh_rate() as f64);
+    if rate > 1.0 { rate } else { 72.0 }
+}
+
 /// The headset's render target's size (an eye's pixels), while the view is a headset's
 fn headset_size() -> Option<Vector2> {
     headset().map(|xr| xr.get_render_target_size())
@@ -809,6 +818,7 @@ impl ErSphere {
         // pass's picture at it, through the view's lens (or a test's)
         let top = self.resolution.unwrap_or(if eye_size.is_some() { HEADSET_RESOLUTION } else { 1.0 });
         let auto = self.auto_resolution.unwrap_or(eye_size.is_some());
+        self.auto.headset(eye_size.map(|_| headset_refresh()));
         let resolution = self.auto.current(top, auto);
         self.auto.drawn(top, auto);
         self.drawn_resolution = resolution;

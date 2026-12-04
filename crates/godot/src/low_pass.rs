@@ -25,6 +25,18 @@ const MAX_RAISE_WAIT: usize = 480;
 const RESOLUTION_STEP: f64 = 0.05;
 const MIN_RESOLUTION: f64 = 0.2;
 const IN_FLIGHT: f64 = 0.1;
+/// A headset's. Its frames don't come a refresh or two apart as a screen's do: with the GPU full they come evenly, a
+/// little slower than the display (56 a second of 72: 17.8 ms each, none of them a "missed frame" by a screen's
+/// count, every one a judder of the whole view), and on a screen's numbers a dive sat there for good. So there the
+/// frames of the last HEADSET_FRAMES (a second) are averaged: slower than the display's refresh by HEADSET_SLOW lowers
+/// the resolution a step (a loop's one long frame is a seventieth of that second: it doesn't), and after
+/// HEADSET_RAISE frames at the display's rate (within HEADSET_KEPT of it) it's raised a step, the wait doubling (up
+/// to HEADSET_MAX_RAISE_WAIT) when a step up turns out one too far.
+const HEADSET_FRAMES: usize = 72;
+const HEADSET_SLOW: f64 = 1.04;
+const HEADSET_KEPT: f64 = 1.02;
+const HEADSET_RAISE: usize = 216;
+const HEADSET_MAX_RAISE_WAIT: usize = 1728;
 
 /// The share of the view's pixels, across and down, the floor is worked out at (the add-on's AutoResolution): it drops
 /// a step while frames miss the display's refresh and comes back up once they've kept up for a while
@@ -37,6 +49,11 @@ pub(crate) struct AutoResolution {
     /// The last step was up, so slowing down now means it was one too far
     raised: bool,
     last_draw: Option<Instant>,
+    /// A headset's refresh interval (s), if it's one that's drawn to (headset())
+    headset: Option<f64>,
+    /// Frames since the resolution last changed, and the last frames' lengths (s) (a headset's)
+    since_change: usize,
+    intervals: VecDeque<f64>,
 }
 
 impl AutoResolution {
@@ -48,7 +65,21 @@ impl AutoResolution {
             raise_wait: FAST_FRAMES_TO_RAISE,
             raised: false,
             last_draw: None,
+            headset: None,
+            since_change: 0,
+            intervals: VecDeque::new(),
         }
+    }
+
+    /// Drawn to a headset whose display refreshes so many times a second (None: a screen): its misses counted by
+    /// that, and no missed frame put up with
+    pub(crate) fn headset(&mut self, refresh: Option<f64>) {
+        let interval = refresh.filter(|hz| *hz > 1.0).map(|hz| 1.0 / hz);
+        if interval.is_some() != self.headset.is_some() {
+            self.raise_wait = if interval.is_some() { HEADSET_RAISE } else { FAST_FRAMES_TO_RAISE };
+            self.intervals.clear();
+        }
+        self.headset = interval;
     }
 
     /// The resolution to draw at now. top: the setting (the most it may draw at), on: whether it adjusts itself
@@ -78,6 +109,32 @@ impl AutoResolution {
     fn adjust(&mut self, interval: f64, top: f64) {
         let top = top.clamp(MIN_RESOLUTION, 1.0);
         let current = self.current(top, true);
+        if let Some(refresh) = self.headset {
+            if self.intervals.len() == HEADSET_FRAMES {
+                self.intervals.pop_front();
+            }
+            self.intervals.push_back(interval);
+            self.since_change += 1;
+            if self.intervals.len() < HEADSET_FRAMES {
+                return;
+            }
+            let mean = self.intervals.iter().sum::<f64>() / HEADSET_FRAMES as f64;
+            if mean > HEADSET_SLOW * refresh && current > MIN_RESOLUTION {
+                let lower = ((current - RESOLUTION_STEP) / RESOLUTION_STEP).round() * RESOLUTION_STEP;
+                self.resolution = Some(lower.max(MIN_RESOLUTION));
+                self.raise_wait = if self.raised { (self.raise_wait * 2).min(HEADSET_MAX_RAISE_WAIT) } else { HEADSET_RAISE };
+                self.raised = false;
+                // (half a second of the new share's frames before it's judged: a step at a time, but not a second each)
+                self.intervals.drain(..HEADSET_FRAMES / 2);
+                self.since_change = 0;
+            } else if self.since_change >= self.raise_wait && mean <= HEADSET_KEPT * refresh && current < top {
+                self.resolution = Some((current + RESOLUTION_STEP).min(top));
+                self.raised = true;
+                self.intervals.clear();
+                self.since_change = 0;
+            }
+            return;
+        }
         let missed = interval > MISSED_FRAME;
         if self.recent_missed.len() == RECENT_FRAMES {
             self.recent_missed.pop_front();
