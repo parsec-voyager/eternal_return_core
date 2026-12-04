@@ -690,9 +690,9 @@ impl Frames {
         let (from, ratio, size): (i64, f64, Box<dyn Fn(i64) -> f64 + '_>) = match (&here.on, rule) {
             (Lattice::Surface(s), Some(rule)) => {
                 let (b, w) = (s.below, s.world);
-                let edge = s.map.chart.edge_size(w.face);
+                let edge = face_size(s.map, w.face);
                 let level = ((w.rho * edge).ln() + here.levels as f64 * std::f64::consts::LN_2) / rule.log_loop;
-                let unit = s.map.chart.edge_size(b.face);
+                let unit = face_size(s.map, b.face);
                 let (rho, levels) = (w.rho, here.levels);
                 let size = move |level: i64| sub_pieces::cell_size(rule, rho, unit, levels, level);
                 ((level.floor() as i64).max(0), rule.loop_factor, Box::new(size))
@@ -925,7 +925,7 @@ impl Frames {
                         cell: sub_pieces::cell_size(
                             rule,
                             s.world.rho,
-                            s.map.chart.edge_size(s.world.face),
+                            face_size(s.map, s.world.face),
                             here.levels,
                             asked.level,
                         ),
@@ -1612,6 +1612,13 @@ fn level_cell(surface: &Surface, f: usize, i: &dashu::integer::IBig, j: &dashu::
             surface.world.rho * (norm(a) * norm(b)).sqrt()
         }
     }
+}
+
+/// Face f's size as the map's chart has it (Chart::edge_size()): a smooth chart's from its limit surface's corners,
+/// not the mesh's (a smooth Suzanne's faces are some 2e-4 smaller, and a rule's levels' cells, windows and first
+/// radius are sized by it); the mesh's own where the chart can't say
+fn face_size(map: &Arc<Map>, f: usize) -> f64 {
+    map.asked(|| map.chart().edge_size(f)).unwrap_or_else(|_| map.chart.edge_size(f))
 }
 
 impl Giants {

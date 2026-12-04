@@ -137,9 +137,6 @@ def main():
     if substitution_map:
         if rule.name not in ENGINE_RULES:
             raise SystemExit(f"{name}: the rule {rule.name} isn't one the engine has ({', '.join(ENGINE_RULES)})")
-        # (the engine's kept levels, builds and tick are held to the add-on's on flat charts only so far)
-        if not chart.flat_cells:
-            raise SystemExit(f"{name}: a substitution map on a smooth chart ({chart.name}) isn't flown by the host yet")
     outlined, cores = ss.motifs_of(obj)
 
     def bars(motif):
