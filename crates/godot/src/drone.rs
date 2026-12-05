@@ -5,7 +5,8 @@
 //! the controller's raw axes as the scene maps and converts them (the flight sticks through its rates, the feature
 //! controls through convert_control()). The scale's limits apply only where the scene loops at them: the host draws
 //! everything about the camera in f64. The camera sits on the drone as the scene's rig has it; the host shows the pose
-//! between the last two steps (shown()).
+//! between the last two steps (shown()). A follower (the spectator view) sets it to a pilot's as drawn (state(),
+//! follow()) and flies nothing.
 
 use crate::map::Flight;
 use eternal_return_core::features::{
@@ -29,6 +30,9 @@ pub struct Drone {
     /// distance with the near plane at 0.1, where Blender's flickered below the scenes' 0.5 (the Quest's can't: there
     /// it stays 0.5, tests/xr_depth.gd)
     host_clip_start: Option<f64>,
+    /// The scene's Clip Start (drone meters) as last flown, or as the drone was made: lens clip's rest without the
+    /// host's own (clip_rest())
+    scene_clip_start: f64,
 }
 
 impl Default for Drone {
@@ -54,6 +58,7 @@ impl Drone {
             state: DroneState::default(),
             features: Features::new(clip[0] * scale, clip[1] * scale),
             host_clip_start: None,
+            scene_clip_start: flight.map_or(clip[0], |f| f.features.default_clip_start),
         }
     }
 
@@ -126,6 +131,7 @@ impl Drone {
         };
         let (level, limit) = flight_mode_params(s);
         let f = features;
+        self.scene_clip_start = f.default_clip_start;
         // The scale's limits only where the scene loops at them: a float64 host needs none of its own. The loop's
         // factor no more than their ratio, as the add-on keeps it, so a loop always lands within them.
         let (min_scale, max_scale) = if f.loop_on { (f.min_scale, f.max_scale) } else { (0.0, f64::INFINITY) };
@@ -137,7 +143,7 @@ impl Drone {
             auto_scale_max_at_start: f.auto_scale_max_at_start,
             auto_scale_axes: f.auto_scale_axes.get(),
             bounded: f.bounded,
-            default_clip_start: self.host_clip_start.unwrap_or(f.default_clip_start),
+            default_clip_start: self.clip_rest(),
             scale_lens_clip: f.scale_lens_clip,
             scale_lens_clip_zoom: f.scale_lens_clip_zoom,
             auto_brake: f.auto_brake,
@@ -280,6 +286,68 @@ impl Drone {
         self.features.rescale(s, offset);
     }
 
+    /// The clip start's rest (drone meters): the host's own, else the scene's Clip Start. Lens clip pushes the clip
+    /// start out from it, and Bounded holds it there at the least.
+    pub fn clip_rest(&self) -> f64 {
+        self.host_clip_start.unwrap_or(self.scene_clip_start)
+    }
+
+    /// The drone as drawn now, for a follower (the spectator view): its pose as shown (where the camera is, the
+    /// drone's and its frame's turns, its scale), the clip planes as shown (world units) and the clip start's rest
+    /// (drone meters: the follower keeps the pilot's lens clip by it, its own clip start being another), and for the
+    /// HUD its velocity and readouts. Every float exact (exact()).
+    pub fn state(&self) -> serde_json::Value {
+        use serde_json::json;
+        let p = self.shown();
+        let (start, end) = self.shown_clip();
+        let r = self.features.readings;
+        let readings = r.map_or(serde_json::Value::Null, |r| {
+            json!({"altitude": r.altitude.map(exact), "below": r.below, "speed": r.speed.map(exact),
+                   "scale": exact(r.scale), "scale_speed": exact(r.scale_speed)})
+        });
+        json!({
+            "position": p.position.map(exact), "orientation": p.orientation.map(exact), "frame": p.frame.map(exact),
+            "scale": exact(p.scale), "clip": [exact(start), exact(end)], "clip_rest": exact(self.clip_rest()),
+            "velocity": self.state.velocity.map(exact), "readings": readings,
+        })
+    }
+
+    /// The drone set to a pilot's (state()) and held there: shown() is then exactly the pilot's pose, nothing between
+    /// steps, and no step is flown. The clip end the pilot's; the clip start the pilot's lens clip (its clip start over
+    /// its rest) times this host's own rest, so a follower whose clip start differs (the Mac's 0.1 drone m, the
+    /// headset's 0.5) draws as near as its own depth buffer is made for, pushed out by the pilot's lens clip alike.
+    pub fn follow(&mut self, state: &serde_json::Value) -> Result<(), String> {
+        let pose = Pose {
+            position: floats(state, "position")?,
+            orientation: floats(state, "orientation")?,
+            frame: floats(state, "frame")?,
+            scale: float(state, "scale")?,
+        };
+        let [start, end] = floats(state, "clip")?;
+        let rest = float(state, "clip_rest")?;
+        if !(pose.scale > 0.0 && pose.scale.is_finite() && pose.position.iter().all(|x| x.is_finite())) {
+            return Err(format!("a drone of scale {} at {:?}", pose.scale, pose.position));
+        }
+        self.pose = pose;
+        self.features.hold();
+        self.features.clip_end = end;
+        // (by the rests' ratio, 1 exactly where they're the same: the pilot's clip start to the last bit)
+        self.features.clip_start = if rest > 0.0 { start * (self.clip_rest() / rest) } else { start };
+        // (the HUD's: its velocity marker, its readouts)
+        self.state.velocity = floats(state, "velocity").unwrap_or([0.0; 3]);
+        self.features.readings = state.get("readings").filter(|r| r.is_object()).and_then(|r| {
+            let maybe = |k: &str| r.get(k).filter(|v| !v.is_null()).map(|_| float(r, k)).transpose();
+            Some(Readings {
+                altitude: maybe("altitude").ok()?,
+                below: r.get("below")?.as_bool()?,
+                speed: maybe("speed").ok()?,
+                scale: float(r, "scale").ok()?,
+                scale_speed: float(r, "scale_speed").ok()?,
+            })
+        });
+        Ok(())
+    }
+
     fn camera_rotation(&self, flight: Option<&Flight>) -> [[f64; 3]; 3] {
         let c = flight.map(|f| f.camera).unwrap_or([1.0, 0.0, 0.0, 0.0]);
         rotation_matrix(quat_multiply(self.shown().orientation, c))
@@ -307,6 +375,66 @@ pub fn godot_axes(v: V3) -> Vector3 {
 /// A vector of Godot's axes in the map's or Blender's: (x, -z, y)
 pub fn map_axes(v: Vector3) -> V3 {
     [v.x as f64, -v.z as f64, v.y as f64]
+}
+
+/// The flight states' version: a follower takes only its own
+pub const STATE_VERSION: i64 = 1;
+
+/// A map node's flight state (each node's flight_state(), the spectator view's): one line of JSON, the same frame on
+/// every node kind: the version, the node's kind ("surface", "scene", ...), the map's name, the drone as drawn
+/// (Drone::state()), the world the drone's pose is in, as the node's own exact text or value (null: one that never
+/// changes), and the selected object's name (null: nothing selected)
+pub fn flight_state(kind: &str, map: &str, drone: &Drone, world: serde_json::Value, selected: Option<&str>) -> String {
+    serde_json::json!({
+        "v": STATE_VERSION, "kind": kind, "map": map, "drone": drone.state(), "world": world, "selected": selected,
+    })
+    .to_string()
+}
+
+/// A flight state read for a follower, a node of that kind flying that map: the state, or what's wrong with it for
+/// this node
+pub fn read_state(text: &str, kind: &str, map: &str) -> Result<serde_json::Value, String> {
+    let state: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("a flight state unread: {e}"))?;
+    let version = state.get("v").and_then(|v| v.as_i64());
+    if version != Some(STATE_VERSION) {
+        return Err(format!("a flight state of version {version:?}, not {STATE_VERSION}"));
+    }
+    let theirs = state.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+    if theirs != kind {
+        return Err(format!("a {theirs} map's flight state, for a {kind} map"));
+    }
+    let flown = state.get("map").and_then(|m| m.as_str()).unwrap_or("");
+    if flown != map {
+        return Err(format!("the flight state of {flown}, not {map}"));
+    }
+    Ok(state)
+}
+
+/// A float as a flight state writes it: as text, the shortest that reads back as the same f64 (plain within
+/// 1e-5..1e16, in powers of ten past them). Read back by Rust's own parse (float()), which is exact: serde_json's
+/// rounds a number's 17 digits twice and lands an ulp off now and then, and its exact parser (float_roundtrip) is a
+/// feature of the whole build, which would change how every map's numbers are read too.
+pub fn exact(x: f64) -> serde_json::Value {
+    let plain = x == 0.0 || (1e-5..1e16).contains(&x.abs());
+    serde_json::Value::String(if plain { format!("{x}") } else { format!("{x:e}") })
+}
+
+/// The float written as exact() writes it under key
+pub fn float(value: &serde_json::Value, key: &str) -> Result<f64, String> {
+    let text = value.get(key).and_then(|v| v.as_str()).ok_or_else(|| format!("{key}: missing"))?;
+    text.parse().map_err(|_| format!("{key}: {text} isn't a number"))
+}
+
+/// N floats written as exact() writes them, a list under key
+pub fn floats<const N: usize>(value: &serde_json::Value, key: &str) -> Result<[f64; N], String> {
+    let list = value.get(key).and_then(|v| v.as_array()).filter(|l| l.len() == N);
+    let list = list.ok_or_else(|| format!("{key}: not {N} numbers"))?;
+    let mut out = [0.0; N];
+    for (x, v) in out.iter_mut().zip(list) {
+        let text = v.as_str().ok_or_else(|| format!("{key}: not text"))?;
+        *x = text.parse().map_err(|_| format!("{key}: {text} isn't a number"))?;
+    }
+    Ok(out)
 }
 
 /// The keyboard's overrides as the fly script hands them (a control's name to its effect)
