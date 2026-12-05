@@ -65,11 +65,23 @@ use godot::prelude::*;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
-/// A level's instances in GRID x GRID chunks of each kind across the surface (write())
-const GRID: usize = 3;
+/// A level's instances in grid() x grid() chunks of each kind across the surface (write()): the more of them, the
+/// fewer pieces drawn that the camera doesn't see (a chunk is culled whole or not at all), in more draw calls. Set
+/// before a map is loaded (a test's --frames-grid: the slots made then keep their count).
+static GRID: AtomicUsize = AtomicUsize::new(3);
+
+fn grid() -> usize {
+    GRID.load(Ordering::Relaxed)
+}
+
+/// The chunks a side from now on (1 to 16): for the maps loaded after
+pub fn set_grid(chunks: usize) {
+    GRID.store(chunks.clamp(1, 16), Ordering::Relaxed);
+}
 
 /// The pieces' material: their colors (linear, as the add-on's), lit, both sides (a solid's open caps); the headset's
 /// fog in it (the Godot project's fog.gdshaderinc)
@@ -607,7 +619,7 @@ struct Built {
 struct Slot {
     level: Option<i64>,
     /// The level's node (its transform: where it is about the camera), and under it its posts' then its beams'
-    /// instances, a MultiMesh each of the GRID x GRID chunks of the level round the point it was built round
+    /// instances, a MultiMesh each of the grid() x grid() chunks of the level round the point it was built round
     node: Gd<Node3D>,
     chunks: Vec<Gd<MultiMeshInstance3D>>,
     built: Option<Built>,
@@ -787,7 +799,7 @@ impl Frames {
                 let mut node = Node3D::new_alloc();
                 node.set_visible(false);
                 parent.add_child(&node);
-                let chunks = (0..2 * GRID * GRID)
+                let chunks = (0..2 * grid() * grid())
                     .map(|_| {
                         let mut chunk = MultiMeshInstance3D::new_alloc();
                         let mut multimesh = MultiMesh::new_gd();
@@ -1347,7 +1359,7 @@ fn clear(slot: &mut Slot) {
 }
 
 /// A level's pieces as its slot's instances (parts.write_level()): its posts' and its beams', each its place and its
-/// frame times its size, in the level's own units, a 3 x 4 transform each. Each kind in GRID x GRID chunks across the
+/// frame times its size, in the level's own units, a 3 x 4 transform each. Each kind in grid() x grid() chunks across the
 /// surface round the point built round (along two ways square to its up), so that the camera's view culls those it
 /// doesn't see: a MultiMesh is culled whole, and with a lens as wide as the drone's, most of a coarse level is outside
 /// it. Made on the level builder's thread for a smooth map (a level is tens of thousands of pieces: worked out on the
@@ -1372,11 +1384,12 @@ fn instances(pieces: &Pieces) -> Vec<Vec<f32>> {
         })
         .collect();
     let extent = plan.iter().map(|(u, v)| u.abs().max(v.abs())).fold(1e-300, f64::max);
-    let bin = |x: f64| (((x / extent + 1.0) * GRID as f64 / 2.0).floor() as i64).clamp(0, GRID as i64 - 1) as usize;
-    let mut buffers: Vec<Vec<f32>> = vec![Vec::new(); 2 * GRID * GRID];
+    let grid = grid();
+    let bin = |x: f64| (((x / extent + 1.0) * grid as f64 / 2.0).floor() as i64).clamp(0, grid as i64 - 1) as usize;
+    let mut buffers: Vec<Vec<f32>> = vec![Vec::new(); 2 * grid * grid];
     for (n, &kind) in pieces.kinds.iter().enumerate() {
         let (f, s, p) = (pieces.frames[n], pieces.sizes[n], pieces.places[n]);
-        let buffer = &mut buffers[kind as usize * GRID * GRID + bin(plan[n].0) * GRID + bin(plan[n].1)];
+        let buffer = &mut buffers[kind as usize * grid * grid + bin(plan[n].0) * grid + bin(plan[n].1)];
         // A 3 x 4 transform row by row: the frame's row times the size, then the place's coordinate
         for r in 0..3 {
             buffer.extend([(f[3 * r] * s) as f32, (f[3 * r + 1] * s) as f32, (f[3 * r + 2] * s) as f32, p[r] as f32]);
@@ -1390,7 +1403,7 @@ fn write(slot: &mut Slot, meshes: &[Gd<ArrayMesh>], buffers: &[Vec<f32>], ref_in
     for (c, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
         let Some(mut multimesh) = chunk.get_multimesh() else { continue };
         multimesh.set_instance_count(0);
-        if let Some(mesh) = meshes.get(ref_index + c / (GRID * GRID)) {
+        if let Some(mesh) = meshes.get(ref_index + c / (buffers.len() / 2).max(1)) {
             multimesh.set_mesh(mesh);
         }
         multimesh.set_instance_count((buffer.len() / 12) as i32);

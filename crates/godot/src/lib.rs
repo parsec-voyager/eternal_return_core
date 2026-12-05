@@ -561,6 +561,13 @@ impl ErSurfaceMap {
         self.view_reach = on;
     }
 
+    /// The frames' chunks a side (frames::set_grid(): a test's --frames-grid), for the maps loaded after, a sphere's
+    /// too
+    #[func]
+    fn set_frames_grid(chunks: i64) {
+        frames::set_grid(chunks.max(1) as usize);
+    }
+
     #[func]
     fn clip_end(&self) -> f64 {
         self.drone.shown_clip().1

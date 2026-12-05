@@ -16,6 +16,8 @@ const SEGMENT := 8.0
 var main: Node
 var mode := ""
 var frames := 0
+var kept := {}
+var dropped := {}
 
 
 func _ready() -> void:
@@ -42,7 +44,7 @@ func apply() -> void:
 		var chunk: MultiMeshInstance3D = chunks[k]
 		if chunk.multimesh == null:
 			continue
-		chunk.multimesh.visible_instance_count = chunk.multimesh.instance_count / 2 if mode == "half the pieces" else -1
+		chunk.multimesh.visible_instance_count = chunk.multimesh.instance_count / 2 if mode == "half the pieces" else dropped.get(chunk.multimesh, -1)
 		chunk.layers = 0 if mode.contains("no frames") or (mode == "half the chunks" and k % 2 == 1) else 1
 	for level in nodes(false):
 		level.layers = 0 if mode.ends_with("no floor") else 1
@@ -69,6 +71,72 @@ func pushed(level: MeshInstance3D) -> float:
 	var material := level.material_override as ShaderMaterial
 	var push = material.get_shader_parameter("push") if material != null else null
 	return push if push != null else 0.0
+
+
+## Every chunk's instances written over (their buffers kept for restore()): "half" each piece half its size where it
+## stands (the same triangles and draw calls, a quarter of the pixels), "near" and "far" the pieces of each chunk in
+## order of their distance from the eye, nearest or farthest first (the same picture: what's drawn behind something
+## already there fails the depth test unshaded, what's drawn before it is shaded for nothing)
+func rewrite(how: String) -> void:
+	var eye: Vector3 = get_viewport().get_camera_3d().global_position
+	for chunk in nodes(true):
+		var multimesh: MultiMesh = chunk.multimesh
+		if multimesh == null or multimesh.instance_count == 0:
+			continue
+		if not kept.has(multimesh):
+			kept[multimesh] = multimesh.buffer
+		var buffer: PackedFloat32Array = kept[multimesh]
+		var count := buffer.size() / 12
+		var out := buffer.duplicate()
+		if how == "half":
+			for i in range(count):
+				for j in [0, 1, 2, 4, 5, 6, 8, 9, 10]:
+					out[i * 12 + j] *= 0.5
+		else:
+			var order := []
+			for i in range(count):
+				var at: Vector3 = chunk.global_transform * Vector3(buffer[i * 12 + 3], buffer[i * 12 + 7], buffer[i * 12 + 11])
+				order.append([at.distance_squared_to(eye), i])
+			order.sort_custom(func(a, b): return a[0] < b[0] if how == "near" else a[0] > b[0])
+			for k in range(count):
+				var from: int = order[k][1] * 12
+				for j in range(12):
+					out[k * 12 + j] = buffer[from + j]
+		multimesh.buffer = out
+
+
+## Every chunk's pieces smaller on screen than pixels (a piece's longest side where it stands, at 20 pixels a degree)
+## left undrawn: the most a level of detail for pieces that small could save (it would keep some of their triangles)
+func drop(pixels: float) -> void:
+	var eye: Vector3 = get_viewport().get_camera_3d().global_position
+	for chunk in nodes(true):
+		var multimesh: MultiMesh = chunk.multimesh
+		if multimesh == null or multimesh.instance_count == 0 or multimesh.mesh == null:
+			continue
+		if not kept.has(multimesh):
+			kept[multimesh] = multimesh.buffer
+		var buffer: PackedFloat32Array = kept[multimesh]
+		var count := buffer.size() / 12
+		var out := buffer.duplicate()
+		var long: float = multimesh.mesh.get_aabb().get_longest_axis_size() * chunk.global_transform.basis.get_scale().x
+		var stay := 0
+		for i in range(count):
+			var at: Vector3 = chunk.global_transform * Vector3(buffer[i * 12 + 3], buffer[i * 12 + 7], buffer[i * 12 + 11])
+			var side := long * Vector3(buffer[i * 12], buffer[i * 12 + 4], buffer[i * 12 + 8]).length()
+			if rad_to_deg(2.0 * atan2(0.5 * side, maxf(at.distance_to(eye), 1e-30))) * 20.0 >= pixels:
+				for j in range(12):
+					out[stay * 12 + j] = buffer[i * 12 + j]
+				stay += 1
+		multimesh.buffer = out
+		multimesh.visible_instance_count = stay
+		dropped[multimesh] = stay
+
+
+func restore() -> void:
+	for multimesh in kept:
+		multimesh.buffer = kept[multimesh]
+	kept.clear()
+	dropped.clear()
 
 
 func _process(_delta: float) -> void:
@@ -113,6 +181,37 @@ func run() -> void:
 		openxr.set_gpu_level(OpenXRInterface.PERF_SETTINGS_LEVEL_SUSTAINED_HIGH)
 	await wait(SETTLE)
 	await segment("baseline")
+	# (--small: the pieces small on screen left out, by size)
+	if "--small" in main.Args.user():
+		for pixels in [64.0, 128.0, 256.0, 512.0]:
+			drop(pixels)
+			await segment("no pieces under %d px" % pixels)
+			restore()
+		await segment("baseline again")
+		print("XR BIND DONE")
+		get_tree().quit()
+		return
+	# (--pixels: the pieces' pixels and their order alone)
+	if "--pixels" in main.Args.user():
+		rewrite("half")
+		await segment("pieces half size")
+		restore()
+		rewrite("near")
+		await segment("pieces nearest first")
+		restore()
+		rewrite("far")
+		await segment("pieces farthest first")
+		restore()
+		await segment("baseline again")
+		print("XR BIND DONE")
+		get_tree().quit()
+		return
+	# (--short: the baseline alone, twice: one build's or setting's frame against another's)
+	if "--short" in main.Args.user():
+		await segment("baseline again")
+		print("XR BIND DONE")
+		get_tree().quit()
+		return
 	await segment("half the pieces")
 	await segment("half the chunks")
 	await segment("no frames")
