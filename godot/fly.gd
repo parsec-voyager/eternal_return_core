@@ -58,10 +58,11 @@ var clicked := false
 ## for a one-way control (the orbit switch, a throttle at the bottom of its stick) is halfway on; until then it's at rest
 var reported := {}
 ## --spectator: the pilot's latest flight state (its map's flight_state(); "" before the first), followed each frame,
-## and what the map last said was wrong with one (told once while it stays)
+## what the map last said was wrong with one (told once while it stays), and how long the last follow() took (us)
 var spectator := false
 var following := ""
 var follow_problem := ""
+var follow_usec := 0
 ## --replay-state: the recorded states and their times (s), the one shown now, and how long the replay has run
 var replay_times := PackedFloat64Array()
 var replay_states := PackedStringArray()
@@ -122,7 +123,9 @@ func follow_frame(delta: float) -> void:
 		following = replay_states[replay_at]
 	if following == "" or not map.has_method("follow"):
 		return
+	var began := Time.get_ticks_usec()
 	var problem: String = map.follow(following)
+	follow_usec = Time.get_ticks_usec() - began
 	if problem != follow_problem:
 		follow_problem = problem
 		if problem != "":
