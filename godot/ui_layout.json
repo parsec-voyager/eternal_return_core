@@ -229,7 +229,7 @@
    "sections": [
     {
      "name": "Throttle",
-     "only": "!gamepad",
+     "only": "!gamepad,quest",
      "items": [
       {"group": "control_settings", "id": "max_thrust", "scope": "map"}
      ]

@@ -76,5 +76,6 @@ func run() -> void:
 	xr.left = real[0]
 	xr.right = real[1]
 	xr.set_panel(false)
+	# (no quit: the lines printed as the app goes are lost to the log's follower, which ends the run at the verdict)
+	await wait(1.0)
 	print("XR HANDS %s" % ("PASS" if failures == 0 else "FAIL"))
-	get_tree().quit()

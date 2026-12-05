@@ -5,6 +5,9 @@ extends RefCounted
 ## "pad_"): each reads its own controls and makes its own throttle; the rest is here.
 
 ## The actions a stick's axis flies
+## The thrust a gamepad's or the Quest controllers' throttle is thirds of (newtons): the most a map's Maximum Thrust
+## can be set to
+const THRUST_FULL := 100.0
 const AXES := ["scale", "roll", "pitch", "yaw", "zoom", "lens_clip"]
 
 var main

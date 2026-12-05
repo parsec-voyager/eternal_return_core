@@ -110,6 +110,9 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   the design, and a drone could fly between the two. A flat chart's quad is now split while its bend is over a five
   hundredth of its distance from the camera (`World::face_about()`, 5 to 21 ms a build). `tests/surface_under_design.gd`
   draws each depth with and without the surface: 22 to 49% of the design seen before, all of it now, on 15 maps.
+- [x] The Quest controllers' throttle as a gamepad's (the user's, 5 December): thirds of the full 100 newtons (a
+  grip squeezed up to 33, 67 with a trigger, 100 with both; the left grip back), whatever the map's Maximum Thrust,
+  which the panel hides while they fly. `tests/xr_throttle.gd` passes in the headset.
 - [ ] The same on smooth maps (found with it, older): their plain surface is the mesh's flat faces while the design
   lies on the curve between them, so at the first depths facets stand beside the design (the smooth monkey from
   outside), and from inside a convex part they'd stand over it. Splitting by the curve as above works but takes the

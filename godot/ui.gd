@@ -409,9 +409,9 @@ func refresh() -> void:
 	var flying := String(app("fly_with"))
 	for pair in by_input:
 		# (a section of a map's own, the Earth's or the Mandelbrot's, shows only on such a map)
-		# (and one "only" for all but a way of flying, "!gamepad": hidden while that flies)
+		# (and one "only" for all but some ways of flying, "!gamepad,quest": hidden while one of those flies)
 		var only: String = pair[1]
-		pair[0].visible = settings.has(only) if OWN_GROUPS.has(only) else (only.substr(1) != flying if only.begins_with("!") else only == flying)
+		pair[0].visible = settings.has(only) if OWN_GROUPS.has(only) else (not flying in only.substr(1).split(",") if only.begins_with("!") else only == flying)
 	for path in map_cards:
 		(map_cards[path] as Button).set_pressed_no_signal(path == map_path)
 	if device_label != null:

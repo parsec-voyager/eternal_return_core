@@ -88,12 +88,12 @@ func run() -> void:
 	var hidden := false
 	var shown_for_radio := false
 	for pair in main.ui.by_input:
-		if pair[1] == "!gamepad":
+		if String(pair[1]).begins_with("!gamepad"):
 			hidden = not pair[0].visible
 	main.ui.change("app", "fly_with", "joypad")
 	await frames(5)
 	for pair in main.ui.by_input:
-		if pair[1] == "!gamepad":
+		if String(pair[1]).begins_with("!gamepad"):
 			shown_for_radio = pair[0].visible
 	print("PAD SWITCHES %s: the panel's Maximum Thrust is hidden while a gamepad flies, and back for a radio" % ("ok" if hidden and shown_for_radio else "FAIL"))
 	filled = filled and thirds and same and hidden and shown_for_radio

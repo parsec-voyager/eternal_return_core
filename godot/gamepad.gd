@@ -7,7 +7,7 @@ extends Node
 ## The throttle is a switch: a tap of the forward button (the right bumper) starts it forward at a third, of the back
 ## button (the left bumper) backward (reverse thrust: 3D flight mode's); each trigger adds up to a third more; while
 ## it's on, a tap of either turns it off, and the next tap starts it that button's way. Thirds of the full thrust
-## (THRUST_FULL, 100 newtons: 33, 67 and 100), whatever the map's Maximum Thrust, which the panel hides while a
+## (Bindings.THRUST_FULL, 100 newtons: 33, 67 and 100), whatever the map's Maximum Thrust, which the panel hides while a
 ## gamepad flies.
 ## Its Panel button (Menu / Start unless bound otherwise) opens and shuts the panel. While the panel's open the pad
 ## works it, and the flight goes on with the pad's controls as they were when it opened (a throttle left on stays
@@ -32,8 +32,6 @@ const Bindings := preload("res://bindings.gd")
 const CONTROLS := ["left_x", "left_y", "right_x", "right_y", "dpad_x", "dpad_y", "left_trigger", "right_trigger", "lb",
 	"rb", "a", "b", "x", "y", "left_stick", "right_stick", "back", "menu"]
 const ANALOG := ["left_trigger", "right_trigger"]
-## The thrust a gamepad's throttle is thirds of (newtons): the most a map's Maximum Thrust can be set to
-const THRUST_FULL := 100.0
 const BUTTONS := {"lb": JOY_BUTTON_LEFT_SHOULDER, "rb": JOY_BUTTON_RIGHT_SHOULDER, "a": JOY_BUTTON_A, "b": JOY_BUTTON_B,
 	"x": JOY_BUTTON_X, "y": JOY_BUTTON_Y, "left_stick": JOY_BUTTON_LEFT_STICK, "right_stick": JOY_BUTTON_RIGHT_STICK,
 	"back": JOY_BUTTON_BACK, "menu": JOY_BUTTON_START}
@@ -349,7 +347,7 @@ func _process(delta: float) -> void:
 		main.camera.extra = kept_effects
 		now["click"] = binds.clicked
 		now["orbit"] = binds.orbiting
-		now["throttle"] = float(kept_effects.get("thrust", 0.0)) / THRUST_FULL
+		now["throttle"] = float(kept_effects.get("thrust", 0.0)) / Bindings.THRUST_FULL
 		main.ui.pad_state = now
 		return
 	# The throttle's switch, by its two buttons (off in a new flight)
@@ -365,12 +363,12 @@ func _process(delta: float) -> void:
 		if id != binds.bound("brake"):
 			more += float(now[id])
 	var throttle: float = direction * (1.0 + more) / 3.0
-	# As a thrust outright: thirds of THRUST_FULL, not of the map's Maximum Thrust (33 newtons by the button, 67 with a
+	# As a thrust outright: thirds of Bindings.THRUST_FULL, not of the map's Maximum Thrust (33 newtons by the button, 67 with a
 	# trigger squeezed, 100 with both), and evenly (a stick's throttle is squared: a third of it is a ninth of the thrust)
 	var effects: Dictionary = binds.effects(now, throttle, func(_id: String) -> bool: return false)
 	effects.erase("throttle")
 	if throttle != 0.0:
-		effects["thrust"] = throttle * THRUST_FULL
+		effects["thrust"] = throttle * Bindings.THRUST_FULL
 	main.camera.extra = effects
 	kept_effects = effects
 	binds.switches(now)

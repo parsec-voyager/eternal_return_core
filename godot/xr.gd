@@ -4,7 +4,8 @@ extends Node
 ## (a drone meter is a drawn unit: place()); the controllers fly it, each action on the control the panel's Quest
 ## bindings put it on (saved for this device, changed live), by default as the user wants it: the right grip throttles
 ## forward, the left back, and the triggers add to it (a grip fully squeezed a third, each trigger fully squeezed
-## another third: the user's, after EarthQuest's), the left stick scales (as the radio's throttle stick does) and
+## another third: the user's, after EarthQuest's; thirds of the full thrust, Bindings.THRUST_FULL's 100 newtons, as a
+## gamepad's are, whatever the map's Maximum Thrust, which the panel hides while the controllers fly), the left stick scales (as the radio's throttle stick does) and
 ## rolls, the right stick pitches (pulled back: nose up) and yaws, each stick axis with its own deadzone and an expo
 ## curve (the panel's Quest Stick Deadzone and Expo: a short stick is touchy, the radio's long one isn't), A the click as
 ## the radio's switch is (pressed once: on, selecting what the view points at; again: off, letting go as the scene's
@@ -166,6 +167,8 @@ var taking := false
 var kept_effects := {}
 ## A test's triggers (a side to how far it's pulled, 0 to 1: tests/xr_hands.gd's stand-in controllers have none)
 var test_pull := {}
+## ... and its grips, the same way (tests/xr_throttle.gd)
+var test_grip := {}
 var scroll_wait := 0.0
 ## The sticks as the HUD shows them (the radio's axes 0 to 3) and their deadzone, this frame
 var sticks := [0.0, 0.0, 0.0, 0.0]
@@ -321,6 +324,12 @@ func _process(delta: float) -> void:
 	var effects := {}
 	if quest_flies:
 		effects = binds.effects(inputs, throttle, func(id: String) -> bool: return open and id.begins_with(pointing + "_"))
+		# As a thrust outright, as a gamepad's (gamepad.gd): thirds of the full thrust, not of the map's Maximum Thrust
+		# (a grip squeezed up to 33 newtons, 67 with a trigger, 100 with both), and evenly (a stick's throttle is
+		# squared)
+		effects.erase("throttle")
+		if throttle != 0.0:
+			effects["thrust"] = throttle * Bindings.THRUST_FULL
 	dead = binds.dead
 	# While the panel's open the flight goes on as the controllers' controls were when it opened (the hands are the
 	# panel's: a grip let go to point with doesn't stop the drone)
@@ -383,7 +392,7 @@ func quest_inputs() -> Dictionary:
 	var rv: Vector2 = right.get_vector2("primary")
 	return {
 		"left_x": lv.x, "left_y": lv.y, "right_x": rv.x, "right_y": rv.y,
-		"left_grip": left.get_float("grip"), "right_grip": right.get_float("grip"),
+		"left_grip": test_grip.get("left", left.get_float("grip")), "right_grip": test_grip.get("right", right.get_float("grip")),
 		"left_trigger": test_pull.get("left", left.get_float("trigger")), "right_trigger": test_pull.get("right", right.get_float("trigger")),
 		"a": right.is_button_pressed("ax_button"), "b": right.is_button_pressed("by_button"),
 		"x": left.is_button_pressed("ax_button"), "y": left.is_button_pressed("by_button"),
