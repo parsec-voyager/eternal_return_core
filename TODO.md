@@ -86,7 +86,7 @@ flight's state every frame: the map, the world's exact text, the drone's pose, s
 head's turn. The Mac's map follows it and builds at the Mac's own detail. It never flies the drone itself, so the two
 can't drift apart (their math libraries, their builds' timing and the Earth's tile loads all differ).
 
-- [ ] Every map kind reports its flight state and follows one (surface, scene, fractal, sphere, Mandelbrot, Earth),
+- [~] Every map kind reports its flight state and follows one (surface, scene, fractal, sphere, Mandelbrot, Earth),
   from the worlds' exact texts. Checked by a following map drawing the same frames as an autopilot flight through
   loops, recenters and the deepest dives (a fractal 24 loops deep, the sphere past 2^1000, a deep Mandelbrot, the
   Earth on the synthetic tiles).
@@ -100,7 +100,7 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
 - [ ] The Mac's view on a living-room screen over AirPlay to an Apple TV (the Mac takes it as a display): tried
   once spectator mode runs, its delay noted. HDMI stays the way for anything timed to music; a PS5 can't take a
   picture from a Mac or a headset.
-- [ ] Syphon out to Resolume or VDMX, written in the extension (no Godot 4 Syphon plugin exists). Tried early, beside
+- [~] Syphon out to Resolume or VDMX, written in the extension (no Godot 4 Syphon plugin exists). Tried early, beside
   the first item; the fallbacks are fullscreen straight to the projector, or OBS. Spout or NDI later for the
   Framework Desktop (no Syphon on Windows or Linux).
 - [ ] In the headset: the Quest sends its state and the head's turn; its frame rate with and without; the delay over
