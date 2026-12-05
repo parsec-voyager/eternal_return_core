@@ -47,12 +47,18 @@
 //! its frame time or its word past float64's range (a zoom of about 1e300: climb back up). The map's own settings are
 //! the map file's; the settings panel doesn't show them.
 //!
-//! A follower (the spectator view) takes a pilot's world (the mapping), pose and look each frame (flight_state(),
-//! follow()), flies nothing and never scales its world itself; its reference orbits are its own.
+//! The floor is selected as a surface map's is (map::Selection): a click whose ray meets it within the clip end selects
+//! it, one at the sky lets go of it, and so does letting go of the click with Auto Deselect; let go, nothing is
+//! measured (no auto scale, tidal lock, gravity toward it or horizon level with it) and the drone flies free at its
+//! size, still held over the floor (Around's floor). The world's scaling by powers of two goes on either way: it's by
+//! the drone's height, not its scale, and relabels the world without moving the drone.
+//!
+//! A follower (the spectator view) takes a pilot's world (the mapping), pose, look and selection each frame
+//! (flight_state(), follow()), flies nothing and never scales its world itself; its reference orbits are its own.
 
 use crate::drone::{self, DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::earth::{HEADSET_HALF_HEIGHT, HEADSET_TANGENTS};
-use crate::map::{Configs, Live, configs, field, floats};
+use crate::map::{Live, Selection, configs, field, floats, ray_meets};
 use dashu::integer::IBig;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
@@ -790,8 +796,8 @@ pub struct ErMandelbrot {
     /// are (no search, no orbit iterated), so a hand-over comes when it's let go
     frozen: bool,
     references_held: bool,
-    config: Option<Value>,
-    config_frame: Configs,
+    /// Whether the floor is selected, and the configs a click and letting go of it apply
+    selected: Selection,
     live: Live,
     host_clip_start: Option<f64>,
     drone: Drone,
@@ -875,15 +881,20 @@ struct Worst {
     look: Timing,
 }
 
-/// What the drone flies over, for the core's features: the floor, the plane z = 0
+/// What the drone flies over, for the core's features: the floor, the plane z = 0, and whether it's selected
 struct Around {
     /// How near the floor the drone may come (world units)
     keep: f64,
+    selected: bool,
 }
 
 impl Surroundings for Around {
-    /// The floor from p: the point straight below, which everything measures to (zoom scales about it too)
+    /// The floor from p, while it's selected (let go, nothing): the point straight below, which everything measures to
+    /// (zoom scales about it too)
     fn measure(&mut self, p: V3) -> Option<Target> {
+        if !self.selected {
+            return None;
+        }
         let below = [p[0], p[1], 0.0];
         Some(Target { origin: below, nearest: Some(below), surface_only: true, rotation: [1.0, 0.0, 0.0, 0.0], selection: 1 })
     }
@@ -892,7 +903,8 @@ impl Surroundings for Around {
         (a[2] > 0.0 && b[2] <= 0.0).then_some((a[2], b[2]))
     }
 
-    /// The drone no lower than keep over the floor: kept off a point far under where it is, by that much more
+    /// The drone no lower than keep over the floor, selected or not: kept off a point far under where it is, by that
+    /// much more
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
         let under = 2.0 * p[2].abs() + self.keep;
         Some(([p[0], p[1], -under], under + self.keep))
@@ -938,8 +950,7 @@ impl INode3D for ErMandelbrot {
             composite: None,
             frozen: false,
             references_held: false,
-            config: None,
-            config_frame: configs(None),
+            selected: Selection::new(&Value::Null),
             live: Live::none(),
             host_clip_start: None,
             drone: Drone::default(),
@@ -1035,8 +1046,8 @@ impl ErMandelbrot {
                 self.skip_ahead = on != "0";
             }
         }
-        self.config = data.get("config").filter(|c| c.is_object()).cloned();
-        self.config_frame = configs(data.get("configs"));
+        // (selected, as its flight was exported)
+        self.selected = Selection::new(&data);
         let mut scene = data.get("scene").filter(|s| s.is_object()).cloned();
         // The floor's own settings, a group among the scene's (the panel's Mandelbrot section changes them as it does
         // the flight's: set_setting()); the resolution a percentage there, as the panel's Detail
@@ -1384,10 +1395,12 @@ impl ErMandelbrot {
         Some(Lens { across, up, pixels: 0.5 * size.y as f64 / up })
     }
 
-    /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame()) over the floor
+    /// A frame of dt: Select Nearest's selection, then the drone flown by the raw axes and the keyboard's overrides
+    /// (Drone::frame()) over the floor
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
+        self.selected.nearest(&mut self.live);
         let Ok(flight) = self.live.flight.as_ref() else { return };
-        let mut around = Around { keep: self.drone.features.clip_start * CLIP_CORNER };
+        let mut around = Around { keep: self.drone.features.clip_start * CLIP_CORNER, selected: self.selected.on };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 
@@ -1429,6 +1442,7 @@ impl ErMandelbrot {
             self.clock = drone::float(look, "clock")?;
         }
         self.following = true;
+        self.selected.follow(&mut self.live, &state);
         Ok(())
     }
 }
@@ -1455,12 +1469,14 @@ impl ErMandelbrot {
 
     /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()'s frame),
     /// its world the mapping from the drone's space to the set (world_of(): exact, written out only when it changes),
-    /// the floor selected (it always is), and beside the frame the look its colors were drawn by (look_state())
+    /// its selection the map's name while the floor is selected, and beside the frame the look its colors were drawn by
+    /// (look_state())
     #[func]
     fn flight_state(&self) -> GString {
         let Some(mapping) = self.mapping.as_ref() else { return GString::new() };
         let world = self.world_state.get_or_init(|| world_of(mapping)).clone();
-        let mut state = drone::state_frame("mandelbrot", &self.name, &self.drone, world, Some(&self.name));
+        let selected = self.selected.name(&self.name);
+        let mut state = drone::state_frame("mandelbrot", &self.name, &self.drone, world, selected);
         state["look"] = self.look_state();
         GString::from(state.to_string().as_str())
     }
@@ -1468,8 +1484,9 @@ impl ErMandelbrot {
     /// The floor made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
     /// else what's wrong with it. In the pilot's world (the mapping, read only when it's another), the drone held at
     /// the pilot's pose (drone::Drone::follow()), with the pilot's look and clock, so the colors at a moment are the
-    /// pilot's; from then on nothing flies the drone here and the world never scales on its own. The references are
-    /// this host's: searched for round the point below as ever, the next orbit iterated within this host's budget.
+    /// pilot's, and the floor selected as the pilot's is (its scaling config applied as a click applies it); from then
+    /// on nothing flies the drone here and the world never scales on its own. The references are this host's: searched
+    /// for round the point below as ever, the next orbit iterated within this host's budget.
     #[func]
     fn follow(&mut self, state: GString) -> GString {
         GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
@@ -1607,25 +1624,33 @@ impl ErMandelbrot {
         self.references_held = on;
     }
 
-    /// The click pressed: the floor is all there is to select, its scaling config applied again. A follower's selection
-    /// is its pilot's (follow()): nothing.
+    /// The click pressed (the add-on's click()): the floor selected if the view points at it (a ray from the camera,
+    /// sphere traced by the height over it, meets it within the clip end), its scaling config applied again; at the
+    /// sky, nothing selected. A follower's selection is its pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
+        let Ok(flight) = self.live.flight.as_ref() else { return };
         if self.following {
             return;
         }
-        if let Some(config) = self.config.clone() {
-            self.live.apply_config(&config);
+        let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
+        let hit = ray_meets(from, way, self.drone.features.clip_end, |p| Some(p[2]));
+        self.selected.click(&mut self.live, hit);
+    }
+
+    /// The click let go (the add-on's click(), released): with Auto Deselect, the floor let go and the scene's default
+    /// config applied; a follower's, nothing
+    #[func]
+    fn click_released(&mut self) {
+        if !self.following {
+            self.selected.release(&mut self.live);
         }
     }
 
-    /// The click let go: the floor stays selected
-    #[func]
-    fn click_released(&mut self) {}
-
+    /// The selected object's name: the map's while the floor is selected, else ""
     #[func]
     fn selected_name(&self) -> GString {
-        GString::from(self.name.as_str())
+        GString::from(self.selected.name(&self.name).unwrap_or_default())
     }
 
     /// The camera's horizontal field of view (degrees: the scene's lens), 0 if none
@@ -1744,7 +1769,8 @@ impl ErMandelbrot {
         self.live.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features)).unwrap_or_default()
     }
 
-    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the point below
+    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the point below, else with the floor let
+    /// go the drone's gravity
     #[func]
     fn horizon_down(&self) -> Vector3 {
         self.horizon_down_from(Vector3::ZERO)
@@ -1758,7 +1784,8 @@ impl ErMandelbrot {
         let e = map_axes(eyes);
         let p = self.drone.shown().position;
         let below = [p[0] + e[0], p[1] + e[1], 0.0];
-        self.drone.horizon_down(flight, &flight.features, Some((below, Some(below))), e).map_or(Vector3::ZERO, godot_axes)
+        let target = self.selected.on.then_some((below, Some(below)));
+        self.drone.horizon_down(flight, &flight.features, target, e).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
