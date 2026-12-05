@@ -1,0 +1,542 @@
+extends Node
+## A following map draws the frames its pilot drew (the spectator view: TODO.md item 2's first check, run all three
+## ways by tools/follow_compare.sh). main.gd --map=<map> --test=res://tests/follow_check.gd --out=<folder>, in a
+## window (headless Godot draws nothing):
+## - The pilot (with main.gd's --record-state=<file>, the whole flight written down): the drone flown by its own physics
+##   and the map's scaling, by fly.gd's held sticks and controls (the same flight every run). A surface map's: the
+##   drone thrust along its view for DIVE_TIME s, straight down at first, then turned DIVE_LOOK degrees under the
+##   horizon (auto scale shrinks it as it nears the surface: an endless dive, through loops and recenters), then
+##   backward along its last line until it's at the world and the height it started at. A scene's: the zoom control
+##   held toward the selected object for SCENE_DIVE_TIME s (the drone shrinking about its origin, looping by the scale's
+##   limits), turning a little, then the other way till the drone is its size at the start again. At the named moments
+##   (SHOTS: seconds into the dive, its bottom, the climb's middle and top) the drone is held where it is (fly.gd not
+##   run: no step, the pose exactly as it was) until the map has
+##   settled, the view saved (<name>.png, the HUD and the text hidden; a surface map's levels and frames drawn beside
+##   it) and the state written, a line of states.jsonl ({"name": <name>, "state": <the state as the map wrote it>}).
+## - The follower (--spectator --states=<the pilot's states.jsonl>): each named state in turn followed every frame
+##   (fly.gd's following), from a standing start at each, until the map has settled, the view saved
+##   (<name>_follow.png), and the map's own state then held against the pilot's: the drone, the world and the
+##   selection exactly the pilot's (with the pilot's Clip Start: another rests the clip start elsewhere).
+## - The replay (--replay-state=<the pilot's recording>, and --states: fly.gd plays the flight back in real time): each
+##   frame's tick and the node's errors watched, each second whether anything is drawn, and at each named moment (the
+##   pilot's held state) the view saved once settled (<name>_replay.png: having followed the whole flight there, as a
+##   spectator does); it ends when the replay has.
+## Each prints FOLLOW lines and ends FOLLOW PASS, or FOLLOW FAIL for an error of the script or the node (a follow()
+## refused among them), a second with no level drawn (a surface map's), a picture of one flat color (on a map with
+## frames or a scene only reported: the drone may be inside a giant post, a scene's objects all far off in its sky), a
+## follower whose state isn't its pilot's, or a pilot's dive that never looped. The cost of the state is measured too: flight_state() on the pilot, follow() of a state of
+## the world it's in on the follower (FOLLOW cost, microseconds a call, the script's call included).
+
+const Args := preload("res://args.gd")
+
+## A surface map's dive: THRUST of the throttle for DIVE_TIME s, straight down for STRAIGHT s, then along a view turned
+## DIVE_LOOK degrees under the horizon (--dive-look=<degrees>; each turn within AIM_LIMIT s); the climb back at the same
+## throttle backward, CLIMB_LIMIT s at most
+const THRUST := 1.0
+const DIVE_TIME := 20.0
+const STRAIGHT := 3.0
+const DIVE_LOOK := 60.0
+const AIM_LIMIT := 4.0
+const CLIMB_LIMIT := 60.0
+## A scene's: the zoom control held in for SCENE_DIVE_TIME s, then out as long, the drone turning by TURN of the yaw
+## stick (its loops come at the scale's limits, a few decades in)
+const SCENE_DIVE_TIME := 30.0
+const TURN := 0.1
+## The pictures: at these seconds into the dive (its last at the bottom), the climb's middle and its top
+const SHOTS := [5.0, 10.0, 15.0]
+## A held map has settled once no build waits or is under way and what's drawn hasn't changed for SETTLE frames, held
+## at least HOLD_LEAST s (a scene's: that long); at most HOLD_LIMIT s (a follower's FOLLOW_LIMIT: it builds everything
+## from a standing start)
+const SETTLE := 12
+const HOLD_LEAST := 1.0
+const HOLD_LIMIT := 8.0
+const FOLLOW_LIMIT := 25.0
+## A picture is one flat color if its most common color covers more than FLAT of it, or it has fewer than COLORS colors
+## (6 bits a channel, every STRIDE-th pixel)
+const FLAT := 0.9
+const COLORS := 16
+const STRIDE := 7
+## The cost's calls
+const COST_CALLS := 2000
+
+
+## Godot's errors while it flies (any error, or a warning of the node's)
+class Errors extends Logger:
+	var lock := Mutex.new()
+	var found := PackedStringArray()
+
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String, _editor_notify: bool,
+			error_type: int, _script_backtraces: Array) -> void:
+		var text := "%s %s:%d %s %s" % [function, file, line, code, rationale]
+		if error_type != Logger.ERROR_TYPE_WARNING or text.contains("ErSurfaceMap") or text.contains("ErScene"):
+			lock.lock()
+			found.append(text)
+			lock.unlock()
+
+	func _log_message(message: String, error: bool) -> void:
+		if error:
+			lock.lock()
+			found.append(message.strip_edges())
+			lock.unlock()
+
+
+var main: Node
+var out := ""
+var states_path := ""
+var dive_look := DIVE_LOOK
+var errors := Errors.new()
+var failed := false
+var scene := false
+var has_frames := false
+## The flight's clock (s, holds left out), the scene's loops seen (its drone's scale jumping)
+var flown := 0.0
+var loops := 0
+var last_scale := 0.0
+## The replay's: its ticks (a surface map's tick_cost(), else the frame's time) and the worst after the first second,
+## this second's, the seconds with no level drawn and with a flat picture
+var worst := 0.0
+var worst_at := 0.0
+var worst_frame := 0.0
+var second := {"frames": 0, "worst": 0.0}
+var printed := 0.0
+var bare := 0
+var flat_seconds := 0
+## The replay's follow() calls (fly.gd's): their sum and the worst (us), and when
+var follow_sum := 0.0
+var follow_worst := 0
+var follow_worst_at := 0.0
+
+
+func _ready() -> void:
+	main = get_parent()
+	for argument in Args.user():
+		if argument.begins_with("--out="):
+			out = argument.trim_prefix("--out=")
+		elif argument.begins_with("--states="):
+			states_path = argument.trim_prefix("--states=")
+		elif argument.begins_with("--dive-look="):
+			dive_look = float(argument.trim_prefix("--dive-look="))
+	OS.add_logger(errors)
+	run.call_deferred()
+
+
+func check(passed: bool, text: String) -> void:
+	print("FOLLOW %s%s" % [text, "" if passed else " (FAIL)"])
+	failed = failed or not passed
+
+
+func run() -> void:
+	if DisplayServer.get_name() == "headless":
+		print("FOLLOW FAIL: run it in a window (headless Godot draws nothing)")
+		get_tree().quit(1)
+		return
+	var map = main.map
+	if map == null or not map.has_method("flight_state"):
+		check(false, "no map that follows loaded from %s" % main.map_path)
+		finish()
+		return
+	scene = map.get_class() == "ErScene"
+	has_frames = not scene and map.has_method("frames_drawn") and map.frames_drawn() != "null"
+	var camera: Camera3D = main.camera
+	if not camera.replay_states.is_empty():
+		await replay()
+	elif camera.spectator:
+		await follow()
+	else:
+		await pilot()
+	finish()
+
+
+## The world's level now (a surface map's trace(): "n <levels> ..."), or the loops a scene's drone has made
+func depth() -> int:
+	return loops if scene else int(main.map.trace().split(" ")[1])
+
+
+## A frame gone by; a scene's loops counted (its drone's scale jumping by more than ten times in a frame)
+func frame() -> float:
+	await get_tree().process_frame
+	var scale: float = main.map.drone_scale()
+	if last_scale > 0.0 and (scale > 10.0 * last_scale or scale < 0.1 * last_scale):
+		loops += 1
+	last_scale = scale
+	return get_process_delta_time()
+
+
+## The view turned by the pitch stick toward target degrees over the horizon (-90: straight down, as near as pitch alone
+## turns it), the throttle held at throttle meanwhile (the flight's clock running if it flies), at most AIM_LIMIT s.
+## Each stick past its deadzone: a tenth or so of its travel.
+func aim(target: float, throttle: float) -> void:
+	var camera: Camera3D = main.camera
+	var aiming := 0.0
+	var nearest := INF
+	while aiming < AIM_LIMIT:
+		var error := target - elevation()
+		# (there, or past the nearest it comes)
+		if absf(error) <= 0.5 or absf(error) > nearest + 0.5:
+			break
+		nearest = minf(nearest, absf(error))
+		camera.sticks = [throttle, 0.0, signf(error) * clampf(0.12 + 0.005 * absf(error), 0.12, 0.3), 0.0]
+		var step := await frame()
+		aiming += step
+		if throttle != 0.0:
+			flown += step
+	camera.sticks = [throttle, 0.0, 0.0, 0.0]
+	print("FOLLOW aimed %.1f degrees under the horizon in %.1f s" % [-elevation(), aiming])
+
+
+## The view's angle over the horizon (degrees; under it negative): up from the point below
+func elevation() -> float:
+	var up: Vector3 = main.map.up()
+	var view: Vector3 = -main.camera.global_transform.basis.z
+	return rad_to_deg(asin(clampf(view.dot(up), -1.0, 1.0)))
+
+
+func pilot() -> void:
+	var map = main.map
+	var camera: Camera3D = main.camera
+	camera.drone = true
+	camera.sticks = [0.0, 0.0, 0.0, 0.0]
+	# The first point below and the drone sized
+	while map.height() <= 0.0 or map.up() == Vector3.ZERO:
+		await get_tree().process_frame
+	for k in range(10):
+		await frame()
+	var start_depth := depth()
+	var start_height: float = map.height()
+	var start_scale: float = map.drone_scale()
+	print("FOLLOW pilot: %s, %s, depth %d, height %s: %s" % [main.map_path, "a scene" if scene else "with frames" if has_frames else "a surface", start_depth, String.num_scientific(start_height), map.stats()])
+	await shoot("start")
+	measure_state_cost()
+	var dive := [0.0, 0.0, 0.0, 0.0]
+	if scene:
+		dive = [0.0, TURN, 0.0, 0.0]
+		camera.held = {"zoom": -1.0}
+	else:
+		# Straight down first, standing still: the line to the point below meets the surface from wherever the drone
+		# is. With no gravity the drone flies the view's straight line, and on a line that meets the surface auto scale
+		# makes the dive endless; turned to DIVE_LOOK from the start, far over a small map, it flew out through a
+		# torus's hole and past the monkey.
+		await aim(-90.0, 0.0)
+		dive = [THRUST, 0.0, 0.0, 0.0]
+	camera.sticks = dive
+	var dive_time := SCENE_DIVE_TIME if scene else DIVE_TIME
+	var shots := SHOTS.duplicate()
+	var began := flown
+	var turned := scene
+	while flown - began < dive_time:
+		# A surface map's dive turned to DIVE_LOOK under the horizon once it's STRAIGHT s down, the surface all but
+		# flat under it by then
+		if not turned and flown - began >= STRAIGHT:
+			turned = true
+			await aim(-dive_look, THRUST)
+			continue
+		if not shots.is_empty() and flown - began >= shots[0]:
+			await shoot("dive%02d" % int(shots.pop_front()))
+			continue
+		flown += await frame()
+	await shoot("bottom")
+	var bottom := depth()
+	print("FOLLOW dive: %.0f s to depth %d (from %d): %s" % [dive_time, bottom, start_depth, map.stats()])
+	check(bottom > start_depth + (1 if scene else 3), "the dive went from depth %d to %d" % [start_depth, bottom])
+	# Back out: a scene's zoom the other way till the drone is its size at the start again (its loops one way: they
+	# jumped it back from the scale's lower limit, and nothing jumps it back up), a surface map's backward along its
+	# last line
+	var middle := false
+	began = flown
+	if scene:
+		camera.held = {"zoom": 1.0}
+		camera.sticks = [0.0, -TURN, 0.0, 0.0]
+		var deepest: float = map.drone_scale()
+		while map.drone_scale() < start_scale:
+			if flown - began > CLIMB_LIMIT:
+				check(false, "the zoom back took longer than %.0f s: %s" % [CLIMB_LIMIT, map.stats()])
+				break
+			if not middle and map.drone_scale() >= sqrt(deepest * start_scale):
+				middle = true
+				await shoot("up_middle")
+				continue
+			flown += await frame()
+	else:
+		camera.sticks = [-THRUST, 0.0, 0.0, 0.0]
+		while not (depth() <= start_depth and map.height() >= start_height):
+			if flown - began > CLIMB_LIMIT:
+				check(false, "the climb back took longer than %.0f s: %s" % [CLIMB_LIMIT, map.stats()])
+				break
+			if not middle and depth() <= (start_depth + bottom) / 2:
+				middle = true
+				await shoot("up_middle")
+				continue
+			flown += await frame()
+	camera.sticks = [0.0, 0.0, 0.0, 0.0]
+	camera.held = {}
+	print("FOLLOW climb: back to depth %d in %.0f s: %s" % [depth(), flown - began, map.stats()])
+	await shoot("top")
+
+
+## flight_state()'s cost (a pilot's every frame), the script's call included
+func measure_state_cost() -> void:
+	var began := Time.get_ticks_usec()
+	var length := 0
+	for k in range(COST_CALLS):
+		length += String(main.map.flight_state()).length()
+	var each := float(Time.get_ticks_usec() - began) / COST_CALLS
+	print("FOLLOW cost: flight_state() %.1f us a call (%d bytes)" % [each, length / COST_CALLS])
+
+
+## The drone held where it is (fly.gd not run) till the map settles, the view saved and the state written down
+func shoot(title: String) -> void:
+	main.camera.set_process(false)
+	var held := await settle(HOLD_LIMIT)
+	var image := await picture()
+	var state: String = main.map.flight_state()
+	report(title, held, image)
+	if out != "":
+		image.save_png(out.path_join("%s.png" % title))
+		save_drawn(title)
+		var file := FileAccess.open(out.path_join("states.jsonl"), FileAccess.READ_WRITE if FileAccess.file_exists(out.path_join("states.jsonl")) else FileAccess.WRITE)
+		file.seek_end()
+		file.store_string("{\"name\":\"%s\",\"state\":%s}\n" % [title, state])
+		file.close()
+	main.camera.set_process(true)
+
+
+## What's drawn, in a line that changes whenever it does: the builds waiting and under way (the floor's, the frames'
+## asked of their builder: "0 0 0" when none), a surface map's levels (each one's d, whether it has an object, how much
+## of its colors it shows, its bars) and its frames; "" for a scene
+func drawn() -> String:
+	if scene:
+		return ""
+	var levels = JSON.parse_string(main.map.levels_drawn())
+	var frames = JSON.parse_string(main.map.frames_drawn()) if has_frames else null
+	if not levels is Dictionary:
+		return "?"
+	var asked: int = int(frames.get("asked", 0)) if frames is Dictionary else 0
+	var parts := ["%d %d %d" % [levels.get("waiting", 0), levels.get("running", 0), asked]]
+	for level in levels.get("drawn", []):
+		parts.append("%d:%s:%.3f:%d" % [int(level["d"]), level["object"], float(level["shown"]), int(level.get("bars", -1))])
+	if has_frames:
+		if frames is Dictionary:
+			for level in frames.get("shown", []):
+				parts.append("f%d:%d:%d" % [int(level["level"]), int(level["posts"]), int(level["beams"])])
+			for level in frames.get("giants", []):
+				parts.append("g%d:%d" % [int(level["level"]), int(level["faces"])])
+			parts.append("w%d" % int(frames.get("windows", 0)))
+	return " ".join(parts)
+
+
+## Frames gone by till the map has settled (nothing waiting or under way, what's drawn the same for SETTLE frames, at
+## least HOLD_LEAST s), at most limit s: how long it took (negative: it never settled)
+func settle(limit: float) -> float:
+	var held := 0.0
+	var quiet := 0
+	var before := ""
+	while held < limit:
+		held += await frame()
+		var now := drawn()
+		quiet = quiet + 1 if now == before and (scene or (now + " ").begins_with("0 0 0 ")) else 0
+		before = now
+		if held >= HOLD_LEAST and quiet >= SETTLE:
+			return held
+	return -held
+
+
+## A surface map's levels and frames drawn (levels_drawn(), frames_drawn(): what each was built from), beside its
+## picture: <name>_levels.json, <name>_frames.json
+func save_drawn(title: String) -> void:
+	if scene:
+		return
+	for part in ["levels", "frames"]:
+		var file := FileAccess.open(out.path_join("%s_%s.json" % [title, part]), FileAccess.WRITE)
+		file.store_string(main.map.levels_drawn() if part == "levels" else main.map.frames_drawn())
+		file.close()
+
+
+## The view drawn without the HUD and the text
+func picture() -> Image:
+	var shown := [main.readout.visible, main.hud.visible]
+	main.show_text(false)
+	main.hud.visible = false
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	image.convert(Image.FORMAT_RGB8)
+	main.show_text(shown[0])
+	main.hud.visible = shown[1]
+	return image
+
+
+## The share of a picture its most common color covers, and how many colors it has (6 bits a channel, every STRIDE-th
+## pixel)
+func colors_of(image: Image) -> Array:
+	var colors := {}
+	var data := image.get_data()
+	var counted := 0
+	for i in range(0, data.size() - 2, 3 * STRIDE):
+		var key := ((data[i] >> 2) << 12) | ((data[i + 1] >> 2) << 6) | (data[i + 2] >> 2)
+		colors[key] = colors.get(key, 0) + 1
+		counted += 1
+	var most := 0
+	for count: int in colors.values():
+		most = maxi(most, count)
+	return [float(most) / float(maxi(counted, 1)), colors.size()]
+
+
+## A picture's line: how long it was held, its colors, the depth and what's drawn
+func report(title: String, held: float, image: Image) -> void:
+	var c := colors_of(image)
+	var flat: bool = c[0] > FLAT or c[1] < COLORS
+	var line := "%s (held %.1f s%s): %d colors, the most common on %.1f%% of the view; depth %d; %s" % [
+			title, absf(held), "" if held > 0.0 else ", NOT SETTLED", c[1], 100.0 * c[0], depth(), main.map.stats()]
+	if flat and (has_frames or scene):
+		print("FOLLOW %s (flat: %s)" % [line, "a scene's sky all round, its objects far off" if scene else "inside a piece of the frames"])
+	else:
+		check(not flat, line)
+
+
+## The named states the pilot wrote down (name, state: its text as the map wrote it)
+func named_states() -> Array:
+	var out_states := []
+	if not FileAccess.file_exists(states_path):
+		return out_states
+	for line in FileAccess.get_file_as_string(states_path).split("\n", false):
+		var at := line.find(",\"state\":")
+		if line.begins_with("{\"name\":\"") and at > 0:
+			out_states.append([line.substr(9, at - 10), line.substr(at + 9, line.length() - at - 10)])
+	return out_states
+
+
+func follow() -> void:
+	var camera: Camera3D = main.camera
+	var states := named_states()
+	check(not states.is_empty(), "%d named states in %s" % [states.size(), states_path])
+	var measured := false
+	for named in states:
+		var title: String = named[0]
+		camera.following = named[1]
+		var held := await settle(FOLLOW_LIMIT)
+		var image := await picture()
+		report(title + "_follow", held, image)
+		if out != "":
+			image.save_png(out.path_join("%s_follow.png" % title))
+			save_drawn(title + "_follow")
+		# The map's own state now: exactly the pilot's (the drone as drawn, the world, the selection)
+		var theirs = JSON.parse_string(named[1])
+		var ours = JSON.parse_string(main.map.flight_state())
+		var same: bool = theirs is Dictionary and ours is Dictionary
+		var differs := []
+		for key in ["drone", "world", "selected", "kind", "map"]:
+			if not same or str(theirs.get(key)) != str(ours.get(key)):
+				differs.append(key)
+		check(differs.is_empty(), "%s: the follower's state the pilot's%s" % [title, "" if differs.is_empty() else ", but its %s differs: %s against %s" % [differs, ours.get(differs[0]) if ours is Dictionary else "?", theirs.get(differs[0]) if theirs is Dictionary else "?"]])
+		if not measured:
+			measured = true
+			var began := Time.get_ticks_usec()
+			for k in range(COST_CALLS):
+				main.map.follow(named[1])
+			print("FOLLOW cost: follow() %.1f us a call (its world the map's already)" % (float(Time.get_ticks_usec() - began) / COST_CALLS))
+
+
+func replay() -> void:
+	var camera: Camera3D = main.camera
+	var map = main.map
+	main.show_text(false)
+	main.hud.visible = false
+	# The pilot's named moments (with --states=): their states, each the same for the length of the pilot's hold there
+	var named := {}
+	for pair in named_states():
+		named[pair[1]] = pair[0]
+	var pictured := {}
+	var before := ""
+	var quiet := 0
+	var held := 0.0
+	# (a frame after a picture read back waited for the GPU: left out of the worst frame)
+	var grabbed := false
+	var t := 0.0
+	var frames := 0
+	print("FOLLOW replay: %d states over %.1f s, %d named moments" % [camera.replay_states.size(), camera.replay_end(), named.size()])
+	while camera.replayed < camera.replay_end() + 1.0:
+		var step := await frame()
+		t += step
+		frames += 1
+		var tick := step * 1000.0
+		if map.has_method("tick_cost"):
+			tick = map.tick_cost()["total"]
+		second["frames"] += 1
+		second["worst"] = maxf(second["worst"], tick)
+		follow_sum += camera.follow_usec
+		if camera.follow_usec > follow_worst:
+			follow_worst = camera.follow_usec
+			follow_worst_at = t
+		if t > 1.0 and not grabbed:
+			worst_frame = maxf(worst_frame, step * 1000.0)
+			if tick > worst:
+				worst = tick
+				worst_at = t
+		grabbed = false
+		# At a named moment, once settled, its picture as this follower drew it, having followed the whole flight there
+		# (the replay waits for it: fly.gd paused)
+		var title: String = named.get(camera.following, "")
+		if title != "" and not pictured.has(title):
+			var now := drawn()
+			quiet = quiet + 1 if now == before and (scene or (now + " ").begins_with("0 0 0 ")) else 0
+			before = now
+			held += step
+			if held >= HOLD_LEAST and quiet >= SETTLE:
+				pictured[title] = true
+				camera.set_process(false)
+				var image := await picture()
+				camera.set_process(true)
+				grabbed = true
+				report(title + "_replay", held, image)
+				if out != "":
+					image.save_png(out.path_join("%s_replay.png" % title))
+					save_drawn(title + "_replay")
+		else:
+			before = ""
+			quiet = 0
+			held = 0.0
+		if t - printed >= 1.0:
+			printed = t
+			var line := "t %.0f (replay %.1f s): %d frames, worst %s %.2f ms" % [t, camera.replayed, second["frames"], "frame" if scene else "tick", second["worst"]]
+			second = {"frames": 0, "worst": 0.0}
+			var empty := false
+			if not scene:
+				var levels = JSON.parse_string(map.levels_drawn())
+				var count := 0
+				for level in (levels.get("drawn", []) if levels is Dictionary else []):
+					count += 1 if level["object"] else 0
+				line += ", %d levels drawn" % count
+				empty = count == 0
+			await RenderingServer.frame_post_draw
+			grabbed = true
+			var c := colors_of(get_viewport().get_texture().get_image())
+			var flat: bool = c[0] > FLAT or c[1] < COLORS
+			line += ", %d colors (the most common %.0f%%)%s: %s" % [c[1], 100.0 * c[0], " FLAT" if flat else "", map.stats()]
+			print("FOLLOW %s" % line)
+			if flat:
+				flat_seconds += 1
+			if empty and t > 1.0:
+				bare += 1
+				check(false, "t %.0f: no level drawn" % t)
+	# (a scene's tick is the frame's)
+	var worsts := "the worst frame %.1f ms at %.1f s" % [worst, worst_at] if scene else "the worst tick %.2f ms at %.1f s, the worst frame %.1f ms" % [worst, worst_at, worst_frame]
+	print("FOLLOW replay: %d frames in %.1f s (%.1f fps), %s" % [frames, t, frames / maxf(t, 1e-3), worsts])
+	print("FOLLOW replay: %d of the %d named moments pictured (settled within the pilot's hold there)" % [pictured.size(), named.size()])
+	print("FOLLOW cost: follow() each frame of the replay %.1f us on average, the worst %d us at %.1f s" % [follow_sum / maxf(frames, 1.0), follow_worst, follow_worst_at])
+	check(bare == 0, "%d seconds with no level drawn" % bare)
+	if has_frames or scene:
+		print("FOLLOW %d seconds with a flat picture (reported only: %s)" % [flat_seconds, "a scene's sky all round, its objects far off" if scene else "inside a piece of the frames"])
+	else:
+		check(flat_seconds == 0, "%d seconds with a flat picture" % flat_seconds)
+
+
+func finish() -> void:
+	errors.lock.lock()
+	var logged := errors.found.duplicate()
+	errors.lock.unlock()
+	for text in logged:
+		print("FOLLOW error: %s" % text)
+	check(logged.is_empty(), "%d errors logged" % logged.size())
+	print("FOLLOW %s" % ("FAIL" if failed else "PASS"))
+	OS.remove_logger(errors)
+	get_tree().quit(1 if failed else 0)
