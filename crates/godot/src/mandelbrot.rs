@@ -903,9 +903,12 @@ impl Surroundings for Around {
         (a[2] > 0.0 && b[2] <= 0.0).then_some((a[2], b[2]))
     }
 
-    /// The drone no lower than keep over the floor, selected or not: kept off a point far under where it is, by that
-    /// much more
+    /// The drone no lower than keep over the floor while it's selected (let go, the drone flies through it, as
+    /// through a surface map's floor): kept off a point far under where it is, by that much more
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
+        if !self.selected {
+            return None;
+        }
         let under = 2.0 * p[2].abs() + self.keep;
         Some(([p[0], p[1], -under], under + self.keep))
     }

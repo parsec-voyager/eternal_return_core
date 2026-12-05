@@ -813,9 +813,13 @@ impl Surroundings for Around<'_> {
         (s > 0.0 && e <= 0.0).then_some((s, e))
     }
 
-    /// The drone no lower than keep over the sphere, selected or not: kept off a point straight under it, as far under
-    /// the sphere as twice its height and keep, by that much and keep (the sphere flat there, at the drone's size)
+    /// The drone no lower than keep over the sphere while it's selected (let go, the drone flies through it, as
+    /// through a surface map's floor): kept off a point straight under it, as far under the sphere as twice its
+    /// height and keep, by that much and keep (the sphere flat there, at the drone's size)
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
+        if !self.selected {
+            return None;
+        }
         let (h, d) = (self.world.height(p), self.world.down(p));
         let under = 2.0 * h.abs() + self.keep;
         let point = [0, 1, 2].map(|i| p[i] + (h + under) * d[i]);

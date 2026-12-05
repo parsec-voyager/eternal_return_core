@@ -212,9 +212,13 @@ impl Surroundings for Around<'_> {
         (start > 0.0 && end <= 0.0).then_some((start, end))
     }
 
-    /// The floor over the ground (flight::Ground::floor_move()), the Earth selected or not: given as the point and
-    /// distance whose keeping off moves the drone by exactly that move
+    /// The floor over the ground (flight::Ground::floor_move()), while the Earth is selected (let go, the drone flies
+    /// through the ground, as through a surface map's): given as the point and distance whose keeping off moves the
+    /// drone by exactly that move
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
+        if !self.selected {
+            return None;
+        }
         let movement = self.ground.floor_move(self.tiles, p, self.clip_reach)?;
         let far = length(movement);
         if far <= 0.0 || !far.is_finite() {
