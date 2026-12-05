@@ -95,6 +95,7 @@ fn plus_rounds_as_python() {
 /// frame's SEARCH_STEPS at a time: the same candidates, the same state after the first frame, the same frame finding
 /// the same candidate, every candidate escaping at the same iteration
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn searches_find_what_the_add_on_finds() {
     let cases = vectors()["searches"].as_array().unwrap().clone();
     assert_eq!(cases.len(), 5);
@@ -147,6 +148,7 @@ fn search_outlives_a_short_reference() {
 /// for the reference, a climb): each frame replaces the reference at once, takes or drops a finished orbit, finds the
 /// search's candidate, searches, iterates or waits as the add-on's did, and every reference and orbit is the add-on's
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn a_flight_does_what_the_add_on_did() {
     let dive = vectors()["dive"].clone();
     let start = fixed(&dive["start"]);

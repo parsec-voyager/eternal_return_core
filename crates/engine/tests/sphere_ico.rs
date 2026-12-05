@@ -188,6 +188,7 @@ fn moved(v: &Value, from: &Anchor) -> Anchor {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn constants_and_helpers() {
     let all = vectors();
     let c = &all["constants"];

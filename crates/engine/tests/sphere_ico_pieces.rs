@@ -162,6 +162,7 @@ fn the_mesh_is_the_adds_ons() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn the_charts_measures_match() {
     let all = vectors();
     let ico = Icosahedron::new();
@@ -276,6 +277,7 @@ fn the_charts_measures_match() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn instanced_levels_match() {
     let all = vectors();
     let ico = Icosahedron::new();

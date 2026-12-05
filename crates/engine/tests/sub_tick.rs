@@ -114,12 +114,14 @@ fn points(got: [f64; 3], want: [f64; 3]) -> bool {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn a_substitution_floors_tick_is_pythons() {
     let found = replay("sub_tick.json", 3, false);
     assert!(found.ticks >= 40 && found.asks >= 200 && found.writes >= 100 && found.recolors >= 1 && found.covered >= 1 && found.tints >= 5 && found.landed >= 100);
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn a_substitution_floors_tick_on_a_smooth_chart_is_pythons() {
     let found = replay("sub_tick_smooth.json", 4, true);
     assert!(found.ticks >= 50 && found.asks >= 500 && found.writes >= 50 && found.recolors >= 1 && found.tints >= 5 && found.landed >= 100);
@@ -128,6 +130,7 @@ fn a_substitution_floors_tick_on_a_smooth_chart_is_pythons() {
 /// sub_tick_smooth_darb.json: the same script on the smooth Darb torus (Loop's chart on triangles, tiles cut to the faces; 4
 /// runs, n 0 to 117)
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn a_substitution_floors_tick_on_the_smooth_darb_torus_is_pythons() {
     let found = replay("sub_tick_smooth_darb.json", 4, true);
     // (these runs recolor nothing and tint nothing; what they hold is the asks, writes and builds landed)

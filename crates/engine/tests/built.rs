@@ -35,6 +35,13 @@
 //! kept levels' own tests everywhere), so elsewhere a build is the add-on's but for those few bars at a clip's edge,
 //! and these tests, which hold it to the bar, are left out there (every push's CI failed on them from 4 December
 //! 2026, when they came in).
+//!
+//! The same goes for every test that holds a number to the add-on's last bit where a system's math library is in
+//! it (an angle by an arc tangent, a clearance, a Mandelbrot search's candidate, a tick's sight ahead: 1.1071487177940906
+//! for 1.1071487177940904 on Linux): cold_chart, mandelbrot_search, rule_giants, sphere_ico's constants,
+//! sphere_ico_pieces, sphere_pieces's instanced levels and sub_tick are marked the same way, 16 tests in all. The
+//! other platforms run the rest (some 240): the same engine, held to the Mac's numbers wherever no last bit is the
+//! system's to round.
 
 mod common;
 #[path = "common/sub_map.rs"]

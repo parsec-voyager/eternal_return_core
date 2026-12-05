@@ -102,12 +102,14 @@ fn same_calls(got: &[(i64, i64, f64)], wanted: &[(i64, i64, f64, f64)], what: &s
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn the_giant_levels_answers_are_pythons_edge_tint_and_all() {
     let counted = replay("giants.json", 4);
     assert!(counted.ticks >= 30 && counted.tints >= 10 && counted.strips >= 3 && counted.bars >= 3);
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn the_giant_levels_answers_on_a_smooth_chart_are_pythons_edge_tint_and_all() {
     let counted = replay("giants_smooth.json", 3);
     assert!(counted.ticks >= 20 && counted.tints >= 10 && counted.strips >= 3 && counted.bars >= 3);
@@ -116,6 +118,7 @@ fn the_giant_levels_answers_on_a_smooth_chart_are_pythons_edge_tint_and_all() {
 /// giants_smooth_darb.json: the same script on the smooth Darb torus (Loop's chart on triangles, tiles cut to the faces; 4 runs,
 /// n 30 to 204)
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the last bit: see tests/built.rs")]
 fn the_giant_levels_answers_on_the_smooth_darb_torus_are_pythons_edge_tint_and_all() {
     let counted = replay("giants_smooth_darb.json", 4);
     assert!(counted.ticks >= 20 && counted.tints >= 4 && counted.strips >= 1 && counted.bars >= 3);
