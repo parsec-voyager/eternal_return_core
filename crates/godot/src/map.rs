@@ -439,6 +439,97 @@ impl Live {
     }
 }
 
+/// A map whose whole world is the one object there is to select (the Earth, a sphere, a fractal, a Mandelbrot floor,
+/// as a surface map's floor is), and whether it's selected: while it is, auto scale, tidal lock, gravity, orbit, zoom
+/// and the HUD's horizon measure to it; while it isn't, nothing is measured and the drone flies free at its size. As
+/// the add-on's clicks select an object (ErSurfaceMap's select_center() and click_released()): selected at the start,
+/// as the map's flight was exported (its scaling config applied); a click whose ray meets it selects it again, its
+/// config applied again, and a click at empty sky lets go of it; letting go of the click with Auto Deselect lets go of
+/// it too, the scene's default config applied; with Select Nearest it's selected again whenever it's let go. A
+/// follower's is its pilot's (follow()).
+pub struct Selection {
+    pub on: bool,
+    /// The map's scaling config (a click on it applies it) and the scene's default config (letting go applies it)
+    config: Option<Value>,
+    default: Option<Value>,
+}
+
+impl Selection {
+    /// Selected, with the map's config and its scene's default config as its export has them ("config", "configs")
+    pub fn new(data: &Value) -> Selection {
+        Selection {
+            on: true,
+            config: data.get("config").filter(|c| c.is_object()).cloned(),
+            default: configs(data.get("configs")).default,
+        }
+    }
+
+    /// The click pressed, its ray having met the map or not (hit): selected and the map's config applied again, else
+    /// let go (no config applied: the click's own, at empty sky)
+    pub fn click(&mut self, live: &mut Live, hit: bool) {
+        self.on = hit;
+        if let (true, Some(config)) = (hit, self.config.as_ref()) {
+            live.apply_config(config);
+        }
+    }
+
+    /// The click let go: with Auto Deselect, let go and the scene's default config applied
+    pub fn release(&mut self, live: &mut Live) {
+        if live.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
+            self.on = false;
+            if let Some(config) = self.default.as_ref() {
+                live.apply_config(config);
+            }
+        }
+    }
+
+    /// Before a frame's flight, Select Nearest: the map is the one object there is, selected again (its config
+    /// applied) whenever it's let go
+    pub fn nearest(&mut self, live: &mut Live) {
+        if !self.on && live.flight.as_ref().is_ok_and(|f| f.select_nearest) {
+            self.click(live, true);
+        }
+    }
+
+    /// A follower's: selected as its pilot's flight state says (its "selected": the map's name, or null), the map's
+    /// config applied as a click applies it
+    pub fn follow(&mut self, live: &mut Live, state: &Value) {
+        let selected = state.get("selected").is_some_and(|s| s.is_string());
+        if selected != self.on {
+            self.click(live, selected);
+        }
+    }
+
+    /// The selected object's name (a flight state's "selected", selected_name()): the map's while it's selected
+    pub fn name<'a>(&self, map: &'a str) -> Option<&'a str> {
+        self.on.then_some(map)
+    }
+}
+
+/// Whether the ray from `from` along `way` (a unit vector) meets a surface within reach, sphere traced by its distance
+/// from each point (distance(p): no more than how far the surface is from p, negative inside it; None: no surface to
+/// meet), as ErSurfaceMap's select_center() traces its surface by the point below's height: stepped on by it until it's
+/// within a millionth of how far the ray has come (met), or the ray is past reach, in at most RAY_STEPS steps (a ray
+/// that grazes the surface converges slowly, and just over its edge it counts as missing it)
+pub fn ray_meets(from: V3, way: V3, reach: f64, mut distance: impl FnMut(V3) -> Option<f64>) -> bool {
+    let mut along = 0.0;
+    for _ in 0..RAY_STEPS {
+        let p = [from[0] + way[0] * along, from[1] + way[1] * along, from[2] + way[2] * along];
+        let Some(d) = distance(p) else { return false };
+        if d <= 1e-6 * (along + d.max(0.0)) {
+            return true;
+        }
+        along += d;
+        if along > reach {
+            return false;
+        }
+    }
+    false
+}
+
+/// ray_meets()'s most steps (ErSurfaceMap's select_center()'s)
+const RAY_STEPS: usize = 256;
+
 /// A scene's flight derived from its settings groups (the exporter's scene_settings(): the add-on's PropertyGroups by
 /// their own names) and its rig (rig(): the drone's scale, the camera's clip planes, lens and rotations), with the
 /// frame configs' places and turns go into (configs): the add-on's stick settings (physics.stick_settings()), its

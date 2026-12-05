@@ -10,9 +10,12 @@
 //! REBASE clip starts from it (ErScene's way), so tiles don't jitter at any size the drone is.
 //!
 //! Auto scale measures the drone's height over the valley it's in, and a floor of the lens clip's reach holds it off
-//! the ground (eternal_return_earth::flight). The air is the Earth's own whatever the drone's size (the Godot
-//! project's air.gdshaderinc, the add-on's FOG_SOURCE): haze and clear air thinning with height, in each tile's
-//! material.
+//! the ground (eternal_return_earth::flight). The Earth is selected as a surface map's floor is (map::Selection): a
+//! click whose ray meets its tiles' ground or its ellipsoid within the clip end selects it, one at the sky lets go of
+//! it, and so does letting go of the click with Auto Deselect; let go, nothing is measured (no auto scale, tidal lock,
+//! gravity toward it or horizon level with it) and the drone flies free at its size, the floor still under it. The
+//! air is the Earth's own whatever the drone's size (the Godot project's air.gdshaderinc, the add-on's FOG_SOURCE):
+//! haze and clear air thinning with height, in each tile's material.
 //!
 //! Google's key: the environment's GOOGLE_MAPS_API_KEY, else ~/.config/eternal_return/google_maps_key, else
 //! user://google_maps_key (the headset's: pushed there by hand, never in the project). It's never printed.
@@ -21,7 +24,7 @@
 //! streams its own tiles round it.
 
 use crate::drone::{self, DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
-use crate::map::{Configs, Live, configs, field, floats};
+use crate::map::{Live, Selection, configs, field, floats, ray_meets};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_earth::content::Content;
 use eternal_return_earth::flight::{BASE_LEAST, Ground, Settings};
@@ -132,8 +135,8 @@ pub struct ErEarth {
     shader: Option<Gd<Shader>>,
     clip_shader: Option<Gd<Shader>>,
     white: Option<Gd<ImageTexture>>,
-    config: Option<Value>,
-    config_frame: Configs,
+    /// Whether the Earth is selected, and the configs a click and letting go of it apply
+    selected: Selection,
     live: Live,
     host_clip_start: Option<f64>,
     /// The host's Detail (main.gd's, a share of 1): the tiles' error that much coarser
@@ -161,7 +164,7 @@ pub struct ErEarth {
     base: Base<Node3D>,
 }
 
-/// What the drone flies over, for the core's features: the tiles' ground
+/// What the drone flies over, for the core's features: the tiles' ground, and whether the Earth is selected
 struct Around<'a> {
     tiles: &'a mut Tileset,
     ground: &'a mut Ground,
@@ -169,15 +172,20 @@ struct Around<'a> {
     selection: u64,
     /// Whether auto scale measures how far the nearest ground is (the map's Scale By), not the height over the valley
     by_surface: bool,
+    selected: bool,
 }
 
 impl Surroundings for Around<'_> {
-    /// The Earth from p: its center (zoom and orbit turn about it), and what auto scale, tidal lock, gravity and the
-    /// horizon measure to: the point straight below, as far below as the nearest ground is from p whichever way it
-    /// lies (Scale By's "surface": the distance auto scale's Mesh measures on any map; BASE_LEAST at least, and the
-    /// height over the valley level where no ground is loaded), or as far as p is over the valley level ("valley").
-    /// Straight below either way, so down stays the Earth's for the horizon, tidal lock and gravity.
+    /// The Earth from p, while it's selected (let go, nothing): its center (zoom and orbit turn about it), and what
+    /// auto scale, tidal lock, gravity and the horizon measure to: the point straight below, as far below as the
+    /// nearest ground is from p whichever way it lies (Scale By's "surface": the distance auto scale's Mesh measures on
+    /// any map; BASE_LEAST at least, and the height over the valley level where no ground is loaded), or as far as p
+    /// is over the valley level ("valley"). Straight below either way, so down stays the Earth's for the horizon,
+    /// tidal lock and gravity.
     fn measure(&mut self, p: V3) -> Option<Target> {
+        if !self.selected {
+            return None;
+        }
         let up = up_and_height(p).0;
         let far = match self.by_surface {
             true => self.ground.surface_distance(self.tiles, p).map(|d| d.max(BASE_LEAST)),
@@ -204,8 +212,8 @@ impl Surroundings for Around<'_> {
         (start > 0.0 && end <= 0.0).then_some((start, end))
     }
 
-    /// The floor over the ground (flight::Ground::floor_move()): given as the point and distance whose keeping off
-    /// moves the drone by exactly that move
+    /// The floor over the ground (flight::Ground::floor_move()), the Earth selected or not: given as the point and
+    /// distance whose keeping off moves the drone by exactly that move
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
         let movement = self.ground.floor_move(self.tiles, p, self.clip_reach)?;
         let far = length(movement);
@@ -244,8 +252,7 @@ impl INode3D for ErEarth {
             shader: None,
             clip_shader: None,
             white: None,
-            config: None,
-            config_frame: configs(None),
+            selected: Selection::new(&Value::Null),
             live: Live::none(),
             host_clip_start: None,
             detail: 1.0,
@@ -335,8 +342,8 @@ impl ErEarth {
             clear: three("air", "clear", self.air.clear),
             clear_height: number("air", "clear_height", self.air.clear_height),
         };
-        self.config = data.get("config").filter(|c| c.is_object()).cloned();
-        self.config_frame = configs(data.get("configs"));
+        // (selected, as its flight was exported: again from the start too)
+        self.selected = Selection::new(&data);
         let mut scene = data.get("scene").filter(|s| s.is_object()).cloned();
         if let Some(groups) = scene.as_mut().and_then(|s| s.as_object_mut()) {
             groups.insert("earth".into(), earth);
@@ -683,17 +690,25 @@ impl ErEarth {
         );
     }
 
-    /// A frame of dt: the valley level followed, then the drone flown by the raw axes and the keyboard's overrides
-    /// (Drone::frame()) over the tiles' ground; a follower's, nothing
+    /// A frame of dt: Select Nearest's selection, the valley level followed (the floor stands on it, the Earth selected
+    /// or not), then the drone flown by the raw axes and the keyboard's overrides (Drone::frame()) over the tiles'
+    /// ground; a follower's, nothing
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
-        if self.following {
+        if self.following || self.tiles.is_none() {
             return;
         }
+        self.selected.nearest(&mut self.live);
         let (Ok(flight), Some(tiles)) = (self.live.flight.as_ref(), self.tiles.as_mut()) else { return };
         self.ground.follow_base(tiles, self.drone.pose.position);
         let clip_reach = self.drone.features.clip_start * self.corner;
-        let mut around =
-            Around { tiles, ground: &mut self.ground, clip_reach, selection: self.selection, by_surface: self.by_surface };
+        let mut around = Around {
+            tiles,
+            ground: &mut self.ground,
+            clip_reach,
+            selection: self.selection,
+            by_surface: self.by_surface,
+            selected: self.selected.on,
+        };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 
@@ -704,6 +719,7 @@ impl ErEarth {
         let was = self.following.then(|| self.drone.shown().position);
         self.drone.follow(state.get("drone").ok_or("no drone")?)?;
         self.following = true;
+        self.selected.follow(&mut self.live, &state);
         // A jump (the first state followed, one from a standing start, or states lost or late: the drone more than
         // DRONE_HEIGHT of its meters from where the last state had it): the view's motion forgotten, by which the
         // tiles' selection leaves out the detail it smears. Measured across the jump, it was a flight of the jump's
@@ -737,43 +753,57 @@ impl ErEarth {
     }
 
     /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()). The
-    /// Earth's world never changes (null: ECEF meters, nothing loops) and it's always selected: the pose is all. What
-    /// else the frame is drawn by is the follower's own: its tiles, streamed at its own Tile Error and Detail, and the
-    /// air's uniforms, worked out from its camera (the pose) and its own eyes; Scale By, the valley level and the floor
-    /// only change how the pilot flies.
+    /// Earth's world never changes (null: ECEF meters, nothing loops), and its selection is the map's name while it's
+    /// selected: the pose and the selection are all. What else the frame is drawn by is the follower's own: its tiles,
+    /// streamed at its own Tile Error and Detail, and the air's uniforms, worked out from its camera (the pose) and its
+    /// own eyes; Scale By, the valley level and the floor only change how the pilot flies.
     #[func]
     fn flight_state(&self) -> GString {
-        GString::from(drone::flight_state("earth", &self.name, &self.drone, Value::Null, Some(&self.name)).as_str())
+        let selected = self.selected.name(&self.name);
+        GString::from(drone::flight_state("earth", &self.name, &self.drone, Value::Null, selected).as_str())
     }
 
     /// The Earth made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
-    /// else what's wrong with it. The drone held at the pilot's pose (drone::Drone::follow()); from then on nothing
-    /// flies it here. The tiles stream round it as ever, at this host's own Tile Error, the view's motion forgotten at
-    /// a jump.
+    /// else what's wrong with it. The drone held at the pilot's pose (drone::Drone::follow()), the Earth selected as
+    /// the pilot's is (its scaling config applied as a click applies it); from then on nothing flies it here. The
+    /// tiles stream round it as ever, at this host's own Tile Error, the view's motion forgotten at a jump.
     #[func]
     fn follow(&mut self, state: GString) -> GString {
         GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
     }
 
-    /// The click pressed: the Earth is all there is to select, its scaling config applied again. A follower's
-    /// selection is its pilot's (follow()): nothing.
+    /// The click pressed (the add-on's click()): the Earth selected if the view points at it within the clip end, its
+    /// scaling config applied again: a ray from the camera along the view meets the tiles' ground (the drawn tiles'
+    /// surfaces, as the ground straight down is found), or else the ellipsoid (sphere traced by the height over it,
+    /// the planet the sky draws where no tile is: ahead of a camera over it). At the sky, nothing selected. A
+    /// follower's selection is its pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
+        let (Ok(flight), Some(tiles)) = (self.live.flight.as_ref(), self.tiles.as_mut()) else { return };
         if self.following {
             return;
         }
-        if let Some(config) = self.config.clone() {
-            self.live.apply_config(&config);
+        let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
+        let reach = self.drone.features.clip_end;
+        let ground = tiles.ground(from, way).is_some_and(|t| t > 0.0 && t <= reach);
+        let hit = ground
+            || up_and_height(from).1 > 0.0 && ray_meets(from, way, reach, |p| Some(up_and_height(p).1));
+        self.selected.click(&mut self.live, hit);
+    }
+
+    /// The click let go (the add-on's click(), released): with Auto Deselect, the Earth let go and the scene's default
+    /// config applied; a follower's, nothing
+    #[func]
+    fn click_released(&mut self) {
+        if !self.following {
+            self.selected.release(&mut self.live);
         }
     }
 
-    /// The click let go: the Earth stays selected
-    #[func]
-    fn click_released(&mut self) {}
-
+    /// The selected object's name: the map's while the Earth is selected, else ""
     #[func]
     fn selected_name(&self) -> GString {
-        GString::from(self.name.as_str())
+        GString::from(self.selected.name(&self.name).unwrap_or_default())
     }
 
     /// The camera's horizontal field of view (degrees: the scene's lens), 0 if none
@@ -890,7 +920,8 @@ impl ErEarth {
         self.live.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features)).unwrap_or_default()
     }
 
-    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): straight down
+    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): straight down, else with the Earth let go
+    /// the drone's gravity
     #[func]
     fn horizon_down(&self) -> Vector3 {
         self.horizon_down_from(Vector3::ZERO)
@@ -913,7 +944,8 @@ impl ErEarth {
         let at = add(self.drone.shown().position, e);
         let up = up_and_height(at).0;
         let below = sub(at, times(up, self.ground.base_height(at)));
-        self.drone.horizon_down(flight, &flight.features, Some(([0.0; 3], Some(below))), e).map_or(Vector3::ZERO, godot_axes)
+        let target = self.selected.on.then_some(([0.0; 3], Some(below)));
+        self.drone.horizon_down(flight, &flight.features, target, e).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
