@@ -20,7 +20,14 @@
 //!
 //! Auto scale (its Mesh setting), tidal lock, gravity and the horizon measure to the closest point on what's drawn
 //! (fractal::search, searched near the last distance found, as the add-on keeps it: fractal::Measures), and a step
-//! through what's drawn is the march fractal::crossing makes (stop at surface).
+//! through what's drawn is the march fractal::crossing makes (stop at surface). All that while the fractal is
+//! selected, as a surface map's floor is (map::Selection): a click whose ray meets what the camera draws within the
+//! clip end and the fog's reach selects it, one at the sky lets go of it, and so does letting go of the click with
+//! Auto Deselect; let go, nothing is measured and the drone flies free at its size, through the cells (nothing stops it
+//! at their surfaces). The world's loops go on as the drone's size changes by the scale control all the same, by the
+//! loop the selection last had (deselected, the scene's settings are its default config's, whose loop is off): they
+//! relabel the world without moving the drone, and without them a drone shrunk by hand would be flown deeper than a
+//! float64's numbers hold.
 //!
 //! Drawing: the levels that can draw something for the drone (fractal::refresh: from the coarsest whose cells open
 //! within the window to the finest that can reach the closest shape or the near clip, no more than the add-on's pool of
@@ -43,18 +50,19 @@
 //! allow).
 //!
 //! A follower (the spectator view: flight_state(), follow()) is in its pilot's world, the anchor exactly, with the
-//! drone at the pilot's pose; it neither loops nor recenters on its own, never makes digits up, and builds its levels
-//! round that drone, relabeling what it built as the pilot's loops and recenters relabel the world.
+//! drone at the pilot's pose and the fractal selected as the pilot's is; it neither loops nor recenters on its own,
+//! never makes digits up, and builds its levels round that drone, relabeling what it built as the pilot's loops and
+//! recenters relabel the world.
 
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
-use crate::map::{Configs, Live, Sky, configs, field, floats};
+use crate::map::{Live, Selection, Sky, configs, field, floats, ray_meets};
 use dashu::base::{BitTest, DivRemEuclid};
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::fractal::{
-    self as engine, Build, Fractal, Lattice, Measures, build_reach, recenter_steps, scale_anchor, scale_frame,
+    self as engine, Build, Cells, Fractal, Lattice, Measures, build_reach, recenter_steps, scale_anchor, scale_frame,
     shift_frame,
 };
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
@@ -328,16 +336,22 @@ struct TickCost {
     fly: f64,
 }
 
-/// What the drone flies through, for the core's features: the shapes drawn, measured to their closest point
+/// What the drone flies through, for the core's features: the shapes drawn, measured to their closest point, and
+/// whether the fractal is selected
 struct Around<'a> {
     lat: &'a Lattice,
     measures: &'a mut Measures,
+    selected: bool,
 }
 
 impl Surroundings for Around<'_> {
-    /// The fractal from p: the closest point on what's drawn (or the map's origin if nothing is drawn within the
-    /// window, as the add-on's closest_point()), and the map's origin, which a selected object's origin is
+    /// The fractal from p, while it's selected (let go, nothing): the closest point on what's drawn (or the map's
+    /// origin if nothing is drawn within the window, as the add-on's closest_point()), and the map's origin, which a
+    /// selected object's origin is
     fn measure(&mut self, p: V3) -> Option<Target> {
+        if !self.selected {
+            return None;
+        }
         let (point, _) = self.measures.visible(self.lat, p);
         Some(Target {
             origin: [0.0; 3],
@@ -352,6 +366,74 @@ impl Surroundings for Around<'_> {
     fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
         let first = self.measures.visible(self.lat, a).1;
         engine::crossing(self.lat, a, b, first)
+    }
+}
+
+/// The closest point to p on what the camera at eye draws, within bound of p, and its distance, or (None, bound): the
+/// engine's search() with its eye in two, what's drawn seen from eye and the distance measured from p, which a click's
+/// ray is traced by. Traced by what's drawn seen from each of its own points (the engine's search() and crossing()),
+/// the ray met another fractal than the picture's: near a cell that cell is open, the shape the camera draws gone, and
+/// the ray goes on through its gaps (a gem galaxy's cube's empty cross, a Sierpinski tetrahedron's middle). Of 441 rays
+/// over the start's view, those that meet what the camera draws, and those of them the other way met: the gem galaxy
+/// 222 and 82, the Sierpinski tetrahedron 266 and 152 (2026-12-05).
+fn search_seen(lat: &Lattice, eye: V3, p: V3, bound: f64) -> (Option<V3>, f64) {
+    let fractal = &lat.fractal;
+    if !(bound > 0.0 && bound.is_finite() && p.iter().all(|x| x.is_finite())) {
+        return (None, bound);
+    }
+    let mut level = lat.top_level(bound);
+    let mut cells = lat.top(level, p, bound);
+    let (mut best, mut best_distance): (Option<V3>, f64) = (None, bound);
+    while !cells.is_empty() {
+        let seen: Vec<engine::Drawn> =
+            cells.cells.iter().zip(&cells.digits).map(|(&c, &d)| engine::drawn(lat, level, c, d, eye)).collect();
+        // The closed shapes first, then the middles, as the engine's search() takes them
+        for (shapes, middles) in [(&fractal.closed, false), (&fractal.middle, true)] {
+            for s in &seen {
+                let (at, size) = match (middles, s.closed, s.middle) {
+                    (false, Some((at, size)), _) => (at, size),
+                    (true, _, Some(size)) => (s.center, size),
+                    _ => continue,
+                };
+                if let Some((q, d)) = engine::shapes_closest(shapes, [0, 1, 2].map(|k| p[k] - at[k]), size)
+                    && d < best_distance
+                {
+                    (best, best_distance) = (Some([0, 1, 2].map(|k| q[k] + at[k])), d);
+                }
+            }
+        }
+        // Only cells the camera sees open have children drawn, and only within the closest found can they be closer
+        let mut open = Cells::default();
+        for (i, s) in seen.iter().enumerate() {
+            if s.open > 0.0 && lat.cube_distance(level, cells.cells[i], p) < best_distance {
+                open.cells.push(cells.cells[i]);
+                open.digits.push(cells.digits[i]);
+                open.parents.push(cells.parents[i]);
+            }
+        }
+        if open.is_empty() {
+            break;
+        }
+        cells = lat.children(level, &open);
+        level += 1;
+    }
+    (best, best_distance)
+}
+
+/// search_seen() within twice guess (a distance it's likely about), then further out until something's found, as far
+/// as the window (the engine's search_near()): (None, the window) if nothing the camera draws is within it
+fn search_seen_near(lat: &Lattice, eye: V3, p: V3, guess: Option<f64>) -> (Option<V3>, f64) {
+    let window = lat.fractal.window;
+    let mut bound = match guess {
+        Some(g) if g > 0.0 => (2.0 * g).min(window),
+        _ => window,
+    };
+    loop {
+        let (point, distance) = search_seen(lat, eye, p, bound);
+        if point.is_some() || bound >= window {
+            return (point, distance);
+        }
+        bound = (4.0 * bound).min(window);
     }
 }
 
@@ -403,8 +485,10 @@ pub struct ErFractal {
     material: Option<Gd<ShaderMaterial>>,
     free: Vec<[Gd<MultiMeshInstance3D>; 2]>,
     sky: Option<Sky>,
-    config: Option<Value>,
-    config_frame: Configs,
+    /// Whether the fractal is selected, and the configs a click and letting go of it apply; and the loop the world
+    /// keeps to (loop_settings() as the selection last had it)
+    selected: Selection,
+    world_loop: Option<(f64, f64, f64)>,
     live: Live,
     host_clip_start: Option<f64>,
     drone: Drone,
@@ -455,8 +539,8 @@ impl INode3D for ErFractal {
             material: None,
             free: Vec::new(),
             sky: None,
-            config: None,
-            config_frame: configs(None),
+            selected: Selection::new(&Value::Null),
+            world_loop: None,
             live: Live::none(),
             host_clip_start: None,
             drone: Drone::default(),
@@ -528,8 +612,8 @@ impl ErFractal {
         self.reach = data.get("reach").and_then(Value::as_f64).filter(|r| *r > 0.0).unwrap_or(f64::INFINITY);
         let camera: V3 = floats(&data, "camera")?.try_into().map_err(|_| "the camera: not three numbers")?;
         self.sky = data.get("sky").and_then(crate::map::sky);
-        self.config = data.get("config").filter(|c| c.is_object()).cloned();
-        self.config_frame = configs(data.get("configs"));
+        // (selected, as its flight was exported)
+        self.selected = Selection::new(&data);
         let scene = data.get("scene").filter(|s| s.is_object()).cloned();
         // (an endless map loops about its origin, which the node does by the scene's settings: the core's loop stays
         // off, as on the other endless maps)
@@ -651,14 +735,19 @@ impl ErFractal {
         (factor > 1.0 && low > 0.0 && high > low).then_some((factor, low, high))
     }
 
-    /// The world kept about the drone (see the module's docs): the loops the drone's scale calls for, then a recenter. A
-    /// follower's world is its pilot's alone: it neither loops nor recenters on its own.
+    /// The world kept about the drone (see the module's docs): the loops the drone's scale calls for, by the loop the
+    /// selection last had (let go, the scale control still changes the drone's size, which the loops keep the numbers
+    /// near 1 through), then a recenter. A follower's world is its pilot's alone: it neither loops nor recenters on its
+    /// own.
     fn keep_world(&mut self) {
         if self.following {
             return;
         }
         let Some(fractal) = self.fractal.clone() else { return };
-        if let Some((factor, low, high)) = self.loop_settings() {
+        if self.selected.on {
+            self.world_loop = self.loop_settings();
+        }
+        if let Some((factor, low, high)) = self.world_loop {
             for _ in 0..MOST_LOOPS {
                 let s = self.drone.pose.scale;
                 let k = if s < low {
@@ -831,11 +920,16 @@ impl ErFractal {
         self.closest = point.map(|p| (p, d));
     }
 
-    /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame()) through the fractal
+    /// A frame of dt: Select Nearest's selection, then the drone flown by the raw axes and the keyboard's overrides
+    /// (Drone::frame()) through the fractal
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
         let began = Instant::now();
+        if self.lat.is_none() {
+            return;
+        }
+        self.selected.nearest(&mut self.live);
         let (Ok(flight), Some(lat)) = (self.live.flight.as_ref(), self.lat.as_ref()) else { return };
-        let mut around = Around { lat, measures: &mut self.measures };
+        let mut around = Around { lat, measures: &mut self.measures, selected: self.selected.on };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
         self.cost.fly = began.elapsed().as_secs_f64();
     }
@@ -977,6 +1071,7 @@ impl ErFractal {
             self.forget_built();
         }
         self.following = true;
+        self.selected.follow(&mut self.live, &state);
         Ok(())
     }
 }
@@ -1054,8 +1149,9 @@ impl ErFractal {
         }
     }
 
-    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()), the
-    /// fractal always selected, its world the anchor's exact text and the loops so far. The anchor is all the cells
+    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()), its
+    /// selection the map's name while the fractal is selected, its world the anchor's exact text and the loops so far.
+    /// The anchor is all the cells
     /// drawn are: where the map's origin is in the lattice, with every digit the flight has made up climbing
     /// (fractal.choose_digit(): random, so a follower making its own would draw another fractal), at the places from
     /// the random settings' "from" to their "to" (and a background's above) of the world as it's labeled now. A climb
@@ -1070,14 +1166,16 @@ impl ErFractal {
             return GString::new();
         }
         let world = serde_json::json!({"anchor": self.anchor_text, "loops": self.loops()});
-        GString::from(crate::drone::flight_state("fractal", &self.name, &self.drone, world, Some(&self.name)).as_str())
+        let selected = self.selected.name(&self.name);
+        GString::from(crate::drone::flight_state("fractal", &self.name, &self.drone, world, selected).as_str())
     }
 
     /// The map made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
     /// else what's wrong with it. In the pilot's world (the levels held and asked relabeled into it as the pilot's loops
-    /// and recenters relabel its own: enter_world()), the drone held at the pilot's pose (drone::Drone::follow()); from
-    /// then on nothing flies the drone here, and the world changes only by the pilot's. A jump lets go of what was
-    /// built. The levels are refreshed as ever round the drone.
+    /// and recenters relabel its own: enter_world()), the drone held at the pilot's pose (drone::Drone::follow()), the
+    /// fractal selected as the pilot's is (its scaling config applied as a click applies it); from then on nothing
+    /// flies the drone here, and the world changes only by the pilot's. A jump lets go of what was built. The levels
+    /// are refreshed as ever round the drone.
     #[func]
     fn follow(&mut self, state: GString) -> GString {
         GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
@@ -1108,25 +1206,42 @@ impl ErFractal {
         self.keep_world();
     }
 
-    /// The click pressed: the fractal is all there is to select, its scaling config applied again; a follower's,
-    /// nothing (its flight is its pilot's: follow())
+    /// The click pressed (the add-on's click()): the fractal selected if the view points at it (a ray from the camera,
+    /// sphere traced by the distance to what the camera draws, search_seen(), meets it within the clip end and the
+    /// fog's reach, past which nothing's drawn), its scaling config applied again; at the sky, nothing selected. A
+    /// follower's selection is its pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
+        let (Ok(flight), Some(lat)) = (self.live.flight.as_ref(), self.lat.as_ref()) else { return };
         if self.following {
             return;
         }
-        if let Some(config) = self.config.clone() {
-            self.live.apply_config(&config);
+        let shown = self.drone.shown();
+        let (from, way) = (shown.position, self.drone.view(Some(flight)));
+        let reach = self.drone.features.clip_end.min(self.reach * shown.scale);
+        // (each point's search near the distance the last one found)
+        let mut guess = None;
+        let hit = ray_meets(from, way, reach, |p| {
+            let distance = search_seen_near(lat, from, p, guess).1;
+            guess = Some(distance);
+            Some(distance)
+        });
+        self.selected.click(&mut self.live, hit);
+    }
+
+    /// The click let go (the add-on's click(), released): with Auto Deselect, the fractal let go and the scene's
+    /// default config applied; a follower's, nothing
+    #[func]
+    fn click_released(&mut self) {
+        if !self.following {
+            self.selected.release(&mut self.live);
         }
     }
 
-    /// The click let go: the fractal stays selected
-    #[func]
-    fn click_released(&mut self) {}
-
+    /// The selected object's name: the map's while the fractal is selected, else ""
     #[func]
     fn selected_name(&self) -> GString {
-        GString::from(self.name.as_str())
+        GString::from(self.selected.name(&self.name).unwrap_or_default())
     }
 
     /// The camera's horizontal field of view (degrees: the scene's lens), 0 if none
@@ -1245,7 +1360,8 @@ impl ErFractal {
         self.live.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features)).unwrap_or_default()
     }
 
-    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the closest point on what's drawn
+    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the closest point on what's drawn, else
+    /// with the fractal let go the drone's gravity
     #[func]
     fn horizon_down(&self) -> Vector3 {
         self.horizon_down_from(Vector3::ZERO)
@@ -1259,15 +1375,16 @@ impl ErFractal {
         let (Ok(flight), Some(lat)) = (self.live.flight.as_ref(), self.lat.as_ref()) else { return Vector3::ZERO };
         let e = map_axes(eyes);
         let c = self.drone.shown().position;
-        let nearest = if e == [0.0; 3] {
-            self.closest.map(|c| c.0)
-        } else {
-            let at = [0, 1, 2].map(|k| c[k] + e[k]);
-            engine::search_near(lat, at, self.closest.map(|c| c.1)).0
-        };
-        self.drone
-            .horizon_down(flight, &flight.features, Some(([0.0; 3], nearest)), e)
-            .map_or(Vector3::ZERO, godot_axes)
+        let target = self.selected.on.then(|| {
+            let nearest = if e == [0.0; 3] {
+                self.closest.map(|c| c.0)
+            } else {
+                let at = [0, 1, 2].map(|k| c[k] + e[k]);
+                engine::search_near(lat, at, self.closest.map(|c| c.1)).0
+            };
+            ([0.0; 3], nearest)
+        });
+        self.drone.horizon_down(flight, &flight.features, target, e).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
