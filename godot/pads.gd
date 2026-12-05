@@ -14,6 +14,17 @@ static func connected() -> Array[int]:
 	return pads
 
 
+## A gamepad's two sticks as the HUD's gimbals show them ([right x, right y, left y, left x], each -1 to 1, right and up
+## positive), by Godot's layout of it (which stick is which, whatever order the pad sends its axes in), as the add-on's
+## HUD reads a gamepad by SDL's layout. A radio has no such layout: its gimbals are its first four axes (hud.gd,
+## gamepad.gd's radio_sticks()). Taken so, a gamepad's sticks came out on the wrong gimbals, the right one's on its
+## side: its axes go left x, left y, right x, right y, down positive, where a radio's go right x, right y, left y,
+## left x.
+static func gimbals(pad: int) -> Array:
+	return [Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X), -Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y),
+		-Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y), Input.get_joy_axis(pad, JOY_AXIS_LEFT_X)]
+
+
 ## Each joypad's axes' least and most as Android lists them, by Godot's axis index (pad -> [name, [[least, most],
 ## ...]]); empty off Android
 static var ranges := {}

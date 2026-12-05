@@ -80,6 +80,8 @@ var radio_notes := 0
 var radio_note_wait := 0.0
 ## A test's radio sticks in place of a radio's ([right x, right y, left y, left x], as the HUD's gimbals)
 var test_sticks := []
+## A test's gamepad flown by its axes when none is connected (tests/pad_by_axes.gd: the joypad whose events it makes)
+var test_pad := -1
 
 
 func start(owner_main) -> void:
@@ -140,6 +142,8 @@ func radio_sticks() -> Array:
 	var pads := Pads.connected()
 	if pads.is_empty() or main.map == null:
 		return []
+	if Input.is_joy_known(pads[0]):
+		return Pads.gimbals(pads[0])
 	var out := []
 	for a in [0, 1, 2, 3]:
 		var raw: float = main.camera.axis(pads[0], a)
@@ -266,11 +270,44 @@ func radio_click() -> bool:
 	return not is_nan(raw) and main.map.click_pressed(raw)
 
 
+## A gamepad and the panel (its controls this frame: inputs()): its Panel button opens and shuts it; while it's open
+## the left stick or the D-pad moves through it, A presses, the bumpers change tabs, B shuts it. Whether the panel has
+## the pad this frame (open: the pad flies nothing).
+func pad_panel(now: Dictionary, delta: float) -> bool:
+	if binds.just_pressed("panel", now):
+		main.toggle_panel()
+	if not main.ui.is_open:
+		for id in ["a", "b", "lb", "rb"]:
+			panel_was[id] = now[id]
+		return false
+	var x: float = now["dpad_x"] if absf(now["dpad_x"]) > 0.5 else now["left_x"]
+	var y: float = now["dpad_y"] if absf(now["dpad_y"]) > 0.5 else now["left_y"]
+	main.ui.nav_sticks(x, y, delta, maxf(0.25, float(main.ui.app("pad_deadzone")) / 100.0) if absf(now["dpad_x"]) + absf(now["dpad_y"]) < 0.5 else 0.5)
+	for pair in [["a", "press"], ["lb", "tab_prev"], ["rb", "tab_next"], ["b", "shut"]]:
+		var held: bool = now[pair[0]]
+		if held and not panel_was.get(pair[0], false):
+			if pair[1] == "shut":
+				main.toggle_panel()
+			else:
+				main.ui.nav(pair[1])
+		panel_was[pair[0]] = held
+	return true
+
+
 func _process(delta: float) -> void:
 	var mode := String(main.ui.app("fly_with"))
 	main.camera.joypad_flies = mode == "joypad"
 	if mode == "joypad":
-		radio_panel(delta)
+		# A gamepad flown by its axes works the panel as a gamepad does (its Panel button, its left stick or D-pad,
+		# A and B): a radio's way in is by its click's axis and a switch of its own, which a gamepad hasn't
+		var first: Array = [test_pad] if test_pad >= 0 else Pads.connected()
+		if test_sticks.is_empty() and not first.is_empty() and (test_pad >= 0 or Input.is_joy_known(first[0])):
+			var read := inputs(first[0])
+			main.camera.radio_rests = pad_panel(read, delta)
+			if main.camera.radio_rests:
+				binds.rest(read)
+		else:
+			radio_panel(delta)
 	else:
 		main.camera.radio_rests = false
 	var pad := device() if test_inputs.is_empty() else 0
@@ -287,20 +324,7 @@ func _process(delta: float) -> void:
 	# The HUD's gimbals: the sticks as they are (the radio's axes: the right gimbal's x, y, the left's y, x)
 	main.camera.shown_sticks = [now["right_x"], now["right_y"], now["left_y"], now["left_x"]]
 	# Its Panel button opens and shuts the panel; while it's open the pad works it and flies nothing
-	if binds.just_pressed("panel", now):
-		main.toggle_panel()
-	if main.ui.is_open:
-		var x: float = now["dpad_x"] if absf(now["dpad_x"]) > 0.5 else now["left_x"]
-		var y: float = now["dpad_y"] if absf(now["dpad_y"]) > 0.5 else now["left_y"]
-		main.ui.nav_sticks(x, y, delta, maxf(0.25, float(main.ui.app("pad_deadzone")) / 100.0) if absf(now["dpad_x"]) + absf(now["dpad_y"]) < 0.5 else 0.5)
-		for pair in [["a", "press"], ["lb", "tab_prev"], ["rb", "tab_next"], ["b", "shut"]]:
-			var held: bool = now[pair[0]]
-			if held and not panel_was.get(pair[0], false):
-				if pair[1] == "shut":
-					main.toggle_panel()
-				else:
-					main.ui.nav(pair[1])
-			panel_was[pair[0]] = held
+	if pad_panel(now, delta):
 		binds.rest(now)
 		main.camera.extra = {}
 		now["click"] = binds.clicked
@@ -308,8 +332,6 @@ func _process(delta: float) -> void:
 		now["throttle"] = 0.0
 		main.ui.pad_state = now
 		return
-	for id in ["a", "b", "lb", "rb"]:
-		panel_was[id] = now[id]
 	# The throttle's switch, by its two buttons (off in a new flight)
 	if flight != main.loads:
 		flight = main.loads
