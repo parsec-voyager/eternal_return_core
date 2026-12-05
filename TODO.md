@@ -89,14 +89,16 @@ flight's state every frame: the map, the world's exact text, the drone's pose, s
 head's turn. The Mac's map follows it and builds at the Mac's own detail. It never flies the drone itself, so the two
 can't drift apart (their math libraries, their builds' timing and the Earth's tile loads all differ).
 
-- [~] Every map kind reports its flight state and follows one (surface, scene, fractal, sphere, Mandelbrot, Earth),
+- [x] Every map kind reports its flight state and follows one (surface, scene, fractal, sphere, Mandelbrot, Earth),
   from the worlds' exact texts. Checked by a following map drawing the same frames as an autopilot flight through
   loops, recenters and the deepest dives (a fractal 24 loops deep, the sphere past 2^1000, a deep Mandelbrot, the
   Earth on the synthetic tiles). Done for surface maps and scenes (4 December: the shared drone state, `--spectator`,
   `--record-state`, `--replay-state`, `tools/follow_compare.sh`; a follower's near frames are the pilot's, 31 to
   62 dB over whole flights replayed in real time, follow() 25 microseconds a frame), and for the Mandelbrot (its
   exact mapping and its look's settings and clock sent; a dive to 1e30: 76 dB, a color level at most) and the Earth
-  (the pose alone; on the synthetic tiles one far pixel apart); sphere and fractal maps next. Seen on the way: a giant frames level built from a standing start on the smooth monkey lacked
+  (the pose alone; on the synthetic tiles one far pixel apart), for sphere maps (the world's exact text; a shader sphere past 2^1100 the same to the
+  pixel, one with frames 28 to 34 dB, specks at far levels' rims) and fractals (the anchor, which carries the
+  digits made up climbing, and the loops; 24 loops down and 4 above the start: 65 dB). Seen on the way: a giant frames level built from a standing start on the smooth monkey lacked
   a face right under the camera (to look at).
 - [ ] The link: UDP over Wi-Fi (the Mac announces itself), TCP through `adb reverse` over the cable (adb tunnels only
   TCP). Each packet the whole state, so a lost one costs nothing; the map files checked alike at the start;
