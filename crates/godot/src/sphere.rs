@@ -742,8 +742,10 @@ pub struct ErSphere {
     /// that share of its cells)
     frames: Option<SphereFrames>,
     detail: f64,
-    /// The host's Pieces Most (thousands of pieces at Detail 100%, 0 none): the frames' budget
+    /// The host's Pieces Most (thousands of pieces at Detail 100%, 0 none): the frames' budget; and the pixels a coarser
+    /// solid of theirs may be off by (Plainer Far Arches, a test's --frames-lod; 0: in full)
     pieces_most: f64,
+    frames_lod: f64,
     /// The planet under the motif (None: a map without one, or one that couldn't be read), whether it's shown (a test's
     /// set_planet()), its handoff and level bias (the map's "planet_handoff" and "planet_level_bias"), and the frame's
     /// plan's say: whether it's under the levels drawn, and the first level walked
@@ -840,6 +842,7 @@ impl INode3D for ErSphere {
             frames: None,
             detail: 1.0,
             pieces_most: 0.0,
+            frames_lod: 0.0,
             planet: None,
             planet_shown: true,
             planet_handoff: PLANET_HANDOFF,
@@ -1166,6 +1169,7 @@ impl ErSphere {
             detail: self.detail,
             reach: false,
             most: self.pieces_most,
+            lod: self.frames_lod,
         };
         frames.frames.tick(&frames.map, &here, &mut frames.motion, &frames.tunables);
         frames.placed = Some((text, camera));
@@ -1552,6 +1556,18 @@ impl ErSphere {
     #[func]
     fn set_pieces_most(&mut self, thousands: f64) {
         self.pieces_most = if thousands > 0.0 { 1000.0 * thousands } else { 0.0 };
+    }
+
+    /// The host's Plainer Far Arches (ErSurfaceMap.set_far_arches()'s)
+    #[func]
+    fn set_far_arches(&mut self, on: bool) {
+        self.frames_lod = if on { frames::FAR_PIXELS } else { 0.0 };
+    }
+
+    /// The frames' level of detail in pixels (a test's --frames-lod: ErSurfaceMap.set_frames_lod()'s)
+    #[func]
+    fn set_frames_lod(&mut self, pixels: f64) {
+        self.frames_lod = pixels.max(0.0);
     }
 
     /// The 3D frames drawn now, as JSON (tests/sphere_frames_flight.gd): ErSurfaceMap.frames_drawn()'s, each instanced

@@ -140,8 +140,10 @@ pub struct ErSurfaceMap {
     /// of its cells
     detail: f64,
     view_reach: bool,
-    /// The host's Pieces Most (main.gd's, the panel's: thousands of pieces at Detail 100%, 0 none): the frames' budget
+    /// The host's Pieces Most (main.gd's, the panel's: thousands of pieces at Detail 100%, 0 none): the frames' budget;
+    /// and the pixels a coarser solid of theirs may be off by (Plainer Far Arches, a test's --frames-lod; 0: in full)
     pieces_most: f64,
+    frames_lod: f64,
     /// The drone as the core flies it (its place is the camera's)
     drone: Drone,
     workers: Option<Workers>,
@@ -207,6 +209,7 @@ impl INode3D for ErSurfaceMap {
             detail: 1.0,
             view_reach: false,
             pieces_most: 0.0,
+            frames_lod: 0.0,
             drone: Drone::default(),
             workers: None,
             started: false,
@@ -579,11 +582,19 @@ impl ErSurfaceMap {
         frames::set_grid(chunks.max(1) as usize);
     }
 
-    /// The frames' level of detail (frames::set_detail_pixels(): a test's --frames-lod): the pixels of a headset's
-    /// eye a coarser solid's surface may be off by; 0 every piece in full. A sphere's frames' too.
+    /// The host's Plainer Far Arches (main.gd's: the panel's): the frames' pieces a little way off drawn with their
+    /// solids' coarser levels of detail, as far as they stay within frames::FAR_PIXELS of a headset's eye of the full
+    /// ones (frames::Here::lod); off, every piece in full
     #[func]
-    fn set_frames_detail(pixels: f64) {
-        frames::set_detail_pixels(pixels);
+    fn set_far_arches(&mut self, on: bool) {
+        self.frames_lod = if on { frames::FAR_PIXELS } else { 0.0 };
+    }
+
+    /// The frames' level of detail in pixels of a headset's eye (a test's --frames-lod, in place of Plainer Far
+    /// Arches'): how far a coarser solid's surface may be off from the full one's; 0 every piece in full
+    #[func]
+    fn set_frames_lod(&mut self, pixels: f64) {
+        self.frames_lod = pixels.max(0.0);
     }
 
     #[func]
@@ -1199,6 +1210,7 @@ impl ErSurfaceMap {
                 detail: self.detail,
                 reach: self.view_reach,
                 most: self.pieces_most,
+                lod: self.frames_lod,
             };
             let part = std::time::Instant::now();
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);

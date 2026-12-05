@@ -5,8 +5,9 @@
 //! host's Detail times that, and every level alike less far when they'd draw more pieces than the host's budget), on
 //! the main thread within the add-on's budget a tick as Blender builds a flat map's, rated by the core's
 //! frames::due(), and drawn as instances of its pieces' solids (its posts' and its beams' MultiMeshes, in chunks the
-//! view culls) placed by one transform, exact from the anchor at any depth. With no fade (every one of the exported maps) every piece
-//! stands, as in Blender.
+//! view culls; each piece in the coarsest of its solid's levels of detail the host's limit allows from wherever the
+//! drone comes before the level's built again) placed by one transform, exact from the anchor at any depth. With no
+//! fade (every one of the exported maps) every piece stands, as in Blender.
 //!
 //! The giant levels (cells past exact_from drone heights) are each the faces of its pieces that reach a window round
 //! the camera, worked out exactly and cut to it on a thread of their own (mesh_giants, as parts.settle_exact() asks
@@ -69,7 +70,7 @@ use godot::prelude::*;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
@@ -87,26 +88,18 @@ pub fn set_grid(chunks: usize) {
     GRID.store(chunks.clamp(1, 16), Ordering::Relaxed);
 }
 
-/// The frames' level of detail: how far a coarser solid's surface may be from the full one's on the screen, in pixels
-/// of a headset's eye (PIXELS_A_RADIAN); 0 (as f64 bits: the default) draws every piece in full. A headset's frame
-/// goes with the triangles drawn on screen (some 6 ms of its GPU a million, tests/xr_bind.gd, 2026-12-04), and a plane
-/// map's are mostly its coarser levels' pieces a little way off, 128 to 256 pixels across.
-static DETAIL_PIXELS: AtomicU64 = AtomicU64::new(0);
-
 /// A headset eye's pixels a radian (20 a degree), which the level of detail's error is told in
 const PIXELS_A_RADIAN: f64 = 1146.0;
 
-/// A chunk goes to a coarser solid only when its error is this share of what's allowed (and back at all of it), so
-/// one at the edge doesn't change with every tick
-const DETAIL_HOLD: f64 = 0.8;
+/// The host's Plainer Far Arches: the pixels of a headset's eye a coarser solid's surface may be off from the full
+/// one's (Here::lod). A headset's GPU goes with the triangles sent (some 4 ms a million, 2026-12-04), and a plane map's
+/// are mostly its pieces a little way off, 128 to 256 pixels across: at 14 the beam's 56 triangles of its 112 stand
+/// from some 4.5 of its lengths away, under some 256 pixels across ("visibly more angular there").
+pub const FAR_PIXELS: f64 = 14.0;
 
-pub fn set_detail_pixels(pixels: f64) {
-    DETAIL_PIXELS.store(pixels.max(0.0).to_bits(), Ordering::Relaxed);
-}
-
-/// The angle (radians) a coarser solid's error may fill on the screen; 0: full detail everywhere
-fn detail_angle() -> f64 {
-    f64::from_bits(DETAIL_PIXELS.load(Ordering::Relaxed)) / PIXELS_A_RADIAN
+/// The angle (radians) a coarser solid's error may fill on the screen at so many pixels; 0: full detail everywhere
+fn detail_angle(pixels: f64) -> f64 {
+    if pixels > 0.0 { pixels / PIXELS_A_RADIAN } else { 0.0 }
 }
 
 /// Vertices whose normals are within this angle count as one surface when a solid's levels of detail are made (the
@@ -211,8 +204,10 @@ pub struct FramesMap {
     pub fade: Option<[f64; 2]>,
     pub phases: usize,
     pub solids: Solids,
-    /// How far any piece's corner reaches from where its distance is measured (parts.Shape.reach's most)
+    /// How far any piece's corner reaches from where its distance is measured (parts.Shape.reach's most), and each
+    /// kind's (its sizes)
     pub reach: f64,
+    pub reaches: [f64; 2],
     pub posts: bool,
     pub beams: bool,
     /// Each level color's posts, then its beams (phase * 2 + kind)
@@ -337,6 +332,7 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
         phases,
         solids: measures.solids(),
         reach: measures.reach[0].max(measures.reach[1]),
+        reaches: measures.reach,
         posts: pieces.iter().any(|p| p.kind == 0),
         beams: pieces.iter().any(|p| p.kind == 1),
         giant: GiantShape::of(&pieces),
@@ -688,24 +684,57 @@ struct Built {
     key: Option<Vec<String>>,
 }
 
-/// A chunk of a level's pieces as drawn (Slot.drawn)
-struct Drawn {
-    middle: V3,
-    radius: f64,
-    size: f64,
-    detail: usize,
+/// A level object's MultiMeshes (Slot.chunks): its posts' levels of detail, then its beams', each in grid() x grid()
+/// chunks; a kind has as many levels of detail as the most any level color's solid of it has (details()), none for
+/// a kind the map hasn't
+#[derive(Clone, Copy)]
+struct Bins {
+    details: [usize; 2],
+    grid: usize,
+}
+
+impl Bins {
+    fn len(&self) -> usize {
+        (self.details[0] + self.details[1]) * self.grid * self.grid
+    }
+
+    /// The bin of a kind's level of detail's chunk
+    fn at(&self, kind: usize, detail: usize, chunk: usize) -> usize {
+        (kind * self.details[0] + detail) * self.grid * self.grid + chunk
+    }
+
+    /// A bin's kind and level of detail
+    fn of(&self, bin: usize) -> (usize, usize) {
+        let detail = bin / (self.grid * self.grid);
+        if detail < self.details[0] { (0, detail) } else { (1, detail - self.details[0]) }
+    }
+}
+
+/// What a level's pieces' levels of detail are chosen by (instances()): each kind's levels of detail's errors (its
+/// level color's solid's, the full one's 0 first), how far a piece's corners reach from where its distance is measured
+/// (its sizes), the angle an error may fill (radians, 0: every piece in full), and how far from the point the level is
+/// built round the camera may come before the level is built again (roam(): its cells)
+#[derive(Clone)]
+struct Choice {
+    errors: [Vec<f64>; 2],
+    reach: [f64; 2],
+    limit: f64,
+    roam: f64,
+    bins: Bins,
 }
 
 /// A level object (the add-on's pool of them, "count"): the level it holds, its posts' and beams' instances, its build
 struct Slot {
     level: Option<i64>,
-    /// The level's node (its transform: where it is about the camera), and under it its posts' then its beams'
-    /// instances, a MultiMesh each of the grid() x grid() chunks of the level round the point it was built round
+    /// The level's node (its transform: where it is about the camera), and under it its instances: a MultiMesh for
+    /// each of its bins (Bins: each kind's levels of detail, in grid() x grid() chunks of the level round the point it
+    /// was built round)
     node: Gd<Node3D>,
     chunks: Vec<Gd<MultiMeshInstance3D>>,
-    /// Each chunk as written (write()): where its pieces are (the level's own units: their middle and how far from it
-    /// the farthest stands), the biggest one's size, and the level of detail it's drawn at now; None for an empty one
-    drawn: Vec<Option<Drawn>>,
+    /// The pieces written in each bin (write())
+    counts: Vec<usize>,
+    /// The angle the instances were laid out for (Choice.limit): laid out again when it's changed
+    limit: f64,
     /// Its level color's posts' solid among the meshes (its beams' next)
     solids: usize,
     built: Option<Built>,
@@ -719,8 +748,9 @@ pub struct Frames {
     /// The node's class, which its warnings name
     host: &'static str,
     slots: Vec<Slot>,
-    /// Each solid's levels of detail (details()), the full one first
+    /// Each solid's levels of detail (details()), the full one first, and the level objects' bins for them
     meshes: Vec<Vec<Detail>>,
+    bins: Bins,
     /// The levels kept whole: their whole lattices, made once (surface.Topology.level_lattice())
     wholes: std::collections::BTreeMap<i64, Whole>,
     boundary: Option<i64>,
@@ -823,6 +853,9 @@ pub struct Here<'a> {
     /// The host's Pieces Most: the instanced pieces drawn at most at Detail 100% (at another Detail, times its square);
     /// 0: no limit
     pub most: f64,
+    /// The pieces' level of detail: the pixels of a headset's eye a coarser solid's surface may be off from the full
+    /// one's (the host's Plainer Far Arches: FAR_PIXELS; a test's --frames-lod); 0: every piece in full
+    pub lod: f64,
 }
 
 /// What a map's frames stand on: a surface map's mesh (its cells' lattice, or a substitution rule's tiles) or a
@@ -879,9 +912,9 @@ impl Frames {
         (self.giants.nodes.len(), self.giants.built, self.giants.most_ms)
     }
 
-    /// What's drawn now (ErSurfaceMap.frames_drawn()): each instanced level shown with its posts and beams, each giant
-    /// level drawn with its faces, the boundary between them, the builds' numbers, and the budget's share of the reach
-    /// with the pieces there'd be without it
+    /// What's drawn now (ErSurfaceMap.frames_drawn()): each instanced level shown with its posts and beams (and each
+    /// kind's at each of its levels of detail, the full one first), each giant level drawn with its faces, the boundary
+    /// between them, the builds' numbers, and the budget's share of the reach with the pieces there'd be without it
     pub fn drawn(&self) -> serde_json::Value {
         let shown: Vec<serde_json::Value> = self
             .slots
@@ -894,8 +927,13 @@ impl Frames {
                 let radius = if p.radius.is_finite() { p.radius.into() } else { serde_json::Value::Null };
                 // (floats as their 64 bits: the add-on's Python builds the same level again from them)
                 let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+                let mut details: [Vec<usize>; 2] = self.bins.details.map(|d| vec![0; d]);
+                for (bin, count) in s.counts.iter().enumerate() {
+                    let (kind, detail) = self.bins.of(bin);
+                    details[kind][detail] += count;
+                }
                 Some(serde_json::json!({
-                    "level": level, "posts": posts, "beams": p.kinds.len() - posts, "radius": radius,
+                    "level": level, "posts": posts, "beams": p.kinds.len() - posts, "radius": radius, "details": details,
                     "world": built.text, "levels": built.levels, "foot": built.foot.map(|f| bits(&f)),
                     "corner": built.corner, "camera": built.camera.map(|c| bits(&c)), "key": built.key,
                     "origin": bits(&p.origin), "scale": p.scale.to_bits(),
@@ -929,14 +967,19 @@ impl Frames {
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
         let meshes: Vec<Vec<Detail>> = map.refs.iter().map(details).collect();
+        // (a kind's levels of detail: the most of any level color's solid of it)
+        let most = |kind: usize| meshes.iter().skip(kind).step_by(2).map(|d| d.len()).max().unwrap_or(0);
+        let has = [map.posts, map.beams];
+        let bins = Bins { details: [0, 1].map(|kind| if has[kind] { most(kind) } else { 0 }), grid: grid() };
         let slots = (0..map.count)
             .map(|_| {
                 let mut node = Node3D::new_alloc();
                 node.set_visible(false);
                 parent.add_child(&node);
-                let chunks = (0..2 * grid() * grid())
+                let chunks = (0..bins.len())
                     .map(|_| {
                         let mut chunk = MultiMeshInstance3D::new_alloc();
+                        chunk.set_visible(false);
                         let mut multimesh = MultiMesh::new_gd();
                         multimesh.set_transform_format(TransformFormat::TRANSFORM_3D);
                         chunk.set_multimesh(&multimesh);
@@ -945,7 +988,8 @@ impl Frames {
                         chunk
                     })
                     .collect();
-                Slot { level: None, node, chunks, built: None, failed: None, drawn: Vec::new(), solids: 0 }
+                let counts = vec![0; bins.len()];
+                Slot { level: None, node, chunks, counts, limit: 0.0, built: None, failed: None, solids: 0 }
             })
             .collect();
         let mut container = Node3D::new_alloc();
@@ -979,6 +1023,7 @@ impl Frames {
             host,
             slots,
             meshes,
+            bins,
             wholes: Default::default(),
             boundary: None,
             giants,
@@ -1118,7 +1163,7 @@ impl Frames {
                             if done.radius.is_infinite() { ("parts whole", 1.0) } else { ("parts", done.radius * done.radius) };
                         motion.costs.took(kind, Some(done.ran), units);
                         let writing = Instant::now();
-                        write(slot, &self.meshes, &buffers, map.phase(done.level) * 2);
+                        write(slot, &self.meshes, self.bins, &buffers, map.phase(done.level) * 2, done.limit);
                         self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                         slot.built = Some(Built {
                             pieces: made.pieces,
@@ -1255,6 +1300,19 @@ impl Frames {
             cost_cells: motion.costs.guess("parts", 1.0, map.cost_first),
             cost_whole: motion.costs.guess("parts whole", 1.0, map.cost_first),
         };
+        // The pieces' level of detail: a level laid out for another (the host's Plainer Far Arches switched, or a
+        // build asked before) laid out again, as it would be built now
+        let limit = detail_angle(here.lod);
+        for slot in &mut self.slots {
+            let (Some(level), Some(built)) = (slot.level, slot.built.as_ref()) else { continue };
+            if slot.limit != limit {
+                let writing = Instant::now();
+                let choice = choice(&self.meshes, self.bins, map, level, limit, roam(&tick, worker, level));
+                let buffers = instances(&built.pieces, &choice);
+                write(slot, &self.meshes, self.bins, &buffers, map.phase(level) * 2, limit);
+                self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
+            }
+        }
         let due_tunables = due::Tunables {
             ink: map.ink,
             refresh: tunables.refresh,
@@ -1301,6 +1359,8 @@ impl Frames {
             if threaded && self.builder.as_ref().is_some_and(|b| b.asked.contains(&asked.level)) {
                 continue;
             }
+            // (what its pieces' levels of detail are chosen by, wherever it's built)
+            let choice = choice(&self.meshes, self.bins, map, asked.level, limit, roam(&tick, worker, asked.level));
             // A worker's build is round where the drone will be when it lands, two leads on along its flight (the
             // add-on's LEAD_MOST): the point below there, found here as the add-on finds it (once a build asked)
             let ahead = if wait > 0.0 || facing > 0.0 {
@@ -1371,6 +1431,7 @@ impl Frames {
                         text: here.text.to_string(),
                         level: asked.level,
                         radius: asked.radius,
+                        choice,
                     };
                     if builder.jobs.send(job).is_err() {
                         builder.asked.remove(&asked.level);
@@ -1422,7 +1483,8 @@ impl Frames {
                     };
                     motion.costs.took(kind, Some(ran), units);
                     let writing = Instant::now();
-                    write(slot, &self.meshes, &instances(&pieces), map.phase(asked.level) * 2);
+                    let buffers = instances(&pieces, &choice);
+                    write(slot, &self.meshes, self.bins, &buffers, map.phase(asked.level) * 2, limit);
                     self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                     slot.built = Some(Built {
                         pieces,
@@ -1460,10 +1522,7 @@ impl Frames {
         // Every built instanced level placed about the camera; a rising one not handed over yet stays hidden, as does
         // one whose point isn't a number here (a sphere's past a float's range)
         let (mut shown, mut pieces) = (0, 0);
-        let limit = detail_angle();
         for slot in &mut self.slots {
-            // (the camera in the level's own units, where it's placed)
-            let mut placed = None;
             let visible = match (slot.level, slot.built.as_ref()) {
                 (Some(level), Some(built))
                     if (level >= boundary || sinking.contains(&level)) && instanced.contains(&level) =>
@@ -1478,7 +1537,6 @@ impl Frames {
                         slot.node.set_scale(Vector3::splat(size as f32));
                         shown += 1;
                         pieces += p.kinds.len();
-                        placed = Some([0, 1, 2].map(|i| -at[i] / size));
                     }
                     finite
                 }
@@ -1486,9 +1544,6 @@ impl Frames {
             };
             if slot.node.is_visible() != visible {
                 slot.node.set_visible(visible);
-            }
-            if let Some(eye) = placed {
-                choose_details(slot, &self.meshes, eye, limit);
             }
         }
         (self.shown, self.pieces) = (shown, pieces);
@@ -1520,21 +1575,49 @@ fn clear(slot: &mut Slot) {
     slot.level = None;
     slot.built = None;
     slot.failed = None;
-    for chunk in &mut slot.chunks {
+    for (chunk, count) in slot.chunks.iter_mut().zip(&mut slot.counts) {
         if let Some(mut multimesh) = chunk.get_multimesh() {
             multimesh.set_instance_count(0);
         }
+        chunk.set_visible(false);
+        *count = 0;
     }
     slot.node.set_visible(false);
+}
+
+/// How far from the point a level is built round the drone's foot may come before frames::due() builds the level
+/// again, in its cells: its step (moved past "margin", or with the view's reach "margin" as much a share of "ahead"
+/// and its lead), and on a worker's build, led along the flight, its lead more: the drone stays within the step of the
+/// point a lead behind the center (due()'s moved is the point a lead ahead of it), and a lead is "led" at most. (A build
+/// that lands later than it's due lets the drone a little further: on the frame's thread, a tick or two behind others.)
+fn roam(tick: &due::Tick, worker: bool, level: i64) -> f64 {
+    let viewed = tick.in_view && level != tick.first;
+    let led = if viewed { (tick.ahead - tick.build) / 2.0 } else { tick.margin };
+    let step = if viewed { tick.margin * tick.ahead / tick.build + led } else { tick.margin };
+    step + if worker { led } else { 0.0 }
+}
+
+/// What a level's pieces' levels of detail are chosen by (instances()): its level color's solids' errors (meshes:
+/// each solid's levels of detail), each kind's reach, the angle an error may fill and how far the drone may roam
+/// (cells)
+fn choice(meshes: &[Vec<Detail>], bins: Bins, map: &FramesMap, level: i64, limit: f64, roam: f64) -> Choice {
+    let solids = map.phase(level) * 2;
+    let errors =
+        [0, 1].map(|kind| meshes.get(solids + kind).map_or(Vec::new(), |d| d.iter().map(|d| d.error).collect()));
+    Choice { errors, reach: map.reaches, limit, roam, bins }
 }
 
 /// A level's pieces as its slot's instances (parts.write_level()): its posts' and its beams', each its place and its
 /// frame times its size, in the level's own units, a 3 x 4 transform each. Each kind in grid() x grid() chunks across the
 /// surface round the point built round (along two ways square to its up), so that the camera's view culls those it
 /// doesn't see: a MultiMesh is culled whole, and with a lens as wide as the drone's, most of a coarse level is outside
-/// it. Made on the level builder's thread for a smooth map (a level is tens of thousands of pieces: worked out on the
-/// frame's thread, a few ms of it).
-fn instances(pieces: &Pieces) -> Vec<Vec<f32>> {
+/// it. And each piece in the coarsest of its solid's levels of detail whose error stays under the choice's limit from
+/// wherever the camera is until the level is built again: the error times the piece's size, over how far the piece is
+/// from the point built round less how far the drone may roam from it and the piece's own reach. Chosen once a
+/// build, for its pieces one by one: chosen a chunk at a time each tick, the chunk the drone is in, most of what's on
+/// screen, never changed. Made on the level builder's thread for a smooth map (a level is tens of thousands of pieces:
+/// worked out on the frame's thread, a few ms of it).
+fn instances(pieces: &Pieces, choice: &Choice) -> Vec<Vec<f32>> {
     let (from, up) = (pieces.center.0, pieces.center.1);
     let helper = if up[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
     let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -1554,12 +1637,23 @@ fn instances(pieces: &Pieces) -> Vec<Vec<f32>> {
         })
         .collect();
     let extent = plan.iter().map(|(u, v)| u.abs().max(v.abs())).fold(1e-300, f64::max);
-    let grid = grid();
+    let (bins, grid) = (choice.bins, choice.bins.grid);
     let bin = |x: f64| (((x / extent + 1.0) * grid as f64 / 2.0).floor() as i64).clamp(0, grid as i64 - 1) as usize;
-    let mut buffers: Vec<Vec<f32>> = vec![Vec::new(); 2 * grid * grid];
+    let roam = choice.roam * pieces.center.2;
+    let mut buffers: Vec<Vec<f32>> = vec![Vec::new(); bins.len()];
     for (n, &kind) in pieces.kinds.iter().enumerate() {
-        let (f, s, p) = (pieces.frames[n], pieces.sizes[n], pieces.places[n]);
-        let buffer = &mut buffers[kind as usize * grid * grid + bin(plan[n].0) * grid + bin(plan[n].1)];
+        let (f, s, p, kind) = (pieces.frames[n], pieces.sizes[n], pieces.places[n], kind as usize);
+        let detail = if choice.limit > 0.0 {
+            let d = pieces.distance_points.get(n).unwrap_or(&p);
+            let away = ((d[0] - from[0]).powi(2) + (d[1] - from[1]).powi(2) + (d[2] - from[2]).powi(2)).sqrt()
+                - roam
+                - choice.reach[kind] * s;
+            // (the full solid's error is 0: in full wherever the camera may come nearer than that)
+            choice.errors[kind].iter().rposition(|&error| error * s <= choice.limit * away).unwrap_or(0)
+        } else {
+            0
+        };
+        let buffer = &mut buffers[bins.at(kind, detail, bin(plan[n].0) * grid + bin(plan[n].1))];
         // A 3 x 4 transform row by row: the frame's row times the size, then the place's coordinate
         for r in 0..3 {
             buffer.extend([(f[3 * r] * s) as f32, (f[3 * r + 1] * s) as f32, (f[3 * r + 2] * s) as f32, p[r] as f32]);
@@ -1568,74 +1662,29 @@ fn instances(pieces: &Pieces) -> Vec<Vec<f32>> {
     buffers
 }
 
-/// A level's instances (instances()) written into its slot; ref the level color's posts' mesh (its beams' next)
-fn write(slot: &mut Slot, meshes: &[Vec<Detail>], buffers: &[Vec<f32>], ref_index: usize) {
-    slot.solids = ref_index;
-    slot.drawn.clear();
-    for (c, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
-        slot.drawn.push(bounds(buffer));
+/// A level's instances (instances()) written into its slot, each bin's in its kind's level of detail's mesh, an empty
+/// one hidden (a MultiMesh of no instances with a mesh is still drawn, an object and a draw call each: with the levels
+/// of detail on, a plane's empty bins were some 30 more); solids the level color's posts' among meshes (its beams'
+/// next), limit the angle they were laid out for
+fn write(slot: &mut Slot, meshes: &[Vec<Detail>], bins: Bins, buffers: &[Vec<f32>], solids: usize, limit: f64) {
+    slot.solids = solids;
+    slot.limit = limit;
+    for (b, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
+        let count = buffer.len() / 12;
+        if count == 0 && slot.counts[b] == 0 {
+            continue;
+        }
+        slot.counts[b] = count;
+        chunk.set_visible(count > 0);
         let Some(mut multimesh) = chunk.get_multimesh() else { continue };
         multimesh.set_instance_count(0);
-        // (in full till the tick's choose_details() has seen where the camera is)
-        if let Some(full) = meshes.get(ref_index + c / (buffers.len() / 2).max(1)).and_then(|d| d.first()) {
-            multimesh.set_mesh(&full.mesh);
-        }
-        multimesh.set_instance_count((buffer.len() / 12) as i32);
-        if !buffer.is_empty() {
-            multimesh.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
-        }
-    }
-}
-
-/// Where a chunk's pieces are (instances()'s buffer: a 3 x 4 transform each): their places' middle, how far from it
-/// the farthest is, and the biggest piece's size (its frame's first column's length)
-fn bounds(buffer: &[f32]) -> Option<Drawn> {
-    let count = buffer.len() / 12;
-    if count == 0 {
-        return None;
-    }
-    let place = |i: usize| [buffer[12 * i + 3] as f64, buffer[12 * i + 7] as f64, buffer[12 * i + 11] as f64];
-    let mut middle = [0.0; 3];
-    for i in 0..count {
-        let p = place(i);
-        middle = [0, 1, 2].map(|a| middle[a] + p[a] / count as f64);
-    }
-    let (mut radius, mut size) = (0.0f64, 0.0f64);
-    for i in 0..count {
-        let p = place(i);
-        radius = radius.max((0..3).map(|a| (p[a] - middle[a]).powi(2)).sum::<f64>().sqrt());
-        let column = [buffer[12 * i] as f64, buffer[12 * i + 4] as f64, buffer[12 * i + 8] as f64];
-        size = size.max(column.iter().map(|x| x * x).sum::<f64>().sqrt());
-    }
-    Some(Drawn { middle, radius, size, detail: 0 })
-}
-
-/// Each of a level's chunks drawn with the coarsest of its solid's levels of detail whose error, on the chunk's
-/// nearest piece seen from eye (the level's own units), fills no more than limit on the screen (radians; 0: all in
-/// full). Chosen each tick, from where the camera is now: a chunk's mesh changed is no upload, and a choice made when
-/// the level was built would go stale as the drone flew on over it.
-fn choose_details(slot: &mut Slot, meshes: &[Vec<Detail>], eye: V3, limit: f64) {
-    let each = (slot.chunks.len() / 2).max(1);
-    for (c, chunk) in slot.chunks.iter_mut().enumerate() {
-        let (Some(Some(drawn)), Some(solid)) = (slot.drawn.get_mut(c), meshes.get(slot.solids + c / each)) else {
+        let (kind, detail) = bins.of(b);
+        let Some(solid) = meshes.get(solids + kind).and_then(|d| d.get(detail)).filter(|_| count > 0) else {
             continue;
         };
-        let away = (0..3).map(|a| (eye[a] - drawn.middle[a]).powi(2)).sum::<f64>().sqrt() - drawn.radius - drawn.size;
-        let mut detail = 0;
-        if limit > 0.0 && away > 0.0 {
-            for (k, level) in solid.iter().enumerate().skip(1) {
-                let allowed = if k > drawn.detail { DETAIL_HOLD * limit } else { limit };
-                if level.error * drawn.size <= allowed * away {
-                    detail = k;
-                }
-            }
-        }
-        if detail != drawn.detail {
-            if let Some(mut multimesh) = chunk.get_multimesh() {
-                multimesh.set_mesh(&solid[detail].mesh);
-            }
-            drawn.detail = detail;
-        }
+        multimesh.set_mesh(&solid.mesh);
+        multimesh.set_instance_count(count as i32);
+        multimesh.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
     }
 }
 
@@ -1905,13 +1954,15 @@ enum On {
 /// An instanced level's build asked of the level builder's thread (a smooth map's: its chart's cost, a few
 /// milliseconds a level and half a second a first whole one, off the frame; a substitution map's: its tiles from the
 /// kept levels, which may wait for a cut; a sphere's: its lattice walked and placed, and the point's decimals when
-/// it's far from the anchor): what it stands on, the world asked in (its text and levels), the level and how far out
+/// it's far from the anchor): what it stands on, the world asked in (its text and levels), the level and how far out,
+/// and what its pieces' levels of detail are chosen by
 struct LevelJob {
     on: On,
     levels: i64,
     text: String,
     level: i64,
     radius: f64,
+    choice: Choice,
 }
 
 /// A level built: its pieces, and what they're round (a substitution map's corner: its face and ring offset; a
@@ -1986,7 +2037,7 @@ impl LevelJob {
 
 /// A level's build come back: the world it was built in (a surface map's, its levels and text), the level and how
 /// far out, what it was round (a substitution map's foot, a sphere's camera: map units of that world), the pieces and
-/// their instances (or why not), and how long it ran (s)
+/// their instances (or why not) and the angle they were laid out for, and how long it ran (s)
 struct LevelDone {
     world: Option<Arc<World>>,
     levels: i64,
@@ -1996,6 +2047,7 @@ struct LevelDone {
     foot: Option<V3>,
     camera: Option<V3>,
     built: Result<(Made, Vec<Vec<f32>>), String>,
+    limit: f64,
     ran: f64,
 }
 
@@ -2022,7 +2074,7 @@ impl LevelBuilder {
                 // (the build's own time, what the frames' scheduling rates builds by; the instances made after it)
                 let ran = began.elapsed().as_secs_f64();
                 let built = built.map(|made| {
-                    let buffers = instances(&made.pieces);
+                    let buffers = instances(&made.pieces, &job.choice);
                     (made, buffers)
                 });
                 let (world, foot, camera) = match &job.on {
@@ -2041,6 +2093,7 @@ impl LevelBuilder {
                     foot,
                     camera,
                     built,
+                    limit: job.choice.limit,
                     ran,
                 };
                 if answers.send(answer).is_err() {
