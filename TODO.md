@@ -31,10 +31,13 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   headset's own throttle (GPU level 3 at 46 to 50 C).
 - [x] Planet image on the headset (`tools/quest_planet.sh`: its pyramid, 521 MB, in the app's storage; the cube
   planet sphere dives at 73 frames a second).
-- [ ] The plane of triangles in the headset: slow throughout, cool (63.5 at its start, 54 in a dive, its frame 13
-  to 15 ms, 347 meshes drawn): what binds it found, and fixed. (Item 1 isn't done until this and the next are.)
-- [ ] The 2 x 2 strapwork plane's start in the headset: 67 cool on the afternoon's build where the noon build read
-  72 warm. A change in the build, or the headset tracking after being handled: found out, and fixed if it's ours.
+- [~] The plane of triangles in the headset: slow throughout, cool (63.5 at its start, 54 in a dive). Cause found
+  (4 December, measured under item 3): the triangles drawn on screen bind the headset, and a plane draws four to
+  six times a torus's (1.87 million a frame at its start). The fix is item 3's level of detail for the frames'
+  pieces, begun: this stays open till it's in and the map reads 72 in the headset.
+- [~] The 2 x 2 strapwork plane's start in the headset (67 cool on the afternoon's build, 72 on the noon's): the
+  same cause. It draws 1.04 million triangles, 14.7 ms of GPU warm, right at the edge of 72, so small things tip
+  it either way; no one change between the two builds found. Closed by the same fix.
 
 ## Smaller items
 
@@ -118,9 +121,15 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
 
 Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 frames a second).
 
-- [ ] First, measure in the headset what binds a frames map: triangles, pixels filled or draw calls (an upper-bound
-  flight with the pieces' solids replaced by the plainest ones). A piece is 12 to about 110 triangles already, and
-  only the finest two or three levels' pieces are small on screen, so the gain has to be shown before it's built.
+- [x] Measured in the headset what binds a frames map (4 December, `tests/xr_bind.gd`, warm, GPU at 545 MHz):
+  the triangles drawn on screen, some 6 ms of GPU a million. Not pixels (the pieces at half size, a quarter of
+  the pixels: no faster; the foveation: nothing; the order drawn in: nothing), not triangles out of view (6 culling
+  chunks a side for 3 draw 1.39 million triangles for 1.87 million and gain 0.8 ms; 9 a side lose it again to
+  draw calls, which cost). The plane of triangles' start: 15.4 ms a frame (52 frames a second), 4.3 of it with
+  nothing drawn, 4.3 the floor, the rest the frames' 1.46 million triangles: a plane has every coarser level up to
+  the clip end standing round the drone, four to six times a torus's pieces. Without the pieces under 128 pixels
+  across 13.1 ms; without those under 256 pixels 8.9 ms and 72 frames a second: the pieces 128 to 256 pixels
+  across are most of it, so a level of detail has to reach that size to pay.
 - [ ] Levels of detail for the frames' pieces: fewer triangles for pieces small on screen.
 - [ ] View Reach on a smooth map: its ticks over 50 ms found and fixed.
 - [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
