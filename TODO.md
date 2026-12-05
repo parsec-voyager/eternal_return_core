@@ -82,6 +82,9 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   frame. `tests/pad_switches.gd`. The Quest's controllers' throttle is still thirds of Maximum Thrust (not asked).
 - [x] A controller still works the panel while the flight's paused; a choice's list opens for a radio's click or a
   gamepad's A (up and down through it, a press takes one, B backs out).
+- [x] The panel's numbers without sliders (the number itself clicked and typed, a controller's press opens its
+  pad, left and right nudge it), a Quit button beside Pause (its second press leaves the app), and the flight
+  going on as the controls were when the panel opened (the user's, 5 December).
 - [~] Either Quest controller works the panel (the one whose trigger was pulled last points, clicks, scrolls and
   drags): written, `tests/xr_hands.gd` to run in the headset when it's back on the cable, then the user's to try.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
