@@ -397,7 +397,9 @@ func refresh() -> void:
 	var flying := String(app("fly_with"))
 	for pair in by_input:
 		# (a section of a map's own, the Earth's or the Mandelbrot's, shows only on such a map)
-		pair[0].visible = settings.has(pair[1]) if OWN_GROUPS.has(pair[1]) else pair[1] == flying
+		# (and one "only" for all but a way of flying, "!gamepad": hidden while that flies)
+		var only: String = pair[1]
+		pair[0].visible = settings.has(only) if OWN_GROUPS.has(only) else (only.substr(1) != flying if only.begins_with("!") else only == flying)
 	for path in map_cards:
 		(map_cards[path] as Button).set_pressed_no_signal(path == map_path)
 	if device_label != null:
@@ -515,6 +517,7 @@ func first_focus(node: Node) -> Control:
 ## the way
 const NAV_SLOW := 0.5
 const NAV_FAST := 0.08
+const NAV_FIRST := 0.35
 ## The way held and how long till its next step
 var nav_held := Vector2i.ZERO
 var nav_wait := 0.0
@@ -672,8 +675,9 @@ func place_nav_mark() -> void:
 
 
 ## A stick or d-pad's push (x right, y up, each -1 to 1) as steps of nav(): one as it leaves its deadzone (dead: a
-## share of its travel), more while it's held, the faster the further it's pushed
-func nav_sticks(x: float, y: float, delta: float, dead := 0.5) -> void:
+## share of its travel), more while it's held, the faster the further it's pushed; the second not before first s (a
+## d-pad's: NAV_FIRST)
+func nav_sticks(x: float, y: float, delta: float, dead := 0.5, first := 0.0) -> void:
 	var way := Vector2i.ZERO
 	var push := 0.0
 	if absf(y) > dead and absf(y) >= absf(x):
@@ -692,7 +696,8 @@ func nav_sticks(x: float, y: float, delta: float, dead := 0.5) -> void:
 		if nav_wait > 0.0:
 			return
 	nav_held = way
-	nav_wait = every
+	# (a d-pad's first repeat waits: it's all the way over at once, and a press as long as a finger's went two steps)
+	nav_wait = every if again else maxf(every, first)
 	nav("up" if way.y > 0 else ("down" if way.y < 0 else ("right" if way.x > 0 else "left")), again)
 
 

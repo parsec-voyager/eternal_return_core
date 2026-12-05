@@ -6,7 +6,9 @@ extends Node
 ##
 ## The throttle is a switch: a tap of the forward button (the right bumper) starts it forward at a third, of the back
 ## button (the left bumper) backward (reverse thrust: 3D flight mode's); each trigger adds up to a third more; while
-## it's on, a tap of either turns it off, and the next tap starts it that button's way.
+## it's on, a tap of either turns it off, and the next tap starts it that button's way. Thirds of the full thrust
+## (THRUST_FULL, 100 newtons: 33, 67 and 100), whatever the map's Maximum Thrust, which the panel hides while a
+## gamepad flies.
 ## Its Panel button (Menu / Start unless bound otherwise) opens and shuts the panel. While the panel's open the pad
 ## works it and flies nothing (the drone coasts): the d-pad or the left stick to the nearest thing up, down, left or
 ## right (on a slider, left and right change its number), A to press or switch it, B to shut the panel, the bumpers
@@ -27,6 +29,8 @@ const Bindings := preload("res://bindings.gd")
 const CONTROLS := ["left_x", "left_y", "right_x", "right_y", "dpad_x", "dpad_y", "left_trigger", "right_trigger", "lb",
 	"rb", "a", "b", "x", "y", "left_stick", "right_stick", "back", "menu"]
 const ANALOG := ["left_trigger", "right_trigger"]
+## The thrust a gamepad's throttle is thirds of (newtons): the most a map's Maximum Thrust can be set to
+const THRUST_FULL := 100.0
 const BUTTONS := {"lb": JOY_BUTTON_LEFT_SHOULDER, "rb": JOY_BUTTON_RIGHT_SHOULDER, "a": JOY_BUTTON_A, "b": JOY_BUTTON_B,
 	"x": JOY_BUTTON_X, "y": JOY_BUTTON_Y, "left_stick": JOY_BUTTON_LEFT_STICK, "right_stick": JOY_BUTTON_RIGHT_STICK,
 	"back": JOY_BUTTON_BACK, "menu": JOY_BUTTON_START}
@@ -282,7 +286,10 @@ func pad_panel(now: Dictionary, delta: float) -> bool:
 		return false
 	var x: float = now["dpad_x"] if absf(now["dpad_x"]) > 0.5 else now["left_x"]
 	var y: float = now["dpad_y"] if absf(now["dpad_y"]) > 0.5 else now["left_y"]
-	main.ui.nav_sticks(x, y, delta, maxf(0.25, float(main.ui.app("pad_deadzone")) / 100.0) if absf(now["dpad_x"]) + absf(now["dpad_y"]) < 0.5 else 0.5)
+	if absf(now["dpad_x"]) + absf(now["dpad_y"]) < 0.5:
+		main.ui.nav_sticks(x, y, delta, maxf(0.25, float(main.ui.app("pad_deadzone")) / 100.0))
+	else:
+		main.ui.nav_sticks(x, y, delta, 0.5, main.ui.NAV_FIRST)
 	for pair in [["a", "press"], ["lb", "tab_prev"], ["rb", "tab_next"], ["b", "shut"]]:
 		var held: bool = now[pair[0]]
 		if held and not panel_was.get(pair[0], false):
@@ -345,7 +352,13 @@ func _process(delta: float) -> void:
 		if id != binds.bound("brake"):
 			more += float(now[id])
 	var throttle: float = direction * (1.0 + more) / 3.0
-	main.camera.extra = binds.effects(now, throttle, func(_id: String) -> bool: return false)
+	# As a thrust outright: thirds of THRUST_FULL, not of the map's Maximum Thrust (33 newtons by the button, 67 with a
+	# trigger squeezed, 100 with both), and evenly (a stick's throttle is squared: a third of it is a ninth of the thrust)
+	var effects: Dictionary = binds.effects(now, throttle, func(_id: String) -> bool: return false)
+	effects.erase("throttle")
+	if throttle != 0.0:
+		effects["thrust"] = throttle * THRUST_FULL
+	main.camera.extra = effects
 	binds.switches(now)
 	# The panel's Gamepad table, live
 	now["click"] = binds.clicked

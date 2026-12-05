@@ -105,7 +105,13 @@ impl Drone {
             pitch: raw("pitch", pa, s.invert.pitch, false),
             roll: raw("roll", ra, s.invert.roll, false),
         };
-        let commands: Commands = sticks_to_commands(&sticks, s);
+        let mut commands: Commands = sticks_to_commands(&sticks, s);
+        // A thrust given outright (newtons: a gamepad's, thirds of the most a map can set by its bumper and triggers,
+        // whatever the map's Maximum Thrust): in place of the throttle stick's. Backward only in 3D mode, as the
+        // stick's.
+        if let Some(thrust) = overrides("thrust") {
+            commands.thrust = if three_d { thrust } else { thrust.max(0.0) };
+        }
         let position = |name: &str| -> Option<f64> {
             let (_, c) = flight.controls.iter().find(|(n, _)| n == name)?;
             Some(control_position(raw(name, c.axis, c.invert, c.one_way), c.invert, c.one_way, c.centered, c.deadzone))

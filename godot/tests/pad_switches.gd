@@ -57,6 +57,41 @@ func run() -> void:
 	await frames(40)
 	var next: bool = main.loads > loads
 	print("PAD SWITCHES %s: its Next Map button (%s) flies the next map" % ["ok" if next else "FAIL", button])
+	# The throttle: its button gives a third of the full thrust (33 of 100 newtons) whatever the map's Maximum Thrust,
+	# which the panel hides while a gamepad flies
+	var forward := String(main.ui.app("pad_throttle_forward"))
+	var gained := []
+	for most in [30.0, 5.0]:
+		main.load_map(main.map_path)
+		await frames(30)
+		main.ui.change("control_settings", "max_thrust", most)
+		now = main.gamepad.inputs(0)
+		now[forward] = true
+		main.gamepad.test_inputs = now
+		await frames(3)
+		now = now.duplicate()
+		now[forward] = false
+		main.gamepad.test_inputs = now
+		var until := Time.get_ticks_msec() + 1000
+		while Time.get_ticks_msec() < until:
+			await get_tree().process_frame
+		gained.append([main.camera.extra.get("thrust"), main.map.velocity().length() / main.map.drone_scale()])
+	var thirds: bool = gained[0][0] != null and absf(gained[0][0] - 100.0 / 3.0) < 0.01 and absf(gained[1][0] - 100.0 / 3.0) < 0.01
+	var same: bool = gained[0][1] > 0.0 and absf(gained[1][1] / gained[0][1] - 1.0) < 0.1
+	print("PAD SWITCHES %s: the throttle's button gives 33.3 newtons, and the same speed after a second with Maximum Thrust at 30 and at 5 (%s)" % [
+		"ok" if thirds and same else "FAIL", str(gained)])
+	var hidden := false
+	var shown_for_radio := false
+	for pair in main.ui.by_input:
+		if pair[1] == "!gamepad":
+			hidden = not pair[0].visible
+	main.ui.change("app", "fly_with", "joypad")
+	await frames(5)
+	for pair in main.ui.by_input:
+		if pair[1] == "!gamepad":
+			shown_for_radio = pair[0].visible
+	print("PAD SWITCHES %s: the panel's Maximum Thrust is hidden while a gamepad flies, and back for a radio" % ("ok" if hidden and shown_for_radio else "FAIL"))
+	filled = filled and thirds and same and hidden and shown_for_radio
 	OS.remove_logger(errors)
 	var clean := errors.found.is_empty()
 	print("PAD SWITCHES %s: no script error on the way%s" % ["ok" if clean else "FAIL", "" if clean else " (%d, the first: %s)" % [errors.found.size(), errors.found[0]]])
