@@ -26,6 +26,18 @@ extends Node
 ## frames or a scene only reported: the drone may be inside a giant post, a scene's objects all far off in its sky), a
 ## follower whose state isn't its pilot's, or a pilot's dive that never looped. The cost of the state is measured too: flight_state() on the pilot, follow() of a state of
 ## the world it's in on the follower (FOLLOW cost, microseconds a call, the script's call included).
+## A Mandelbrot floor (ErMandelbrot, held over the set's edge by its own --over=<re>,<im>, its own --resolution=<share>
+## fixed so both draw at one) and the Earth (ErEarth, on --tiles=synthetic ONLY: Google's are billed a session) dive as
+## a surface map does, for their own times (MANDELBROT_DIVE_TIME, EARTH_DIVE_TIME). The Mandelbrot's depth is its zoom
+## (decades), its dive past MANDELBROT_DEEP, where float64's digits end and only the exact reference orbits draw it;
+## held, it has settled once no search, next orbit or drawing of one is under way (reference_state()), and its state's
+## look is held against the pilot's too (a moving rainbow's by the pilot's clock, which makes each frame's state
+## another: its replay pictures no named moment), and the cost measured again at the
+## bottom, where its world's center is longest; its follower's first frame is pictured too (<name>_first.png, drawn by
+## the reference made at once). The Earth's depth is the drone's size (decades smaller), from high over the ground down
+## to it (--dive-look=10: a glide that keeps the horizon in view); held, it has settled once its selection covers the
+## view and wants nothing more loaded (settled()); its flat pictures (EARTH_FLAT) and seconds with no tile shown are
+## reported only. Either kind's follower says when what it draws last changed from a standing start.
 
 const Args := preload("res://args.gd")
 
@@ -58,6 +70,14 @@ const COLORS := 16
 const STRIDE := 7
 ## The cost's calls
 const COST_CALLS := 2000
+## A Mandelbrot's dive: its time, and the zoom (decades) it must pass, float64's digits (past them the view's points
+## differ in bits float64 hasn't); the Earth's dive's time
+const MANDELBROT_DIVE_TIME := 20.0
+const MANDELBROT_DEEP := 17
+const EARTH_DIVE_TIME := 20.0
+## Why an Earth's picture may be one flat color (reported only): space all round it, or the synthetic tiles' ground,
+## untextured, a meter off
+const EARTH_FLAT := "space all round, or the synthetic tiles' untextured ground"
 
 
 ## Godot's errors while it flies (any error, or a warning of the node's)
@@ -68,7 +88,7 @@ class Errors extends Logger:
 	func _log_error(function: String, file: String, line: int, code: String, rationale: String, _editor_notify: bool,
 			error_type: int, _script_backtraces: Array) -> void:
 		var text := "%s %s:%d %s %s" % [function, file, line, code, rationale]
-		if error_type != Logger.ERROR_TYPE_WARNING or text.contains("ErSurfaceMap") or text.contains("ErScene"):
+		if error_type != Logger.ERROR_TYPE_WARNING or text.contains("ErSurfaceMap") or text.contains("ErScene") or text.contains("ErMandelbrot") or text.contains("ErEarth"):
 			lock.lock()
 			found.append(text)
 			lock.unlock()
@@ -88,6 +108,11 @@ var errors := Errors.new()
 var failed := false
 var scene := false
 var has_frames := false
+## A Mandelbrot floor's flight, or the Earth's
+var mandelbrot := false
+var earth := false
+## When what's drawn last changed in the latest settle() (s into it)
+var changed := 0.0
 ## The flight's clock (s, holds left out), the scene's loops seen (its drone's scale jumping)
 var flown := 0.0
 var loops := 0
@@ -136,6 +161,8 @@ func run() -> void:
 		finish()
 		return
 	scene = map.get_class() == "ErScene"
+	mandelbrot = map.get_class() == "ErMandelbrot"
+	earth = map.get_class() == "ErEarth"
 	has_frames = not scene and map.has_method("frames_drawn") and map.frames_drawn() != "null"
 	var camera: Camera3D = main.camera
 	if not camera.replay_states.is_empty():
@@ -147,8 +174,11 @@ func run() -> void:
 	finish()
 
 
-## The world's level now (a surface map's trace(): "n <levels> ..."), or the loops a scene's drone has made
+## The world's level now (a surface map's trace(): "n <levels> ..."), or the loops a scene's drone has made (a
+## Mandelbrot's and the Earth's: kind_depth())
 func depth() -> int:
+	if mandelbrot or earth:
+		return kind_depth()
 	return loops if scene else int(main.map.trace().split(" ")[1])
 
 
@@ -219,7 +249,7 @@ func pilot() -> void:
 		await aim(-90.0, 0.0)
 		dive = [THRUST, 0.0, 0.0, 0.0]
 	camera.sticks = dive
-	var dive_time := SCENE_DIVE_TIME if scene else DIVE_TIME
+	var dive_time := SCENE_DIVE_TIME if scene else MANDELBROT_DIVE_TIME if mandelbrot else EARTH_DIVE_TIME if earth else DIVE_TIME
 	var shots := SHOTS.duplicate()
 	var began := flown
 	var turned := scene
@@ -237,7 +267,12 @@ func pilot() -> void:
 	await shoot("bottom")
 	var bottom := depth()
 	print("FOLLOW dive: %.0f s to depth %d (from %d): %s" % [dive_time, bottom, start_depth, map.stats()])
-	check(bottom > start_depth + (1 if scene else 3), "the dive went from depth %d to %d" % [start_depth, bottom])
+	if mandelbrot:
+		# (the bottom's world: its center the longest it gets)
+		measure_state_cost()
+		check(bottom >= MANDELBROT_DEEP, "the dive went from zoom 1e%d to 1e%d (past float64's: 1e%d)" % [start_depth, bottom, MANDELBROT_DEEP])
+	else:
+		check(bottom > start_depth + (1 if scene else 3), "the dive went from depth %d to %d" % [start_depth, bottom])
 	# Back out: a scene's zoom the other way till the drone is its size at the start again (its loops one way: they
 	# jumped it back from the scale's lower limit, and nothing jumps it back up), a surface map's backward along its
 	# last line
@@ -302,10 +337,12 @@ func shoot(title: String) -> void:
 
 ## What's drawn, in a line that changes whenever it does: the builds waiting and under way (the floor's, the frames'
 ## asked of their builder: "0 0 0" when none), a surface map's levels (each one's d, whether it has an object, how much
-## of its colors it shows, its bars) and its frames; "" for a scene
+## of its colors it shows, its bars) and its frames; "" for a scene (a Mandelbrot's and the Earth's: kind_drawn())
 func drawn() -> String:
 	if scene:
 		return ""
+	if mandelbrot or earth:
+		return kind_drawn()
 	var levels = JSON.parse_string(main.map.levels_drawn())
 	var frames = JSON.parse_string(main.map.frames_drawn()) if has_frames else null
 	if not levels is Dictionary:
@@ -333,6 +370,8 @@ func settle(limit: float) -> float:
 	while held < limit:
 		held += await frame()
 		var now := drawn()
+		if now != before:
+			changed = held
 		quiet = quiet + 1 if now == before and (scene or (now + " ").begins_with("0 0 0 ")) else 0
 		before = now
 		if held >= HOLD_LEAST and quiet >= SETTLE:
@@ -341,9 +380,14 @@ func settle(limit: float) -> float:
 
 
 ## A surface map's levels and frames drawn (levels_drawn(), frames_drawn(): what each was built from), beside its
-## picture: <name>_levels.json, <name>_frames.json
+## picture: <name>_levels.json, <name>_frames.json (a Mandelbrot's and the Earth's stats: <name>_stats.txt)
 func save_drawn(title: String) -> void:
 	if scene:
+		return
+	if mandelbrot or earth:
+		var stats := FileAccess.open(out.path_join("%s_stats.txt" % title), FileAccess.WRITE)
+		stats.store_string("%s\n%s\n" % [main.map.stats(), main.map.trace()])
+		stats.close()
 		return
 	for part in ["levels", "frames"]:
 		var file := FileAccess.open(out.path_join("%s_%s.json" % [title, part]), FileAccess.WRITE)
@@ -387,8 +431,8 @@ func report(title: String, held: float, image: Image) -> void:
 	var flat: bool = c[0] > FLAT or c[1] < COLORS
 	var line := "%s (held %.1f s%s): %d colors, the most common on %.1f%% of the view; depth %d; %s" % [
 			title, absf(held), "" if held > 0.0 else ", NOT SETTLED", c[1], 100.0 * c[0], depth(), main.map.stats()]
-	if flat and (has_frames or scene):
-		print("FOLLOW %s (flat: %s)" % [line, "a scene's sky all round, its objects far off" if scene else "inside a piece of the frames"])
+	if flat and (has_frames or scene or earth):
+		print("FOLLOW %s (flat: %s)" % [line, "a scene's sky all round, its objects far off" if scene else EARTH_FLAT if earth else "inside a piece of the frames"])
 	else:
 		check(not flat, line)
 
@@ -413,8 +457,15 @@ func follow() -> void:
 	for named in states:
 		var title: String = named[0]
 		camera.following = named[1]
+		if mandelbrot and out != "":
+			# (its first frame's, drawn by the reference made at once, before its own search has found a better one)
+			await frame()
+			var first := await picture()
+			first.save_png(out.path_join("%s_first.png" % title))
 		var held := await settle(FOLLOW_LIMIT)
 		var image := await picture()
+		if mandelbrot or earth:
+			print("FOLLOW %s: what's drawn last changed %.2f s into the hold (%s)" % [title, changed, kind_drawn()])
 		report(title + "_follow", held, image)
 		if out != "":
 			image.save_png(out.path_join("%s_follow.png" % title))
@@ -424,11 +475,12 @@ func follow() -> void:
 		var ours = JSON.parse_string(main.map.flight_state())
 		var same: bool = theirs is Dictionary and ours is Dictionary
 		var differs := []
-		for key in ["drone", "world", "selected", "kind", "map"]:
+		for key in ["drone", "world", "selected", "kind", "map"] + kind_keys():
 			if not same or str(theirs.get(key)) != str(ours.get(key)):
 				differs.append(key)
 		check(differs.is_empty(), "%s: the follower's state the pilot's%s" % [title, "" if differs.is_empty() else ", but its %s differs: %s against %s" % [differs, ours.get(differs[0]) if ours is Dictionary else "?", theirs.get(differs[0]) if theirs is Dictionary else "?"]])
-		if not measured:
+		# (a Mandelbrot's at its bottom again: its world's center the longest it gets)
+		if not measured or (mandelbrot and title == "bottom"):
 			measured = true
 			var began := Time.get_ticks_usec()
 			for k in range(COST_CALLS):
@@ -500,7 +552,11 @@ func replay() -> void:
 			var line := "t %.0f (replay %.1f s): %d frames, worst %s %.2f ms" % [t, camera.replayed, second["frames"], "frame" if scene else "tick", second["worst"]]
 			second = {"frames": 0, "worst": 0.0}
 			var empty := false
-			if not scene:
+			if mandelbrot or earth:
+				var shown := kind_second()
+				line += shown[0]
+				empty = shown[1]
+			elif not scene:
 				var levels = JSON.parse_string(map.levels_drawn())
 				var count := 0
 				for level in (levels.get("drawn", []) if levels is Dictionary else []):
@@ -524,10 +580,45 @@ func replay() -> void:
 	print("FOLLOW replay: %d of the %d named moments pictured (settled within the pilot's hold there)" % [pictured.size(), named.size()])
 	print("FOLLOW cost: follow() each frame of the replay %.1f us on average, the worst %d us at %.1f s" % [follow_sum / maxf(frames, 1.0), follow_worst, follow_worst_at])
 	check(bare == 0, "%d seconds with no level drawn" % bare)
-	if has_frames or scene:
-		print("FOLLOW %d seconds with a flat picture (reported only: %s)" % [flat_seconds, "a scene's sky all round, its objects far off" if scene else "inside a piece of the frames"])
+	if has_frames or scene or earth:
+		print("FOLLOW %d seconds with a flat picture (reported only: %s)" % [flat_seconds, "a scene's sky all round, its objects far off" if scene else EARTH_FLAT if earth else "inside a piece of the frames"])
 	else:
 		check(flat_seconds == 0, "%d seconds with a flat picture" % flat_seconds)
+
+
+## ----- a Mandelbrot floor's and the Earth's -----
+
+## A Mandelbrot's zoom (decades, rounded down); the Earth's drone's size, decades under a meter (rounded down)
+func kind_depth() -> int:
+	if mandelbrot:
+		return floori(main.map.zoom())
+	return floori(-log(main.map.drone_scale()) / log(10.0))
+
+
+## What's drawn, in a line that changes whenever it does, "0 0 0" first once nothing is under way. A Mandelbrot's
+## references (reference_state()): a search, the next orbit and the next reference's drawing under way, then the
+## references drawn by so far and the length and bits of the latest. The Earth's tiles: settled() (the selection covers
+## the view and wants nothing more loaded), then how many are shown and its stats but the tick's time
+func kind_drawn() -> String:
+	if mandelbrot:
+		var r: Dictionary = main.map.reference_state()
+		return "%d %d %d %d %d %d" % [int(r["searching"]), int(r["job"]), int(r["making"]), r["drawn"], r.get("length", 0), r.get("bits", 0)]
+	return "%d 0 0 %d %s" % [0 if main.map.settled() else 1, main.map.tiles_shown(), String(main.map.stats()).get_slice(", tick", 0)]
+
+
+## A state's keys besides the frame's that the follower's must have as the pilot's: a Mandelbrot's look
+func kind_keys() -> Array:
+	return ["look"] if mandelbrot else []
+
+
+## The replay's second: its line's part, and whether nothing was drawn. A Mandelbrot's reference (its floor is always
+## drawn); the Earth's tiles shown (none reported only: the synthetic tiles are a patch a few hundred kilometers across,
+## out of the view from much of the planet)
+func kind_second() -> Array:
+	if mandelbrot:
+		var r: Dictionary = main.map.reference_state()
+		return [", reference %d long at %d bits" % [r.get("length", 0), r.get("bits", 0)], false]
+	return [", %d tiles shown" % main.map.tiles_shown(), false]
 
 
 func finish() -> void:
