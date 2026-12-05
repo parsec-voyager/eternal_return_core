@@ -8,7 +8,13 @@ extends Node
 ##   horizon (auto scale shrinks it as it nears the surface: an endless dive, through loops and recenters), then
 ##   backward along its last line until it's at the world and the height it started at. A scene's: the zoom control
 ##   held toward the selected object for SCENE_DIVE_TIME s (the drone shrinking about its origin, looping by the scale's
-##   limits), turning a little, then the other way till the drone is its size at the start again. At the named moments
+##   limits), turning a little, then the other way till the drone is its size at the start again. A sphere map with
+##   frames flies as a surface map's; a shader sphere's (one without frames) is taken straight down by its descend(),
+##   SPHERE_STEP octaves a frame, past 2^1000 to SPHERE_DEEP of the unit's halvings, then as fast back up to the globe
+##   and its height at the start. A fractal's: the drone thrust along its view, turned each frame at the closest point
+##   drawn, FRACTAL_OCTAVES deep, then, held with auto scale off, grown FRACTAL_CLIMB octaves a second to FRACTAL_PAST
+##   loops above where it started, making digits up (not fly.gd's free flight, as tests/fractal_flight.gd: its camera
+##   turns by itself, not as the drone a state has). At the named moments
 ##   (SHOTS: seconds into the dive, its bottom, the climb's middle and top) the drone is held where it is (fly.gd not
 ##   run: no step, the pose exactly as it was) until the map has
 ##   settled, the view saved (<name>.png, the HUD and the text hidden; a surface map's levels and frames drawn beside
@@ -78,6 +84,21 @@ const EARTH_DIVE_TIME := 20.0
 ## Why an Earth's picture may be one flat color (reported only): space all round it, or the synthetic tiles' ground,
 ## untextured, a meter off
 const EARTH_FLAT := "space all round, or the synthetic tiles' untextured ground"
+## A shader sphere's dive: SPHERE_STEP octaves a frame (descend()) to SPHERE_DEEP of the unit's halvings (past 2^1024,
+## where a float64 ends), pictured at SPHERE_SHOTS of them on the way down, looking SPHERE_LOOK degrees under the horizon
+const SPHERE_STEP := 12.0
+const SPHERE_DEEP := 1100
+const SPHERE_SHOTS := [30, 300, 600]
+const SPHERE_LOOK := 25.0
+## A fractal's: the dive at THRUST, the view turned each frame at the closest point drawn (by at most STEER_MOST of the
+## yaw and pitch sticks), FRACTAL_OCTAVES deep (in loops of the lattice's factor: 24 of the Sierpinski tetrahedron's 2,
+## 16 of the gem galaxy's 3), pictured a third and two thirds of the way down; the climb FRACTAL_CLIMB octaves a second
+## to FRACTAL_PAST loops above the start; each leg FRACTAL_LIMIT s at most
+const STEER_MOST := 0.3
+const FRACTAL_OCTAVES := 24.0
+const FRACTAL_CLIMB := 4.0
+const FRACTAL_PAST := 4
+const FRACTAL_LIMIT := 120.0
 
 
 ## Godot's errors while it flies (any error, or a warning of the node's)
@@ -88,7 +109,9 @@ class Errors extends Logger:
 	func _log_error(function: String, file: String, line: int, code: String, rationale: String, _editor_notify: bool,
 			error_type: int, _script_backtraces: Array) -> void:
 		var text := "%s %s:%d %s %s" % [function, file, line, code, rationale]
-		if error_type != Logger.ERROR_TYPE_WARNING or text.contains("ErSurfaceMap") or text.contains("ErScene") or text.contains("ErMandelbrot") or text.contains("ErEarth"):
+		if error_type != Logger.ERROR_TYPE_WARNING or text.contains("ErSurfaceMap") or text.contains("ErScene") \
+				or text.contains("ErMandelbrot") or text.contains("ErEarth") or text.contains("ErSphere") \
+				or text.contains("ErFractal"):
 			lock.lock()
 			found.append(text)
 			lock.unlock()
@@ -113,6 +136,9 @@ var mandelbrot := false
 var earth := false
 ## When what's drawn last changed in the latest settle() (s into it)
 var changed := 0.0
+## A sphere map's (ErSphere) or a fractal's (ErFractal)
+var sphere := false
+var fractal := false
 ## The flight's clock (s, holds left out), the scene's loops seen (its drone's scale jumping)
 var flown := 0.0
 var loops := 0
@@ -164,6 +190,8 @@ func run() -> void:
 	mandelbrot = map.get_class() == "ErMandelbrot"
 	earth = map.get_class() == "ErEarth"
 	has_frames = not scene and map.has_method("frames_drawn") and map.frames_drawn() != "null"
+	sphere = map.get_class() == "ErSphere"
+	fractal = map.get_class() == "ErFractal"
 	var camera: Camera3D = main.camera
 	if not camera.replay_states.is_empty():
 		await replay()
@@ -179,6 +207,11 @@ func run() -> void:
 func depth() -> int:
 	if mandelbrot or earth:
 		return kind_depth()
+	# (a sphere's world's n, a fractal's loops)
+	if sphere:
+		return main.map.depth()
+	if fractal:
+		return main.map.loops()
 	return loops if scene else int(main.map.trace().split(" ")[1])
 
 
@@ -222,6 +255,13 @@ func elevation() -> float:
 
 
 func pilot() -> void:
+	# (a fractal's flight and a shader sphere's are their own)
+	if fractal:
+		await fractal_pilot()
+		return
+	if sphere and not has_frames:
+		await sphere_pilot()
+		return
 	var map = main.map
 	var camera: Camera3D = main.camera
 	camera.drone = true
@@ -308,6 +348,130 @@ func pilot() -> void:
 	await shoot("top")
 
 
+## A shader sphere's flight: the view turned SPHERE_LOOK under the horizon, then straight down by descend(), SPHERE_STEP
+## octaves a frame, through its loops to SPHERE_DEEP of the unit's halvings, pictured at SPHERE_SHOTS depths and the
+## bottom; then straight up as fast to the globe and the height it started at (its zoom), pictured half way and at the
+## top. The drone flown meanwhile with its sticks at rest (auto scale content: descend() scales it with its height).
+func sphere_pilot() -> void:
+	var map = main.map
+	var camera: Camera3D = main.camera
+	camera.drone = true
+	camera.sticks = [0.0, 0.0, 0.0, 0.0]
+	while map.height() <= 0.0 or map.up() == Vector3.ZERO:
+		await get_tree().process_frame
+	for k in range(10):
+		await frame()
+	print("FOLLOW pilot: %s, a shader sphere (%s, %s), depth %d: %s" % [main.map_path, map.layout(), map.motif(), depth(), map.stats()])
+	await aim(-SPHERE_LOOK, 0.0)
+	var start_zoom: float = map.zoom()
+	await shoot("start")
+	measure_state_cost()
+	var shots := SPHERE_SHOTS.duplicate()
+	while depth() < SPHERE_DEEP:
+		if not shots.is_empty() and depth() >= shots[0]:
+			await shoot("dive%d" % shots.pop_front())
+			continue
+		map.descend(SPHERE_STEP)
+		flown += await frame()
+	await shoot("bottom")
+	var bottom := depth()
+	print("FOLLOW dive: to depth %d in %.1f s: %s" % [bottom, flown, map.stats()])
+	check(bottom >= SPHERE_DEEP, "the dive went to depth %d" % bottom)
+	var began := flown
+	var middle := false
+	# (octaves left to the start's height: its zoom's decades over log10(2), a hair more so it ends there)
+	var left := func() -> float: return (map.zoom() - start_zoom) / log(2.0) * log(10.0) + 0.01
+	while left.call() > 0.01:
+		if not middle and depth() <= bottom / 2:
+			middle = true
+			await shoot("up_middle")
+			continue
+		map.descend(-minf(SPHERE_STEP, left.call()))
+		flown += await frame()
+	print("FOLLOW climb: back to depth %d in %.1f s: %s" % [depth(), flown - began, map.stats()])
+	await shoot("top")
+
+
+## A fractal's flight, tests/fractal_flight.gd's by the drone's own physics: thrust along the view, turned each frame
+## at the closest point on what's drawn (steer()), auto scale shrinking the drone and the map's loops keeping it within
+## the scene's scales, FRACTAL_OCTAVES deep, pictured a third and two thirds down and at the bottom; then, held where it
+## is with auto scale off, the drone grown FRACTAL_CLIMB octaves a second, the loops climbing, back past where it started
+## by FRACTAL_PAST loops (the anchor's random digits made up as it climbs: a follower draws the pilot's, not its own),
+## pictured half way and at the top
+func fractal_pilot() -> void:
+	var map = main.map
+	var camera: Camera3D = main.camera
+	# (the drone at rest till the dive: flown by fly.gd with its sticks held at rest, a controller's never)
+	camera.drone = true
+	camera.sticks = [0.0, 0.0, 0.0, 0.0]
+	while map.height() <= 0.0 or int(JSON.parse_string(map.levels_drawn()).get("cells", 0)) == 0:
+		await get_tree().process_frame
+	print("FOLLOW pilot: %s, a fractal, %d loops: %s" % [main.map_path, depth(), map.stats()])
+	await shoot("start")
+	measure_state_cost()
+	# (the lattice's factor, the map's: a loop's octaves)
+	var factor := float(JSON.parse_string(FileAccess.get_file_as_string(main.map_path))["endless"]["factor"])
+	var deep := ceili(FRACTAL_OCTAVES * log(2.0) / log(factor))
+	var shots := [deep / 3, 2 * deep / 3]
+	# Which way the yaw stick turns the view (the scene's rates and inverts have it): a moment of it, then at rest
+	var right := camera.global_transform.basis.x
+	camera.sticks = [0.0, STEER_MOST, 0.0, 0.0]
+	for k in range(10):
+		flown += await frame()
+	camera.sticks = [0.0, 0.0, 0.0, 0.0]
+	var yaw_sign := signf(-camera.global_transform.basis.z.dot(right))
+	var began := flown
+	while depth() < deep:
+		if flown - began > FRACTAL_LIMIT:
+			check(false, "the dive took longer than %.0f s: %s" % [FRACTAL_LIMIT, map.stats()])
+			break
+		if not shots.is_empty() and depth() >= shots[0]:
+			await shoot("dive%02d" % shots.pop_front())
+			continue
+		var turn := steer(-map.up(), yaw_sign)
+		camera.sticks = [THRUST, turn.x, turn.y, 0.0]
+		flown += await frame()
+	camera.sticks = [0.0, 0.0, 0.0, 0.0]
+	await shoot("bottom")
+	var bottom := depth()
+	print("FOLLOW dive: %d loops in %.0f s: %s" % [bottom, flown - began, map.stats()])
+	check(bottom >= deep, "the dive went %d loops deep" % bottom)
+	# Back up: held where it is (fly.gd not run), auto scale off, the drone grown FRACTAL_CLIMB octaves a second (before
+	# each frame's ticks, as fractal_flight.gd grows it), the camera turned as the drone is shown, as fly.gd turns it
+	# (grow() holds the drone at its last step's pose, out of the blend between steps it was shown at: its turn moves a
+	# little)
+	map.set_setting("control_settings", "auto_scale", "false")
+	began = flown
+	var middle := false
+	while depth() > -FRACTAL_PAST:
+		if flown - began > FRACTAL_LIMIT:
+			check(false, "the climb took longer than %.0f s: %s" % [FRACTAL_LIMIT, map.stats()])
+			break
+		if not middle and depth() <= bottom / 2:
+			middle = true
+			await shoot("up_middle")
+			continue
+		camera.set_process(false)
+		map.grow(FRACTAL_CLIMB * get_process_delta_time())
+		camera.global_transform.basis = map.camera_basis()
+		flown += await frame()
+	camera.set_process(true)
+	map.set_setting("control_settings", "auto_scale", "true")
+	print("FOLLOW climb: back to %d loops in %.0f s: %s" % [depth(), flown - began, map.stats()])
+	await shoot("top")
+
+
+## The yaw and pitch sticks (x, y) that turn the view toward way (a direction, Godot's axes), a frame of aim()'s turn:
+## each by the angle to it in the camera's own frame (no turn within half a degree; past the nadir or behind, the right
+## way all the same), the yaw stick's sign as yaw_sign says it turns the view right
+func steer(way: Vector3, yaw_sign: float) -> Vector2:
+	var b: Basis = main.camera.global_transform.basis
+	var ahead := way.dot(-b.z)
+	var stick := func(angle: float) -> float:
+		return 0.0 if absf(angle) <= 0.5 else signf(angle) * clampf(0.12 + 0.005 * absf(angle), 0.12, STEER_MOST)
+	return Vector2(yaw_sign * stick.call(rad_to_deg(atan2(way.dot(b.x), ahead))), stick.call(rad_to_deg(atan2(way.dot(b.y), ahead))))
+
+
 ## flight_state()'s cost (a pilot's every frame), the script's call included
 func measure_state_cost() -> void:
 	var began := Time.get_ticks_usec()
@@ -343,6 +507,10 @@ func drawn() -> String:
 		return ""
 	if mandelbrot or earth:
 		return kind_drawn()
+	if sphere:
+		return sphere_drawn()
+	if fractal:
+		return fractal_drawn()
 	var levels = JSON.parse_string(main.map.levels_drawn())
 	var frames = JSON.parse_string(main.map.frames_drawn()) if has_frames else null
 	if not levels is Dictionary:
@@ -359,6 +527,45 @@ func drawn() -> String:
 				parts.append("g%d:%d" % [int(level["level"]), int(level["faces"])])
 			parts.append("w%d" % int(frames.get("windows", 0)))
 	return " ".join(parts)
+
+
+## A sphere's drawn(): the planet's tiles not all in yet as a build waiting, its frames' builds asked ("0 0 0" when
+## neither), then its frames as a surface map's; the floor itself is the shader's, drawn whole every frame
+func sphere_drawn() -> String:
+	var frames = JSON.parse_string(main.map.frames_drawn()) if has_frames else null
+	var asked: int = int(frames.get("asked", 0)) if frames is Dictionary else 0
+	var parts := ["%d 0 %d" % [0 if main.map.settled() else 1, asked]]
+	if frames is Dictionary:
+		for level in frames.get("shown", []):
+			parts.append("f%d:%d:%d" % [int(level["level"]), int(level["posts"]), int(level["beams"])])
+		for level in frames.get("giants", []):
+			parts.append("g%d:%d" % [int(level["level"]), int(level["faces"])])
+		parts.append("w%d" % int(frames.get("windows", 0)))
+	return " ".join(parts)
+
+
+## A fractal's drawn(): its builds asked and not back as the builds waiting ("0 0 0" when none), then each level held
+## and its cells
+func fractal_drawn() -> String:
+	var levels = JSON.parse_string(main.map.levels_drawn())
+	if not levels is Dictionary:
+		return "?"
+	var parts := ["%d 0 0" % int(levels.get("asked", 0))]
+	for level in levels.get("levels", []):
+		parts.append("%d:%d" % [int(level["level"]), int(level["cells"])])
+	return " ".join(parts)
+
+
+## What a sphere or a fractal draws, for the replay's seconds with nothing drawn: a sphere's floor (none while there's no
+## plan for the camera: stats()), a fractal's levels with cells
+func floor_levels() -> int:
+	if sphere:
+		return 0 if main.map.stats().contains("no plan") else 1
+	var count := 0
+	var levels = JSON.parse_string(main.map.levels_drawn())
+	for level in (levels.get("levels", []) if levels is Dictionary else []):
+		count += 1 if int(level["cells"]) > 0 else 0
+	return count
 
 
 ## Frames gone by till the map has settled (nothing waiting or under way, what's drawn the same for SETTLE frames, at
@@ -389,7 +596,9 @@ func save_drawn(title: String) -> void:
 		stats.store_string("%s\n%s\n" % [main.map.stats(), main.map.trace()])
 		stats.close()
 		return
-	for part in ["levels", "frames"]:
+	# (a sphere's frames alone, if it has them; a fractal's levels alone)
+	var parts := (["frames"] if has_frames else []) if sphere else ["levels"] if fractal else ["levels", "frames"]
+	for part in parts:
 		var file := FileAccess.open(out.path_join("%s_%s.json" % [title, part]), FileAccess.WRITE)
 		file.store_string(main.map.levels_drawn() if part == "levels" else main.map.frames_drawn())
 		file.close()
@@ -556,6 +765,10 @@ func replay() -> void:
 				var shown := kind_second()
 				line += shown[0]
 				empty = shown[1]
+			elif sphere or fractal:
+				var count := floor_levels()
+				line += ", %d levels drawn" % count
+				empty = count == 0
 			elif not scene:
 				var levels = JSON.parse_string(map.levels_drawn())
 				var count := 0
