@@ -87,8 +87,12 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   going on as the controls were when the panel opened (the user's, 5 December).
 - [x] Auto Deselect and the click on the Earth, the spheres, the fractals and the Mandelbrot floor, as on a surface
   map (the user's, 5 December: they were always selected): the click let go lets the map go, a click at the sky
-  selects nothing, and nothing selected the drone flies free at its size. `tests/deselect_check.gd`. The Earth, a
-  sphere and the Mandelbrot floor still keep the drone above them (their floor); a fractal's world still loops.
+  selects nothing, and nothing selected the drone flies free at its size. `tests/deselect_check.gd`. Let go, the drone flies through them all, the
+  Earth, a sphere and the Mandelbrot floor too (`tests/deselect_through.gd`); a fractal's world still loops.
+- [x] The core's CI green again on every platform (the wheels workflow failed on Linux and Windows from 4
+  December, 52 runs: the tests added since hold a build or a number to the add-on's last bit, recorded on a Mac,
+  and the other systems' math libraries round a tangent, a hypotenuse or an arc tangent another way in a few
+  cases). Those 16 tests run on a Mac only; the workflow runs every test file whatever fails.
 - [~] A fast drone no longer flies through what auto scale measures to (the user's, 5 December; the gamepad's 100
   newtons made it reachable): a step carries it at most half the way there (the core's `approach_share()`; an
   ordinary flight the same to the bit), and a surface map's world keeps up with a dive that fast.
