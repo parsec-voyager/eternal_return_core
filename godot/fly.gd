@@ -15,6 +15,10 @@ extends Camera3D
 ## --controls=<control>:<effect>,... (scale, zoom, lens_clip, brake, orbit) the drone flown by those held; --click=<s>
 ## clicks then (and lets go 0.2 s later). --trace prints every
 ## frame.
+## --spectator: the map follows a pilot's flight and is never flown here (no controller, keys, mouse or autopilot):
+## each frame the latest flight state (following: set by whoever receives the pilot's states) goes to the map's
+## follow(), and the camera is turned as the drone it gives. --replay-state=<file> (a spectator too): the states a
+## pilot's --record-state wrote (main.gd) played back by their times, in real time.
 
 const Args := preload("res://args.gd")
 const Pads := preload("res://pads.gd")
@@ -53,6 +57,16 @@ var clicked := false
 ## The controller axes that have reported a position (device, axis): Godot reads an axis as 0 until it first moves, which
 ## for a one-way control (the orbit switch, a throttle at the bottom of its stick) is halfway on; until then it's at rest
 var reported := {}
+## --spectator: the pilot's latest flight state (its map's flight_state(); "" before the first), followed each frame,
+## and what the map last said was wrong with one (told once while it stays)
+var spectator := false
+var following := ""
+var follow_problem := ""
+## --replay-state: the recorded states and their times (s), the one shown now, and how long the replay has run
+var replay_times := PackedFloat64Array()
+var replay_states := PackedStringArray()
+var replay_at := 0
+var replayed := 0.0
 
 
 func _ready() -> void:
@@ -70,7 +84,50 @@ func _ready() -> void:
 		elif argument.begins_with("--controls="):
 			for pair in argument.trim_prefix("--controls=").split(","):
 				held[pair.get_slice(":", 0)] = float(pair.get_slice(":", 1))
+		elif argument == "--spectator":
+			spectator = true
+		elif argument.begins_with("--replay-state="):
+			spectator = true
+			load_replay(argument.trim_prefix("--replay-state="))
 	drone = "--drone" in Args.user() or not sticks.is_empty() or not held.is_empty()
+
+
+## A recorded flight's states (main.gd's --record-state: a line {"t":<s>,"state":<the state>} a frame), each kept as
+## the text it was written as: parsed and written again, its floats would no longer be exactly the pilot's
+func load_replay(path: String) -> void:
+	if not FileAccess.file_exists(path):
+		push_error("--replay-state: no file %s" % path)
+		return
+	for line in FileAccess.get_file_as_string(path).split("\n", false):
+		var at := line.find(",\"state\":")
+		if not line.begins_with("{\"t\":") or at < 0 or not line.ends_with("}"):
+			continue
+		replay_times.append(float(line.substr(5, at - 5)))
+		replay_states.append(line.substr(at + 9, line.length() - at - 10))
+	print("replaying %d states over %.1f s from %s" % [replay_states.size(), replay_end(), path])
+
+
+## How long the replay runs (s): its last state's time
+func replay_end() -> float:
+	return replay_times[replay_times.size() - 1] if not replay_times.is_empty() else 0.0
+
+
+## A spectator's frame: the replay's state for now (the last whose time has come), then the latest state followed and
+## the camera turned as the drone it gives
+func follow_frame(delta: float) -> void:
+	if not replay_states.is_empty():
+		replayed += delta
+		while replay_at + 1 < replay_states.size() and replay_times[replay_at + 1] <= replayed:
+			replay_at += 1
+		following = replay_states[replay_at]
+	if following == "" or not map.has_method("follow"):
+		return
+	var problem: String = map.follow(following)
+	if problem != follow_problem:
+		follow_problem = problem
+		if problem != "":
+			push_error("following: %s" % problem)
+	global_transform.basis = map.camera_basis()
 
 
 func _input(event: InputEvent) -> void:
@@ -92,6 +149,8 @@ func axis(device: int, a: int) -> float:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if spectator:
+		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate(Vector3.UP, -event.relative.x * turn)
 		rotate_object_local(Vector3.RIGHT, -event.relative.y * turn)
@@ -135,6 +194,9 @@ func view() -> void:
 
 
 func _process(delta: float) -> void:
+	if spectator:
+		follow_frame(delta)
+		return
 	var h: float = map.height()
 	if click_at >= 0.0 and map.has_method("select_center"):
 		if click_state == 0 and flown >= click_at:

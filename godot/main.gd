@@ -8,7 +8,8 @@ extends Node3D
 ## the frame rate first). F1 shows or hides the text at the top left (the panel's Text; the HUD's readouts are its
 ## Readouts), remembered from run to run. The maps are those the add-on's
 ## tools/export_map.py wrote into maps/, and the scenes its tools/export_scene.py did (.scene.json); N: the next one;
-## --map=<path> starts with another.
+## --map=<path> starts with another. --record-state=<file> writes down the flight as drawn, a state a frame, for a
+## spectator to follow (fly.gd's --spectator, --replay-state=<file>).
 
 const Args := preload("res://args.gd")
 const Pads := preload("res://pads.gd")
@@ -59,6 +60,12 @@ var sky_material: ShaderMaterial
 var earth_sky: MeshInstance3D
 var sky_pixel_angle := 0.0
 var attribution: Label
+## A pilot's --record-state=<file>: each frame's flight state as drawn (the map's flight_state(), after the frame's
+## flight and the map's tick), a line {"t":<seconds flown>,"state":<the state>} (fly.gd's --replay-state plays them
+## back); when it was last flushed
+var record: FileAccess
+var recorded := 0.0
+var record_flushed := 0.0
 
 
 func _ready() -> void:
@@ -71,6 +78,10 @@ func _ready() -> void:
 	for argument in Args.user():
 		if argument.begins_with("--map="):
 			map_path = argument.trim_prefix("--map=")
+		elif argument.begins_with("--record-state="):
+			record = FileAccess.open(argument.trim_prefix("--record-state="), FileAccess.WRITE)
+			if record == null:
+				push_error("--record-state: %s unwritable (%s)" % [argument, FileAccess.get_open_error()])
 		# A test's window is kept out of the way: Godot comes to the front as it starts, over whatever is being typed
 		# in, so a test hides the application (ErWindow: the extension hides it at its start too; here again, after
 		# Godot has finished coming forward). macOS doesn't draw a hidden window, and Godot then draws nothing and
@@ -380,6 +391,13 @@ func _process(delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
 	if map == null or hud == null:
 		return
+	if record != null and map.has_method("flight_state"):
+		# (the state's text as the map wrote it: its floats exact)
+		recorded += delta
+		record.store_string("{\"t\":%s,\"state\":%s}\n" % [recorded, map.flight_state()])
+		if recorded - record_flushed >= 1.0:
+			record_flushed = recorded
+			record.flush()
 	# A map with no picture yet gets one of its view a few seconds in (not a headless run's: it draws nothing)
 	since_load += delta
 	# (once a load, and of a map that streams its picture in, the Earth's tiles, once it has what its view takes)
