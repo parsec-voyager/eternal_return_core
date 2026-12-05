@@ -69,6 +69,7 @@ var follow_usec := 0
 var replay_times := PackedFloat64Array()
 var replay_states := PackedStringArray()
 var replay_at := 0
+var replay_loop := false
 var replayed := 0.0
 
 
@@ -89,6 +90,8 @@ func _ready() -> void:
 				held[pair.get_slice(":", 0)] = float(pair.get_slice(":", 1))
 		elif argument == "--spectator":
 			spectator = true
+		elif argument == "--replay-loop":
+			replay_loop = true
 		elif argument.begins_with("--replay-state="):
 			spectator = true
 			load_replay(argument.trim_prefix("--replay-state="))
@@ -122,6 +125,10 @@ func follow_frame(delta: float) -> void:
 		replayed += delta
 		while replay_at + 1 < replay_states.size() and replay_times[replay_at + 1] <= replayed:
 			replay_at += 1
+		# (--replay-loop: from the start again, for a long run of a short flight)
+		if replay_loop and replayed > replay_end():
+			replayed = 0.0
+			replay_at = 0
 		following = replay_states[replay_at]
 	if link != null and link.state != "":
 		# (the pilot on another map: nothing to follow till main.gd has loaded it)

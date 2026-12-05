@@ -14,8 +14,17 @@ var frames := PackedFloat64Array()
 var draws := PackedFloat64Array()
 
 
+var limit := 0.0
+var minutes := 0
+var minute_frames := 0
+var minute_longest := 0.0
+
+
 func _ready() -> void:
 	main = get_parent()
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--limit="):
+			limit = float(argument.trim_prefix("--limit="))
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 
 
@@ -28,7 +37,18 @@ func _process(delta: float) -> void:
 		frames.append(1000.0 * delta)
 		var view := get_viewport().get_viewport_rid()
 		draws.append(RenderingServer.viewport_get_measured_render_time_cpu(view) + RenderingServer.viewport_get_measured_render_time_gpu(view))
-	if camera.replay_states.is_empty() or camera.replayed >= camera.replay_end() + 0.5:
+	# (--limit=<s> with fly.gd's --replay-loop: a long run, a line a minute)
+	if limit > 0.0:
+		minute_frames += 1
+		minute_longest = maxf(minute_longest, delta)
+		if int(clock / 60.0) != minutes:
+			minutes = int(clock / 60.0)
+			print("SPECTATOR minute %d: %.1f frames a second, the longest frame %.0f ms" % [minutes, minute_frames / 60.0, 1000.0 * minute_longest])
+			minute_frames = 0
+			minute_longest = 0.0
+		if clock >= limit:
+			finish()
+	elif camera.replay_states.is_empty() or camera.replayed >= camera.replay_end() + 0.5:
 		finish()
 
 
