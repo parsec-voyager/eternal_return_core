@@ -135,6 +135,8 @@ pub struct ErScene {
     /// The host's clip start (drone meters; None: the scene's: set_clip_start())
     host_clip_start: Option<f64>,
     drone: Drone,
+    /// Whether the scene follows a pilot's flight (follow(): the spectator view): nothing flies the drone here
+    following: bool,
     /// The nearest geometry to the camera shown: its point, how far, and its object's size
     nearest: Option<(V3, f64, f64)>,
     background: Color,
@@ -172,6 +174,7 @@ impl INode3D for ErScene {
             live: Live::none(),
             host_clip_start: None,
             drone: Drone::default(),
+            following: false,
             nearest: None,
             background: Color::from_rgba(0.0, 0.0, 0.0, 1.0),
             sky: None,
@@ -499,6 +502,9 @@ impl ErScene {
 
     /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame())
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
+        if self.following {
+            return;
+        }
         self.select_nearest(dt);
         let (Ok(flight), Some(triangles)) = (self.live.flight.as_ref(), self.triangles.as_ref()) else { return };
         let mut around = Around {
@@ -564,6 +570,24 @@ impl ErScene {
             self.live.apply_config(&config);
         }
     }
+
+    /// follow(), its errors as text
+    fn follow_state(&mut self, text: &str) -> Result<(), String> {
+        let state = crate::drone::read_state(text, "scene", &self.name)?;
+        self.drone.follow(state.get("drone").ok_or("no drone")?)?;
+        self.following = true;
+        let selected = match state.get("selected").and_then(|s| s.as_str()) {
+            Some(name) => Some(self.names.iter().position(|n| n == name).ok_or_else(|| format!("no object {name}"))?),
+            None => None,
+        };
+        if selected != self.selected {
+            self.select(selected);
+            if let Some(o) = selected {
+                self.apply_config(self.configs[o].clone());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[godot_api]
@@ -579,16 +603,42 @@ impl ErScene {
     /// (auto scale and stop at surface still at work)
     #[func]
     fn fly(&mut self, delta: Vector3, dt: f64) {
+        if self.following {
+            return;
+        }
         self.drone.moved(map_axes(delta));
         self.fly_frame(&[], &BTreeMap::new(), dt);
     }
 
+    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()). A
+    /// scene's world never changes (null): its loops are jumps of the drone's pose (the core's, by its scale's limits),
+    /// in the pose already, and the stage is placed about wherever the camera is. Besides the pose, what the frame
+    /// draws differently by is the selected object: its scaling config (the HUD's horizon and what it's level with)
+    #[func]
+    fn flight_state(&self) -> GString {
+        let selected = self.selected.map(|o| self.names[o].as_str());
+        GString::from(crate::drone::flight_state("scene", &self.name, &self.drone, Value::Null, selected).as_str())
+    }
+
+    /// The scene made to follow a pilot's flight state (flight_state()'s, each frame): "" if it's taken, else what's
+    /// wrong with it. The drone held at the pilot's pose (drone::Drone::follow()), the pilot's object selected as a
+    /// click selects it (its scaling config applied; nothing selected, none); from then on nothing flies the drone
+    /// here. Auto scale isn't needed: the pose has the pilot's.
+    #[func]
+    fn follow(&mut self, state: GString) -> GString {
+        GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
+    }
+
     /// The click pressed (the add-on's click()): the object the view points at selected (the first triangle a ray from
     /// the camera along the view hits; an object's scaling target in its place), its scaling config applied; nothing
-    /// hit, nothing selected. A selection the scene pins stays, its config applied again.
+    /// hit, nothing selected. A selection the scene pins stays, its config applied again. A follower's selection is its
+    /// pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
         let (Some(triangles), Ok(flight)) = (self.triangles.as_ref(), self.live.flight.as_ref()) else { return };
+        if self.following {
+            return;
+        }
         let hit = triangles.ray(self.drone.shown().position, self.drone.view(Some(flight)));
         let owner = hit.and_then(|(_, t)| self.owners.get(t).copied());
         let selected = self.pinned.or(owner.map(|o| self.targets[o].unwrap_or(o)));
@@ -599,10 +649,10 @@ impl ErScene {
     }
 
     /// The click let go (the add-on's click(), released): with Auto Deselect, nothing selected (unless the scene pins a
-    /// selection) and the scene's default config applied
+    /// selection) and the scene's default config applied; a follower's, nothing
     #[func]
     fn click_released(&mut self) {
-        if self.live.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
+        if self.live.flight.as_ref().is_ok_and(|f| f.auto_deselect) && !self.following {
             self.select(self.pinned);
             self.apply_config(self.config_frame.default.clone());
         }
