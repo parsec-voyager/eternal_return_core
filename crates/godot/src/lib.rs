@@ -19,6 +19,7 @@ mod mesh_data;
 mod planet;
 mod scene;
 mod sphere;
+mod syphon;
 mod window;
 mod workers;
 
