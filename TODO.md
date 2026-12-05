@@ -66,9 +66,9 @@ here.
   stick with no spring moves the panel by how far it's moved.
 - [x] A radio's own switch or button opens the panel (it sends channels 9 and up as buttons: a spare switch put
   on channel 9 in the radio's mixes, then Assign in the Controller tab); the stick command stays a choice.
-- [ ] Tried with the real radio, on the Mac and in the headset: the panel's switch, the sticks and the click in
-  the panel, a map chosen from its card, and Lens Clip on axis 6 in the headset. (The headset's build is behind:
-  to install when it's back on the cable.)
+- [x] Tried with the real radio, on the Mac and in the headset (the user's, 4 December: "everything looks
+  good"): the panel's switch (SE), the sticks and the click in the panel, a map chosen from its card, Lens Clip on
+  axis 6.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
