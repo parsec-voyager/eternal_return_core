@@ -31,19 +31,17 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   headset's own throttle (GPU level 3 at 46 to 50 C).
 - [x] Planet image on the headset (`tools/quest_planet.sh`: its pyramid, 521 MB, in the app's storage; the cube
   planet sphere dives at 73 frames a second).
-- [~] The plane of triangles in the headset: slow throughout, cool (63.5 at its start, 54 in a dive). Cause found
-  (4 December, measured under item 3): the triangles drawn on screen bind the headset, and a plane draws four to
-  six times a torus's (1.87 million a frame at its start). The fix is item 3's level of detail for the frames'
-  pieces, begun: this stays open till it's in and the map reads 72 in the headset.
-- [~] The 2 x 2 strapwork plane's start in the headset (67 cool on the afternoon's build, 72 on the noon's): the
-  same cause. It draws 1.04 million triangles, 14.7 ms of GPU warm, right at the edge of 72, so small things tip
-  it either way; no one change between the two builds found. Closed by the same fix.
-
-## Smaller items
-
-Small additions and tweaks, done between the numbered items as they come up; what can't be done right away waits
-here.
-
+- [~] The plane of triangles in the headset: slow throughout (63.5 cool at its start, 54 in a dive). What binds
+  it found (item 3: the triangles drawn, some 4 ms a million; and the HUD's screen layer, 1 ms: its redraw each
+  frame and the compositor's blend of a layer as wide as the view). Foveation is now on (medium; the panel's
+  Performance: about 1 ms of a 13 ms frame). With it the start reads about 66 to 68 cool: still 1 to 1.5 ms over.
+  What's left is a choice, none taken yet: fewer pieces on plane maps (Detail counting the pieces drawn, not the
+  cells a level reaches: a plane draws 16 levels where a torus draws 3), plainer arches a little way off (item 3),
+  or a cheaper HUD screen (smaller layers for its ring, gimbals and readouts). Warm (the headset drops its GPU and
+  memory clocks by itself) every map loses 2 ms or more, whatever is done here.
+- [x] The 2 x 2 strapwork plane's start in the headset: 72 cool with foveation on (11.3 ms; 65 before). It was at
+  the edge of 72 (1.04 million triangles), tipped either way by the headset's own state: its memory clock alone
+  (3196 or 2736 MHz, the headset's doing) is 2 ms of a frame.
 - [x] A number pad in the headset's panel (point at a number's value and pull the trigger), and a number with no
   limits kept exact in its box (-9.81 was kept as -9.81006).
 - [x] The Earth's sky worked out for each of the headset's eyes (from space, a plain blue disc stood beside the
