@@ -145,6 +145,9 @@ pub struct ErSurfaceMap {
     workers: Option<Workers>,
     /// Whether the drone has been sized yet (at the first point below: DRONE_HEIGHT of its meters over the surface)
     started: bool,
+    /// Whether the map follows a pilot's flight (follow(): the spectator view): its worlds and the drone's pose are the
+    /// pilot's, nothing flies the drone here, and the world neither loops nor recenters on its own
+    following: bool,
     /// The mesh's origin (a torus's center: what zoom and orbit turn about) in map units, for the world of that text
     center: Option<(String, V3)>,
     /// The flight's settings as clicks' scaling configs leave them, and whether the map is selected (auto scale and
@@ -204,6 +207,7 @@ impl INode3D for ErSurfaceMap {
             drone: Drone::default(),
             workers: None,
             started: false,
+            following: false,
             center: None,
             live: map::Live::none(),
             selected: true,
@@ -282,6 +286,9 @@ impl ErSurfaceMap {
     /// (auto scale still at work)
     #[func]
     fn fly(&mut self, delta: Vector3, dt: f64) {
+        if self.following {
+            return;
+        }
         self.drone.moved(map_axes(delta));
         self.fly_frame(&[], &BTreeMap::new(), dt);
     }
@@ -294,6 +301,27 @@ impl ErSurfaceMap {
         let began = Instant::now();
         self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
         self.fly_spent = began.elapsed().as_secs_f64();
+    }
+
+    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()), its
+    /// world the world's text (exact: World::from_text() reads it back) and its selection the map's name while it's
+    /// selected
+    #[func]
+    fn flight_state(&self) -> GString {
+        let Some(map) = self.map.as_ref() else { return GString::new() };
+        let (world, selected) = (self.text.as_str().into(), self.selected.then_some(map.name.as_str()));
+        GString::from(drone::flight_state("surface", &map.name, &self.drone, world, selected).as_str())
+    }
+
+    /// The map made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
+    /// else what's wrong with it. In the pilot's world (entered as a loop or recenter enters one, everything built
+    /// carried through it: enter_world()), the drone held at the pilot's pose (drone::Drone::follow()), the map
+    /// selected as the pilot's is (its scaling config applied as a click applies it); from then on nothing flies the
+    /// drone here and the world changes only by the pilot's. The tick carries on as ever round it, at this host's own
+    /// Detail.
+    #[func]
+    fn follow(&mut self, state: GString) -> GString {
+        GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
     }
 
     /// The controller axis a control is mapped to (a flight stick or a feature control), -1 for none
@@ -323,11 +351,14 @@ impl ErSurfaceMap {
 
     /// The click pressed (the add-on's click()): the map selected if the view points at its surface (a ray from the
     /// camera, sphere traced by the point below's height, meets it within the clip end), its scaling config applied
-    /// again; at empty sky, nothing selected
+    /// again; at empty sky, nothing selected. A follower's selection is its pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
         let Ok(flight) = self.live.flight.as_ref() else { return };
+        if self.following {
+            return;
+        }
         let chart = map.chart();
         let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
         let reach = self.drone.features.clip_end;
@@ -354,11 +385,11 @@ impl ErSurfaceMap {
     }
 
     /// The click let go (the add-on's click(), released): with Auto Deselect, the map let go and the scene's default
-    /// config applied
+    /// config applied; a follower's, nothing
     #[func]
     fn click_released(&mut self) {
         let Some(map) = self.map.clone() else { return };
-        if self.live.flight.as_ref().is_ok_and(|f| f.auto_deselect) {
+        if self.live.flight.as_ref().is_ok_and(|f| f.auto_deselect) && !self.following {
             self.selected = false;
             if let Some(config) = map.configs.default.as_ref() {
                 self.live.apply_config(config);
@@ -1157,7 +1188,7 @@ impl ErSurfaceMap {
     /// measuring to the surface below (the point below the camera at each step)
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
         let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
-        if !self.started || self.live.flight.is_err() {
+        if !self.started || self.live.flight.is_err() || self.following {
             return;
         }
         // Select Nearest: the map is the one object there is, selected (its config applied) whenever it's let go
@@ -1248,9 +1279,12 @@ impl ErSurfaceMap {
     /// lower than LOW, a dive (the anchor's own point on the next finer lattice: everything in map units k times
     /// bigger); higher than LOW k^2, a climb (onto the coarser lattice point under the drone first); further from the
     /// anchor than the map's recenter reach (so many units, or heights), a recenter (onto the lattice point under it).
-    /// The camera is carried over as the new world places the old one (World::place_of(): exactly); the floor places
-    /// everything else built in another world itself.
+    /// The camera is carried over as the new world places the old one (enter_world()). A follower's world is its
+    /// pilot's alone: it neither loops nor recenters on its own.
     fn keep_world(&mut self, map: &Map, chart: &Chart) {
+        if self.following {
+            return;
+        }
         let (Some(found), Some(world)) = (self.below.clone(), self.world.clone()) else { return };
         let k = map.k;
         let units = found.height.abs();
@@ -1284,22 +1318,46 @@ impl ErSurfaceMap {
             return;
         }
         let Some((levels, new)) = World::from_text(&text, map.rho, k, &map.mesh) else { return };
-        let (offset, scale) = match map.asked(|| new.place_of(chart, &world, k, levels, self.levels)) {
-            Ok(place) => place,
-            Err(error) => {
-                godot_warn!("ErSurfaceMap: placing the world {text}: {error:?}");
-                return;
-            }
+        if let Err(error) = self.enter_world(map, chart, text.clone(), levels, new, true) {
+            godot_warn!("ErSurfaceMap: placing the world {text}: {error:?}");
+        }
+    }
+
+    /// Into the world of that text (levels and new: World::from_text()'s), placed where it is in the world now
+    /// (World::place_of(): exactly): the surface drawn, built in an earlier world, carried into it as the camera is
+    /// till it's built again, and with carry_drone the drone too (a loop's or a recenter's: a follower's pose is its
+    /// pilot's, in the new world already). The floor and the frames place what they built in another world
+    /// themselves. A world that can't be placed is entered all the same by a follower, with no surface till it's
+    /// built in it; a loop or a recenter stays where it is (Err).
+    fn enter_world(
+        &mut self,
+        map: &Map,
+        chart: &Chart,
+        text: String,
+        levels: i64,
+        new: World,
+        carry_drone: bool,
+    ) -> Result<(), eternal_return_engine::smooth::Stop> {
+        let placed = match self.world.clone() {
+            Some(world) => map.asked(|| new.place_of(chart, &world, map.k, levels, self.levels)).map(Some),
+            None => Ok(None),
         };
-        self.drone.rescale(scale, offset);
-        // The surface drawn, built in an earlier world, placed in this one as the drone is till it's built again
-        if let Some(shown) = self.surface_base.as_mut() {
-            shown.base = [0, 1, 2].map(|a| offset[a] + scale * shown.base[a]);
-            shown.reach *= scale;
-            shown.scale *= scale;
-            if !(shown.scale.is_finite() && shown.scale > 0.0) {
-                self.surface_base = None;
+        match placed {
+            Ok(Some((offset, scale))) => {
+                if carry_drone {
+                    self.drone.rescale(scale, offset);
+                }
+                if let Some(shown) = self.surface_base.as_mut() {
+                    shown.base = [0, 1, 2].map(|a| offset[a] + scale * shown.base[a]);
+                    shown.reach *= scale;
+                    shown.scale *= scale;
+                    if !(shown.scale.is_finite() && shown.scale > 0.0) {
+                        self.surface_base = None;
+                    }
+                }
             }
+            Err(error) if carry_drone => return Err(error),
+            _ => self.surface_base = None,
         }
         if levels == self.levels {
             self.recenters += 1;
@@ -1307,6 +1365,32 @@ impl ErSurfaceMap {
             self.loops += 1;
         }
         (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
+        Ok(())
+    }
+
+    /// follow(), its errors as text
+    fn follow_state(&mut self, text: &str) -> Result<(), String> {
+        let Some(map) = self.map.clone() else { return Err("no map loaded".into()) };
+        let state = drone::read_state(text, "surface", &map.name)?;
+        let world = state.get("world").and_then(|w| w.as_str()).ok_or("no world's text")?;
+        if world != self.text {
+            let (levels, new) =
+                World::from_text(world, map.rho, map.k, &map.mesh).ok_or_else(|| format!("a world {world} unread"))?;
+            let chart = map.chart();
+            // (never an Err for a follower: unplaced, it's entered all the same)
+            let _ = self.enter_world(&map, &chart, world.to_string(), levels, new, false);
+        }
+        self.drone.follow(state.get("drone").ok_or("no drone")?)?;
+        // (the pilot's drone is sized already: the first point below doesn't size this one)
+        (self.started, self.following) = (true, true);
+        let selected = state.get("selected").is_some_and(|s| s.is_string());
+        if selected != self.selected {
+            self.selected = selected;
+            if let (true, Some(config)) = (selected, map.config.as_ref()) {
+                self.live.apply_config(config);
+            }
+        }
+        Ok(())
     }
 }
 
