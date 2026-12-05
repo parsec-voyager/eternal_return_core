@@ -103,6 +103,19 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [x] Either Quest controller works the panel (the one whose trigger was pulled last points, clicks, scrolls and
   drags; the pull that takes the beam over clicks nothing): `tests/xr_hands.gd` passes in the headset (5
   December). The user's to try.
+- [x] The plain surface under the design on bent quads (the user's Penrose sphere, 5 December: "the black plane is
+  sitting above the penrose design"). The levels draw the design's bars alone, on the faces' own lattice; the plain
+  between them is the map's surface, which was each face's corners' polygon until a face was a quarter of the reach
+  (four clip ends) across. A sphere's quads aren't flat: 3 to 13 levels down their two triangles stood meters over
+  the design, and a drone could fly between the two. A flat chart's quad is now split while its bend is over a five
+  hundredth of its distance from the camera (`World::face_about()`, 5 to 21 ms a build). `tests/surface_under_design.gd`
+  draws each depth with and without the surface: 22 to 49% of the design seen before, all of it now, on 15 maps.
+- [ ] The same on smooth maps (found with it, older): their plain surface is the mesh's flat faces while the design
+  lies on the curve between them, so at the first depths facets stand beside the design (the smooth monkey from
+  outside), and from inside a convex part they'd stand over it. Splitting by the curve as above works but takes the
+  chart's exact points: 0.4 to 0.6 s a build on the smooth monkey, never done on the smooth Darb torus. Wants the
+  smooth chart's float points for the cells a float can hold (the first 30 levels or so), the exact ones deeper.
+  About half a day.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:

@@ -247,3 +247,41 @@ fn a_bent_face_about_the_camera_deep_down() {
     }
     assert!((area_xy(&cells) - 400.0).abs() < 1e-6, "{}", area_xy(&cells));
 }
+
+#[test]
+fn a_bent_face_smaller_than_the_reach_about_a_near_camera() {
+    // The same bent face (z = 0.2 x y on it), 2^10 units a face, the camera 3 units over its middle, the reach 10^4:
+    // a tenth of the reach across, the face was its four corners' polygon, drawn as two triangles whose fold is 51
+    // units off it at the middle (a Penrose sphere's quads 3 to 13 levels down: the plain surface meters over the
+    // design, the drone between the two). Its cells are split till each is no further off the face than a five
+    // hundredth of how far it is from the camera: all of the face still, the cell under the camera within a
+    // hundredth of a unit of it, a few thousand cells
+    let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let (mut positions, faces) = cube();
+    positions[3][2] = 0.2;
+    for p in positions.iter_mut() {
+        *p = [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]];
+    }
+    let chart = Bilinear::new(&positions, &faces).unwrap();
+    let flat = Chart::Flat(&chart);
+    let n = IBig::from(2).pow(10);
+    let half = &n / IBig::from(2);
+    let world = World::new(n, 1.0, 0, half.clone(), half);
+    let cells = world.face_about(&flat, 0, 4, [0.0, 0.0, 3.0], 1e4, 2).unwrap();
+    assert!((area_xy(&cells) - 1024.0 * 1024.0).abs() < 1e-3, "{}", area_xy(&cells));
+    assert!(cells.len() > 16 && cells.len() < 5000, "{} cells", cells.len());
+    let mut under = f64::INFINITY;
+    for cell in &cells {
+        assert_eq!(cell.len(), 4, "a cell within the reach is whole");
+        let bend = (0..3).map(|a| (cell[0][a] + cell[2][a] - cell[1][a] - cell[3][a]).powi(2)).sum::<f64>().sqrt() / 4.0;
+        let far = cell.iter().map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt()).fold(0.0, f64::max);
+        assert!(bend <= 0.002 * far, "a cell {bend} off the face, {far} away at most: {cell:?}");
+        let (low, high) = cell.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(l, h), p| {
+            ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])])
+        });
+        if low[0] <= 0.0 && high[0] >= 0.0 && low[1] <= 0.0 && high[1] >= 0.0 {
+            under = under.min(bend);
+        }
+    }
+    assert!(under <= 0.01, "the cell under the camera is {under} off the face");
+}

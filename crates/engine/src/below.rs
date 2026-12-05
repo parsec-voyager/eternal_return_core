@@ -37,6 +37,17 @@ const OFFSETS_KEPT: usize = 4096;
 /// reach across: a bent face (a quad whose corners aren't in one plane) is that much nearer its cells' flat quads
 /// (a cell's bend goes as its size squared), and its corners' floats, near the camera, round to nothing
 const CELL_SHARE: f64 = 0.25;
+/// ... and, a flat chart's quad, no further off the face itself than this share of how far it is from the base: the levels' design
+/// lies on the face's own lattice, and a face's corners' flat polygon that is further off it, small as it is beside
+/// the reach, stands over the design or under it there (a Penrose sphere's quads, 3 to 13 levels down, are some
+/// thousand drone meters across and meters off their two triangles: a black plane over the design, the drone between
+/// the two). The levels are drawn a push apart in depth (some 0.006 of the distance a level), so a third of that.
+const FLAT: f64 = 0.002;
+/// A cell seen edge on (its plane through the base) counts as this share of its distance away, at least: along a
+/// sphere's horizon every cell is, and they'd be split without end
+const EDGE_ON: f64 = 1.0 / 32.0;
+/// A cell is never split for a bend under this share of its size (a float's rounding of its corners)
+const BEND_LEAST: f64 = 1e-9;
 /// How many cells a face's split looks at, at most (a guard: about the camera a few a level are split)
 const CELLS_MOST: usize = 100_000;
 
@@ -212,7 +223,11 @@ impl World {
     /// the reach across is itself; a bigger one is its lattice's cells (the floor's own lattice points, so the two
     /// agree), each split k ways (k x k, a triangle's into its k^2) while it reaches into the cube and is bigger than
     /// that: a bent face's corners can be far off its plane near the camera (a monkey's quad 2^31 times its size is
-    /// millions of units from its corners' plane there), its small cells aren't. A cell wholly past one side of the
+    /// millions of units from its corners' plane there), its small cells aren't. A flat chart's quad that small is
+    /// split on while its flat polygon is further off the face than FLAT of its distance from the base (its corners
+    /// not in one plane). A smooth chart's cells aren't yet: they curve between their corners too, and its exact
+    /// points are too dear for the cells that would take (0.4 to 0.6 s a build on the smooth monkey, tried 5 December
+    /// 2026). A cell wholly past one side of the
     /// cube is left out (a bilinear cell lies within its corners' hull), so the split follows the camera down a few
     /// cells a level. Corners are World::offset_at()'s floats, each rounded once (infinite past a float's range: such a
     /// cell is split till its corners are near).
@@ -251,18 +266,51 @@ impl World {
                     high - low
                 })
                 .fold(0.0, f64::max);
-            if across > CELL_SHARE * reach && looked < CELLS_MOST {
-                // Its cells on the next lattice, k times finer: corner + a e1 + b e2 from the corner k times over
-                let at = |c: &Corner| (&c.0 * &kb, &c.1 * &kb);
-                let step = |from: &Corner, a: i64, b: i64, e1: &Corner, e2: &Corner| -> Corner {
-                    (&from.0 + &e1.0 * a + &e2.0 * b, &from.1 + &e1.1 * a + &e2.1 * b)
+            // Its cells on the next lattice, k times finer: corner + a e1 + b e2 from the corner k times over
+            let at = |c: &Corner| (&c.0 * &kb, &c.1 * &kb);
+            let step = |from: &Corner, a: i64, b: i64, e1: &Corner, e2: &Corner| -> Corner {
+                (&from.0 + &e1.0 * a + &e2.0 * b, &from.1 + &e1.1 * a + &e2.1 * b)
+            };
+            let origin = at(&cell[0]);
+            let e1 = (&cell[1].0 - &cell[0].0, &cell[1].1 - &cell[0].1);
+            let last = cell.len() - 1;
+            let e2 = (&cell[last].0 - &cell[0].0, &cell[last].1 - &cell[0].1);
+            let finer = &m * &kb;
+            let k = k as i64;
+            let mut split = across > CELL_SHARE * reach;
+            if !split && sides != 3 && chart.flat() && looked < CELLS_MOST {
+                // How far the face is off the cell's flat polygon: a quad's corners' own bend (its two triangles'
+                // fold is off the bilinear cell's middle by a quarter of the gap between its diagonals' middles)
+                let gap = [0, 1, 2].map(|a| corners[0][a] + corners[2][a] - corners[1][a] - corners[3][a]);
+                let bend = (gap[0] * gap[0] + gap[1] * gap[1] + gap[2] * gap[2]).sqrt() / 4.0;
+                // How far the cell is from the base, at least: off its box, and off its plane (the base over its
+                // middle); seen edge on, a share of how far its middle is
+                let middle = [0, 1, 2].map(|a| corners.iter().map(|c| c[a]).sum::<f64>() / corners.len() as f64);
+                let far = (middle[0] * middle[0] + middle[1] * middle[1] + middle[2] * middle[2]).sqrt();
+                let boxed = (0..3)
+                    .map(|a| {
+                        let (low, high) = corners
+                            .iter()
+                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), c| (l.min(c[a]), h.max(c[a])));
+                        low.max(-high).max(0.0).powi(2)
+                    })
+                    .sum::<f64>()
+                    .sqrt();
+                let (p, q) = (
+                    [0, 1, 2].map(|a| corners[1][a] - corners[0][a]),
+                    [0, 1, 2].map(|a| corners[last][a] - corners[0][a]),
+                );
+                let normal = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+                let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+                let plane = if length > 0.0 {
+                    ((normal[0] * middle[0] + normal[1] * middle[1] + normal[2] * middle[2]) / length).abs()
+                } else {
+                    0.0
                 };
-                let origin = at(&cell[0]);
-                let e1 = (&cell[1].0 - &cell[0].0, &cell[1].1 - &cell[0].1);
-                let last = cell.len() - 1;
-                let e2 = (&cell[last].0 - &cell[0].0, &cell[last].1 - &cell[0].1);
-                let finer = &m * &kb;
-                let k = k as i64;
+                let away = plane.max(boxed.min(far)).max(EDGE_ON * far);
+                split = bend > FLAT * away && bend > BEND_LEAST * across;
+            }
+            if split && looked < CELLS_MOST {
                 for a in 0..k {
                     for b in 0..k {
                         let p = |da: i64, db: i64| step(&origin, a + da, b + db, &e1, &e2);

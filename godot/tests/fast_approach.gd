@@ -14,7 +14,8 @@ extends Node
 ## the drone meters auto scale kept it at; passed by no nearer than that, it's a flight past it, which ends the
 ## trial), under a sphere (its own height negative) or under an Earth's ground. A surface's nearest point swung more
 ## than LOST off the thrust axis (a fractal's, finer levels drawn nearer as it dives) ends the trial too: "lost it".
-## --thrusts= (newtons, default 30,100,300,1000), --fps= (frame rates, default 60,20), --starts= (far,near), --trace
+## --thrusts= (newtons, default 30,100,300,1000), --fps= (frame rates, default 60,20), --starts= (far,near), --trace,
+## --shots=<folder> (the view a second after each dive, a picture a trial)
 ## (every frame of the dives). Prints a line a trial, then APPROACH PASS or APPROACH FAIL (any trial through, or a
 ## script or node error), and quits.
 
@@ -317,6 +318,18 @@ func trial(mesh: Variant, start: String, fps: float, thrust: float) -> void:
 			break
 	if result == "THROUGH":
 		through += 1
+	# --shots=<folder>: the view a second after the dive, the drone at rest (what's drawn after a dive that fast)
+	for argument in Args.user():
+		if argument.begins_with("--shots="):
+			for k in range(60):
+				map.fly_controls(PackedFloat64Array(), {}, 1.0 / 60.0)
+				await wait_frames(1)
+			main.camera.global_transform.basis = map.camera_basis()
+			main.hud.visible = false
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(argument.trim_prefix("--shots=").path_join(name.replace(" ", "_").replace(".", "_") + ".png"))
+			main.hud.visible = true
 	print("APPROACH %s: %s [%s] aimed %.3f deg, from %s drone m; least %s drone m, shrunk %sx; %s" % [
 		name, result, selected, aimed[1], num(k0), num(least_k), num(start_scale / maxf(least_scale, 1e-300)),
 		detail if detail != "" else map.stats()])
