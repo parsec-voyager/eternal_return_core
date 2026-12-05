@@ -113,7 +113,10 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
   pilot's head, chase, head orbit (keys 1 to 4 and C, the panel, or a Quest button: Spectators' View, unassigned
   till the user picks one), a dart standing in for the drone. Frame times at 1080p on the M1 Air (recorded
   flights followed): a steady 60 on the torus, a scene, a fractal and the Mandelbrot at half resolution; a sphere
-  with frames 1.7% of its frames over 25 ms. Left: the 30-minute run's result; the views tuned by the user's eye
+  with frames 1.7% of its frames over 25 ms. Thirty minutes of the torus's flight followed, the Mac doing nothing
+  else: 60.0 frames a second every minute, no frame over 17 ms after the first, no thermal warning (flying the
+  pilot's deep dive as well on the same Mac, it followed at 51 to 59). The panel's switches checked
+  (`tests/spectator_switch.gd`). Left: the views tuned by the user's eye
   (how far behind, how fast the chase turns); tried in Resolume or VDMX; holding a view from the Quest button.
 - [ ] The Mac's view on a living-room screen over AirPlay to an Apple TV (the Mac takes it as a display): tried
   once spectator mode runs, its delay noted. HDMI stays the way for anything timed to music; a PS5 can't take a
