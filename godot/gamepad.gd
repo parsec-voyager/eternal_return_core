@@ -12,7 +12,8 @@ extends Node
 ## Its Panel button (Menu / Start unless bound otherwise) opens and shuts the panel. While the panel's open the pad
 ## works it, and the flight goes on with the pad's controls as they were when it opened (a throttle left on stays
 ## on): the d-pad or the left stick to the nearest thing up, down, left or
-## right (on a slider, left and right change its number), A to press or switch it (a choice: its list opens, up and
+## right (left and right change nothing: to the thing beside it, a map's card, else to the tab before or after), A to
+## press or switch it (a choice: its list opens, up and
 ## down move through it, A takes one; a number: its pad opens to type it), B back out of a list or the pad, else to
 ## shut the panel, the bumpers to the tab before or after (ui.gd's nav(); its table still shows each control live).
 ##

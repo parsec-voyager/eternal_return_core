@@ -257,7 +257,7 @@ func run() -> void:
 	var sliders: Array = [main.ui.pages[main.ui.current_tab()]]
 	while not sliders.is_empty() and slider == null:
 		var node: Node = sliders.pop_front()
-		if node is LineEdit and (node as Control).is_visible_in_tree() and node.has_meta("pad") and node.has_meta("nudge"):
+		if node is LineEdit and (node as Control).is_visible_in_tree() and node.has_meta("pad"):
 			slider = node
 		sliders.append_array(node.get_children())
 	if slider != null:

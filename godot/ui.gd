@@ -544,11 +544,11 @@ var page_scroll: ScrollContainer
 
 ## The panel worked by a controller that flies (gamepad.gd: a gamepad's d-pad or left stick and buttons, a radio's
 ## two sticks and its click; on the screen and in the headset, where the panel's viewport gets no controller events of
-## its own). The sticks only move: "up", "down", "left" and "right" go to the nearest thing that way, whatever it is
-## (a setting, a map's card, a tab, Pause, the X: nothing is out of reach), but on a number left and right change its
-## number, a fiftieth of its travel a step. "press" does what the thing is for: a switch flipped, a button pressed, a
-## tab shown, a choice's next one taken, a number's pad opened (the number pad's keys are moved between and pressed the
-## same way while it's open). "tab_prev" and "tab_next" go to the tab before or after. What it's on is marked
+## its own). The sticks only move, and change nothing: "up" and "down" go to the nearest thing that way, whatever it
+## is (a setting, a map's card, a tab, Pause, the X: nothing is out of reach); "left" and "right" to the thing beside
+## it in its row where there is one (a map's card, a tab's button), else to the tab before or after. "press" does
+## what the thing is for: a switch flipped, a button pressed, a tab shown, a choice's list opened, a number's pad
+## opened (the number pad's keys are moved between and pressed the same way while it's open). "tab_prev" and "tab_next" go to the tab before or after. What it's on is marked
 ## (nav_mark) and scrolled into view. repeat: a held stick's further steps (a press isn't one).
 func nav(action: String, repeat := false) -> void:
 	if not is_open:
@@ -591,9 +591,14 @@ func nav(action: String, repeat := false) -> void:
 		if not repeat:
 			nav_press(at)
 		return
-	if at.has_meta("nudge") and action in ["left", "right"]:
-		# A number: a step down or up (number_row()'s: a fiftieth of its usual range)
-		at.get_meta("nudge").call(-1 if action == "left" else 1)
+	if action in ["left", "right"]:
+		# Left and right change nothing: to the thing beside it in its row where there is one (a map's card, a
+		# vector's next number, the pad's keys), else to the tab before or after, one a push (not while it's held)
+		var beside := nav_neighbor(at, action, within)
+		if beside != null:
+			nav_to(beside)
+		elif within == panel and not repeat:
+			go_to_tab(current_tab() + (-1 if action == "left" else 1), true, false)
 		return
 	nav_to(nav_neighbor(at, action, within))
 
@@ -993,7 +998,7 @@ const UNITS := {"LENGTH": " m", "AREA": " m²", "MASS": " kg", "ACCELERATION": "
 
 ## A number's row: its name, and the number itself, which is what's changed: clicked and typed over on the screen (or
 ## its arrows; a headset's click opens the number pad, which has no keys), a controller's press on it opens the pad,
-## its left and right nudge it (a fiftieth of its usual range a step). No slider: one's ends were only a number's
+## (its left and right go to the tab before or after, as on any setting). No slider: one's ends were only a number's
 ## usual range (or four times its default where it has none: a Zoom Factor's slider ended at 8, which is no limit),
 ## and read as its limits. A number with real limits can't be typed past them. An angle is shown in degrees and a
 ## percentage with its sign, as Blender shows them. Returns what shows a value.
@@ -1008,7 +1013,7 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent
 	var edit: LineEdit
 	var spin: SpinBox
 	if logarithmic:
-		# Its exact value as text (1e-06 to 3.3e+07 is no range for a spin box's steps), nudged in powers of ten
+		# Its exact value as text (1e-06 to 3.3e+07 is no range for a spin box's steps)
 		edit = LineEdit.new()
 		edit.custom_minimum_size.x = 110
 		edit.alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -1021,10 +1026,6 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent
 			if edit.text.is_valid_float():
 				send.call(edit.text.to_float()))
 		pad_on(edit, title, func(typed: float) -> void: send.call(typed))
-		var decades: float = (log(maxf(float(high), 1e-30)) - log(maxf(float(low), 1e-30))) / log(10.0)
-		edit.set_meta("nudge", func(way: int) -> void:
-			if edit.text.is_valid_float() and edit.text.to_float() > 0.0:
-				send.call(edit.text.to_float() * pow(10.0, way * decades / 50.0)))
 		row.add_child(edit)
 	else:
 		spin = SpinBox.new()
@@ -1041,8 +1042,6 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent
 		spin.value_changed.connect(func(v: float) -> void: send.call(v / factor))
 		edit = spin.get_line_edit()
 		pad_on(edit, title, func(typed: float) -> void: spin.value = typed)
-		var nudge: float = maxf(spin.step, roundf((float(high) - float(low)) * factor / 50.0 / spin.step) * spin.step)
-		edit.set_meta("nudge", func(way: int) -> void: spin.value += way * nudge)
 		row.add_child(spin)
 	return func(value: Variant) -> void:
 		if logarithmic:

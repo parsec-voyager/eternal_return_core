@@ -147,7 +147,7 @@ func run() -> void:
 		stack.append_array(node.get_children())
 		if choice == null and node is OptionButton and node.is_visible_in_tree() and node.item_count > 1:
 			choice = node
-		if slider == null and node is LineEdit and node.is_visible_in_tree() and node.has_meta("pad") and node.has_meta("nudge"):
+		if slider == null and node is LineEdit and node.is_visible_in_tree() and node.has_meta("pad"):
 			slider = node
 	if choice != null:
 		var was := choice.selected
@@ -171,14 +171,25 @@ func run() -> void:
 		choice.item_selected.emit(was)
 	else:
 		check("a choice on this tab to try", false)
-	# A number: the d-pad right nudges it up, A on it opens the pad to type it; B leaves it
+	# A number: the d-pad's left and right leave it as it is and go to the tab after and back; A on it opens the pad
+	# to type it; B leaves it
 	if slider != null:
 		ui.nav_to(slider)
 		var number: String = slider.text
+		var tab: int = ui.current_tab()
 		await tap(JOY_BUTTON_DPAD_RIGHT)
-		check("the d-pad right on a number: a step up", slider.text.to_float() > number.to_float(), [number, slider.text])
+		check("the d-pad right on a number: the next tab, the number as it was", ui.current_tab() == posmod(tab + 1, ui.tab_buttons.size()) and slider.text == number,
+			[tab, ui.current_tab(), number, slider.text])
 		await tap(JOY_BUTTON_DPAD_LEFT)
-		check("left: back down", is_equal_approx(slider.text.to_float(), number.to_float()), [number, slider.text])
+		check("left: the tab it came from", ui.current_tab() == tab, [tab, ui.current_tab()])
+		press(JOY_BUTTON_DPAD_RIGHT, true)
+		await wait(1.2)
+		press(JOY_BUTTON_DPAD_RIGHT, false)
+		await wait(0.2)
+		check("right held: one tab on, no more", ui.current_tab() == posmod(tab + 1, ui.tab_buttons.size()), [tab, ui.current_tab()])
+		ui.go_to_tab(tab, false, false)
+		ui.nav_to(slider)
+		await wait(0.2)
 		await tap(JOY_BUTTON_A)
 		check("A on a number: the number pad opens", ui.pad.visible, ui.pad.visible)
 		await tap(JOY_BUTTON_B)
@@ -198,10 +209,6 @@ func run() -> void:
 		await tap(JOY_BUTTON_DPAD_DOWN)
 	check("the d-pad reaches a number on a tab of numbers", reached != null, view.gui_get_focus_owner())
 	if reached != null:
-		var before: float = (reached.get_parent() as SpinBox).value
-		await tap(JOY_BUTTON_DPAD_RIGHT)
-		check("right on it: a step up", (reached.get_parent() as SpinBox).value > before, [before, (reached.get_parent() as SpinBox).value])
-		await tap(JOY_BUTTON_DPAD_LEFT)
 		await tap(JOY_BUTTON_A)
 		check("A on it: the number pad opens", ui.pad.visible, ui.pad.visible)
 		await tap(JOY_BUTTON_B)
