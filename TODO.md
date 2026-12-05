@@ -76,6 +76,10 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   gimbals of the HUD, the right way up, and the panel worked the gamepad's way (Start, the left stick or D-pad, A,
   B). They went by a radio's axis order (the user's, 5 December: "the gamepad gimbal axes are wrong, in the hud
   and also when navigating the ui"). `tests/pad_by_axes.gd`. To hear: that it's right now, and the radio as it was.
+- [x] The gamepad (the user's, 5 December): its d-pad moves the panel a step a press (it went two); its throttle is
+  thirds of the full 100 newtons (33 by the bumper, 67 with a trigger, 100 with both), not of the map's Maximum
+  Thrust, which the panel hides while a gamepad flies; a missing Spectators' View setting no longer throws in its
+  frame. `tests/pad_switches.gd`. The Quest's controllers' throttle is still thirds of Maximum Thrust (not asked).
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
