@@ -1069,6 +1069,13 @@ impl Tileset {
         (velocity, turning)
     }
 
+    /// The view's motion forgotten: its next selection made as if it were still. A host's view jumped (a follower given
+    /// a state from a standing start, or after states were lost): measured across the jump, the motion was a flight of
+    /// the jump's length in a frame, and the selections till it died down loaded none of the detail it smeared.
+    pub fn forget_motion(&mut self) {
+        self.motion = None;
+    }
+
     /// The view's latest selection, every frame. A new one is made once the camera has moved SELECT_MOVE of
     /// `nearest` (its distance to the ground, meters) or turned SELECT_TURN since the last, or tiles came or went
     /// (then at most every SELECT_INTERVAL). Each new selection's loads are requested here, and what's not needed any

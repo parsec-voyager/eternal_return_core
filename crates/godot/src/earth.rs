@@ -16,8 +16,11 @@
 //!
 //! Google's key: the environment's GOOGLE_MAPS_API_KEY, else ~/.config/eternal_return/google_maps_key, else
 //! user://google_maps_key (the headset's: pushed there by hand, never in the project). It's never printed.
+//!
+//! A follower (the spectator view) takes a pilot's pose each frame (flight_state(), follow()) and flies nothing; it
+//! streams its own tiles round it.
 
-use crate::drone::{Drone, godot_axes, map_axes, overrides};
+use crate::drone::{self, DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::map::{Configs, Live, configs, field, floats};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_earth::content::Content;
@@ -136,6 +139,9 @@ pub struct ErEarth {
     /// The host's Detail (main.gd's, a share of 1): the tiles' error that much coarser
     detail: f64,
     drone: Drone,
+    /// Whether the Earth follows a pilot's flight (follow(): the spectator view): the drone's pose is the pilot's,
+    /// nothing flies it here and a click selects nothing; the tiles are this host's, streamed at its own Tile Error
+    following: bool,
     /// How far the lens clip reaches over its clip start (its corners' distance: the view's tangents)
     corner: f64,
     /// The view's pixels per unit of its tangent (the screen-space error's scale), and the error the tiles are selected
@@ -244,6 +250,7 @@ impl INode3D for ErEarth {
             host_clip_start: None,
             detail: 1.0,
             drone: Drone::default(),
+            following: false,
             corner: 2.3,
             pixels: 800.0,
             eyes: [0.0; 3],
@@ -677,14 +684,37 @@ impl ErEarth {
     }
 
     /// A frame of dt: the valley level followed, then the drone flown by the raw axes and the keyboard's overrides
-    /// (Drone::frame()) over the tiles' ground
+    /// (Drone::frame()) over the tiles' ground; a follower's, nothing
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
+        if self.following {
+            return;
+        }
         let (Ok(flight), Some(tiles)) = (self.live.flight.as_ref(), self.tiles.as_mut()) else { return };
         self.ground.follow_base(tiles, self.drone.pose.position);
         let clip_reach = self.drone.features.clip_start * self.corner;
         let mut around =
             Around { tiles, ground: &mut self.ground, clip_reach, selection: self.selection, by_surface: self.by_surface };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
+    }
+
+    /// follow(), its errors as text
+    fn follow_state(&mut self, text: &str) -> Result<(), String> {
+        let state = drone::read_state(text, "earth", &self.name)?;
+        // Where the last state had the drone (in the same world: the Earth's never changes)
+        let was = self.following.then(|| self.drone.shown().position);
+        self.drone.follow(state.get("drone").ok_or("no drone")?)?;
+        self.following = true;
+        // A jump (the first state followed, one from a standing start, or states lost or late: the drone more than
+        // DRONE_HEIGHT of its meters from where the last state had it): the view's motion forgotten, by which the
+        // tiles' selection leaves out the detail it smears. Measured across the jump, it was a flight of the jump's
+        // length in a frame, and the selections till it had died down loaded nothing finer than what was in already.
+        let shown = self.drone.shown();
+        if !was.is_some_and(|p| length(sub(shown.position, p)) <= DRONE_HEIGHT * shown.scale)
+            && let Some(tiles) = self.tiles.as_mut()
+        {
+            tiles.forget_motion();
+        }
+        Ok(())
     }
 }
 
@@ -699,13 +729,39 @@ impl ErEarth {
     /// Free flight: the camera moved by delta (Godot's axes, meters), then a frame of dt with the controls at rest
     #[func]
     fn fly(&mut self, delta: Vector3, dt: f64) {
+        if self.following {
+            return;
+        }
         self.drone.moved(map_axes(delta));
         self.fly_frame(&[], &BTreeMap::new(), dt);
     }
 
-    /// The click pressed: the Earth is all there is to select, its scaling config applied again
+    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()). The
+    /// Earth's world never changes (null: ECEF meters, nothing loops) and it's always selected: the pose is all. What
+    /// else the frame is drawn by is the follower's own: its tiles, streamed at its own Tile Error and Detail, and the
+    /// air's uniforms, worked out from its camera (the pose) and its own eyes; Scale By, the valley level and the floor
+    /// only change how the pilot flies.
+    #[func]
+    fn flight_state(&self) -> GString {
+        GString::from(drone::flight_state("earth", &self.name, &self.drone, Value::Null, Some(&self.name)).as_str())
+    }
+
+    /// The Earth made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
+    /// else what's wrong with it. The drone held at the pilot's pose (drone::Drone::follow()); from then on nothing
+    /// flies it here. The tiles stream round it as ever, at this host's own Tile Error, the view's motion forgotten at
+    /// a jump.
+    #[func]
+    fn follow(&mut self, state: GString) -> GString {
+        GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
+    }
+
+    /// The click pressed: the Earth is all there is to select, its scaling config applied again. A follower's
+    /// selection is its pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
+        if self.following {
+            return;
+        }
         if let Some(config) = self.config.clone() {
             self.live.apply_config(&config);
         }
@@ -1030,6 +1086,12 @@ impl ErEarth {
             Some(tiles) => self.ground.surface_distance(tiles, at).unwrap_or(f64::NAN),
             None => f64::NAN,
         }
+    }
+
+    /// How many tiles the latest selection shows (a test's measure)
+    #[func]
+    fn tiles_shown(&self) -> i64 {
+        self.visible.len() as i64
     }
 
     /// Whether the latest selection covers the view and wants nothing more loaded
