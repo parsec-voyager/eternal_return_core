@@ -69,7 +69,9 @@ fn constants(c: &Value) -> BuildConstants {
 
 /// The recorded builds on the smooth Darb torus (built_smooth_darb.json), on a cold chart given ahead: the bars'
 /// count, sizes and codes the Python's, in a handful of asks
+// (held to a Mac's recorded build bar for bar, as tests/built.rs's are: see that file's head)
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "held to a Mac's recorded numbers to the bar: see tests/built.rs")]
 fn the_recorded_builds_on_a_cold_chart_given_ahead_are_pythons_in_a_few_asks() {
     let map = sub_map(NAME);
     let (made, supplier) = cold(&map.data);

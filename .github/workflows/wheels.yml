@@ -62,7 +62,9 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Rust tests
-        run: cargo test --release
+        # (every test file run whatever fails: one that fails first on a platform otherwise hides the rest, as the
+        # level's build tests hid cold_chart's behind them for two days)
+        run: cargo test --release --no-fail-fast
 
       - name: Python reference tests
         run: ERC_IMPL=reference python -I python/tests/test_vectors.py
