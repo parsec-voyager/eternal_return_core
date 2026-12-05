@@ -41,10 +41,14 @@
 //! frames' pieces are lit), and the timing of builds (Blender builds a level within the tick that wants it; here a
 //! worker does and it lands a frame or two later, the level held as it was meanwhile, as far as margin cells of flight
 //! allow).
+//!
+//! A follower (the spectator view: flight_state(), follow()) is in its pilot's world, the anchor exactly, with the
+//! drone at the pilot's pose; it neither loops nor recenters on its own, never makes digits up, and builds its levels
+//! round that drone, relabeling what it built as the pilot's loops and recenters relabel the world.
 
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
 use crate::map::{Configs, Live, Sky, configs, field, floats};
-use dashu::base::BitTest;
+use dashu::base::{BitTest, DivRemEuclid};
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 use eternal_return_core::features::{Surroundings, Target};
@@ -74,6 +78,10 @@ const MOST_LOOPS: usize = 64;
 const PALETTE: usize = 64;
 /// Floats an instance of a level's MultiMesh: its transform (3 x 4) and its custom data
 const INSTANCE_FLOATS: usize = 16;
+/// A follower's drone further than so many steps from where the last state had it (relabeled into this one's world)
+/// has jumped: a recenter keeps the drone within half a step of the map's origin and a frame's flight is a sliver of
+/// that, while a world placed wrong (made-up digits taken for a recenter's steps) is a step off at least
+const JUMP_STEPS: f64 = 0.5;
 /// A level's cells that may show their middle while it's held, in its cells from its frame past r_out: the eye is within
 /// one of its frame's cells when it's built (1.7 cells), and is built again once it's margin cells from it, which lands
 /// a frame or two later; twice the margin and 2 more leaves room for that. Every cell runs its shapes' vertices every
@@ -263,6 +271,11 @@ impl Builder {
         std::mem::take(&mut self.shared.0.lock().expect("the queue's lock").done)
     }
 
+    /// The builds waiting let go (a follower's jump: of a world it has left); those under way land and are dropped
+    fn forget(&self) {
+        self.shared.0.lock().expect("the queue's lock").jobs.clear();
+    }
+
     /// (waiting, under way)
     fn load(&self) -> (usize, usize) {
         let queue = self.shared.0.lock().expect("the queue's lock");
@@ -361,6 +374,12 @@ pub struct ErFractal {
     /// The lattice with the anchor as it is, and the highest digit made up so far
     lat: Option<Lattice>,
     horizon: Option<i64>,
+    /// The anchor's text (engine::anchor_text()), kept as the anchor moves: flight_state()'s world, and what follow()
+    /// tells the pilot's world from
+    anchor_text: String,
+    /// Whether the map follows a pilot's flight (follow(): the spectator view): its worlds and the drone's pose are the
+    /// pilot's, nothing flies the drone here, and the world neither loops nor recenters on its own
+    following: bool,
     /// The levels the add-on's pool holds at once, and the geometry nodes' Reach (the drone's sizes) and Accent
     pool: usize,
     reach: f64,
@@ -418,6 +437,8 @@ impl INode3D for ErFractal {
             fractal: None,
             lat: None,
             horizon: None,
+            anchor_text: String::new(),
+            following: false,
             pool: 16,
             reach: f64::INFINITY,
             measures: Measures::default(),
@@ -557,6 +578,7 @@ impl ErFractal {
             self.pool
         );
         self.builder = Some(Builder::new(fractal.clone()));
+        self.anchor_text = engine::anchor_text(&anchor);
         self.lat = Some(Lattice::new(fractal.clone(), anchor));
         self.fractal = Some(fractal);
         (self.root, self.meshes, self.material) = (Some(root), Some(meshes), Some(material));
@@ -586,6 +608,7 @@ impl ErFractal {
     /// The lattice with the anchor moved (by a loop, a recenter, made-up digits)
     fn move_anchor(&mut self, anchor: [IBig; 3]) {
         if let Some(lat) = self.lat.as_ref() {
+            self.anchor_text = engine::anchor_text(&anchor);
             self.lat = Some(lat.moved(anchor));
         }
     }
@@ -628,8 +651,12 @@ impl ErFractal {
         (factor > 1.0 && low > 0.0 && high > low).then_some((factor, low, high))
     }
 
-    /// The world kept about the drone (see the module's docs): the loops the drone's scale calls for, then a recenter
+    /// The world kept about the drone (see the module's docs): the loops the drone's scale calls for, then a recenter. A
+    /// follower's world is its pilot's alone: it neither loops nor recenters on its own.
     fn keep_world(&mut self) {
+        if self.following {
+            return;
+        }
         let Some(fractal) = self.fractal.clone() else { return };
         if let Some((factor, low, high)) = self.loop_settings() {
             for _ in 0..MOST_LOOPS {
@@ -841,6 +868,117 @@ impl ErFractal {
         }
     }
 
+    /// Into a pilot's world (a follower's: its anchor and its loops, flight_state()'s), the pilot's drone in it
+    /// already: with relabel (the last state's world this one's), what's built and asked relabeled as the pilot's loops
+    /// and recenters between the two relabeled its own (relabel_to()); the loops counted, and the pilot's anchor taken,
+    /// the digits it made up climbing among them. The placing: where the world before is in this one (its origin, how
+    /// many times bigger its units are here), None where it isn't relabeled: the first state, or one so many loops off
+    /// that nothing held would stay in the levels' range (a jump: follow_state() lets go of everything built).
+    fn enter_world(&mut self, fractal: &Fractal, anchor: [IBig; 3], loops: i64, relabel: bool) -> Option<(V3, f64)> {
+        let power = loops - self.loops();
+        let placing = if relabel && power.abs() <= self.pool as i64 + 1 {
+            self.relabel_to(fractal, &anchor, power)
+        } else {
+            None
+        };
+        if power > 0 {
+            self.dives += power as u64;
+        } else {
+            self.climbs += power.unsigned_abs();
+        }
+        self.move_anchor(anchor);
+        placing
+    }
+
+    /// What's built relabeled from the world now to one power loops away with that anchor (enter_world()'s): a loop by
+    /// factor^power with the anchor as it is (endless.scale_anchor()'s without its made-up digits: climbing, the
+    /// remainder moves everything, as it moves the drone), then a recenter by the steps left, which the pilot's loops
+    /// and recenters between the two come to in whatever order they came (a recenter before a loop is one scaled by
+    /// it after: exact either way). The steps left are the anchors' difference below the place the random digits are
+    /// made up from (the random settings' "from"; all of it without them), the nearest either way round: a recenter's
+    /// are a few steps, and every digit made up climbing is at that place or above (choose_digit(): from "from" to
+    /// "to"), which changes nothing in view and relabels nothing for the pilot either. The placing, or None (nothing
+    /// relabeled) if the steps are past an i64.
+    fn relabel_to(&mut self, fractal: &Fractal, anchor: &[IBig; 3], power: i64) -> Option<(V3, f64)> {
+        let before = self.lat.as_ref()?.anchor.clone();
+        let f = IBig::from(fractal.factor);
+        let (scaled, remainder): ([IBig; 3], V3) = if power >= 0 {
+            let k = f.pow(power as usize);
+            (before.clone().map(|a| a * &k), [0.0; 3])
+        } else {
+            let divisor = f.pow(power.unsigned_abs() as usize);
+            let split = before.clone().map(|a| a.div_rem_euclid(divisor.clone()));
+            let d = RBig::from(divisor);
+            let remainder = std::array::from_fn(|k| {
+                engine::float(&(RBig::from(IBig::from(split[k].1.clone())) * &fractal.step / &d))
+            });
+            (split.map(|(q, _)| q), remainder)
+        };
+        let below = fractal.random.as_ref().map(|random| f.pow(random.from.max(0) as usize));
+        let mut steps = [0i64; 3];
+        for k in 0..3 {
+            let mut d = &anchor[k] - &scaled[k];
+            if let Some(below) = below.as_ref() {
+                let r = IBig::from(d.div_rem_euclid(below.clone()).1);
+                d = if IBig::from(2u8) * &r > *below { r - below } else { r };
+            }
+            steps[k] = i64::try_from(&d).ok()?;
+        }
+        if power != 0 {
+            self.relabel(Change::Loop { power, before });
+            self.measures.looped((fractal.factor as f64).powi(power as i32));
+        }
+        if steps != [0; 3] {
+            self.relabel(Change::Recenter(steps));
+        }
+        let (scale, step) = ((fractal.factor as f64).powi(power as i32), fractal.step_value);
+        Some(([0, 1, 2].map(|k| remainder[k] - steps[k] as f64 * step), scale))
+    }
+
+    /// Everything built let go (a follower's jump: its world not placed from the last, or placed wrong): the levels
+    /// held hidden and their nodes kept for others, the builds asked forgotten (landing, they're dropped: land()) and
+    /// those still waiting taken off the queue, the world's changes with them, and the last distance found
+    fn forget_built(&mut self) {
+        for (_, mut held) in std::mem::take(&mut self.levels) {
+            for node in held.nodes.iter_mut() {
+                node.set_visible(false);
+            }
+            self.free.push(held.nodes);
+        }
+        self.asked.clear();
+        self.changes_dropped += self.changes.len();
+        self.changes.clear();
+        if let Some(builder) = self.builder.as_ref() {
+            builder.forget();
+        }
+        self.measures = Measures::default();
+    }
+
+    /// follow(), its errors as text
+    fn follow_state(&mut self, text: &str) -> Result<(), String> {
+        let Some(fractal) = self.fractal.clone() else { return Err("no map loaded".into()) };
+        let state = crate::drone::read_state(text, "fractal", &self.name)?;
+        let world = state.get("world").ok_or("no world")?;
+        let anchor = world.get("anchor").and_then(Value::as_str).ok_or("no anchor's text")?;
+        let loops = world.get("loops").and_then(Value::as_i64).ok_or("no loops")?;
+        // Where the last state had the drone, in the world of this one
+        let mut was = self.following.then(|| self.drone.shown().position);
+        if anchor != self.anchor_text || loops != self.loops() {
+            let parsed = engine::parse_anchor(anchor).ok_or_else(|| format!("an anchor {anchor} unread"))?;
+            let placing = self.enter_world(&fractal, parsed, loops, self.following);
+            was = was.zip(placing).map(|(p, (offset, scale))| [0, 1, 2].map(|k| offset[k] + scale * p[k]));
+        }
+        self.drone.follow(state.get("drone").ok_or("no drone")?)?;
+        // A jump (the first state followed, one from a standing start, states lost or late, or a world that couldn't
+        // be placed from the last: the drone more than JUMP_STEPS from where the last state had it): everything built
+        // let go, built again round the pilot's drone. Placed wrong, what was built would be drawn where it isn't.
+        let shown = self.drone.shown().position;
+        if !was.is_some_and(|p| engine::norm([0, 1, 2].map(|k| shown[k] - p[k])) <= JUMP_STEPS * fractal.step_value) {
+            self.forget_built();
+        }
+        self.following = true;
+        Ok(())
+    }
 }
 
 /// A cell's shape as a mesh, in cell units: its faces, each fanned into triangles with its own normal, its tint as its
@@ -902,7 +1040,7 @@ impl ErFractal {
     /// The drone flown for dt by the controller's raw axes and the keyboard's overrides (ErSurfaceMap.fly_controls())
     #[func]
     fn fly_controls(&mut self, axes: PackedFloat64Array, keys: VarDictionary, dt: f64) {
-        if !self.frozen {
+        if !self.frozen && !self.following {
             self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
         }
     }
@@ -910,10 +1048,39 @@ impl ErFractal {
     /// Free flight: the camera moved by delta (Godot's axes, map units), then a frame of dt with the controls at rest
     #[func]
     fn fly(&mut self, delta: Vector3, dt: f64) {
-        if !self.frozen {
+        if !self.frozen && !self.following {
             self.drone.moved(map_axes(delta));
             self.fly_frame(&[], &BTreeMap::new(), dt);
         }
+    }
+
+    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()), the
+    /// fractal always selected, its world the anchor's exact text and the loops so far. The anchor is all the cells
+    /// drawn are: where the map's origin is in the lattice, with every digit the flight has made up climbing
+    /// (fractal.choose_digit(): random, so a follower making its own would draw another fractal), at the places from
+    /// the random settings' "from" to their "to" (and a background's above) of the world as it's labeled now. A climb
+    /// drops a digit at the bottom for each it makes up there, so climbing never grows it; a dive adds one a loop, the
+    /// drone's place in the fractal to that depth, as a sphere's anchor grows. The loops say how its levels are
+    /// labeled, which the anchor alone doesn't (an anchor of 0 is the same through any loop): a follower relabels what
+    /// it built by them. Left out: the horizon, which says only where digits are made up next, which a follower never
+    /// does, and the levels held, which a follower picks itself from the drone's pose and clip as the pilot does.
+    #[func]
+    fn flight_state(&self) -> GString {
+        if self.lat.is_none() {
+            return GString::new();
+        }
+        let world = serde_json::json!({"anchor": self.anchor_text, "loops": self.loops()});
+        GString::from(crate::drone::flight_state("fractal", &self.name, &self.drone, world, Some(&self.name)).as_str())
+    }
+
+    /// The map made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
+    /// else what's wrong with it. In the pilot's world (the levels held and asked relabeled into it as the pilot's loops
+    /// and recenters relabel its own: enter_world()), the drone held at the pilot's pose (drone::Drone::follow()); from
+    /// then on nothing flies the drone here, and the world changes only by the pilot's. A jump lets go of what was
+    /// built. The levels are refreshed as ever round the drone.
+    #[func]
+    fn follow(&mut self, state: GString) -> GString {
+        GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
     }
 
     /// Right before a frame is drawn (the rendering server's frame_pre_draw), once every node has moved the view's
@@ -941,9 +1108,13 @@ impl ErFractal {
         self.keep_world();
     }
 
-    /// The click pressed: the fractal is all there is to select, its scaling config applied again
+    /// The click pressed: the fractal is all there is to select, its scaling config applied again; a follower's,
+    /// nothing (its flight is its pilot's: follow())
     #[func]
     fn select_center(&mut self) {
+        if self.following {
+            return;
+        }
         if let Some(config) = self.config.clone() {
             self.live.apply_config(&config);
         }
