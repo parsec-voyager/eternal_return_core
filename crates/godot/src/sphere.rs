@@ -78,14 +78,21 @@
 //! Left out, in the add-on: 3D tiles. The fog is the screen's (fog.gdshader, from the sphere's depth) and the
 //! headset's (fog.gdshaderinc), the add-on's fog rows unset.
 //!
+//! The sphere is selected as a surface map's floor is (map::Selection): a click whose ray meets the sphere within the
+//! clip end selects it, one at the sky lets go of it, and so does letting go of the click with Auto Deselect; let go,
+//! nothing is measured (no auto scale, tidal lock, gravity toward it or horizon level with it) and the drone flies free
+//! at its size, still held over the sphere (Around's floor). The world's loops and recenters go on either way: they're
+//! by the drone's height, not its scale, and relabel the world without moving the drone, so a drone let go that flies
+//! down to the sphere, or is shrunk there by the scale control, still keeps its numbers near 1.
+//!
 //! A follower (the spectator view: flight_state(), follow()) is in its pilot's world, the world's exact text, with the
-//! drone at the pilot's pose; it neither loops nor recenters on its own, and draws the floor and builds the frames round
-//! that drone at this host's own resolution and Detail.
+//! drone at the pilot's pose and the sphere selected as the pilot's is; it neither loops nor recenters on its own, and
+//! draws the floor and builds the frames round that drone at this host's own resolution and Detail.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::frames::{self, Frames, FramesMap, Lattice, SphereKept};
 use crate::low_pass::{self, AutoResolution};
-use crate::map::{Configs, Live, Sky, configs, field, floats};
+use crate::map::{Live, Selection, Sky, configs, field, floats, ray_meets};
 use crate::planet::{self, Planet};
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
@@ -757,8 +764,8 @@ pub struct ErSphere {
     /// The view the planet was last drawn for: the world's text, the camera (map units) and the first eye's rays (map
     /// axes, by columns)
     planet_drawn: Option<(String, V3, [[f64; 3]; 3])>,
-    config: Option<Value>,
-    config_frame: Configs,
+    /// Whether the sphere is selected, and the configs a click and letting go of it apply
+    selected: Selection,
     live: Live,
     host_clip_start: Option<f64>,
     drone: Drone,
@@ -773,18 +780,22 @@ pub struct ErSphere {
     base: Base<Node3D>,
 }
 
-/// What the drone flies over, for the core's features: the sphere
+/// What the drone flies over, for the core's features: the sphere, and whether it's selected
 struct Around<'a> {
     world: &'a Globe,
     /// How near the sphere the drone may come (map units)
     keep: f64,
+    selected: bool,
 }
 
 impl Surroundings for Around<'_> {
-    /// The sphere from p: its point straight below, which auto scale measures to (surface_only), and its center, which
-    /// zoom and orbit scale and turn about, as the add-on's surface_vector() and center_vector() (the point below past
-    /// float32's range)
+    /// The sphere from p, while it's selected (let go, nothing): its point straight below, which auto scale measures
+    /// to (surface_only), and its center, which zoom and orbit scale and turn about, as the add-on's surface_vector()
+    /// and center_vector() (the point below past float32's range)
     fn measure(&mut self, p: V3) -> Option<Target> {
+        if !self.selected {
+            return None;
+        }
         let below = point_below(self.world, p)?;
         Some(Target {
             origin: center(self.world).unwrap_or(below),
@@ -802,8 +813,8 @@ impl Surroundings for Around<'_> {
         (s > 0.0 && e <= 0.0).then_some((s, e))
     }
 
-    /// The drone no lower than keep over the sphere: kept off a point straight under it, as far under the sphere as
-    /// twice its height and keep, by that much and keep (the sphere flat there, at the drone's size)
+    /// The drone no lower than keep over the sphere, selected or not: kept off a point straight under it, as far under
+    /// the sphere as twice its height and keep, by that much and keep (the sphere flat there, at the drone's size)
     fn floor(&mut self, p: V3) -> Option<(V3, f64)> {
         let (h, d) = (self.world.height(p), self.world.down(p));
         let under = 2.0 * h.abs() + self.keep;
@@ -849,8 +860,7 @@ impl INode3D for ErSphere {
             planet_bias: PLANET_LEVEL_BIAS,
             planet_under: (false, 0),
             planet_drawn: None,
-            config: None,
-            config_frame: configs(None),
+            selected: Selection::new(&Value::Null),
             live: Live::none(),
             host_clip_start: None,
             drone: Drone::default(),
@@ -924,8 +934,8 @@ impl ErSphere {
                 (self.resolution, self.auto_resolution) = (Some(share), Some(false));
             }
         }
-        self.config = data.get("config").filter(|c| c.is_object()).cloned();
-        self.config_frame = configs(data.get("configs"));
+        // (selected, as its flight was exported)
+        self.selected = Selection::new(&data);
         let scene = data.get("scene").filter(|s| s.is_object()).cloned();
         // (the sphere's loops are its world's: the scene's loop stays off)
         self.live =
@@ -1422,10 +1432,16 @@ impl ErSphere {
         quad.set_visible(true);
     }
 
-    /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (Drone::frame()) over the sphere
+    /// A frame of dt: Select Nearest's selection, then the drone flown by the raw axes and the keyboard's overrides
+    /// (Drone::frame()) over the sphere
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
+        if self.world.is_none() {
+            return;
+        }
+        self.selected.nearest(&mut self.live);
         let (Ok(flight), Some(world)) = (self.live.flight.as_ref(), self.world.as_ref()) else { return };
-        let mut around = Around { world, keep: self.drone.features.clip_start * CLIP_CORNER };
+        let keep = self.drone.features.clip_start * CLIP_CORNER;
+        let mut around = Around { world, keep, selected: self.selected.on };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 
@@ -1477,6 +1493,7 @@ impl ErSphere {
             }
         }
         self.following = true;
+        self.selected.follow(&mut self.live, &state);
         Ok(())
     }
 }
@@ -1502,23 +1519,25 @@ impl ErSphere {
 
     /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()), its
     /// world the world's text (exact: Globe::from_text() reads it back: N and the anchor, the icosahedron's with its
-    /// layout's name), the sphere always selected. Besides the pose and the world, what the frame draws differently by
-    /// is the clip end (the floor's plan, the frames' reach), which the drone's state has; the resolution, the tile pass,
-    /// the planet shown and the frames' Detail are each host's own.
+    /// layout's name), its selection the map's name while the sphere is selected. Besides the pose and the world, what
+    /// the frame draws differently by is the clip end (the floor's plan, the frames' reach), which the drone's state
+    /// has; the resolution, the tile pass, the planet shown and the frames' Detail are each host's own.
     #[func]
     fn flight_state(&self) -> GString {
         if self.world.is_none() {
             return GString::new();
         }
         let (name, world) = (self.name.as_str(), self.text.as_str().into());
-        GString::from(crate::drone::flight_state("sphere", name, &self.drone, world, Some(name)).as_str())
+        let selected = self.selected.name(name);
+        GString::from(crate::drone::flight_state("sphere", name, &self.drone, world, selected).as_str())
     }
 
     /// The map made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
     /// else what's wrong with it. In the pilot's world (entered as a loop or recenter enters one, everything built
-    /// carried through it: enter_world()), the drone held at the pilot's pose (drone::Drone::follow()); from then on
-    /// nothing flies the drone here and the world changes only by the pilot's. The floor's plan and the frames' tick
-    /// carry on as ever round it, at this host's own resolution and Detail.
+    /// carried through it: enter_world()), the drone held at the pilot's pose (drone::Drone::follow()), the sphere
+    /// selected as the pilot's is (its scaling config applied as a click applies it); from then on nothing flies the
+    /// drone here and the world changes only by the pilot's. The floor's plan and the frames' tick carry on as ever
+    /// round it, at this host's own resolution and Detail.
     #[func]
     fn follow(&mut self, state: GString) -> GString {
         GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
@@ -1696,25 +1715,33 @@ impl ErSphere {
         self.keep_world();
     }
 
-    /// The click pressed: the sphere is all there is to select, its scaling config applied again; a follower's,
-    /// nothing (its flight is its pilot's: follow())
+    /// The click pressed (the add-on's click()): the sphere selected if the view points at it (a ray from the camera,
+    /// sphere traced by the height over it, meets it within the clip end), its scaling config applied again; at the
+    /// sky, nothing selected. A follower's selection is its pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
+        let (Ok(flight), Some(world)) = (self.live.flight.as_ref(), self.world.as_ref()) else { return };
         if self.following {
             return;
         }
-        if let Some(config) = self.config.clone() {
-            self.live.apply_config(&config);
+        let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
+        let hit = ray_meets(from, way, self.drone.features.clip_end, |p| Some(world.height(p)));
+        self.selected.click(&mut self.live, hit);
+    }
+
+    /// The click let go (the add-on's click(), released): with Auto Deselect, the sphere let go and the scene's default
+    /// config applied; a follower's, nothing
+    #[func]
+    fn click_released(&mut self) {
+        if !self.following {
+            self.selected.release(&mut self.live);
         }
     }
 
-    /// The click let go: the sphere stays selected
-    #[func]
-    fn click_released(&mut self) {}
-
+    /// The selected object's name: the map's while the sphere is selected, else ""
     #[func]
     fn selected_name(&self) -> GString {
-        GString::from(self.name.as_str())
+        GString::from(self.selected.name(&self.name).unwrap_or_default())
     }
 
     /// The camera's horizontal field of view (degrees: the scene's lens), 0 if none
@@ -1832,7 +1859,8 @@ impl ErSphere {
         self.live.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features)).unwrap_or_default()
     }
 
-    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the point below
+    /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the point below, else with the sphere let
+    /// go the drone's gravity
     #[func]
     fn horizon_down(&self) -> Vector3 {
         self.horizon_down_from(Vector3::ZERO)
@@ -1846,10 +1874,8 @@ impl ErSphere {
         let e = map_axes(eyes);
         let c = self.drone.shown().position;
         let Some(below) = point_below(world, [c[0] + e[0], c[1] + e[1], c[2] + e[2]]) else { return Vector3::ZERO };
-        let origin = center(world).unwrap_or(below);
-        self.drone
-            .horizon_down(flight, &flight.features, Some((origin, Some(below))), e)
-            .map_or(Vector3::ZERO, godot_axes)
+        let target = self.selected.on.then(|| (center(world).unwrap_or(below), Some(below)));
+        self.drone.horizon_down(flight, &flight.features, target, e).map_or(Vector3::ZERO, godot_axes)
     }
 
     /// The drone's velocity (Godot's axes, drone meters a second): the HUD's velocity marker
