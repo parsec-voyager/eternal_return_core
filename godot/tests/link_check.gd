@@ -18,6 +18,11 @@ var last_count := -1
 var quiet := 0.0
 var delays := PackedFloat64Array()
 var maps := PackedStringArray()
+var before := Basis.IDENTITY
+var rates := PackedFloat64Array()
+const VIEWS_FROM := 5.0
+var since := 0.0
+var pictured := {}
 
 
 func _ready() -> void:
@@ -38,9 +43,30 @@ func _process(delta: float) -> void:
 		delays.append(link.delay)
 	elif link.received > 0:
 		quiet += delta
+	# How evenly the picture turns: the camera's turn each frame over the frame's time (degrees a second). A pilot
+	# turning at a steady rate (--sticks) should show as one here; states shown as they come stutter instead, the
+	# pilot's frames and these beating against each other.
+	var basis: Basis = main.camera.global_transform.basis.orthonormalized()
+	if link.received > 0 and quiet == 0.0 and delta > 0.0:
+		var turned := rad_to_deg((before.inverse() * basis).get_rotation_quaternion().get_angle())
+		if turned > 0.0 and turned < 90.0:
+			rates.append(turned / delta)
+	before = basis
 	var file: String = main.map_path.get_file()
 	if maps.is_empty() or maps[maps.size() - 1] != file:
 		maps.append(file)
+	# (--views: each of the spectator's views shown in turn from VIEWS_FROM s after the first state, a picture of each)
+	if "--views" in Args.user() and link.received > 0 and main.spectating != null:
+		since += delta
+		var at := int((since - VIEWS_FROM) / 2.0)
+		if since >= VIEWS_FROM and at < main.spectating.VIEWS.size():
+			var name: String = main.spectating.VIEWS[at]
+			if main.spectating.view != name:
+				main.spectating.show_view(name)
+			elif fmod(since - VIEWS_FROM, 2.0) > 1.5 and not pictured.has(name):
+				pictured[name] = true
+				get_viewport().get_texture().get_image().save_png(out.path_join("view_%s.png" % name))
+				print("LINK view %s pictured, %s, %d fps" % [name, str(get_viewport().get_visible_rect().size), Engine.get_frames_per_second()])
 	if int(clock) != said:
 		said = int(clock)
 		print("LINK t %d: %d packets, %d late, %d missed, delay %.1f ms, on %s, following: %s" % [
@@ -64,6 +90,21 @@ func finish(link: Node) -> void:
 		link.received, link.late, link.missed, 100.0 * share,
 		1000.0 * (delays[delays.size() / 2] if not delays.is_empty() else 0.0),
 		1000.0 * (delays[delays.size() - 1] if not delays.is_empty() else 0.0), " then ".join(maps)])
+	print("LINK over the air %d packets (%d first, last delay %.1f ms), down the cable %d (%d first, %.1f ms); delay least %.1f ms" % [
+		link.by_air[0], link.by_air[1], 1000.0 * link.by_air[2], link.by_cable[0], link.by_cable[1],
+		1000.0 * link.by_cable[2], 1000.0 * (delays[0] if not delays.is_empty() else 0.0)])
+	if rates.size() > 120:
+		# (the first second left out: the map loading)
+		var use := rates.slice(60)
+		var mean := 0.0
+		for rate in use:
+			mean += rate / use.size()
+		var spread := 0.0
+		for rate in use:
+			spread += (rate - mean) * (rate - mean) / use.size()
+		use.sort()
+		print("LINK turning %.1f degrees a second over %d frames: spread %.1f%% of it (a tenth of the frames under %.1f, a tenth over %.1f)" % [
+			mean, use.size(), 100.0 * sqrt(spread) / maxf(mean, 1e-9), use[use.size() / 10], use[use.size() * 9 / 10]])
 	var passed: bool = link.received > 0 and main.camera.follow_problem == "" and own == link.state
 	if own != link.state:
 		print("LINK the map's own state isn't the last one followed")

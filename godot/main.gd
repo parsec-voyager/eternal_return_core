@@ -69,6 +69,12 @@ var record: FileAccess
 ## a --spectator's, taking the pilot's states in (not a --replay-state's: its states are the file's)
 var link: Node
 var map_asked := ""
+## The spectator view while this run follows a pilot (spectator.gd), and the view a pilot asks its spectators for
+## (bindings.gd's Spectators' View button steps it)
+var spectating: Node
+var pilot_view := 0
+## A --test run (its window hidden: the spectator view leaves it so)
+var testing := false
 var recorded := 0.0
 var record_flushed := 0.0
 
@@ -91,6 +97,8 @@ func _ready() -> void:
 		# in, so a test hides the application (ErWindow: the extension hides it at its start too; here again, after
 		# Godot has finished coming forward). macOS doesn't draw a hidden window, and Godot then draws nothing and
 		# sleeps between frames: told of an output besides the window, it draws every frame all the same
+		if argument.begins_with("--test="):
+			testing = true
 		if argument.begins_with("--test=") and not Args.user().has("--show"):
 			DisplayServer.register_additional_output(self)
 			OS.low_processor_usage_mode_sleep_usec = 1
@@ -115,7 +123,6 @@ func _ready() -> void:
 		print("controller %d: %s" % [device, Input.get_joy_name(device)])
 	camera = Camera3D.new()
 	camera.set_script(load("res://fly.gd"))
-	start_link()
 	add_child(camera)
 	camera.make_current()
 	ui = CanvasLayer.new()
@@ -168,6 +175,7 @@ func _ready() -> void:
 	gamepad.set_script(load("res://gamepad.gd"))
 	add_child(gamepad)
 	gamepad.start(self)
+	apply_link()
 	# A test flight's --text: the text shown this run, the choice left as it was
 	if Args.user().has("--text"):
 		show_text(true)
@@ -225,6 +233,11 @@ func app_changed(id: String, value: Variant) -> void:
 			hud.show_fps = value
 		"fog":
 			show_fog()
+		"send_state", "spectator", "spectator_view", "spectator_fps", "spectator_fullscreen", "spectator_screen":
+			apply_link()
+		"quest_foveation":
+			if xr != null:
+				xr.foveate()
 
 
 ## The map at path flown from its start, in place of the one before
@@ -402,32 +415,74 @@ func _unhandled_input(event: InputEvent) -> void:
 		load_map(maps[(maps.find(map_path) + 1) % maps.size()])
 
 
-## The link, if this run sends its flight or follows one (the camera reads a spectator's: fly.gd's follow_frame())
-func start_link() -> void:
-	var sends := false
+## The link and the spectator view as the launch arguments and the panel have them now: a pilot that sends its flight
+## (--send-state, --send-state=<host> for a machine named outright, or the panel's Send to Spectators), a spectator
+## that follows one (--spectator or the panel's Follow a Pilot; --no-link: a spectator given its states by a test or a
+## file, tests/follow_check.gd's, which takes none in and keeps its window as it is). Following wins over sending.
+## Leaving the spectator view, the map is loaded again: its node has given its flight up for the pilot's.
+func apply_link() -> void:
 	var host := ""
 	var drop := 0.0
+	var sends: bool = ui.app("send_state")
+	var follows: bool = ui.app("spectator")
 	for argument in Args.user():
 		if argument == "--send-state" or argument.begins_with("--send-state="):
 			sends = true
 			host = argument.trim_prefix("--send-state").trim_prefix("=")
 		elif argument.begins_with("--link-drop="):
 			drop = float(argument.trim_prefix("--link-drop="))
-	# (--no-link: a spectator given its states by a test or a file, tests/follow_check.gd's, takes none in)
-	var follows := "--spectator" in Args.user() and not "--no-link" in Args.user()
-	if not sends and not follows:
-		return
-	link = Node.new()
-	link.set_script(load("res://link.gd"))
-	# (before the camera's frame: a spectator follows the state that came in this frame)
-	link.process_priority = -10
-	add_child(link)
-	if sends:
-		link.drop = drop
-		link.start_pilot(host)
-	else:
-		link.start_spectator()
-		camera.link = link
+		elif argument == "--spectator":
+			follows = true
+	if "--no-link" in Args.user() or xr != null:
+		follows = false
+	sends = sends and not follows
+	var has := 0 if link == null else 1 if link.pilot else 2
+	var wants := 2 if follows else 1 if sends else 0
+	if has != wants:
+		if link != null:
+			link.queue_free()
+			link = null
+		if spectating != null:
+			spectating.stop()
+			spectating = null
+		camera.link = null
+		if wants != 0:
+			link = Node.new()
+			link.set_script(load("res://link.gd"))
+			# (before the camera's frame: a spectator follows the state that came in this frame)
+			link.process_priority = -10
+			add_child(link)
+		if wants == 1:
+			link.drop = drop
+			link.start_pilot(host)
+		elif wants == 2:
+			link.start_spectator()
+			link.raw = "--link-raw" in Args.user()
+			link.loaded = map_path.get_file()
+			camera.link = link
+			camera.spectator = true
+			camera.following = ""
+			spectating = Node.new()
+			spectating.set_script(load("res://spectator.gd"))
+			add_child(spectating)
+			spectating.start(self)
+		if has == 2 and not "--spectator" in Args.user():
+			camera.spectator = false
+			camera.following = ""
+			load_map(map_path)
+	elif spectating != null:
+		spectating.settings()
+
+
+## A pilot's own line of each packet (link.gd): the view it asks its spectators for, and in the headset the head's
+## turn from the drone's camera (a quaternion), for the views that follow it
+func own_line() -> String:
+	var own := {"view": pilot_view}
+	if xr != null:
+		var turn: Quaternion = (camera.global_transform.basis.orthonormalized().inverse()
+			* xr.head.global_transform.basis.orthonormalized()).get_rotation_quaternion()
+		own["head"] = [turn.x, turn.y, turn.z, turn.w]
+	return JSON.stringify(own)
 
 
 func _process(delta: float) -> void:
@@ -439,7 +494,7 @@ func _process(delta: float) -> void:
 		# (the state's text as the map wrote it: its floats exact)
 		var state: String = map.flight_state()
 		if sends:
-			link.send(state, map_path.get_file())
+			link.send(state, map_path.get_file(), own_line())
 		if record != null:
 			recorded += delta
 			record.store_string("{\"t\":%s,\"state\":%s}\n" % [recorded, state])

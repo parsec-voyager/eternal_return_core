@@ -16,7 +16,7 @@ use eternal_return_core::physics::{quat_multiply, rotation_matrix};
 use eternal_return_core::rates::{FlightMode, Sticks, flight_mode_params, sticks_to_commands};
 use eternal_return_core::{Commands, DroneParams, DroneState};
 use eternal_return_engine::chart::V3;
-use godot::prelude::{Basis, Vector3};
+use godot::prelude::*;
 
 /// A surface map's drone starts this high over the surface in its own meters (auto scale keeps it there)
 pub const DRONE_HEIGHT: f64 = 10.0;
@@ -557,4 +557,60 @@ fn deadzone_band(flight: &Flight, axis: i64) -> Option<(f64, f64)> {
         return Some(if invert { (-edge, 1.0) } else { (-1.0, edge) });
     }
     Some((-deadzone, deadzone))
+}
+
+/// A flight state a share t of the way from one (a) to the next (b), for a spectator's picture between two that came
+/// (the pilot's frames and the spectator's don't fall together: shown as they come, a 72-a-second flight on a
+/// 60-a-second screen stutters): the drone's pose and clip planes between the two (Pose::between(), the planes by
+/// the same share of their ratios), all else b's. Two states of different worlds (a loop or a recenter between them:
+/// their numbers aren't of one space), maps or kinds give b as it is, as does anything unread.
+pub fn blend_states(a: &str, b: &str, t: f64) -> String {
+    let blended = || -> Option<String> {
+        let from: serde_json::Value = serde_json::from_str(a).ok()?;
+        let mut to: serde_json::Value = serde_json::from_str(b).ok()?;
+        if ["v", "kind", "map", "world"].iter().any(|key| from.get(key) != to.get(key)) {
+            return None;
+        }
+        let pose = |state: &serde_json::Value| -> Option<(Pose, [f64; 2])> {
+            let drone = state.get("drone")?;
+            let pose = Pose {
+                position: floats(drone, "position").ok()?,
+                orientation: floats(drone, "orientation").ok()?,
+                frame: floats(drone, "frame").ok()?,
+                scale: float(drone, "scale").ok()?,
+            };
+            Some((pose, floats(drone, "clip").ok()?))
+        };
+        let ((before, clip_before), (after, clip_after)) = (pose(&from)?, pose(&to)?);
+        let shown = before.between(&after, t);
+        let clip = [0, 1].map(|k| {
+            let (x, y) = (clip_before[k], clip_after[k]);
+            if x > 0.0 && y > 0.0 { x * (y / x).powf(t) } else { y }
+        });
+        let drone = to.get_mut("drone")?.as_object_mut()?;
+        drone.insert("position".into(), shown.position.map(exact).to_vec().into());
+        drone.insert("orientation".into(), shown.orientation.map(exact).to_vec().into());
+        drone.insert("frame".into(), shown.frame.map(exact).to_vec().into());
+        drone.insert("scale".into(), exact(shown.scale));
+        drone.insert("clip".into(), clip.map(exact).to_vec().into());
+        Some(to.to_string())
+    };
+    if !(t < 1.0) {
+        return b.to_string();
+    }
+    blended().unwrap_or_else(|| b.to_string())
+}
+
+/// For link.gd: `ErFlight.blend(a, b, t)`
+#[derive(GodotClass)]
+#[class(base = Object, no_init)]
+pub struct ErFlight {}
+
+#[godot_api]
+impl ErFlight {
+    /// blend_states(): the flight state a share t of the way from a to b
+    #[func]
+    fn blend(a: GString, b: GString, t: f64) -> GString {
+        GString::from(blend_states(&a.to_string(), &b.to_string(), t.max(0.0)).as_str())
+    }
 }

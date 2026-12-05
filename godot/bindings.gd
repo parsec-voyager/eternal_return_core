@@ -55,7 +55,7 @@ func just_pressed(action: String, inputs: Dictionary) -> bool:
 ## Each action's button taken as it is now, nothing done: while the panel has the controller, so a button held as
 ## it shuts isn't a press the frame after
 func rest(inputs: Dictionary) -> void:
-	for key in ["orbit", "click", "next_map", "throttle_forward", "throttle_back", "panel"]:
+	for key in ["orbit", "click", "next_map", "spectator_view", "throttle_forward", "throttle_back", "panel"]:
 		var id := bound(key)
 		button_was[key] = id != "" and bool(inputs.get(id, false))
 
@@ -107,5 +107,8 @@ func switches(inputs: Dictionary) -> void:
 			main.map.select_center()
 		elif not clicked and main.map.has_method("click_released"):
 			main.map.click_released()
+	# (the spectators' screen asked for its next view: main.gd's own_line() tells it)
+	if just_pressed("spectator_view", inputs):
+		main.pilot_view = (main.pilot_view + 1) % 4
 	if just_pressed("next_map", inputs) and not main.maps.is_empty():
 		main.load_map(main.maps[(main.maps.find(main.map_path) + 1) % main.maps.size()])

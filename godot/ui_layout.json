@@ -76,6 +76,7 @@
       {"group": "app", "id": "quest_orbit", "scope": "user"},
       {"group": "app", "id": "quest_click", "scope": "user"},
       {"group": "app", "id": "quest_next_map", "scope": "user"},
+      {"group": "app", "id": "quest_spectator_view", "scope": "user"},
       {"group": "app", "id": "quest_mark", "scope": "user"},
       {"group": "app", "id": "quest_specks", "scope": "user"}
      ]
@@ -430,7 +431,19 @@
      "name": "Performance",
      "items": [
       {"group": "app", "id": "detail", "scope": "user"},
-      {"group": "app", "id": "view_reach", "scope": "user"}
+      {"group": "app", "id": "view_reach", "scope": "user"},
+      {"group": "app", "id": "quest_foveation", "scope": "user", "only": "quest"}
+     ]
+    },
+    {
+     "name": "Spectators",
+     "items": [
+      {"group": "app", "id": "send_state", "scope": "user"},
+      {"group": "app", "id": "spectator", "scope": "user", "only": "screen"},
+      {"group": "app", "id": "spectator_view", "scope": "user", "under": "app.spectator", "only": "screen"},
+      {"group": "app", "id": "spectator_fps", "scope": "user", "under": "app.spectator", "only": "screen"},
+      {"group": "app", "id": "spectator_fullscreen", "scope": "user", "under": "app.spectator", "only": "screen"},
+      {"group": "app", "id": "spectator_screen", "scope": "user", "under": "app.spectator_fullscreen", "only": "screen"}
      ]
     },
     {
@@ -517,6 +530,14 @@
   {"id": "clip_start", "kind": "float", "name": "Clip Start", "description": "How near the view starts, in drone lengths, on every map; the clip end stays the map's. 0.1 on the screen (its depth buffer tells apart surfaces a millionth of their distance apart), 0.5 in the headset: the Quest's depth buffer is coarser, and at 0.1 it couldn't tell apart surfaces 1% of their distance apart 30 km out (tests/xr_depth.gd)", "default": 0.1, "min": 0.01, "max": 10.0, "precision": 2, "headset_default": 0.5},
   {"id": "detail", "kind": "float", "name": "Detail", "description": "How much of a map is drawn: at 100% each level of the floor and of the frames reaches as far as the map gives it; lower, every level reaches that share as far (what's drawn falls as its square), and the Earth's tiles are that much coarser. Less to draw where the frame rate matters more: 70% in the headset, where a dive on a surface map then holds its 72 frames a second (at 100% about 55)", "default": 100.0, "min": 20.0, "max": 100.0, "subtype": "PERCENTAGE", "precision": 0, "headset_default": 70.0},
   {"id": "view_reach", "kind": "bool", "name": "View Reach", "description": "On a Penrose, a Darb-i Imam or a smooth map, each level of the frames reaches about three times as far where the camera looks, as in Blender: in a fast low flight the arches of every size stand out to the horizon, where off the finer ones stand only round the drone. Some ten times the pieces: a Penrose sphere's dive flew at 37 frames a second for 54 on an M1", "default": false},
+  {"id": "quest_foveation", "kind": "enum", "name": "Foveation", "description": "The edges of each eye's view shaded coarser, where the lenses are soft anyway: less for the headset to draw (some 0.7 ms of a 13 ms frame on a plane map), the middle untouched. The HUD and this panel are never coarser: they're layers of their own.", "default": "medium", "items": [["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]},
+  {"id": "send_state", "kind": "bool", "name": "Send to Spectators", "description": "This flight sent, as it's flown, to every copy of the app on the network that follows a pilot (a Mac beside the headset, for a big screen or a VJ's mixer), and down the headset's cable. Costs the flight nothing to speak of.", "default": false},
+  {"id": "spectator", "kind": "bool", "name": "Follow a Pilot", "description": "This copy of the app shows the flight another is flying (one with Send to Spectators on: the headset, or another computer on the network): its map, loaded here as the pilot changes it, drawn here at this machine's own detail, at 1920 x 1080 with no HUD. It flies nothing itself. The picture goes out over Syphon too, as \"Eternal Return\", for Resolume, VDMX or OBS. Keys: 1 to 4 pick the view, C the next.", "default": false},
+  {"id": "spectator_view", "kind": "enum", "name": "View", "description": "Where the spectators' camera is. The drone's camera: what the pilot's screen would show. The pilot's head: what the pilot sees in the headset. Chase: from behind the drone, turning after it smoothly, so its rolls show. Head orbit: round the drone as the pilot's head turns.", "default": "drone", "items": [["drone", "The drone's camera"], ["head", "The pilot's head"], ["chase", "Chase"], ["head_orbit", "Head orbit"]]},
+  {"id": "spectator_fps", "kind": "enum", "name": "Frames a Second", "description": "The picture's rate: 60, or 50 for a screen or a mixer that runs at 50", "default": "60", "items": [["60", "60"], ["50", "50"]]},
+  {"id": "spectator_fullscreen", "kind": "bool", "name": "Full Screen", "description": "The picture fills the display chosen below (a projector or a second screen); off, it stays in this window", "default": false},
+  {"id": "spectator_screen", "kind": "int", "name": "Display", "description": "Which display the picture fills: 1 the main one, 2 the next (a projector, a TV by cable or AirPlay)", "default": 1, "min": 1, "max": 6},
+  {"id": "quest_spectator_view", "kind": "enum", "name": "Spectators' View", "description": "The button that asks the spectators' screen for its next view: the drone's camera, the pilot's head, chase, head orbit", "default": "", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
   {"id": "quest_throttle_forward", "kind": "enum", "name": "Forward Throttle", "description": "The control that throttles forward: squeezed fully, a third of the throttle; the analog controls bound to neither throttle add a third each", "default": "right_grip", "items": [ [ "right_grip", "Right grip" ], [ "left_grip", "Left grip" ], [ "right_trigger", "Right trigger" ], [ "left_trigger", "Left trigger" ], [ "", "None" ] ]},
   {"id": "quest_throttle_back", "kind": "enum", "name": "Back Throttle", "description": "The control that throttles back (reverse thrust: 3D flight mode's): squeezed fully, a third", "default": "left_grip", "items": [ [ "right_grip", "Right grip" ], [ "left_grip", "Left grip" ], [ "right_trigger", "Right trigger" ], [ "left_trigger", "Left trigger" ], [ "", "None" ] ]},
   {"id": "quest_scale", "kind": "enum", "name": "Scale", "description": "The stick axis that scales the drone (up: grows it), as the radio's throttle stick does", "default": "left_y", "items": [ [ "left_y", "Left stick up / down" ], [ "left_x", "Left stick left / right" ], [ "right_y", "Right stick up / down" ], [ "right_x", "Right stick left / right" ], [ "", "None" ] ]},

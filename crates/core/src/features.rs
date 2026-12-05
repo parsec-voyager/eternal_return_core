@@ -43,6 +43,29 @@ pub struct Pose {
     pub scale: f64,
 }
 
+impl Pose {
+    /// The pose a share t of the way from this one to another: positions in a straight line, the scale by the same
+    /// share of its ratio, the turn the shorter way round
+    pub fn between(&self, to: &Pose, t: f64) -> Pose {
+        let p = |k: usize| self.position[k] + (to.position[k] - self.position[k]) * t;
+        let between = |a: Quat, mut b: Quat| {
+            if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0 {
+                b = [-b[0], -b[1], -b[2], -b[3]];
+            }
+            let q = [0, 1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t);
+            let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+            q.map(|x| x / n)
+        };
+        let scale = if self.scale > 0.0 && to.scale > 0.0 { self.scale * (to.scale / self.scale).powf(t) } else { to.scale };
+        Pose {
+            position: [p(0), p(1), p(2)],
+            orientation: between(self.orientation, to.orientation),
+            frame: between(self.frame, to.frame),
+            scale,
+        }
+    }
+}
+
 /// A frame's controls: the flight's commands (the rates' sticks_to_commands()), the scale, zoom and lens clip
 /// controls' factors a second and the brake's (each 1 at rest: convert_control()), and the orbit switch (0 to 1:
 /// control_position(); past 0, the sticks' turns turn the drone about the selected object too)
@@ -430,27 +453,7 @@ impl Features {
     /// straight line, the scale by the same share of its ratio, the turn the shorter way round)
     pub fn shown(&self, pose: &Pose) -> Pose {
         let Some(before) = self.before else { return *pose };
-        let t = (self.left / STEP).clamp(0.0, 1.0);
-        let p = |k: usize| before.position[k] + (pose.position[k] - before.position[k]) * t;
-        let between = |a: Quat, mut b: Quat| {
-            if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0 {
-                b = [-b[0], -b[1], -b[2], -b[3]];
-            }
-            let q = [0, 1, 2, 3].map(|k| a[k] + (b[k] - a[k]) * t);
-            let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-            q.map(|x| x / n)
-        };
-        let scale = if before.scale > 0.0 && pose.scale > 0.0 {
-            before.scale * (pose.scale / before.scale).powf(t)
-        } else {
-            pose.scale
-        };
-        Pose {
-            position: [p(0), p(1), p(2)],
-            orientation: between(before.orientation, pose.orientation),
-            frame: between(before.frame, pose.frame),
-            scale,
-        }
+        before.between(pose, (self.left / STEP).clamp(0.0, 1.0))
     }
 
     /// A frame of dt (s): as many STEPs as it has time for, each the physics then the features (step())

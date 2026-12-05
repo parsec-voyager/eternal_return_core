@@ -125,7 +125,7 @@ func follow_frame(delta: float) -> void:
 		following = replay_states[replay_at]
 	if link != null and link.state != "":
 		# (the pilot on another map: nothing to follow till main.gd has loaded it)
-		following = link.state if link.map_file == link.loaded else ""
+		following = link.shown() if link.map_file == link.loaded else ""
 	if following == "" or not map.has_method("follow"):
 		return
 	var began := Time.get_ticks_usec()

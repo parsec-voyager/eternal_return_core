@@ -205,9 +205,10 @@ func segment(name: String) -> void:
 		view.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME),
 		view.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
 		view.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)]
-	print("XR BIND %s: %.1f fps, %d draw calls, %d triangles (seen %d and %d, shadows %d and %d), %d chunks" % [
+	var openxr = XRServer.find_interface("OpenXR")
+	print("XR BIND %s: %.1f fps, %d draw calls, %d triangles (seen %d and %d, shadows %d and %d), %d chunks, eye %s" % [
 		name, frames * 1000.0 / (Time.get_ticks_msec() - from), calls, triangles, seen[0], seen[1], seen[2], seen[3],
-		nodes(true).size()])
+		nodes(true).size(), str(openxr.get_render_target_size()) if openxr != null else "none"])
 	mode = ""
 	apply()
 
@@ -217,8 +218,49 @@ func run() -> void:
 	if openxr != null:
 		# The GPU's clock held at its sustained top, so its use compares from segment to segment
 		openxr.set_gpu_level(OpenXRInterface.PERF_SETTINGS_LEVEL_SUSTAINED_HIGH)
+	# (--fov=<0 to 3>: the foveation, by the view's variable rate shading, for the whole run)
+	for argument in main.Args.user():
+		if argument.begins_with("--fov=") and openxr != null:
+			get_viewport().vrs_mode = Viewport.VRS_XR
+			openxr.foveation_level = int(argument.trim_prefix("--fov="))
 	await wait(SETTLE)
 	await segment("baseline")
+	# (--hud: what the headset's HUD costs: its pictures no longer redrawn each frame (the last one stays up), then
+	# its layers hidden too)
+	if "--hud" in main.Args.user():
+		var views := []
+		var layers := []
+		var stack: Array = [main]
+		while not stack.is_empty():
+			var node: Node = stack.pop_back()
+			stack.append_array(node.get_children())
+			if node is SubViewport and node.render_target_update_mode == SubViewport.UPDATE_ALWAYS:
+				views.append(node)
+			elif node is OpenXRCompositionLayer and node.visible:
+				layers.append(node)
+		print("XR BIND hud: %d pictures redrawn each frame (%s), %d layers shown" % [
+			views.size(), ", ".join(views.map(func(v): return str(v.size))), layers.size()])
+		for view in views:
+			view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			await segment("not redrawn: %s" % str(view.size))
+			view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		for layer in layers:
+			layer.visible = false
+			await segment("hidden: %s %s" % [layer.get_class().trim_prefix("OpenXRCompositionLayer"), str(layer.layer_viewport.size) if layer.layer_viewport != null else ""])
+			layer.visible = true
+		for view in views:
+			view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		for layer in layers:
+			layer.visible = false
+		await segment("hud all off")
+		for layer in layers:
+			layer.visible = true
+		for view in views:
+			view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		await segment("baseline again")
+		print("XR BIND DONE")
+		get_tree().quit()
+		return
 	# (--weld: what the pieces' vertices cost: each solid's faces made to share their corners (a vertex a place, not a
 	# corner of a face: a third to a quarter as many, the same triangles; lit smooth for it, which a shader's own
 	# flat normals would undo))

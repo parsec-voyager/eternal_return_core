@@ -105,6 +105,11 @@ impl ErSyphon {
         let Some(viewport) = &self.viewport else { return };
         let Some(texture) = viewport.get_texture() else { return };
         let Some(server) = &mut self.server else { return };
+        // (with no one reading, nothing is copied: the server is in the other apps' lists all the same, and the
+        // first frame after one starts reading goes out)
+        if !server.has_clients() {
+            return;
+        }
         let started = Instant::now();
         let handle = RenderingServer::singleton().texture_get_native_handle(texture.get_rid());
         match server.publish(handle) {

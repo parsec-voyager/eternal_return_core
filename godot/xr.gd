@@ -171,6 +171,7 @@ func start(owner_main) -> void:
 	# on, as the panel does (paused with the rest, nothing could press Pause again: "things freeze")
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_viewport().use_xr = true
+	foveate()
 	# The headset sets the pace (vsync off: the compositor waits for its own frame)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	origin = XROrigin3D.new()
@@ -505,6 +506,16 @@ func picture(size: Vector2i) -> Image:
 	var image := view.get_texture().get_image()
 	view.queue_free()
 	return image
+
+
+## The headset's foveation as the panel has it (Foveation: off, low, medium, high): the edges of each eye's view
+## shaded coarser, by the view's variable rate shading (the level alone does nothing in this renderer). The map's
+## picture only: the HUD and the panel are the compositor's layers. 0.7 ms of the plane of triangles' 13.1 ms frame at
+## medium or high (tests/xr_bind.gd --fov, 2026-12-05).
+func foveate() -> void:
+	var level := maxi(["off", "low", "medium", "high"].find(String(main.ui.app("quest_foveation"))), 0)
+	get_viewport().vrs_mode = Viewport.VRS_XR if level > 0 else Viewport.VRS_DISABLED
+	XRServer.find_interface("OpenXR").foveation_level = level
 
 
 # ----- the HUD -----

@@ -801,6 +801,8 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 		var only := String(section.get("only", ""))
 		if not headset and only == "quest":
 			continue
+		if headset and only == "screen":
+			continue
 		var box := PanelContainer.new()
 		box.add_theme_stylebox_override("panel", glass(Color(1.0, 1.0, 1.0, 0.04), 12.0, Color(accent, 0.35)))
 		page.add_child(box)
@@ -815,6 +817,9 @@ func build_page(tab: Dictionary, accent: Color) -> Control:
 		header.add_theme_font_size_override("font_size", 12)
 		rows.add_child(header)
 		for item in section.get("items", []):
+			# (a setting of the headset's alone, or of the screen's)
+			if item.get("only", "") == ("screen" if headset else "quest"):
+				continue
 			if item.has("custom"):
 				rows.add_child(build_custom(item, accent))
 				continue
