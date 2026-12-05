@@ -1,7 +1,8 @@
 //! A surface map's 3D frames in Godot (the add-on's parts.py on a flat-faced map): posts on a level's lattice points
 //! and beams or arches on the edges between them, a level of them for each scale the drone sees, from the finest
 //! (cells "fine" times under the drone's height) to those whose cells are exact_from drone heights. Each level is built
-//! round the lattice point below the drone out to "build" of its cells (the coarsest kept whole when it's small), on
+//! round the lattice point below the drone out to "build" of its cells (the coarsest kept whole when it's small; the
+//! host's Detail times that, and every level alike less far when they'd draw more pieces than the host's budget), on
 //! the main thread within the add-on's budget a tick as Blender builds a flat map's, rated by the core's
 //! frames::due(), and drawn as instances of its pieces' solids (its posts' and its beams' MultiMeshes, in chunks the
 //! view culls) placed by one transform, exact from the anchor at any depth. With no fade (every one of the exported maps) every piece
@@ -740,6 +741,12 @@ pub struct Frames {
     pub last_ms: f64,
     /// The last tick's writes of its instanced levels (ms)
     pub write_ms: f64,
+    /// The budget's cut (budget_cut()): every instanced level built out to CUT_STEP^-cut of what Detail asks; the
+    /// pieces the levels built would draw built as far as Detail asks (the last tick's estimate); and how many times
+    /// the cut has changed
+    cut: i32,
+    pub unbudgeted: f64,
+    pub cuts: u64,
 }
 
 impl Frames {
@@ -747,6 +754,54 @@ impl Frames {
     pub fn writes_ms(&self) -> (f64, f64) {
         (self.write_ms, self.giants.write_ms)
     }
+
+    /// The share of what Detail asks every instanced level is built out to (the budget's: 1 under it)
+    pub fn reach_share(&self) -> f64 {
+        CUT_STEP.powi(-self.cut)
+    }
+
+    /// The instanced pieces drawn, as the stats say them: with the budget's cut, how far the levels reach and what
+    /// they'd draw without it
+    pub fn pieces_text(&self) -> String {
+        if self.cut == 0 {
+            format!("{} pieces", self.pieces)
+        } else {
+            format!(
+                "{} pieces (reach x{:.2}, {:.0} without the budget, {} changes)",
+                self.pieces,
+                self.reach_share(),
+                self.unbudgeted,
+                self.cuts
+            )
+        }
+    }
+}
+
+/// The budget's steps (Here::most): a level's reach this many times the next one's, the eighth root of 2 (its pieces
+/// some 19% more). A changed reach builds every instanced level again (frames::due builds a level whose radius isn't
+/// the one it asks for), so the reach moves only by whole steps, never with every tick's count; and finer than the
+/// fourth root, the pieces drawn come nearer the budget (on average some 92% of it for 85%).
+const CUT_STEP: f64 = 1.090_507_732_665_257_7;
+/// A cut grows back a step only with this much of a step to spare (some 9% of the pieces), so a count at the edge of
+/// a step (a level built round another point, a level more or less in a dive) doesn't move it back and forth
+const CUT_ROOM: f64 = 0.5;
+/// The most steps cut: a sixteenth of the reach
+const CUT_MOST: i32 = 32;
+
+/// The budget's cut (steps of CUT_STEP less reach) from cut, for most pieces drawn at most (0: no budget), when the
+/// levels built as far as Detail asks would draw fixed pieces whatever their reach (those kept whole) and growing
+/// pieces more that go with its square: the fewest steps that keep under most if it's over, and back toward none only
+/// with CUT_ROOM of a step to spare
+fn budget_cut(cut: i32, most: f64, fixed: f64, growing: f64) -> i32 {
+    if !(most > 0.0 && growing > 0.0) {
+        return 0;
+    }
+    // (the reach that would draw most, in steps; under none if it's over 1, infinite if the whole levels are over)
+    let share = ((most - fixed).max(0.0) / growing).sqrt();
+    let steps = -share.ln() / CUT_STEP.ln();
+    let over = steps.ceil().clamp(0.0, CUT_MOST as f64) as i32;
+    let room = (steps + CUT_ROOM).ceil().clamp(0.0, CUT_MOST as f64) as i32;
+    cut.clamp(over, room)
 }
 
 /// What the tick needs of the map this frame: what the frames stand on, the world now (its text, and its level: a
@@ -765,6 +820,9 @@ pub struct Here<'a> {
     pub detail: f64,
     /// The host's View Reach: whether a worker's levels are built out to the map's "ahead" (the add-on's view reach)
     pub reach: bool,
+    /// The host's Pieces Most: the instanced pieces drawn at most at Detail 100% (at another Detail, times its square);
+    /// 0: no limit
+    pub most: f64,
 }
 
 /// What a map's frames stand on: a surface map's mesh (its cells' lattice, or a substitution rule's tiles) or a
@@ -822,7 +880,8 @@ impl Frames {
     }
 
     /// What's drawn now (ErSurfaceMap.frames_drawn()): each instanced level shown with its posts and beams, each giant
-    /// level drawn with its faces, the boundary between them, and the builds' numbers
+    /// level drawn with its faces, the boundary between them, the builds' numbers, and the budget's share of the reach
+    /// with the pieces there'd be without it
     pub fn drawn(&self) -> serde_json::Value {
         let shown: Vec<serde_json::Value> = self
             .slots
@@ -854,7 +913,8 @@ impl Frames {
             })
             .collect();
         serde_json::json!({
-            "shown": shown, "pieces": self.pieces, "giants": giants, "boundary": self.boundary,
+            "shown": shown, "pieces": self.pieces, "reach_share": self.reach_share(), "unbudgeted": self.unbudgeted,
+            "giants": giants, "boundary": self.boundary,
             "windows": self.giants.built, "window_most_ms": self.giants.most_ms, "again": self.again,
             "build_most_ms": self.most_build_ms, "tick_most_ms": self.most_ms,
             "asked": self.builder.as_ref().map_or(0, |b| b.asked.len()), "window_asked": self.giants.pending,
@@ -933,6 +993,9 @@ impl Frames {
             most_build_ms: 0.0,
             last_ms: 0.0,
             write_ms: 0.0,
+            cut: 0,
+            unbudgeted: 0.0,
+            cuts: 0,
         }
     }
 
@@ -1130,6 +1193,50 @@ impl Frames {
         } else {
             0.0
         };
+        // The view's reach: with no fade, a worker's level (but the coarsest, which has its own reach) is built out to
+        // "ahead" of its cells; what of it the camera doesn't see, the view culls by the level's chunks (the add-on's
+        // aim() shows a piece or hides it). The host's to switch (here.reach): a Penrose sphere's dive drew 177,000
+        // pieces for 14,000, at 37 frames a second for 54 on an M1
+        let in_view = here.reach && worker && map.fade.is_none() && map.ahead > map.build;
+        // How far each level reaches as Detail asks (cells): "build", "ahead" with the view's reach, and the coarsest
+        // its own (lattice.first_radius(): the cells the view needs of it, or whole if it's kept whole; a sphere's
+        // whole if it's kept whole, else out to "build", as the add-on's SphereLattice.first_radius())
+        let (build, ahead) = (map.build * here.detail, map.ahead * here.detail);
+        let full_radius = |level: i64| -> f64 {
+            if level != first {
+                return if in_view { ahead } else { build };
+            }
+            let cells = window / size(level) + map.margin;
+            match (&here.on, rule) {
+                (Lattice::Surface(s), Some(rule)) => {
+                    sub_pieces::first_radius(rule, here.levels, s.mesh.len(), level, map.build, cells, map.first_reach)
+                }
+                (Lattice::Surface(s), None) => first_radius(map, s, level, cells),
+                (Lattice::Sphere(_), _) => Layout::of(here.text).first_radius(level, build),
+            }
+        };
+        // The budget (here.most, times Detail squared): what the levels would draw built as far as Detail asks, from
+        // what each has built (its pieces, times the square of the reach asked over the reach built: a level's
+        // pieces go with its area; a level kept whole, capped by the map's own size, as it is), and every level built
+        // that much less far as keeps them under it: by steps (budget_cut()), so a count that wavers doesn't build
+        // them all again and again. Under it every level is as Detail asks, to the piece.
+        let (mut fixed, mut growing) = (0.0, 0.0);
+        for &level in instanced.iter().filter(|level| !sinking.contains(level)) {
+            let Some(built) = self.slots.iter().find(|s| s.level == Some(level)).and_then(|s| s.built.as_ref()) else {
+                continue;
+            };
+            let (pieces, radius, full) = (built.pieces.kinds.len() as f64, built.pieces.radius, full_radius(level));
+            if radius.is_finite() && full.is_finite() && radius > 0.0 {
+                growing += pieces * (full / radius).powi(2);
+            } else {
+                fixed += pieces;
+            }
+        }
+        self.unbudgeted = fixed + growing;
+        let cut = budget_cut(self.cut, here.most * here.detail * here.detail, fixed, growing);
+        self.cuts += u64::from(cut != self.cut);
+        self.cut = cut;
+        let share = self.reach_share();
         let tick = due::Tick {
             h,
             q: here.camera,
@@ -1140,14 +1247,10 @@ impl Frames {
             descent: motion.descent,
             n: here.levels,
             margin: map.margin,
-            build: map.build * here.detail,
-            ahead: map.ahead * here.detail,
+            build: build * share,
+            ahead: ahead * share,
             first,
-            // The view's reach: with no fade, a worker's level (but the coarsest, which has its own reach) is built out
-            // to "ahead" of its cells; what of it the camera doesn't see, the view culls by the level's chunks (the
-            // add-on's aim() shows a piece or hides it). The host's to switch (here.reach): a Penrose sphere's dive
-            // drew 177,000 pieces for 14,000, at 37 frames a second for 54 on an M1
-            in_view: here.reach && worker && map.fade.is_none() && map.ahead > map.build,
+            in_view,
             wait,
             cost_cells: motion.costs.guess("parts", 1.0, map.cost_first),
             cost_whole: motion.costs.guess("parts whole", 1.0, map.cost_first),
@@ -1180,23 +1283,8 @@ impl Frames {
                         scale: *scale,
                     })
                 });
-                // (the first level's reach: the cells the view needs of it; a sphere's coarsest whole if it's kept
-                // whole, else out to "build", as the add-on's SphereLattice.first_radius())
-                let cells = window / size(level) + map.margin;
-                let first_radius = match (&here.on, rule) {
-                    _ if level != first => 0.0,
-                    (Lattice::Surface(s), Some(rule)) => sub_pieces::first_radius(
-                        rule,
-                        here.levels,
-                        s.mesh.len(),
-                        level,
-                        map.build,
-                        cells,
-                        map.first_reach,
-                    ),
-                    (Lattice::Surface(s), None) => self.first_radius(map, s, level, cells),
-                    (Lattice::Sphere(_), _) => Layout::of(here.text).first_radius(level, tick.build),
-                };
+                // (the first level's reach, the budget's share of it: none of whole)
+                let first_radius = if level == first { full_radius(level) * share } else { 0.0 };
                 Some(due::Level { level, size: size(level), early: None, first_radius, built })
             })
             .collect();
@@ -1412,19 +1500,19 @@ impl Frames {
         self.most_ms = self.most_ms.max(took);
         self.last_ms = took;
     }
+}
 
-    /// How far a cells map's coarsest level is built, in its cells (surface.MeshLattice.first_radius()): whole if it's
-    /// small, else out to what reaches the window (wanted cells), a power of 2 of them, at most FIRST_REACH
-    fn first_radius(&self, map: &FramesMap, surface: &Surface, level: i64, wanted: f64) -> f64 {
-        let m = dashu::integer::IBig::from(surface.k).pow(level.max(0) as usize);
-        if mesh_pieces::is_whole(surface.mesh, &m, map.global_points) {
-            return f64::INFINITY;
-        }
-        if wanted <= map.build || wanted.is_nan() {
-            return map.build;
-        }
-        2f64.powf(wanted.min(2f64.powi(30)).log2().ceil()).min(map.first_reach.max(map.build))
+/// How far a cells map's coarsest level is built, in its cells (surface.MeshLattice.first_radius()): whole if it's
+/// small, else out to what reaches the window (wanted cells), a power of 2 of them, at most FIRST_REACH
+fn first_radius(map: &FramesMap, surface: &Surface, level: i64, wanted: f64) -> f64 {
+    let m = dashu::integer::IBig::from(surface.k).pow(level.max(0) as usize);
+    if mesh_pieces::is_whole(surface.mesh, &m, map.global_points) {
+        return f64::INFINITY;
     }
+    if wanted <= map.build || wanted.is_nan() {
+        return map.build;
+    }
+    2f64.powf(wanted.min(2f64.powi(30)).log2().ceil()).min(map.first_reach.max(map.build))
 }
 
 /// A slot's level let go: its instances emptied and hidden

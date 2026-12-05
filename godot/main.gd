@@ -358,6 +358,11 @@ func load_map(path: String) -> void:
 	# (a test's --view-reach in place of the panel's)
 	if map.has_method("set_view_reach"):
 		map.set_view_reach(bool(ui.app("view_reach")) or "--view-reach" in Args.user())
+	# And the frames' budget: the most pieces drawn, in thousands at Detail 100% (a test's --pieces-most=<thousands>)
+	if map.has_method("set_pieces_most"):
+		for argument in Args.user():
+			if argument.begins_with("--pieces-most="):
+				map.set_pieces_most(float(argument.trim_prefix("--pieces-most=")))
 
 
 ## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn

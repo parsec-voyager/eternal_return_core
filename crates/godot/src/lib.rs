@@ -140,6 +140,8 @@ pub struct ErSurfaceMap {
     /// of its cells
     detail: f64,
     view_reach: bool,
+    /// The host's Pieces Most (main.gd's, the panel's: thousands of pieces at Detail 100%, 0 none): the frames' budget
+    pieces_most: f64,
     /// The drone as the core flies it (its place is the camera's)
     drone: Drone,
     workers: Option<Workers>,
@@ -204,6 +206,7 @@ impl INode3D for ErSurfaceMap {
             host_clip_start: None,
             detail: 1.0,
             view_reach: false,
+            pieces_most: 0.0,
             drone: Drone::default(),
             workers: None,
             started: false,
@@ -561,6 +564,14 @@ impl ErSurfaceMap {
         self.view_reach = on;
     }
 
+    /// The host's Pieces Most (main.gd's: the panel's, a test's --pieces-most), in thousands: the frames' instanced
+    /// pieces drawn at most at Detail 100%, times Detail squared at another (frames::Here::most): over it every level
+    /// of them is built less far, alike. 0: no limit.
+    #[func]
+    fn set_pieces_most(&mut self, thousands: f64) {
+        self.pieces_most = if thousands > 0.0 { 1000.0 * thousands } else { 0.0 };
+    }
+
     /// The frames' chunks a side (frames::set_grid(): a test's --frames-grid), for the maps loaded after, a sphere's
     /// too
     #[func]
@@ -653,11 +664,11 @@ impl ErSurfaceMap {
         let ms = if self.ticks > 0 { 1000.0 * self.spent / self.ticks as f64 } else { 0.0 };
         let frames = self.frames.as_ref().map_or(String::new(), |f| {
             let mean = if f.ticks > 0 { f.total_ms / f.ticks as f64 } else { 0.0 };
-            let giants = f.giant_stats();
+            let (giants, pieces) = (f.giant_stats(), f.pieces_text());
             format!(
-                ", frames {} levels {} pieces, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms, giant levels {} \
+                ", frames {} levels {pieces}, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms, giant levels {} \
                  ({} windows, most {:.1} ms)",
-                f.shown, f.pieces, f.most_ms, f.most_build_ms, giants.0, giants.1, giants.2
+                f.shown, f.most_ms, f.most_build_ms, giants.0, giants.1, giants.2
             )
         });
         GString::from(format!(
@@ -1187,6 +1198,7 @@ impl ErSurfaceMap {
                 clip_end,
                 detail: self.detail,
                 reach: self.view_reach,
+                most: self.pieces_most,
             };
             let part = std::time::Instant::now();
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);

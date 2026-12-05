@@ -742,6 +742,8 @@ pub struct ErSphere {
     /// that share of its cells)
     frames: Option<SphereFrames>,
     detail: f64,
+    /// The host's Pieces Most (thousands of pieces at Detail 100%, 0 none): the frames' budget
+    pieces_most: f64,
     /// The planet under the motif (None: a map without one, or one that couldn't be read), whether it's shown (a test's
     /// set_planet()), its handoff and level bias (the map's "planet_handoff" and "planet_level_bias"), and the frame's
     /// plan's say: whether it's under the levels drawn, and the first level walked
@@ -837,6 +839,7 @@ impl INode3D for ErSphere {
             frozen: false,
             frames: None,
             detail: 1.0,
+            pieces_most: 0.0,
             planet: None,
             planet_shown: true,
             planet_handoff: PLANET_HANDOFF,
@@ -1162,6 +1165,7 @@ impl ErSphere {
             clip_end: self.drone.features.clip_end,
             detail: self.detail,
             reach: false,
+            most: self.pieces_most,
         };
         frames.frames.tick(&frames.map, &here, &mut frames.motion, &frames.tunables);
         frames.placed = Some((text, camera));
@@ -1543,6 +1547,13 @@ impl ErSphere {
         self.detail = if share.is_finite() { share.clamp(0.05, 1.0) } else { 1.0 };
     }
 
+    /// The host's Pieces Most, in thousands: the frames' instanced pieces drawn at most at Detail 100%
+    /// (ErSurfaceMap.set_pieces_most()'s). 0: no limit.
+    #[func]
+    fn set_pieces_most(&mut self, thousands: f64) {
+        self.pieces_most = if thousands > 0.0 { 1000.0 * thousands } else { 0.0 };
+    }
+
     /// The 3D frames drawn now, as JSON (tests/sphere_frames_flight.gd): ErSurfaceMap.frames_drawn()'s, each instanced
     /// level with the camera it was built for and the lattice point it's round (its key as the add-on writes keys), and
     /// the level and window builds asked and not back; null for a map without frames
@@ -1855,11 +1866,11 @@ impl ErSphere {
         let frames = self.frames.as_ref().map_or(String::new(), |f| {
             let f = &f.frames;
             let mean = if f.ticks > 0 { f.total_ms / f.ticks as f64 } else { 0.0 };
-            let giants = f.giant_stats();
+            let (giants, pieces) = (f.giant_stats(), f.pieces_text());
             format!(
-                ", frames {} levels {} pieces, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms, giant levels {} \
+                ", frames {} levels {pieces}, frames tick {mean:.2} ms (most {:.1}), build most {:.1} ms, giant levels {} \
                  ({} windows, most {:.1} ms)",
-                f.shown, f.pieces, f.most_ms, f.most_build_ms, giants.0, giants.1, giants.2
+                f.shown, f.most_ms, f.most_build_ms, giants.0, giants.1, giants.2
             )
         });
         let (n, units) = self.world.as_ref().map_or((-1, f64::NAN), |w| (w.n(), self.height() / w.rho()));
