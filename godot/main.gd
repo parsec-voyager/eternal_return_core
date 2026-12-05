@@ -64,6 +64,11 @@ var attribution: Label
 ## flight and the map's tick), a line {"t":<seconds flown>,"state":<the state>} (fly.gd's --replay-state plays them
 ## back); when it was last flushed
 var record: FileAccess
+## The link to those watching, or to the pilot watched (link.gd): a pilot's --send-state (to the spectators that
+## announce themselves on the network, and down the headset's cable) or --send-state=<host> (to that machine too);
+## a --spectator's, taking the pilot's states in (not a --replay-state's: its states are the file's)
+var link: Node
+var map_asked := ""
 var recorded := 0.0
 var record_flushed := 0.0
 
@@ -110,6 +115,7 @@ func _ready() -> void:
 		print("controller %d: %s" % [device, Input.get_joy_name(device)])
 	camera = Camera3D.new()
 	camera.set_script(load("res://fly.gd"))
+	start_link()
 	add_child(camera)
 	camera.make_current()
 	ui = CanvasLayer.new()
@@ -315,6 +321,8 @@ func load_map(path: String) -> void:
 			RenderingServer.global_shader_parameter_set(name, globals[name])
 	show_fog()
 	camera.map = map
+	if link != null:
+		link.loaded = map_path.get_file()
 	if hud != null:
 		hud.map = map
 	camera.aimed = false
@@ -394,17 +402,59 @@ func _unhandled_input(event: InputEvent) -> void:
 		load_map(maps[(maps.find(map_path) + 1) % maps.size()])
 
 
+## The link, if this run sends its flight or follows one (the camera reads a spectator's: fly.gd's follow_frame())
+func start_link() -> void:
+	var sends := false
+	var host := ""
+	var drop := 0.0
+	for argument in Args.user():
+		if argument == "--send-state" or argument.begins_with("--send-state="):
+			sends = true
+			host = argument.trim_prefix("--send-state").trim_prefix("=")
+		elif argument.begins_with("--link-drop="):
+			drop = float(argument.trim_prefix("--link-drop="))
+	# (--no-link: a spectator given its states by a test or a file, tests/follow_check.gd's, takes none in)
+	var follows := "--spectator" in Args.user() and not "--no-link" in Args.user()
+	if not sends and not follows:
+		return
+	link = Node.new()
+	link.set_script(load("res://link.gd"))
+	# (before the camera's frame: a spectator follows the state that came in this frame)
+	link.process_priority = -10
+	add_child(link)
+	if sends:
+		link.drop = drop
+		link.start_pilot(host)
+	else:
+		link.start_spectator()
+		camera.link = link
+
+
 func _process(delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
 	if map == null or hud == null:
 		return
-	if record != null and map.has_method("flight_state"):
+	var sends: bool = link != null and link.pilot
+	if (record != null or sends) and map.has_method("flight_state"):
 		# (the state's text as the map wrote it: its floats exact)
-		recorded += delta
-		record.store_string("{\"t\":%s,\"state\":%s}\n" % [recorded, map.flight_state()])
-		if recorded - record_flushed >= 1.0:
-			record_flushed = recorded
-			record.flush()
+		var state: String = map.flight_state()
+		if sends:
+			link.send(state, map_path.get_file())
+		if record != null:
+			recorded += delta
+			record.store_string("{\"t\":%s,\"state\":%s}\n" % [recorded, state])
+			if recorded - record_flushed >= 1.0:
+				record_flushed = recorded
+				record.flush()
+	# A spectator on another map than its pilot's loads the pilot's, if it has it (asked for once a map)
+	if link != null and not link.pilot and link.map_file != "" and link.map_file != map_path.get_file() \
+			and link.map_file != map_asked:
+		map_asked = link.map_file
+		var path: String = "res://maps/".path_join(link.map_file)
+		if FileAccess.file_exists(path):
+			load_map(path)
+			return
+		push_warning("link: the pilot's map %s isn't among this machine's" % link.map_file)
 	# A map with no picture yet gets one of its view a few seconds in (not a headless run's: it draws nothing)
 	since_load += delta
 	# (once a load, and of a map that streams its picture in, the Earth's tiles, once it has what its view takes)

@@ -61,6 +61,8 @@ var reported := {}
 ## what the map last said was wrong with one (told once while it stays), and how long the last follow() took (us)
 var spectator := false
 var following := ""
+## A spectator's link to its pilot (main.gd's: link.gd), whose newest state is the one followed
+var link: Node
 var follow_problem := ""
 var follow_usec := 0
 ## --replay-state: the recorded states and their times (s), the one shown now, and how long the replay has run
@@ -121,6 +123,9 @@ func follow_frame(delta: float) -> void:
 		while replay_at + 1 < replay_states.size() and replay_times[replay_at + 1] <= replayed:
 			replay_at += 1
 		following = replay_states[replay_at]
+	if link != null and link.state != "":
+		# (the pilot on another map: nothing to follow till main.gd has loaded it)
+		following = link.state if link.map_file == link.loaded else ""
 	if following == "" or not map.has_method("follow"):
 		return
 	var began := Time.get_ticks_usec()

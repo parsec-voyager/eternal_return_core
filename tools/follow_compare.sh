@@ -21,7 +21,7 @@ shift 2
 [[ $map == res://* ]] || map=res://maps/$map
 [[ $map == *.json ]] || map=$map.json
 size=(--resolution 1280x720)
-flight=(--map=$map --test=res://tests/follow_check.gd --window "$@")
+flight=(--map=$map --test=res://tests/follow_check.gd --window --no-link "$@")
 limit=${FOLLOW_LIMIT:-400}
 
 # A flight into <folder> with the arguments after it, at most limit s; its verdict and costs
