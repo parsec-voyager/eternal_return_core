@@ -31,14 +31,19 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   headset's own throttle (GPU level 3 at 46 to 50 C).
 - [x] Planet image on the headset (`tools/quest_planet.sh`: its pyramid, 521 MB, in the app's storage; the cube
   planet sphere dives at 73 frames a second).
-- [~] The plane of triangles in the headset: slow throughout (63.5 cool at its start, 54 in a dive). What binds
-  it found (item 3: the triangles drawn, some 4 ms a million; and the HUD's screen layer, 1 ms: its redraw each
-  frame and the compositor's blend of a layer as wide as the view). Foveation is now on (medium; the panel's
-  Performance: about 1 ms of a 13 ms frame). With it the start reads about 66 to 68 cool: still 1 to 1.5 ms over.
-  What's left is a choice, none taken yet: fewer pieces on plane maps (Detail counting the pieces drawn, not the
-  cells a level reaches: a plane draws 16 levels where a torus draws 3), plainer arches a little way off (item 3),
-  or a cheaper HUD screen (smaller layers for its ring, gimbals and readouts). Warm (the headset drops its GPU and
-  memory clocks by itself) every map loses 2 ms or more, whatever is done here.
+- [x] The plane of triangles in the headset (63.5 cool at its start, 54 in a dive): now 72 at its start with
+  room to spare (10.2 ms of GPU, 93% busy, at 43 C; 11.4 ms and 99% without the changes, the same session) and 71
+  in a dive (69 at least; 66 and 63 without). What did it, all three the user asked for (5 December):
+  - Detail counts pieces (the panel's Most Pieces: thousands at Detail 100%, 24 in the headset, no limit on the
+    screen): when the levels would draw more than the budget, every level is built that much less far. The plane
+    of triangles: 26,500 pieces to 11,200, 1.76 million triangles to 1.02 million. It trims a torus's or a
+    sphere's deep dive too (16,800 to 10,700 pieces); a map under its budget isn't touched.
+  - Plainer Far Arches (on in the headset): each piece drawn with the coarsest solid whose error stays under 14
+    pixels where it stands. A fifth fewer triangles on a torus's start; nothing on the plane maps once the budget
+    is on (their levels then end before an arch may go plain: 8 cells out).
+  - The HUD's screen layer drawn again only when it changes. Splitting it into small layers was tried and lost:
+    the compositor takes some 0.5 ms a layer whatever its size.
+  And foveation (medium), about 1 ms. Warm, the headset's own clocks still take 2 ms or more from every map.
 - [x] The 2 x 2 strapwork plane's start in the headset: 72 cool with foveation on (11.3 ms; 65 before). It was at
   the edge of 72 (1.04 million triangles), tipped either way by the headset's own state: its memory clock alone
   (3196 or 2736 MHz, the headset's doing) is 2 ms of a frame.
@@ -146,7 +151,10 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   the clip end standing round the drone, four to six times a torus's pieces. Without the pieces under 128 pixels
   across 13.1 ms; without those under 256 pixels 8.9 ms and 72 frames a second: the pieces 128 to 256 pixels
   across are most of it, so a level of detail has to reach that size to pay.
-- [ ] Levels of detail for the frames' pieces: fewer triangles for pieces small on screen.
+- [x] Levels of detail for the frames' pieces (Plainer Far Arches: a piece's own, chosen as its level is laid
+  out, by a 14-pixel error; Godot's own simplifier makes the solids). What it leaves: pieces chosen from the eye
+  as the drone moves would give a budgeted plane another 12% (an experiment, not kept); solids made for it, not
+  simplified, could go plain nearer.
 - [ ] View Reach on a smooth map: its ticks over 50 ms found and fixed.
 - [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
   Sierpinski sphere from 67 to 72 frames a second.
