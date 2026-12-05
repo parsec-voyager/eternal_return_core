@@ -100,9 +100,13 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
   pixel, one with frames 28 to 34 dB, specks at far levels' rims) and fractals (the anchor, which carries the
   digits made up climbing, and the loops; 24 loops down and 4 above the start: 65 dB). Seen on the way: a giant frames level built from a standing start on the smooth monkey lacked
   a face right under the camera (to look at).
-- [ ] The link: UDP over Wi-Fi (the Mac announces itself), TCP through `adb reverse` over the cable (adb tunnels only
+- [~] The link: UDP over Wi-Fi (the Mac announces itself), TCP through `adb reverse` over the cable (adb tunnels only
   TCP). Each packet the whole state, so a lost one costs nothing; the map files checked alike at the start;
   timestamps for the delay. Checked with two windows on the Mac, packets dropped on purpose.
+  Done between two windows of one Mac (4 December, `link.gd`, `--send-state`, `--spectator`,
+  `tools/link_check.sh`): a fifth of the packets dropped on purpose, the spectator loads the pilot's map, follows
+  to its end, 4 to 6 ms behind. Left: the headset as the pilot, over the cable and over Wi-Fi (with the item below),
+  and a switch in the panel in place of the launch arguments.
 - [ ] Spectator mode: 1920x1080 at 60 frames a second (50 a setting) whatever the window, fullscreen on a chosen
   display, smoothed by waiting one update (not predicting: fast stick turns would overshoot). One camera, four
   presets (drone, head, chase, head orbit) by distance behind, head gain and smoothing, cycled and held from a Quest
