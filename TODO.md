@@ -89,7 +89,11 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
 - [~] Every map kind reports its flight state and follows one (surface, scene, fractal, sphere, Mandelbrot, Earth),
   from the worlds' exact texts. Checked by a following map drawing the same frames as an autopilot flight through
   loops, recenters and the deepest dives (a fractal 24 loops deep, the sphere past 2^1000, a deep Mandelbrot, the
-  Earth on the synthetic tiles).
+  Earth on the synthetic tiles). Done for surface maps and scenes (4 December: the shared drone state, `--spectator`,
+  `--record-state`, `--replay-state`, `tools/follow_compare.sh`; a follower's near frames are the pilot's, 31 to
+  62 dB over whole flights replayed in real time, follow() 25 microseconds a frame); sphere, fractal, Mandelbrot
+  and Earth next. Seen on the way: a giant frames level built from a standing start on the smooth monkey lacked
+  a face right under the camera (to look at).
 - [ ] The link: UDP over Wi-Fi (the Mac announces itself), TCP through `adb reverse` over the cable (adb tunnels only
   TCP). Each packet the whole state, so a lost one costs nothing; the map files checked alike at the start;
   timestamps for the delay. Checked with two windows on the Mac, packets dropped on purpose.
