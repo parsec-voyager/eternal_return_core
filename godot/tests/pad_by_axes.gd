@@ -142,6 +142,18 @@ func run() -> void:
 	await wait(0.2)
 	var later: Control = view.gui_get_focus_owner()
 	check("held for most of a second: further", later != null and later != pressed and later.global_position.y >= pressed.global_position.y, [pressed, later])
+	# Paused (the panel's Pause): the pad still moves through the panel
+	ui.nav_to(third)
+	get_tree().paused = true
+	await wait(0.2)
+	press(JOY_BUTTON_DPAD_DOWN, true)
+	await wait(0.2)
+	press(JOY_BUTTON_DPAD_DOWN, false)
+	await wait(0.2)
+	var while_paused: Control = view.gui_get_focus_owner()
+	check("with the flight paused, the d-pad still moves through the panel", while_paused == one, [third, one, while_paused])
+	get_tree().paused = false
+	await wait(0.2)
 	check("the pad flies nothing while the panel has it", main.camera.radio_rests, main.camera.radio_rests)
 	await tap(JOY_BUTTON_B)
 	await wait(0.4)

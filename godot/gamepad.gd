@@ -90,6 +90,10 @@ var test_pad := -1
 
 func start(owner_main) -> void:
 	main = owner_main
+	# While the flight's paused too (the panel's Pause): the controller still works the panel, as the headset's
+	# pointer does (paused with the rest, it could move through nothing, nor press Pause again). The flight itself
+	# stays paused: fly.gd's.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	# After xr.gd's controls (-10: it clears the effects while the Quest controllers don't fly), before fly.gd reads them
 	process_priority = -9
 	binds = Bindings.new(main, "pad_", CONTROLS)
