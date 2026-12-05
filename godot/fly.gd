@@ -49,6 +49,10 @@ var joypad_flies := true
 ## Whether a radio's sticks are the panel's for now (gamepad.gd: the panel opened by its stick command): they fly
 ## nothing, every control at rest
 var radio_rests := false
+## The controller's axes as they last were while it flew (not while its sticks made the panel's command:
+## commanding, gamepad.gd's): what the flight goes on with while the panel has the controller
+var kept_axes := PackedFloat64Array()
+var commanding := false
 var shown_sticks := []
 var flown := 0.0
 var printed := 0.0
@@ -237,9 +241,17 @@ func _process(delta: float) -> void:
 	var flying := drone or (autopilot == 0.0 and not Pads.connected().is_empty())
 	if flying and map.has_flight() and h > 0.0 and map.up() != Vector3.ZERO:
 		var axes := PackedFloat64Array()
-		if joypad_flies and not radio_rests and not pads.is_empty() and sticks.is_empty() and held.is_empty():
-			for a in range(8):
-				axes.append(axis(pads[0], a))
+		if joypad_flies and not pads.is_empty() and sticks.is_empty() and held.is_empty():
+			if radio_rests:
+				# The panel has the controller: the flight goes on as its controls were when the panel took it (a
+				# throttle that was on stays on: the drone keeps flying past while a setting is changed)
+				axes = kept_axes
+			else:
+				for a in range(8):
+					axes.append(axis(pads[0], a))
+				# (not the sticks held in the panel's stick command: as they were before it)
+				if not commanding:
+					kept_axes = axes
 		map.fly_controls(axes, keys(), delta)
 		global_transform.basis = map.camera_basis()
 		if autopilot > 0.0:

@@ -192,6 +192,24 @@ func run() -> void:
 	await wait(1.1)
 	check("with a button taken, the stick command does nothing", not ui.is_open, ui.is_open)
 	sticks(0.0, 0.0, 0.0, 0.0)
+	# The flight goes on as the radio's controls were when the panel opened: an axis the sticks don't move (the
+	# user's throttle is one: axis 5) held at a value, the panel opened, the sticks moved in it
+	if ui.is_open:
+		ui.set_open(false)
+		await wait(0.4)
+	move(5, 0.37)
+	await wait(0.3)
+	ui.set_open(true, true)
+	await wait(0.5)
+	sticks(0.0, -0.4, 0.0, 0.0)
+	await wait(0.15)
+	sticks(0.0, 0.0, 0.0, 0.0)
+	move(5, -0.8)
+	await wait(0.3)
+	var kept: PackedFloat64Array = main.camera.kept_axes
+	check("the panel open: the flight keeps the controls as they were (axis 5 at 0.37, whatever it does since)",
+		main.camera.radio_rests and kept.size() > 5 and absf(kept[5] - 0.37) < 0.02 and absf(kept[1]) < 0.05, [main.camera.radio_rests, kept])
+	move(5, 0.0)
 	# A choice: the click opens its list, a stick moves through it, the click takes one
 	if not ui.is_open:
 		ui.set_open(true, true)

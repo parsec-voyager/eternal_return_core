@@ -162,6 +162,8 @@ var pressing := false
 var pointing := "right"
 var trigger_was := {"left": false, "right": false}
 var taking := false
+## The controllers' effects as they last were while the panel was shut: what the flight goes on with while it's open
+var kept_effects := {}
 ## A test's triggers (a side to how far it's pulled, 0 to 1: tests/xr_hands.gd's stand-in controllers have none)
 var test_pull := {}
 var scroll_wait := 0.0
@@ -320,6 +322,12 @@ func _process(delta: float) -> void:
 	if quest_flies:
 		effects = binds.effects(inputs, throttle, func(id: String) -> bool: return open and id.begins_with(pointing + "_"))
 	dead = binds.dead
+	# While the panel's open the flight goes on as the controllers' controls were when it opened (the hands are the
+	# panel's: a grip let go to point with doesn't stop the drone)
+	if open and quest_flies:
+		effects = kept_effects
+	elif quest_flies:
+		kept_effects = effects
 	main.camera.extra = effects
 	# The panel's Quest controllers table, live
 	inputs["click"] = binds.clicked

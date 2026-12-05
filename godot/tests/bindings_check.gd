@@ -99,11 +99,12 @@ func run() -> void:
 	await tap("a")
 	check("A again: the click off", not main.gamepad.binds.clicked, main.gamepad.binds.clicked)
 	check("the HUD's gimbals take the pad's sticks", main.camera.shown_sticks.size() == 4, main.camera.shown_sticks)
-	# The panel: the pad's Panel button (Menu / Start) opens it, and while it's open the pad works it and flies nothing
+	# The panel: the pad's Panel button (Menu / Start) opens it, and while it's open the pad works it and the flight goes
+	# on as the pad's controls were
 	await tap("rb")
 	await tap("menu")
 	check("Menu opens the panel", main.ui.is_open, main.ui.is_open)
-	check("the panel open: the pad flies nothing", main.camera.extra.is_empty(), main.camera.extra)
+	check("the panel open: the flight goes on as the pad had it (its throttle on at a third)", near(main.camera.extra.get("thrust"), 100.0 / 3.0), main.camera.extra)
 	var view: Viewport = main.ui.get_viewport()
 	var first: Control = view.gui_get_focus_owner()
 	check("the panel open: a setting has the focus", first != null, first)
@@ -134,7 +135,7 @@ func run() -> void:
 	check("a radio's stick command held a moment: nothing yet", not main.ui.is_open, main.ui.is_open)
 	await get_tree().create_timer(0.7).timeout
 	check("held: the panel opens", main.ui.is_open, main.ui.is_open)
-	check("the panel open: the radio's sticks fly nothing", main.camera.radio_rests, main.camera.radio_rests)
+	check("the panel open: the radio's sticks are the panel's", main.camera.radio_rests, main.camera.radio_rests)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
 	await frames(3)
 	var radio_view: Viewport = main.ui.get_viewport()

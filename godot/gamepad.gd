@@ -10,7 +10,8 @@ extends Node
 ## (THRUST_FULL, 100 newtons: 33, 67 and 100), whatever the map's Maximum Thrust, which the panel hides while a
 ## gamepad flies.
 ## Its Panel button (Menu / Start unless bound otherwise) opens and shuts the panel. While the panel's open the pad
-## works it and flies nothing (the drone coasts): the d-pad or the left stick to the nearest thing up, down, left or
+## works it, and the flight goes on with the pad's controls as they were when it opened (a throttle left on stays
+## on): the d-pad or the left stick to the nearest thing up, down, left or
 ## right (on a slider, left and right change its number), A to press or switch it (a choice: its list opens, up and
 ## down move through it, A takes one; a number: its pad opens to type it), B back out of a list or the pad, else to
 ## shut the panel, the bumpers to the tab before or after (ui.gd's nav(); its table still shows each control live).
@@ -18,8 +19,8 @@ extends Node
 ## A radio (Fly With: A radio) works the panel too: a switch or button of its own opens and shuts it (the panel's
 ## Radio Panel and its Assign: a radio sends its first eight channels as axes and the rest as buttons), or its stick
 ## command (both sticks held down and inward, as the HUD's gimbals show them, for RADIO_HOLD s), and while it's open either
-## stick moves through it and its click presses (radio_panel()); the sticks and the click fly nothing meanwhile
-## (fly.gd's radio_rests).
+## stick moves through it and its click presses (radio_panel()); the flight goes on meanwhile with the radio's
+## controls as they were when the panel opened (fly.gd's radio_rests, kept_axes).
 ## A press is taken from its event as well as the button's state each frame: a tap shorter than a frame still counts.
 ##
 ## Also says what flies (Fly With) to fly.gd: a radio's axes only while a radio does (joypad_flies).
@@ -84,6 +85,8 @@ var testing := false
 var radio_notes := 0
 var radio_note_wait := 0.0
 ## A test's radio sticks in place of a radio's ([right x, right y, left y, left x], as the HUD's gimbals)
+## The pad's effects as they last were while it flew: what the flight goes on with while the panel has the pad
+var kept_effects := {}
 var test_sticks := []
 ## A test's gamepad flown by its axes when none is connected (tests/pad_by_axes.gd: the joypad whose events it makes)
 var test_pad := -1
@@ -194,6 +197,7 @@ func radio_panel(delta: float) -> void:
 	var command: bool = way == "sticks" and (absf(sticks[0]) >= RADIO_PUSH and absf(sticks[1]) >= RADIO_PUSH and absf(sticks[2]) >= RADIO_PUSH
 		and absf(sticks[3]) >= RADIO_PUSH and sticks[1] * sticks[2] > 0.0 and sticks[0] * sticks[3] < 0.0)
 	radio_note(sticks, command)
+	main.camera.commanding = command
 	if command:
 		radio_held += delta
 		if radio_held >= RADIO_HOLD and not radio_done:
@@ -340,10 +344,11 @@ func _process(delta: float) -> void:
 	# Its Panel button opens and shuts the panel; while it's open the pad works it and flies nothing
 	if pad_panel(now, delta):
 		binds.rest(now)
-		main.camera.extra = {}
+		# (the flight goes on as the pad's controls were when the panel took it: its throttle, if it was on)
+		main.camera.extra = kept_effects
 		now["click"] = binds.clicked
 		now["orbit"] = binds.orbiting
-		now["throttle"] = 0.0
+		now["throttle"] = float(kept_effects.get("thrust", 0.0)) / THRUST_FULL
 		main.ui.pad_state = now
 		return
 	# The throttle's switch, by its two buttons (off in a new flight)
@@ -366,6 +371,7 @@ func _process(delta: float) -> void:
 	if throttle != 0.0:
 		effects["thrust"] = throttle * THRUST_FULL
 	main.camera.extra = effects
+	kept_effects = effects
 	binds.switches(now)
 	# The panel's Gamepad table, live
 	now["click"] = binds.clicked
