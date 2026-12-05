@@ -217,6 +217,29 @@ func run() -> void:
 		check("down from it: the next number", next != reached and next is LineEdit, next)
 	ui.go_to_tab(0, false, false)
 	await wait(0.3)
+	# From every tab's first setting, and a few down: left to the tab before, right to the one after (the Maps' cards
+	# apart: beside one is another)
+	var stuck := []
+	for tab_at in range(ui.tab_buttons.size()):
+		if ui.tab_buttons[tab_at].text == "Maps":
+			continue
+		for steps in [0, 2, 5]:
+			for way in ["left", "right"]:
+				ui.go_to_tab(tab_at, false, false)
+				await get_tree().process_frame
+				for _k in range(steps):
+					ui.nav("down")
+				var from: Control = view.gui_get_focus_owner()
+				ui.nav(way)
+				await get_tree().process_frame
+				var to: Control = view.gui_get_focus_owner()
+				# (to the thing beside it in its row if there is one: it must have gone somewhere)
+				var beside: bool = ui.current_tab() == tab_at and to != from and to != null and to.is_visible_in_tree()
+				if not beside and ui.current_tab() != posmod(tab_at + (-1 if way == "left" else 1), ui.tab_buttons.size()):
+					stuck.append("%s, %d down, %s" % [ui.tab_buttons[tab_at].text, steps, way])
+	check("left and right from the settings of every tab: the tab before and after", stuck.is_empty(), stuck)
+	ui.go_to_tab(0, false, false)
+	await wait(0.3)
 	# Paused (the panel's Pause): the pad still moves through the panel
 	third = ui.first_setting(ui.pages[ui.current_tab()])
 	ui.nav_to(third)

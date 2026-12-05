@@ -515,6 +515,8 @@ func current_tab() -> int:
 
 func first_focus(node: Node) -> Control:
 	for child in node.get_children(true):
+		if not (child is CanvasItem):
+			continue
 		if child is Control and (child as Control).focus_mode != Control.FOCUS_NONE and (child as Control).visible:
 			return child
 		var found := first_focus(child)
@@ -617,12 +619,14 @@ func nav_neighbor(at: Control, action: String, within: Control) -> Control:
 	while not stack.is_empty():
 		var node: Node = stack.pop_back()
 		# (a thing's own inner parts too: a number's box is its spin box's, and with only the things put in the panel
-		# looked through, no number could be reached once its slider was gone)
+		# looked through, no number could be reached once its slider was gone. Not a window's: a choice's list is one
+		# of its inner parts, shut, with places of its own that read as left of everything near the panel's top:
+		# left went nowhere there)
 		for child in node.get_children(true):
-			if not (child is CanvasItem) or (child as CanvasItem).visible:
+			if child is CanvasItem and (child as CanvasItem).visible:
 				stack.append(child)
 		var control := node as Control
-		if control == null or control == at or control.focus_mode != Control.FOCUS_ALL:
+		if control == null or control == at or control.focus_mode != Control.FOCUS_ALL or not control.is_visible_in_tree():
 			continue
 		var to := control.get_global_rect()
 		var cost := INF
@@ -712,7 +716,7 @@ func first_setting(page: Node) -> Control:
 				plain = control if plain == null else plain
 			else:
 				return control
-		var children := node.get_children(true)
+		var children := node.get_children(true).filter(func(child: Node) -> bool: return child is CanvasItem)
 		for k in range(children.size()):
 			stack.insert(k, children[k])
 	return plain
