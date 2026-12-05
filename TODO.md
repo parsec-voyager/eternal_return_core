@@ -100,9 +100,12 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
 - [ ] The Mac's view on a living-room screen over AirPlay to an Apple TV (the Mac takes it as a display): tried
   once spectator mode runs, its delay noted. HDMI stays the way for anything timed to music; a PS5 can't take a
   picture from a Mac or a headset.
-- [~] Syphon out to Resolume or VDMX, written in the extension (no Godot 4 Syphon plugin exists). Tried early, beside
-  the first item; the fallbacks are fullscreen straight to the projector, or OBS. Spout or NDI later for the
-  Framework Desktop (no Syphon on Windows or Linux).
+- [~] Syphon out to Resolume or VDMX, written in the extension. The spike works (4 December): Godot's own Metal
+  texture handed to a Syphon server each frame with no copy through the CPU, 1920x1080, about 0.2 ms of a 10.6 ms
+  frame on the M1; a Syphon client received the app's picture, the right way up and colours (`ErSyphon`,
+  `tools/fetch_syphon.sh` builds Syphon without Xcode, `tests/syphon_out.gd`). Left: wired into spectator mode
+  (published only while an app is reading), tried in Resolume or VDMX itself, the framework signed for a
+  distributed app. Spout or NDI later for the Framework Desktop (no Syphon on Windows or Linux).
 - [ ] In the headset: the Quest sends its state and the head's turn; its frame rate with and without; the delay over
   the cable and over Wi-Fi; flown, and the presets tuned.
 - [ ] The drone's body for the chase views, chosen once spectator mode works.
