@@ -11,8 +11,9 @@ extends Node
 ## gamepad flies.
 ## Its Panel button (Menu / Start unless bound otherwise) opens and shuts the panel. While the panel's open the pad
 ## works it and flies nothing (the drone coasts): the d-pad or the left stick to the nearest thing up, down, left or
-## right (on a slider, left and right change its number), A to press or switch it, B to shut the panel, the bumpers
-## to the tab before or after (ui.gd's nav(); its table still shows each control live).
+## right (on a slider, left and right change its number), A to press or switch it (a choice: its list opens, up and
+## down move through it, A takes one; a number: its pad opens to type it), B back out of a list or the pad, else to
+## shut the panel, the bumpers to the tab before or after (ui.gd's nav(); its table still shows each control live).
 ##
 ## A radio (Fly With: A radio) works the panel too: a switch or button of its own opens and shuts it (the panel's
 ## Radio Panel and its Assign: a radio sends its first eight channels as axes and the rest as buttons), or its stick
@@ -298,7 +299,9 @@ func pad_panel(now: Dictionary, delta: float) -> bool:
 		var held: bool = now[pair[0]]
 		if held and not panel_was.get(pair[0], false):
 			if pair[1] == "shut":
-				main.toggle_panel()
+				# (a choice's list or the number pad first, then the panel)
+				if not main.ui.nav_back():
+					main.toggle_panel()
 			else:
 				main.ui.nav(pair[1])
 		panel_was[pair[0]] = held

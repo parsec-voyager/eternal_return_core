@@ -192,5 +192,47 @@ func run() -> void:
 	await wait(1.1)
 	check("with a button taken, the stick command does nothing", not ui.is_open, ui.is_open)
 	sticks(0.0, 0.0, 0.0, 0.0)
+	# A choice: the click opens its list, a stick moves through it, the click takes one
+	if not ui.is_open:
+		ui.set_open(true, true)
+		await wait(0.6)
+	ui.go_to_tab(0, false, false)
+	await wait(0.3)
+	var choice: OptionButton = null
+	var stack: Array = [ui.pages[ui.current_tab()]]
+	while not stack.is_empty():
+		var node: Node = stack.pop_front()
+		stack.append_array(node.get_children())
+		if choice == null and node is OptionButton and node.is_visible_in_tree() and node.item_count > 2:
+			choice = node
+	if choice != null:
+		var was := choice.selected
+		ui.nav_to(choice)
+		await wait(0.2)
+		click(true)
+		await wait(0.2)
+		click(false)
+		await wait(0.2)
+		check("the click on a choice: its list opens, on the one it has", choice.get_popup().visible and choice.get_popup().get_focused_item() == was and choice.selected == was,
+			[choice.get_popup().visible, choice.get_popup().get_focused_item(), was])
+		var down := was + 1 < choice.item_count
+		sticks(0.0, -0.4 if down else 0.4, 0.0, 0.0)
+		await wait(0.15)
+		sticks(0.0, 0.0, 0.0, 0.0)
+		await wait(0.2)
+		var to := was + (1 if down else -1)
+		check("a stick: the next one in the list, nothing chosen yet", choice.get_popup().get_focused_item() == to and choice.selected == was,
+			[choice.get_popup().get_focused_item(), choice.selected])
+		click(true)
+		await wait(0.2)
+		click(false)
+		await wait(0.2)
+		check("the click: that one chosen, the list shut, the panel open", choice.selected == to and not choice.get_popup().visible and ui.is_open,
+			[choice.selected, to, choice.get_popup().visible, ui.is_open])
+		choice.select(was)
+		choice.item_selected.emit(was)
+		await wait(0.2)
+	else:
+		check("a choice on the first tab to try", false)
 	print("RADIO PANEL %s" % ("PASS" if failures == 0 else "FAIL"))
 	get_tree().quit()

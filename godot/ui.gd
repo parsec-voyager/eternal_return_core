@@ -131,6 +131,8 @@ var pad_field: Label
 var pad_text := ""
 var pad_take := Callable()
 var pad_always := false
+## The choice whose list a controller has open (nav_press()), none otherwise
+var nav_choice: OptionButton
 ## The pad's keys by what they say, and what a controller was on when it opened the pad (the focus goes back there)
 var pad_keys := {}
 var pad_from: Control
@@ -542,6 +544,29 @@ func nav(action: String, repeat := false) -> void:
 	if not is_open:
 		return
 	nav_on = true
+	# A choice's list open (nav_press()): up and down move through it, a press takes the one it's on; a tab's button
+	# shuts it first
+	if nav_choice != null:
+		var list := nav_choice.get_popup()
+		if not list.visible:
+			nav_choice = null
+		elif action in ["up", "down"]:
+			var on := list.get_focused_item()
+			list.set_focused_item(clampi((on if on >= 0 else nav_choice.selected) + (-1 if action == "up" else 1), 0, list.item_count - 1))
+			return
+		elif action == "press":
+			if not repeat:
+				var to := list.get_focused_item()
+				var choice := nav_choice
+				nav_back()
+				if to >= 0 and to != choice.selected:
+					choice.select(to)
+					choice.item_selected.emit(to)
+			return
+		elif action in ["left", "right"]:
+			return
+		else:
+			nav_back()
 	if action in ["tab_prev", "tab_next"]:
 		if not pad.visible:
 			go_to_tab(current_tab() + (-1 if action == "tab_prev" else 1), true, false)
@@ -607,11 +632,12 @@ func nav_neighbor(at: Control, action: String, within: Control) -> Control:
 ## What a press does to the thing a controller is on
 func nav_press(at: Control) -> void:
 	if at is OptionButton:
+		# A choice: its list opened, as a click opens it, on the one it has (nav() moves through it and takes one)
 		var option := at as OptionButton
 		if option.item_count > 0:
-			var to: int = posmod(option.selected + 1, option.item_count)
-			option.select(to)
-			option.item_selected.emit(to)
+			option.show_popup()
+			option.get_popup().set_focused_item(option.selected)
+			nav_choice = option
 	elif at is BaseButton:
 		# As a click does it: a button that stays down or up changed (one of a group: down), then its press told (a
 		# map's card is one that stays down, and flies its map on the press: changed alone, nothing flew)
@@ -625,6 +651,22 @@ func nav_press(at: Control) -> void:
 		pad_from = at
 		open_pad(of[0], (of[1] as LineEdit).text, of[2])
 		nav_to(pad_keys.get("5"))
+
+
+## A step back by a controller (a gamepad's B): a choice's open list shut with nothing taken, or the number pad shut
+## with nothing typed; whether there was one (none: the panel itself is what's shut)
+func nav_back() -> bool:
+	if nav_choice != null:
+		var choice := nav_choice
+		nav_choice = null
+		if choice.get_popup().visible:
+			choice.get_popup().hide()
+			nav_to(choice)
+			return true
+	if pad.visible:
+		shut_pad()
+		return true
+	return false
 
 
 ## The focus given to a setting, scrolled into view

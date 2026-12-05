@@ -11,7 +11,7 @@ extends Node
 ## Auto Deselect has it), B the next map, X marks the moment in the log (for a test following it to take the headset's
 ## picture), Y runs the black-speck check there, the right stick's click orbits, on and off as the click (the turns turn
 ## the drone about the selected object while it's on); zoom, lens clip and brake have no control till bound; the left menu button opens the panel (never
-## rebound). The panel is dragged as the Quest's windows are: pointed at, the right grip squeezed, it follows the hand. The head is tracked in
+## rebound). The panel is dragged as the Quest's windows are: pointed at, the pointing hand's grip squeezed, it follows the hand. The head is tracked in
 ## OpenXR's local space (project.godot): its origin where the head was when the app started, so the eyes start on the
 ## drone's camera and only leaning moves them (in the room's space they sat a standing height above it, scaled by the
 ## drone's size: scaling the drone moved the view).
@@ -22,9 +22,9 @@ extends Node
 ## degrees either side, the dots on down and up) all round, the velocity marker where the drone flies, the ring,
 ## crosshairs, gimbals and text where the screen's HUD has them, the text's lines curving round the user as the horizon
 ## does (the HUD section below). The settings panel, in a viewport of its own, shown as a composition layer (the headset's compositor draws it, sharp, unblurred by the app's dropped frames)
-## in front of the head where the left controller's menu button opened it: the right controller points at it (a beam,
-## a dot where it meets it), its trigger clicks, its stick scrolls; while it's open, the right trigger and stick, A and B
-## are the panel's. The fog is each material's own in the headset (fog.gdshaderinc, main.gd's show_fog()), and the lit
+## in front of the head where the left controller's menu button opened it: either controller points at it (a beam, a dot
+## where it meets it: the one whose trigger was pulled last), its trigger clicks, its stick scrolls; while it's open, the
+## triggers, the pointing hand's stick, A and B are the panel's. The fog is each material's own in the headset (fog.gdshaderinc, main.gd's show_fog()), and the lit
 ## materials leave specular out there (the Rust crate's material_code(): its half floats went NaN on far pieces).
 
 const HUD := preload("res://hud.gd")
@@ -100,7 +100,7 @@ const GRIP_STARTS := 0.05
 const QUEST_CONTROLS := ["left_x", "left_y", "right_x", "right_y", "left_grip", "right_grip", "left_trigger",
 	"right_trigger", "a", "b", "x", "y", "left_stick", "right_stick"]
 const ANALOG := ["left_grip", "right_grip", "left_trigger", "right_trigger"]
-## The right trigger clicks past this; the right stick scrolls a notch every SCROLL_EVERY s held past half
+## The pointing hand's trigger clicks past this; its stick scrolls a notch every SCROLL_EVERY s held past half
 const CLICK_AT := 0.6
 ## A grip holding the panel lets go of it below this
 const GRAB_LET_GO := 0.3
@@ -150,13 +150,20 @@ var panel_place := Transform3D()
 ## The beam: a layer too, over the panel's (a line in the scene was hidden wherever it crossed the panel: pointed at it,
 ## its end; pointed away, its start), a thin strip from the controller facing the head, one plain color
 var beam: OpenXRCompositionLayerQuad
-## The panel held by the right grip (pointed at it and squeezed: it follows the hand, upright, facing the head, as the
+## The panel held by the pointing hand's grip (pointed at it and squeezed: it follows the hand, upright, facing the head, as the
 ## Quest's own windows do), and where it sat in the hand's space when grabbed
 var grabbing := false
 var grab_hold := Transform3D()
 ## Where the beam meets the panel (its pixels; negative: off it), whether the trigger's held there, the scroll's wait
 var pointed := Vector2(-1.0, -1.0)
 var pressing := false
+## The controller that points at the panel ("left" or "right": the one whose trigger was pulled last), each trigger as
+## it was last frame, and whether the pull that took the beam over is still held
+var pointing := "right"
+var trigger_was := {"left": false, "right": false}
+var taking := false
+## A test's triggers (a side to how far it's pulled, 0 to 1: tests/xr_hands.gd's stand-in controllers have none)
+var test_pull := {}
 var scroll_wait := 0.0
 ## The sticks as the HUD shows them (the radio's axes 0 to 3) and their deadzone, this frame
 var sticks := [0.0, 0.0, 0.0, 0.0]
@@ -292,9 +299,9 @@ func _process(delta: float) -> void:
 	var inputs := quest_inputs()
 	var open: bool = main.ui.is_open
 	# The throttle: only while the forward or back control is squeezed (reverse thrust: 3D flight mode's), the firmer of
-	# them plus the analog controls bound to neither, a third each (the right trigger is the panel's click while it's
-	# open)
-	var analog := func(id: String) -> float: return 0.0 if id == "" or (open and id == "right_trigger") or (grabbing and id == "right_grip") else float(inputs[id])
+	# them plus the analog controls bound to neither, a third each (the triggers are the panel's while it's open:
+	# either's pull points and clicks)
+	var analog := func(id: String) -> float: return 0.0 if id == "" or (open and id.ends_with("_trigger")) or (grabbing and id == pointing + "_grip") else float(inputs[id])
 	var forward_id: String = binds.bound("throttle_forward")
 	var back_id: String = binds.bound("throttle_back")
 	var forward: float = analog.call(forward_id)
@@ -307,11 +314,11 @@ func _process(delta: float) -> void:
 			if id != forward_id and id != back_id and id != binds.bound("brake"):
 				more += analog.call(id)
 		throttle = signf(forward - back) * (grip + more) / 3.0
-	# The stick axes' actions, the brake and orbit's switch (bindings.gd); the right stick's axes scroll the panel while
-	# it's open: they don't fly then. With a radio or gamepad flying, the Quest controllers fly nothing
+	# The stick axes' actions, the brake and orbit's switch (bindings.gd); the pointing hand's stick scrolls the panel
+	# while it's open: its axes don't fly then. With a radio or gamepad flying, the Quest controllers fly nothing
 	var effects := {}
 	if quest_flies:
-		effects = binds.effects(inputs, throttle, func(id: String) -> bool: return open and id.begins_with("right_"))
+		effects = binds.effects(inputs, throttle, func(id: String) -> bool: return open and id.begins_with(pointing + "_"))
 	dead = binds.dead
 	main.camera.extra = effects
 	# The panel's Quest controllers table, live
@@ -343,7 +350,16 @@ func _process(delta: float) -> void:
 		set_panel(not open)
 	menu_pressed = menu
 	if main.ui.is_open:
-		point(inputs["right_y"], delta)
+		# Either controller points: the other one's trigger pulled takes the beam over to it (that pull clicks
+		# nothing: the beam has only just got there)
+		for side in ["left", "right"]:
+			var pulled: bool = float(inputs[side + "_trigger"]) > CLICK_AT
+			if pulled and not trigger_was[side] and side != pointing and not pressing and not grabbing:
+				pointing = side
+				taking = true
+				pointed = Vector2(-1.0, -1.0)
+			trigger_was[side] = pulled
+		point(inputs[pointing + "_y"], delta)
 		return
 	beam.visible = false
 	if not quest_flies:
@@ -360,7 +376,7 @@ func quest_inputs() -> Dictionary:
 	return {
 		"left_x": lv.x, "left_y": lv.y, "right_x": rv.x, "right_y": rv.y,
 		"left_grip": left.get_float("grip"), "right_grip": right.get_float("grip"),
-		"left_trigger": left.get_float("trigger"), "right_trigger": right.get_float("trigger"),
+		"left_trigger": test_pull.get("left", left.get_float("trigger")), "right_trigger": test_pull.get("right", right.get_float("trigger")),
 		"a": right.is_button_pressed("ax_button"), "b": right.is_button_pressed("by_button"),
 		"x": left.is_button_pressed("ax_button"), "y": left.is_button_pressed("by_button"),
 		"left_stick": left.is_button_pressed("primary_click"), "right_stick": right.is_button_pressed("primary_click"),
@@ -386,13 +402,14 @@ func set_panel(open: bool) -> void:
 	panel_layer.transform = panel_place
 
 
-## The right controller's beam on the panel: where it meets it, as the mouse there (moved, the trigger its button), the
-## stick scrolling it
+## The pointing controller's beam on the panel (either one: pointing): where it meets it, as the mouse there (moved,
+## the trigger its button), its stick scrolling it, its grip dragging it
 func point(stick_y: float, delta: float) -> void:
+	var hand: XRController3D = left if pointing == "left" else right
 	# In the origin's space in the room's meters, as the panel's place is (the controller's there scaled by the world's)
 	var size: float = maxf(XRServer.world_scale, 1e-300)
-	var from := right.transform.origin / size
-	var direction := -right.transform.basis.z.normalized()
+	var from := hand.transform.origin / size
+	var direction := -hand.transform.basis.z.normalized()
 	var normal := panel_place.basis.z.normalized()
 	var facing := direction.dot(normal)
 	var hit := Vector2(-1.0, -1.0)
@@ -406,16 +423,16 @@ func point(stick_y: float, delta: float) -> void:
 			if absf(local.x) <= half.x and absf(local.y) <= half.y:
 				hit = Vector2(local.x / panel_layer.quad_size.x + 0.5, 0.5 - local.y / panel_layer.quad_size.y) * Vector2(PANEL_SIZE)
 				to = p
-	# Grabbed with the right grip while the beam's on it, it follows the hand till let go (the throttle's grip doesn't
+	# Grabbed with the pointing hand's grip while the beam's on it, it follows the hand till let go (the throttle's grip doesn't
 	# throttle meanwhile)
-	var grip: float = right.get_float("grip")
+	var grip: float = hand.get_float("grip")
 	if grabbing and grip < GRAB_LET_GO:
 		grabbing = false
 	elif not grabbing and grip > CLICK_AT and hit.x >= 0.0:
 		grabbing = true
-		grab_hold = right.transform.affine_inverse() * panel_place
+		grab_hold = hand.transform.affine_inverse() * panel_place
 	if grabbing:
-		var held := right.transform * grab_hold
+		var held := hand.transform * grab_hold
 		var away := held.origin - head.transform.origin
 		away.y = 0.0
 		if away.length() > 1e-3:
@@ -450,7 +467,11 @@ func point(stick_y: float, delta: float) -> void:
 			move.button_mask = MOUSE_BUTTON_MASK_LEFT
 		panel_view.push_input(move)
 		pointed = hit
-	var trigger: bool = right.get_float("trigger") > CLICK_AT
+	var trigger: bool = float(test_pull.get(pointing, hand.get_float("trigger"))) > CLICK_AT
+	# (the pull that took the beam over is let go before this hand's trigger clicks)
+	if taking:
+		taking = trigger
+		trigger = false
 	if trigger != pressing:
 		button(MOUSE_BUTTON_LEFT, trigger, hit)
 		pressing = trigger

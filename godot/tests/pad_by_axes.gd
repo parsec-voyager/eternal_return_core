@@ -74,16 +74,12 @@ func run() -> void:
 			pad = known
 			break
 	var real := pad >= 0 and pad == Pads.connected()[0]
-	if not real and not Pads.connected().is_empty():
-		print("PAD BY AXES: a plain joystick is connected first: nothing tried (joypads: %s)" % [Pads.connected().map(func(p): return Input.get_joy_name(p))])
-		get_tree().quit()
-		return
 	if not real:
-		# No controller at all: the panel's part alone, by a made-up pad's events (gamepad.gd's test_pad); the HUD's
-		# gimbals go by the controllers connected, and need a real one
+		# No gamepad first among the controllers (none, or a radio): the panel's part alone, by a made-up pad's events
+		# (gamepad.gd's test_pad); the HUD's gimbals go by the controllers connected, and need a real gamepad
 		pad = MADE_UP
 		main.gamepad.test_pad = MADE_UP
-		print("PAD BY AXES: no gamepad connected: the gimbals not tried, the panel by a made-up pad's events")
+		print("PAD BY AXES: no gamepad connected first (joypads: %s): the gimbals not tried, the panel by a made-up pad's events" % [Pads.connected().map(func(p): return Input.get_joy_name(p))])
 	print("PAD BY AXES: the gamepad is %s; Fly With %s" % [Input.get_joy_name(pad) if real else "made up", main.ui.app("fly_with")])
 	var ui = main.ui
 	var view: Viewport = ui.get_viewport()
@@ -142,6 +138,46 @@ func run() -> void:
 	await wait(0.2)
 	var later: Control = view.gui_get_focus_owner()
 	check("held for most of a second: further", later != null and later != pressed and later.global_position.y >= pressed.global_position.y, [pressed, later])
+	# A choice: A opens its list, the d-pad moves through it, A takes one; B leaves a list as it was
+	var choice: OptionButton = null
+	var slider: Range = null
+	var stack: Array = [ui.pages[ui.current_tab()]]
+	while not stack.is_empty():
+		var node: Node = stack.pop_front()
+		stack.append_array(node.get_children())
+		if choice == null and node is OptionButton and node.is_visible_in_tree() and node.item_count > 1:
+			choice = node
+		if slider == null and node is HSlider and node.is_visible_in_tree() and node.has_meta("pad"):
+			slider = node
+	if choice != null:
+		var was := choice.selected
+		ui.nav_to(choice)
+		await tap(JOY_BUTTON_A)
+		check("A on a choice: its list opens, on the one it has", choice.get_popup().visible and choice.get_popup().get_focused_item() == was and choice.selected == was,
+			[choice.get_popup().visible, choice.get_popup().get_focused_item(), was])
+		var to := was + 1 if was + 1 < choice.item_count else was - 1
+		await tap(JOY_BUTTON_DPAD_DOWN if to > was else JOY_BUTTON_DPAD_UP)
+		check("the d-pad: the next one in the list, nothing chosen yet", choice.get_popup().get_focused_item() == to and choice.selected == was,
+			[choice.get_popup().get_focused_item(), choice.selected])
+		await tap(JOY_BUTTON_A)
+		check("A: that one chosen, the list shut", choice.selected == to and not choice.get_popup().visible and ui.is_open, [choice.selected, to, choice.get_popup().visible])
+		await tap(JOY_BUTTON_A)
+		await tap(JOY_BUTTON_DPAD_UP if to > was else JOY_BUTTON_DPAD_DOWN)
+		await tap(JOY_BUTTON_B)
+		check("opened again and B: the list shut, the choice as it was, the panel still open", choice.selected == to and not choice.get_popup().visible and ui.is_open,
+			[choice.selected, choice.get_popup().visible, ui.is_open])
+		# (back as it was)
+		choice.select(was)
+		choice.item_selected.emit(was)
+	else:
+		check("a choice on this tab to try", false)
+	# A number: A on its slider opens the pad to type it; B leaves it
+	if slider != null:
+		ui.nav_to(slider)
+		await tap(JOY_BUTTON_A)
+		check("A on a slider: the number pad opens", ui.pad.visible, ui.pad.visible)
+		await tap(JOY_BUTTON_B)
+		check("B: the pad shut, the panel still open", not ui.pad.visible and ui.is_open, [ui.pad.visible, ui.is_open])
 	# Paused (the panel's Pause): the pad still moves through the panel
 	ui.nav_to(third)
 	get_tree().paused = true
