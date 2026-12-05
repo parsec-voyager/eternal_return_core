@@ -1529,12 +1529,14 @@ impl Frames {
                 {
                     let (_, offset, scale) = built.placed.as_ref().expect("placed above");
                     let p = &built.pieces;
-                    let at = [0, 1, 2].map(|i| offset[i] + scale * p.origin[i] - here.camera[i]);
-                    let size = scale * p.scale;
+                    let at = [0, 1, 2].map(|i| (offset[i] + scale * p.origin[i] - here.camera[i]) as f32);
+                    let size = (scale * p.scale) as f32;
+                    // (as Godot's floats: a level built many levels up, in a dive faster than its builds, is past their
+                    // range here)
                     let finite = at.iter().all(|x| x.is_finite()) && size.is_finite() && size > 0.0;
                     if finite {
-                        slot.node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
-                        slot.node.set_scale(Vector3::splat(size as f32));
+                        slot.node.set_position(Vector3::new(at[0], at[1], at[2]));
+                        slot.node.set_scale(Vector3::splat(size));
                         shown += 1;
                         pieces += p.kinds.len();
                     }
@@ -2289,11 +2291,15 @@ impl Giants {
             let Some(build) = self.exact.get(&level).cloned() else { continue };
             let placed = self.place(here, &build);
             let Some(node) = self.nodes.get_mut(&level) else { continue };
-            match placed {
-                Some((offset, scale)) => {
-                    let at = [0, 1, 2].map(|i| offset[i] + scale * build.center[i] - here.camera[i]);
-                    node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
-                    node.set_scale(Vector3::splat(scale as f32));
+            // (as Godot's floats: one built many levels up, in a dive faster than its builds, is past their range here)
+            let placed = placed.map(|(offset, scale)| {
+                let at = [0, 1, 2].map(|i| (offset[i] + scale * build.center[i] - here.camera[i]) as f32);
+                (Vector3::new(at[0], at[1], at[2]), scale as f32)
+            });
+            match placed.filter(|(at, scale)| at.is_finite() && scale.is_finite()) {
+                Some((at, scale)) => {
+                    node.set_position(at);
+                    node.set_scale(Vector3::splat(scale));
                     node.set_visible(true);
                 }
                 None => node.set_visible(false),

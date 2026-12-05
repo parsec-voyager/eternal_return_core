@@ -88,6 +88,16 @@ const SURFACE_REACH: f64 = 4.0;
 /// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
 /// numbers stay near 1 however deep it flies
 const LOW: f64 = 4.0;
+/// A tick dives at most this many levels at once (a height of nothing, or not a number, would be endless)
+const MOST_DIVES: i64 = 64;
+
+/// How many levels a dive takes the world down for a height (map units) under LOW: as many as bring it back over LOW,
+/// one if it's within k of it. A fast dive shrinks the drone more than k times a tick (auto scale up to twice a step),
+/// and a world a level a tick behind fell further behind each tick, its heights shrinking toward nothing.
+fn dives(height: f64, k: i64) -> i64 {
+    let short = (LOW / height).ln() / (k as f64).ln();
+    if short.is_finite() { (short.ceil() as i64).clamp(1, MOST_DIVES) } else { MOST_DIVES }
+}
 
 /// A level's material: its colors (the vertices') shown by `shown` over the floor's, lit from both sides; the headset's
 /// fog in it (the Godot project's fog.gdshaderinc).
@@ -1116,8 +1126,15 @@ impl ErSurfaceMap {
         for (d, center, scale) in &done.places {
             if let Some(node) = self.nodes.get_mut(d) {
                 let at = [center[0] - camera[0], center[1] - camera[1], center[2] - camera[2]];
-                node.set_position(Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32));
-                node.set_scale(Vector3::splat(*scale as f32));
+                let (at, scale) = (Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32), *scale as f32);
+                // (a level built many levels up, in a dive faster than its builds, placed past a float's range here:
+                // not drawn, as Godot can't place it)
+                if !(at.is_finite() && scale.is_finite()) {
+                    node.set_visible(false);
+                    continue;
+                }
+                node.set_position(at);
+                node.set_scale(Vector3::splat(scale));
                 node.set_visible(true);
                 set_push(node, push.get(d).copied().unwrap_or(0.0));
             }
@@ -1172,14 +1189,19 @@ impl ErSurfaceMap {
             });
         }
         self.part(3, part);
+        // (the last surface built, in a dive faster than its builds a hundred levels up, scaled here past a float's
+        // range: not drawn till the next is in, as Godot can't place it)
+        let placed = self.surface_base.as_ref().map(|shown| {
+            let place = [0, 1, 2].map(|a| (shown.base[a] - camera[a]) as f32);
+            (Vector3::new(place[0], place[1], place[2]), shown.scale as f32)
+        });
+        let placed = placed.filter(|(at, scale)| at.is_finite() && scale.is_finite());
         if let Some(surface) = self.surface.as_mut() {
-            surface.set_visible(self.surface_base.is_some());
+            surface.set_visible(placed.is_some());
         }
-        if let (Some(surface), Some(shown)) = (self.surface.as_mut(), self.surface_base.as_ref()) {
-            let base = shown.base;
-            let place = [base[0] - camera[0], base[1] - camera[1], base[2] - camera[2]];
-            surface.set_position(Vector3::new(place[0] as f32, place[1] as f32, place[2] as f32));
-            surface.set_scale(Vector3::splat(shown.scale as f32));
+        if let (Some(surface), Some((at, scale))) = (self.surface.as_mut(), placed) {
+            surface.set_position(at);
+            surface.set_scale(Vector3::splat(scale));
             if let Some(material) = surface.get_material_override() {
                 let mut material = material.cast::<ShaderMaterial>();
                 material.set_shader_parameter("push", &deepest.to_variant());
@@ -1315,10 +1337,11 @@ impl ErSurfaceMap {
 
     /// A loop or a recenter if the drone has left the world's comfort (the add-on's surface.loop() and recenter()):
     /// lower than LOW, a dive (the anchor's own point on the next finer lattice: everything in map units k times
-    /// bigger); higher than LOW k^2, a climb (onto the coarser lattice point under the drone first); further from the
-    /// anchor than the map's recenter reach (so many units, or heights), a recenter (onto the lattice point under it).
-    /// The camera is carried over as the new world places the old one (enter_world()). A follower's world is its
-    /// pilot's alone: it neither loops nor recenters on its own.
+    /// bigger), as many levels as it takes to come back over LOW (dives()); higher than LOW k^2, a climb (onto the
+    /// coarser lattice point under the drone first); further from the anchor than the map's recenter reach (so many
+    /// units, or heights), a recenter (onto the lattice point under it), a dive that far out onto the finer lattice
+    /// point under it at once. The camera is carried over as the new world places the old one (enter_world()). A
+    /// follower's world is its pilot's alone: it neither loops nor recenters on its own.
     fn keep_world(&mut self, map: &Map, chart: &Chart) {
         if self.following {
             return;
@@ -1328,22 +1351,25 @@ impl ErSurfaceMap {
         let units = found.height.abs();
         let height = units * map.rho;
         let level = if height < LOW {
-            self.levels + 1
+            self.levels + dives(height, k)
         } else if height > LOW * (k * k) as f64 && self.levels > 0 {
             self.levels - 1
         } else {
             self.levels
         };
-        let key = if level > self.levels {
-            let kb = IBig::from(k);
+        let c = self.drone.pose.position;
+        let far = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt() / map.rho;
+        let near = far < map.recenter_units.max(units * map.recenter_heights);
+        let key = if level > self.levels && near {
+            let kb = IBig::from(k).pow((level - self.levels) as usize);
             map.mesh.key(world.face, &(&world.u * &kb), &(&world.v * &kb), &(&world.n * &kb))
         } else {
-            let c = self.drone.pose.position;
-            let far = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt() / map.rho;
-            if level == self.levels && far < map.recenter_units.max(units * map.recenter_heights) {
+            if level == self.levels && near {
                 return;
             }
-            // The lattice point of the level nearest the point below
+            // The lattice point of the level nearest the point below (a dive too, far out: a fast dive dived every
+            // tick and never recentered, and the drone's place off the anchor, k times further in map units with each
+            // dive while its height stayed, outgrew the floats' room for its height in a second)
             let m = IBig::from(k).pow(level as usize);
             let Some((u, v)) = cell_place(self.levels, k, (&found.base.0, &found.base.1), found.d, level) else {
                 return;
