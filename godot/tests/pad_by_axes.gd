@@ -183,7 +183,39 @@ func run() -> void:
 		check("A on a number: the number pad opens", ui.pad.visible, ui.pad.visible)
 		await tap(JOY_BUTTON_B)
 		check("B: the pad shut, the panel still open", not ui.pad.visible and ui.is_open, [ui.pad.visible, ui.is_open])
+	# A tab of numbers alone (the Drone tab): the d-pad reaches a number by itself (a number's box is a part of its
+	# spin box: looked past, no number could be reached), A on it opens the pad
+	for k in range(ui.tab_buttons.size()):
+		if ui.tab_buttons[k].text == "Drone":
+			ui.go_to_tab(k, false, false)
+	await wait(0.3)
+	var reached: Control = null
+	for _k in range(6):
+		var on: Control = view.gui_get_focus_owner()
+		if on is LineEdit and on.has_meta("pad") and on.get_parent() is SpinBox:
+			reached = on
+			break
+		await tap(JOY_BUTTON_DPAD_DOWN)
+	check("the d-pad reaches a number on a tab of numbers", reached != null, view.gui_get_focus_owner())
+	if reached != null:
+		var before: float = (reached.get_parent() as SpinBox).value
+		await tap(JOY_BUTTON_DPAD_RIGHT)
+		check("right on it: a step up", (reached.get_parent() as SpinBox).value > before, [before, (reached.get_parent() as SpinBox).value])
+		await tap(JOY_BUTTON_DPAD_LEFT)
+		await tap(JOY_BUTTON_A)
+		check("A on it: the number pad opens", ui.pad.visible, ui.pad.visible)
+		await tap(JOY_BUTTON_B)
+		await tap(JOY_BUTTON_DPAD_DOWN)
+		var next: Control = view.gui_get_focus_owner()
+		check("down from it: the next number", next != reached and next is LineEdit, next)
+	ui.go_to_tab(0, false, false)
+	await wait(0.3)
 	# Paused (the panel's Pause): the pad still moves through the panel
+	third = ui.first_setting(ui.pages[ui.current_tab()])
+	ui.nav_to(third)
+	ui.nav("down")
+	await wait(0.1)
+	one = view.gui_get_focus_owner()
 	ui.nav_to(third)
 	get_tree().paused = true
 	await wait(0.2)
