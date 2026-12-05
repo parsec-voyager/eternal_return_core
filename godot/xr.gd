@@ -57,6 +57,7 @@ const SCREEN_PPD := 20.0
 const SCREEN_SIDE := 66.0
 const SCREEN_UP := 30.0
 const SCREEN_DOWN := 42.0
+const TEXT_EVERY := 0.1
 const HORIZON_PPD := 20.0
 const HORIZON_COLUMNS := 720
 ## The layers' vertical angles stay this short of 90 degrees (Godot's setter takes a float32, whose pi / 2 rounds past
@@ -121,6 +122,9 @@ var marks := 0
 ## velocity marker's; the text's font (the default's, its letters spaced)
 var screen_layer: OpenXRCompositionLayerEquirect
 var screen_canvas: Control
+## What the screen layer's picture was last drawn from (its shapes' and its texts' hashes; null: to draw) and when (s)
+var screen_drawn := [null, null]
+var screen_drawn_at := 0.0
 var horizon_layer: OpenXRCompositionLayerEquirect
 ## The horizon's picture and the parts it was drawn with (main.hud's horizon_parts: redrawn when they change), and its
 ## viewport (drawn once each time: redrawing the unchanging picture every frame cost the GPU 7% of its frame)
@@ -198,7 +202,10 @@ func start(owner_main) -> void:
 	screen_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	screen_canvas.draw.connect(draw_screen)
 	screen_view.add_child(screen_canvas)
+	screen_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	screen_layer = equirect(screen_view, SCREEN_SIDE, SCREEN_UP, SCREEN_DOWN, 3)
+	# (a picture drawn once is lost with the session: again when the headset wakes)
+	XRServer.find_interface("OpenXR").session_visible.connect(func() -> void: screen_drawn = [null, null])
 	horizon_view = viewport(Vector2i(HORIZON_COLUMNS, roundi(180.0 * HORIZON_PPD)))
 	var horizon := TextureRect.new()
 	horizon_drawn = main.hud.horizon_parts.duplicate()
@@ -621,7 +628,6 @@ func draw_hud() -> void:
 	var settings: Dictionary = main.map.hud() if main.map.has_method("hud") else {}
 	shapes.clear()
 	texts.clear()
-	screen_canvas.queue_redraw()
 	var to_local: Basis = origin.global_transform.basis.orthonormalized().inverse()
 	# Toward the pivot from the eyes (off the drone's camera by however the head leans), in world units (the map is drawn
 	# at render_scale about the camera)
@@ -659,6 +665,7 @@ func draw_hud() -> void:
 	if credit != "":
 		texts.append([credit, ATTRIBUTION_AT, ATTRIBUTION_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_BOTTOM, ATTRIBUTION_WIDTH])
 	if settings.is_empty():
+		redraw_screen()
 		return
 	var z: float = HUD.SHAPE_DEPTH
 	if settings.get("crosshairs", false):
@@ -709,6 +716,24 @@ func draw_hud() -> void:
 				HORIZONTAL_ALIGNMENT_RIGHT, VERTICAL_ALIGNMENT_BOTTOM, 0.0])
 	if main.text_shown:
 		texts.append([main.readout.text, TEXT_AT, TEXT_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_TOP, TEXT_WIDTH])
+	redraw_screen()
+
+
+## The screen layer's picture drawn again if what's on it has changed: its shapes at once (a gimbal's dot follows its
+## stick), its text alone TEXT_EVERY s after the last drawing at the soonest (the readouts' numbers change every frame
+## of a flight, faster than they're read). The picture is as big as the view, and drawing it every frame was 0.45 ms
+## of a 13 ms frame (tests/xr_bind.gd --hud, 2026-12-05): with the sticks at rest, or the gimbals off, it's now drawn
+## a few times a second. In parts with layers of their own (the ring's never drawn again, the gimbals' a fifth of the
+## pixels) it cost more, not less: the compositor takes some 0.5 ms a layer, whatever its size.
+func redraw_screen() -> void:
+	var now := [hash(shapes), hash(texts)]
+	var clock := Time.get_ticks_msec() / 1000.0
+	if now == screen_drawn or (now[0] == screen_drawn[0] and clock - screen_drawn_at < TEXT_EVERY):
+		return
+	screen_drawn = now
+	screen_drawn_at = clock
+	screen_canvas.queue_redraw()
+	(screen_canvas.get_viewport() as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 ## The HUD's rectangle half_x by half_y about middle at depth z (counterclockwise from bottom left)

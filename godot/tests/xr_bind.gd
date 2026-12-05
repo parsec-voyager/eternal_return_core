@@ -362,6 +362,8 @@ func run() -> void:
 		return
 	# (--short: the baseline alone, twice: one build's or setting's frame against another's)
 	if "--short" in main.Args.user():
+		print("XR SHOT short")
+		await wait(2.0)
 		await segment("baseline again")
 		print("XR BIND DONE")
 		get_tree().quit()
