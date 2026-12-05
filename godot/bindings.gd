@@ -39,7 +39,9 @@ func axis(x: float, expo: float) -> float:
 
 ## The control an action is bound to ("" for none)
 func bound(action: String) -> String:
-	var id := String(main.ui.app(prefix + action))
+	# (an action this controller has no setting for is bound to nothing: a missing one stopped the frame's switches)
+	var set = main.ui.app(prefix + action)
+	var id := String(set) if set is String else ""
 	return id if id == "" or controls.has(id) else ""
 
 
