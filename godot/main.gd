@@ -237,6 +237,9 @@ func load_map(path: String) -> void:
 		for argument in Args.user():
 			if argument.begins_with("--frames-grid="):
 				ClassDB.class_call_static("ErSurfaceMap", "set_frames_grid", int(argument.trim_prefix("--frames-grid=")))
+			# (--frames-lod=<pixels>: the frames' level of detail, the error a coarser solid may show)
+			if argument.begins_with("--frames-lod="):
+				ClassDB.class_call_static("ErSurfaceMap", "set_frames_detail", float(argument.trim_prefix("--frames-lod=")))
 		map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSphere" if path.ends_with(".sphere.json") else "ErFractal" if path.ends_with(".fractal.json") else "ErSurfaceMap")
 		map.map_path = path
 		add_child(map)

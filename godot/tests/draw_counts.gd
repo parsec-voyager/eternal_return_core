@@ -12,6 +12,7 @@ var main: Node
 var flown := 0.0
 var said := 0
 var rows: Array = []
+var shot := false
 
 
 func _ready() -> void:
@@ -65,8 +66,23 @@ func _process(delta: float) -> void:
 	var objects := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME)
 	var of := nodes()
 	rows.append([calls, triangles, objects, of[0], of[1], of[2], of[3]])
+	if said == 6:
+		shoot()
 	print("DRAW t %d: %d draw calls, %d triangles, %d objects; %d mesh nodes, %d shown, their triangles %d plain and %d instanced; %d fps" % [
 		said, calls, triangles, objects, of[0], of[1], of[2], of[3], Engine.get_frames_per_second()])
+
+
+## --shot=<file>: the view's picture as the flight ends (the HUD and the text hidden for it), to set beside another
+## run's
+func shoot() -> void:
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--shot=") and not shot:
+			shot = true
+			main.readout.visible = false
+			main.hud.visible = false
+			await RenderingServer.frame_post_draw
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(argument.trim_prefix("--shot="))
 
 
 func _exit_tree() -> void:

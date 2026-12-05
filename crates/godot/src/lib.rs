@@ -568,6 +568,13 @@ impl ErSurfaceMap {
         frames::set_grid(chunks.max(1) as usize);
     }
 
+    /// The frames' level of detail (frames::set_detail_pixels(): a test's --frames-lod): the pixels of a headset's
+    /// eye a coarser solid's surface may be off by; 0 every piece in full. A sphere's frames' too.
+    #[func]
+    fn set_frames_detail(pixels: f64) {
+        frames::set_detail_pixels(pixels);
+    }
+
     #[func]
     fn clip_end(&self) -> f64 {
         self.drone.shown_clip().1

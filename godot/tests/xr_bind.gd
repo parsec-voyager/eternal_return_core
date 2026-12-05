@@ -132,6 +132,44 @@ func drop(pixels: float) -> void:
 		dropped[multimesh] = stay
 
 
+## A mesh with its faces' corners at one place made one vertex (its normal the faces' mean, its color the first's)
+func weld(mesh: Mesh) -> ArrayMesh:
+	var arrays := mesh.surface_get_arrays(0)
+	var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var at := {}
+	var to := PackedInt32Array()
+	var new_places := PackedVector3Array()
+	var new_normals := PackedVector3Array()
+	var new_colors := PackedColorArray()
+	for i in range(places.size()):
+		var key := places[i].snappedf(1e-5)
+		if not at.has(key):
+			at[key] = new_places.size()
+			new_places.append(places[i])
+			new_normals.append(Vector3.ZERO)
+			new_colors.append(colors[i])
+		to.append(at[key])
+		new_normals[at[key]] += normals[i]
+	for i in range(new_normals.size()):
+		new_normals[i] = new_normals[i].normalized()
+	var new_indices := PackedInt32Array()
+	for i in indices:
+		new_indices.append(to[i])
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = new_places
+	out[Mesh.ARRAY_NORMAL] = new_normals
+	out[Mesh.ARRAY_COLOR] = new_colors
+	out[Mesh.ARRAY_INDEX] = new_indices
+	var made := ArrayMesh.new()
+	made.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+	print("XR BIND welded: %d corners to %d vertices, %d triangles" % [places.size(), new_places.size(), new_indices.size() / 3])
+	return made
+
+
 func restore() -> void:
 	for multimesh in kept:
 		multimesh.buffer = kept[multimesh]
@@ -181,6 +219,80 @@ func run() -> void:
 		openxr.set_gpu_level(OpenXRInterface.PERF_SETTINGS_LEVEL_SUSTAINED_HIGH)
 	await wait(SETTLE)
 	await segment("baseline")
+	# (--weld: what the pieces' vertices cost: each solid's faces made to share their corners (a vertex a place, not a
+	# corner of a face: a third to a quarter as many, the same triangles; lit smooth for it, which a shader's own
+	# flat normals would undo))
+	if "--weld" in main.Args.user():
+		var welded := {}
+		var were := {}
+		for chunk in nodes(true):
+			var multimesh: MultiMesh = chunk.multimesh
+			if multimesh == null or multimesh.mesh == null:
+				continue
+			if not welded.has(multimesh.mesh):
+				welded[multimesh.mesh] = weld(multimesh.mesh)
+			were[multimesh] = multimesh.mesh
+			multimesh.mesh = welded[multimesh.mesh]
+		await wait(2.0)
+		print("XR SHOT welded")
+		await wait(2.0)
+		await segment("corners shared")
+		for multimesh in were:
+			multimesh.mesh = were[multimesh]
+		await segment("baseline again")
+		print("XR BIND DONE")
+		get_tree().quit()
+		return
+	# (--frag: what shading the pieces' pixels costs: the frames' material unlit and without fog; then the view's
+	# variable rate shading by the headset's foveation, strongest: the edges of each eye shaded coarser)
+	if "--frag" in main.Args.user():
+		var shaders := {}
+		for chunk in nodes(true):
+			var material := chunk.material_override as ShaderMaterial
+			if material != null and material.shader != null and not shaders.has(material.shader):
+				shaders[material.shader] = material.shader.code
+				material.shader.code = "shader_type spatial;\nrender_mode cull_disabled, unshaded;\nvoid fragment() { ALBEDO = COLOR.rgb; }\n"
+		await segment("pieces unlit, no fog")
+		for shader in shaders:
+			shader.code = shaders[shader]
+		if openxr != null:
+			var before := [get_viewport().vrs_mode, openxr.foveation_level]
+			get_viewport().vrs_mode = Viewport.VRS_XR
+			openxr.foveation_level = 3
+			await wait(2.0)
+			print("XR SHOT vrs")
+			await wait(2.0)
+			await segment("variable rate shading")
+			get_viewport().vrs_mode = before[0]
+			openxr.foveation_level = before[1]
+		await segment("baseline again")
+		print("XR BIND DONE")
+		get_tree().quit()
+		return
+	# (--cull: the pieces' faces turned away from the eye left undrawn, or those turned to it: the frames' material
+	# draws both, for a solid's open ends and a piece flown into; a picture of each)
+	if "--cull" in main.Args.user():
+		for way in ["cull_back", "cull_front"]:
+			var shaders := {}
+			for chunk in nodes(true):
+				var material := chunk.material_override as ShaderMaterial
+				if material != null and material.shader != null and not shaders.has(material.shader):
+					shaders[material.shader] = material.shader.code
+					material.shader.code = material.shader.code.replace("cull_disabled", way)
+			mode = way
+			await wait(2.0)
+			print("XR SHOT %s" % way)
+			await wait(2.0)
+			await segment(way)
+			for shader in shaders:
+				shader.code = shaders[shader]
+		await wait(2.0)
+		print("XR SHOT both_sides")
+		await wait(2.0)
+		await segment("baseline again")
+		print("XR BIND DONE")
+		get_tree().quit()
+		return
 	# (--small: the pieces small on screen left out, by size)
 	if "--small" in main.Args.user():
 		for pixels in [64.0, 128.0, 256.0, 512.0]:

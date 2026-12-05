@@ -60,12 +60,15 @@ use eternal_return_engine::sphere_plan::Below as CubeBelow;
 use eternal_return_engine::sphere_world::{self as cube_world, World as CubeWorld};
 use eternal_return_engine::{sphere_giants, sphere_ico_giants, sub_giants, sub_pieces};
 use godot::classes::multi_mesh::TransformFormat;
-use godot::classes::{ArrayMesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node3D, Shader, ShaderMaterial};
+use godot::classes::mesh::{ArrayType, PrimitiveType};
+use godot::classes::{
+    ArrayMesh, ImporterMesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node3D, Shader, ShaderMaterial,
+};
 use godot::prelude::*;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
@@ -81,6 +84,75 @@ fn grid() -> usize {
 /// The chunks a side from now on (1 to 16): for the maps loaded after
 pub fn set_grid(chunks: usize) {
     GRID.store(chunks.clamp(1, 16), Ordering::Relaxed);
+}
+
+/// The frames' level of detail: how far a coarser solid's surface may be from the full one's on the screen, in pixels
+/// of a headset's eye (PIXELS_A_RADIAN); 0 (as f64 bits: the default) draws every piece in full. A headset's frame
+/// goes with the triangles drawn on screen (some 6 ms of its GPU a million, tests/xr_bind.gd, 2026-12-04), and a plane
+/// map's are mostly its coarser levels' pieces a little way off, 128 to 256 pixels across.
+static DETAIL_PIXELS: AtomicU64 = AtomicU64::new(0);
+
+/// A headset eye's pixels a radian (20 a degree), which the level of detail's error is told in
+const PIXELS_A_RADIAN: f64 = 1146.0;
+
+/// A chunk goes to a coarser solid only when its error is this share of what's allowed (and back at all of it), so
+/// one at the edge doesn't change with every tick
+const DETAIL_HOLD: f64 = 0.8;
+
+pub fn set_detail_pixels(pixels: f64) {
+    DETAIL_PIXELS.store(pixels.max(0.0).to_bits(), Ordering::Relaxed);
+}
+
+/// The angle (radians) a coarser solid's error may fill on the screen; 0: full detail everywhere
+fn detail_angle() -> f64 {
+    f64::from_bits(DETAIL_PIXELS.load(Ordering::Relaxed)) / PIXELS_A_RADIAN
+}
+
+/// Vertices whose normals are within this angle count as one surface when a solid's levels of detail are made (the
+/// importer's own, as the scenes' meshes: scene.rs)
+const DETAIL_MERGE_ANGLE: f32 = 60.0;
+
+/// One of a solid's levels of detail: its mesh (the full solid's vertices, fewer triangles over them) and how far its
+/// surface is from the full one's at most (the solid's own units; 0 for the full one)
+struct Detail {
+    error: f64,
+    mesh: Gd<ArrayMesh>,
+}
+
+/// A solid's levels of detail, the full one first, each coarser after: Godot's importer's (meshoptimizer's, as the
+/// scenes' meshes get), kept apart as meshes of their own, since a MultiMesh's pieces are the frames' to choose for:
+/// Godot would pick one for a whole chunk by its box, not by its pieces' size.
+fn details(solid: &Solid) -> Vec<Detail> {
+    let full = crate::array_mesh(
+        solid.corners.clone(),
+        solid.normals.clone(),
+        solid.colors.clone(),
+        solid.indices.clone(),
+    );
+    let mut made = vec![Detail { error: 0.0, mesh: full.clone() }];
+    if solid.indices.len() < 3 {
+        return made;
+    }
+    let mut importer = ImporterMesh::new_gd();
+    importer.add_surface(PrimitiveType::TRIANGLES, &full.surface_get_arrays(0));
+    importer.generate_lods(DETAIL_MERGE_ANGLE, 0.0, &VarArray::new());
+    let arrays = importer.get_surface_arrays(0);
+    let mut fewest = solid.indices.len();
+    for k in 0..importer.get_surface_lod_count(0) {
+        let indices = importer.get_surface_lod_indices(0, k);
+        let error = importer.get_surface_lod_size(0, k) as f64;
+        // (each must save something over the one before to be worth a change of mesh)
+        if indices.len() < 3 || indices.len() * 4 > fewest * 3 || !(error > 0.0) {
+            continue;
+        }
+        fewest = indices.len();
+        let mut with = arrays.clone();
+        with.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+        let mut mesh = ArrayMesh::new_gd();
+        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &with);
+        made.push(Detail { error, mesh });
+    }
+    made
 }
 
 /// The pieces' material: their colors (linear, as the add-on's), lit, both sides (a solid's open caps); the headset's
@@ -615,6 +687,14 @@ struct Built {
     key: Option<Vec<String>>,
 }
 
+/// A chunk of a level's pieces as drawn (Slot.drawn)
+struct Drawn {
+    middle: V3,
+    radius: f64,
+    size: f64,
+    detail: usize,
+}
+
 /// A level object (the add-on's pool of them, "count"): the level it holds, its posts' and beams' instances, its build
 struct Slot {
     level: Option<i64>,
@@ -622,6 +702,11 @@ struct Slot {
     /// instances, a MultiMesh each of the grid() x grid() chunks of the level round the point it was built round
     node: Gd<Node3D>,
     chunks: Vec<Gd<MultiMeshInstance3D>>,
+    /// Each chunk as written (write()): where its pieces are (the level's own units: their middle and how far from it
+    /// the farthest stands), the biggest one's size, and the level of detail it's drawn at now; None for an empty one
+    drawn: Vec<Option<Drawn>>,
+    /// Its level color's posts' solid among the meshes (its beams' next)
+    solids: usize,
     built: Option<Built>,
     /// The world (text) its last build failed in: not asked again there
     failed: Option<String>,
@@ -633,7 +718,8 @@ pub struct Frames {
     /// The node's class, which its warnings name
     host: &'static str,
     slots: Vec<Slot>,
-    meshes: Vec<Gd<ArrayMesh>>,
+    /// Each solid's levels of detail (details()), the full one first
+    meshes: Vec<Vec<Detail>>,
     /// The levels kept whole: their whole lattices, made once (surface.Topology.level_lattice())
     wholes: std::collections::BTreeMap<i64, Whole>,
     boundary: Option<i64>,
@@ -782,18 +868,7 @@ impl Frames {
         shader.set_code(&crate::material_code(SHADER));
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
-        let meshes: Vec<Gd<ArrayMesh>> = map
-            .refs
-            .iter()
-            .map(|solid| {
-                crate::array_mesh(
-                    solid.corners.clone(),
-                    solid.normals.clone(),
-                    solid.colors.clone(),
-                    solid.indices.clone(),
-                )
-            })
-            .collect();
+        let meshes: Vec<Vec<Detail>> = map.refs.iter().map(details).collect();
         let slots = (0..map.count)
             .map(|_| {
                 let mut node = Node3D::new_alloc();
@@ -810,7 +885,7 @@ impl Frames {
                         chunk
                     })
                     .collect();
-                Slot { level: None, node, chunks, built: None, failed: None }
+                Slot { level: None, node, chunks, built: None, failed: None, drawn: Vec::new(), solids: 0 }
             })
             .collect();
         let mut container = Node3D::new_alloc();
@@ -1297,7 +1372,10 @@ impl Frames {
         // Every built instanced level placed about the camera; a rising one not handed over yet stays hidden, as does
         // one whose point isn't a number here (a sphere's past a float's range)
         let (mut shown, mut pieces) = (0, 0);
+        let limit = detail_angle();
         for slot in &mut self.slots {
+            // (the camera in the level's own units, where it's placed)
+            let mut placed = None;
             let visible = match (slot.level, slot.built.as_ref()) {
                 (Some(level), Some(built))
                     if (level >= boundary || sinking.contains(&level)) && instanced.contains(&level) =>
@@ -1312,6 +1390,7 @@ impl Frames {
                         slot.node.set_scale(Vector3::splat(size as f32));
                         shown += 1;
                         pieces += p.kinds.len();
+                        placed = Some([0, 1, 2].map(|i| -at[i] / size));
                     }
                     finite
                 }
@@ -1319,6 +1398,9 @@ impl Frames {
             };
             if slot.node.is_visible() != visible {
                 slot.node.set_visible(visible);
+            }
+            if let Some(eye) = placed {
+                choose_details(slot, &self.meshes, eye, limit);
             }
         }
         (self.shown, self.pieces) = (shown, pieces);
@@ -1399,16 +1481,72 @@ fn instances(pieces: &Pieces) -> Vec<Vec<f32>> {
 }
 
 /// A level's instances (instances()) written into its slot; ref the level color's posts' mesh (its beams' next)
-fn write(slot: &mut Slot, meshes: &[Gd<ArrayMesh>], buffers: &[Vec<f32>], ref_index: usize) {
+fn write(slot: &mut Slot, meshes: &[Vec<Detail>], buffers: &[Vec<f32>], ref_index: usize) {
+    slot.solids = ref_index;
+    slot.drawn.clear();
     for (c, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
+        slot.drawn.push(bounds(buffer));
         let Some(mut multimesh) = chunk.get_multimesh() else { continue };
         multimesh.set_instance_count(0);
-        if let Some(mesh) = meshes.get(ref_index + c / (buffers.len() / 2).max(1)) {
-            multimesh.set_mesh(mesh);
+        // (in full till the tick's choose_details() has seen where the camera is)
+        if let Some(full) = meshes.get(ref_index + c / (buffers.len() / 2).max(1)).and_then(|d| d.first()) {
+            multimesh.set_mesh(&full.mesh);
         }
         multimesh.set_instance_count((buffer.len() / 12) as i32);
         if !buffer.is_empty() {
             multimesh.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
+        }
+    }
+}
+
+/// Where a chunk's pieces are (instances()'s buffer: a 3 x 4 transform each): their places' middle, how far from it
+/// the farthest is, and the biggest piece's size (its frame's first column's length)
+fn bounds(buffer: &[f32]) -> Option<Drawn> {
+    let count = buffer.len() / 12;
+    if count == 0 {
+        return None;
+    }
+    let place = |i: usize| [buffer[12 * i + 3] as f64, buffer[12 * i + 7] as f64, buffer[12 * i + 11] as f64];
+    let mut middle = [0.0; 3];
+    for i in 0..count {
+        let p = place(i);
+        middle = [0, 1, 2].map(|a| middle[a] + p[a] / count as f64);
+    }
+    let (mut radius, mut size) = (0.0f64, 0.0f64);
+    for i in 0..count {
+        let p = place(i);
+        radius = radius.max((0..3).map(|a| (p[a] - middle[a]).powi(2)).sum::<f64>().sqrt());
+        let column = [buffer[12 * i] as f64, buffer[12 * i + 4] as f64, buffer[12 * i + 8] as f64];
+        size = size.max(column.iter().map(|x| x * x).sum::<f64>().sqrt());
+    }
+    Some(Drawn { middle, radius, size, detail: 0 })
+}
+
+/// Each of a level's chunks drawn with the coarsest of its solid's levels of detail whose error, on the chunk's
+/// nearest piece seen from eye (the level's own units), fills no more than limit on the screen (radians; 0: all in
+/// full). Chosen each tick, from where the camera is now: a chunk's mesh changed is no upload, and a choice made when
+/// the level was built would go stale as the drone flew on over it.
+fn choose_details(slot: &mut Slot, meshes: &[Vec<Detail>], eye: V3, limit: f64) {
+    let each = (slot.chunks.len() / 2).max(1);
+    for (c, chunk) in slot.chunks.iter_mut().enumerate() {
+        let (Some(Some(drawn)), Some(solid)) = (slot.drawn.get_mut(c), meshes.get(slot.solids + c / each)) else {
+            continue;
+        };
+        let away = (0..3).map(|a| (eye[a] - drawn.middle[a]).powi(2)).sum::<f64>().sqrt() - drawn.radius - drawn.size;
+        let mut detail = 0;
+        if limit > 0.0 && away > 0.0 {
+            for (k, level) in solid.iter().enumerate().skip(1) {
+                let allowed = if k > drawn.detail { DETAIL_HOLD * limit } else { limit };
+                if level.error * drawn.size <= allowed * away {
+                    detail = k;
+                }
+            }
+        }
+        if detail != drawn.detail {
+            if let Some(mut multimesh) = chunk.get_multimesh() {
+                multimesh.set_mesh(&solid[detail].mesh);
+            }
+            drawn.detail = detail;
         }
     }
 }
