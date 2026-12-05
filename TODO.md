@@ -89,6 +89,13 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   map (the user's, 5 December: they were always selected): the click let go lets the map go, a click at the sky
   selects nothing, and nothing selected the drone flies free at its size. `tests/deselect_check.gd`. The Earth, a
   sphere and the Mandelbrot floor still keep the drone above them (their floor); a fractal's world still loops.
+- [~] A fast drone no longer flies through what auto scale measures to (the user's, 5 December; the gamepad's 100
+  newtons made it reachable): a step carries it at most half the way there (the core's `approach_share()`; an
+  ordinary flight the same to the bit), and a surface map's world keeps up with a dive that fast.
+  `tests/fast_approach.gd`: none through on the torus, the scenes or a sphere at 30 to 1000 newtons. Left, the
+  user's to say: the Earth at 20 frames a second and 1000 newtons, grown up to a slope, still slides under it
+  (closing it would cap skimming along a surface at 50 clearances a second); the add-on's own flight still has the
+  old step.
 - [~] Either Quest controller works the panel (the one whose trigger was pulled last points, clicks, scrolls and
   drags): written, `tests/xr_hands.gd` to run in the headset when it's back on the cable, then the user's to try.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
