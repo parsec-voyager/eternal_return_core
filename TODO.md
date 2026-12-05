@@ -97,6 +97,9 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
   display, smoothed by waiting one update (not predicting: fast stick turns would overshoot). One camera, four
   presets (drone, head, chase, head orbit) by distance behind, head gain and smoothing, cycled and held from a Quest
   button; a placeholder drone body; no HUD. Frame times per map at 1080p, and a 30-minute run on the fanless M1 Air.
+- [ ] The Mac's view on a living-room screen over AirPlay to an Apple TV (the Mac takes it as a display): tried
+  once spectator mode runs, its delay noted. HDMI stays the way for anything timed to music; a PS5 can't take a
+  picture from a Mac or a headset.
 - [ ] Syphon out to Resolume or VDMX, written in the extension (no Godot 4 Syphon plugin exists). Tried early, beside
   the first item; the fallbacks are fullscreen straight to the projector, or OBS. Spout or NDI later for the
   Framework Desktop (no Syphon on Windows or Linux).
