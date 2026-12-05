@@ -24,6 +24,9 @@ pub const STEP: f64 = 0.01;
 pub const MOST_FRAME: f64 = 0.1;
 /// Lens clip (Bounded) keeps the clip start this share short of what auto scale measures to
 const BOUNDED_BUFFER: f64 = 0.01;
+/// With auto scale, a step's move carries the drone at most this share of the way to what auto scale measures to (as
+/// stop at surface takes a step through it back to halfway): approach_share()
+pub const MOST_APPROACH: f64 = 0.5;
 /// The brake thickens the air up to this density (kg/m^3)
 pub const MAX_DRAG: f64 = 33_000_000.0;
 /// Tidal lock turns the drone by at most this much a step (rad): a bigger change of direction is a jump (the drone
@@ -266,9 +269,9 @@ impl Odometer {
 
 /// The features' state from step to step: the clip planes (world units), the readouts, auto scale's reference distance
 /// and what it still owes, the selection it's for, the brake's density, gravity's pull (world axes, m/s^2), where the
-/// last step ended (stop at surface) and the way to what tidal lock keeps at its angle then, the meters a unit is past
-/// the scene's (log2: loops of a world that goes deeper, the host's rescales), the odometer, the time not yet stepped
-/// and the pose a step ago
+/// last step ended (stop at surface), what auto scale measured to then (the next move is held short of it) and the
+/// way to what tidal lock keeps at its angle, the meters a unit is past the scene's (log2: loops of a world that goes
+/// deeper, the host's rescales), the odometer, the time not yet stepped and the pose a step ago
 #[derive(Debug, Clone)]
 pub struct Features {
     pub clip_start: f64,
@@ -286,6 +289,7 @@ pub struct Features {
     brake_density: Option<f64>,
     pull: Option<Vec3>,
     surface_start: Option<(u64, Vec3)>,
+    aim: Option<Vec3>,
     tidal: Option<(u64, Vec3)>,
     relabel: f64,
     looped: bool,
@@ -414,6 +418,7 @@ impl Features {
             brake_density: None,
             pull: None,
             surface_start: None,
+            aim: None,
             tidal: None,
             relabel: 0.0,
             looped: false,
@@ -436,6 +441,7 @@ impl Features {
         if let Some((_, p)) = self.surface_start.as_mut() {
             *p = moved(*p);
         }
+        self.aim = self.aim.map(moved);
         if let Some(before) = self.before.as_mut() {
             before.position = moved(before.position);
             before.scale *= s;
@@ -478,9 +484,10 @@ impl Features {
     }
 
     /// One STEP, in the add-on's order: the brake; the physics (in its frame, gravity's pull as the last step left
-    /// it); the measure; stop at surface; tidal lock; wrap; auto scale, the scale control and zoom (each looping at the
-    /// scale's limits if the scene loops); orbit; lens clip; wrap again; then what the next step reads (where it ended,
-    /// the way tidal lock keeps, gravity's pull) and the readouts. The distance to what auto scale measures to, if
+    /// it, its move held short of what auto scale measured to: approach_share()); the measure; stop at surface; tidal
+    /// lock; wrap; auto scale, the scale control and zoom (each looping at the scale's limits if the scene loops); orbit;
+    /// lens clip; wrap again; then what the next step reads (where it ended and what auto scale measured to there, the
+    /// way tidal lock keeps, gravity's pull) and the readouts. The distance to what auto scale measures to, if
     /// anything's selected.
     fn step(
         &mut self,
@@ -500,8 +507,8 @@ impl Features {
             Self::keep_off(pose, drone, point, floor);
         }
         let Some(mut target) = world.measure(pose.position) else {
-            (self.pull, self.reference, self.selection, self.surface_start, self.tidal) =
-                (None, None, None, None, None);
+            (self.pull, self.reference, self.selection, self.surface_start, self.aim, self.tidal) =
+                (None, None, None, None, None, None);
             // With nothing selected, the scale control works unbounded, and zoom scales about the camera (the add-on's
             // selection falls back to the drone camera); no loop, which needs something to loop about
             if controls.scale != 1.0 {
@@ -625,6 +632,7 @@ impl Features {
             distance = self.distance(pose, &target, settings);
         }
         self.surface_start = settings.auto_scale.then_some((target.selection, pose.position));
+        self.aim = settings.auto_scale.then(|| target.point(settings.auto_scale_mesh));
         self.tidal = settings.tidal_lock.then(|| (target.selection, self.tidal_direction(pose, &target, settings)));
         self.pull = Some(self.gravity_pull(pose, &target, settings));
         self.read(pose, Some(distance), settings);
@@ -652,9 +660,30 @@ impl Features {
             orientation: quat_multiply(into, pose.orientation),
         };
         let next = step(&local, &commands, &params, STEP);
-        pose.position = add(pose.position, times(rotate(pose.frame, next.position), pose.scale));
+        let mut moved = times(rotate(pose.frame, next.position), pose.scale);
+        let share = self.approach_share(pose, moved, settings);
+        if share < 1.0 {
+            moved = times(moved, share);
+        }
+        pose.position = add(pose.position, moved);
         drone.velocity = rotate(pose.frame, next.velocity);
         pose.orientation = unit(quat_multiply(pose.frame, next.orientation));
+    }
+
+    /// How much of the physics' move (world units) the step makes: all of it, unless it would carry the drone more than
+    /// MOST_APPROACH of the way to what auto scale measured to at the end of the last step (along its Split Axes): then
+    /// just that far. Auto scale shrinks the drone after the move, by the distance the move left: a move as long as the
+    /// distance went through what it measures to (a drone grown up to a surface, flying 0.7 of its meters a step at
+    /// 100 N, came out on the far side of it), and one nearly as long shrank the drone almost to nothing in one step.
+    /// Held to that share, the drone shrinks no more than 1 / (1 - MOST_APPROACH) times a step coming in and never
+    /// gets there, as auto scale keeping up all through the step would have it; its velocity in its own meters is kept.
+    /// A slower move is made exactly as it was.
+    fn approach_share(&self, pose: &Pose, moved: Vec3, settings: &Settings) -> f64 {
+        let Some(point) = self.aim.filter(|_| settings.auto_scale) else { return 1.0 };
+        let way = split(sub(point, pose.position), settings.auto_scale_axes);
+        // (the move's way toward it times the distance, against the share of the distance's square: no root taken)
+        let (toward, square) = (dot(moved, way), dot(way, way));
+        if toward > MOST_APPROACH * square { MOST_APPROACH * square / toward } else { 1.0 }
     }
 
     /// The distance auto scale keeps the drone's scale in step with: to what it measures to, along its Split Axes
