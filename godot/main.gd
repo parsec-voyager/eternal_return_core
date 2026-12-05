@@ -132,6 +132,7 @@ func _ready() -> void:
 	ui.app_changed.connect(app_changed)
 	ui.map_chosen.connect(load_map)
 	ui.thumbnail_wanted.connect(take_thumbnail)
+	ui.quit_wanted.connect(func() -> void: get_tree().quit())
 	ui.shut_wanted.connect(func() -> void:
 		if ui.is_open:
 			toggle_panel())

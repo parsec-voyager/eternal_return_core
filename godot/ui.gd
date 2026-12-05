@@ -4,7 +4,7 @@ extends CanvasLayer
 ## add-on's own name (settings_schema.json, written from the add-on's definitions by its
 ## tools/export_settings_schema.py: name, description as the tooltip, default, limits, units, choices), laid out by
 ## ui_layout.json (tabs, sections, which settings, an option under its feature's switch), and built by kind: a switch,
-## a slider with its number, a choice, a vector's numbers. A change goes straight to the map (set_setting(): its flight
+## a number, a choice, a vector's numbers. A change goes straight to the map (set_setting(): its flight
 ## is worked out again from the settings), and flying goes on meanwhile (or pauses, with Pause). What's saved, in
 ## user://profile.json: your own settings, applied on every map (scope user); your changes to a map's own settings, for
 ## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own); a controller's
@@ -17,6 +17,8 @@ const Args := preload("res://args.gd")
 const Pads := preload("res://pads.gd")
 
 signal app_changed(id: String, value: Variant)
+## Quit pressed twice (main.gd leaves the app)
+signal quit_wanted
 ## The Maps tab: a map to fly (the one flown: back to its start), and a new picture of it wanted (main.gd takes it)
 signal map_chosen(path: String)
 signal thumbnail_wanted
@@ -131,6 +133,10 @@ var pad_field: Label
 var pad_text := ""
 var pad_take := Callable()
 var pad_always := false
+## The Quit button, and how long its first press still waits for the second (s; 0: not asked)
+const QUIT_WAIT := 4.0
+var quit_button: Button
+var quit_asked := 0.0
 ## The choice whose list a controller has open (nav_press()), none otherwise
 var nav_choice: OptionButton
 ## The pad's keys by what they say, and what a controller was on when it opened the pad (the focus goes back there)
@@ -358,6 +364,10 @@ func save() -> void:
 
 func _process(delta: float) -> void:
 	place_nav_mark()
+	if quit_asked > 0.0:
+		quit_asked -= delta
+		if quit_asked <= 0.0:
+			quit_button.text = "Quit"
 	if waiting and is_instance_valid(map) and map.settings_json() != "":
 		attach(map, map_name)
 	# Another controller connected (or the first, found a few frames in): its own settings, else the map's
@@ -535,7 +545,7 @@ var page_scroll: ScrollContainer
 ## The panel worked by a controller that flies (gamepad.gd: a gamepad's d-pad or left stick and buttons, a radio's
 ## two sticks and its click; on the screen and in the headset, where the panel's viewport gets no controller events of
 ## its own). The sticks only move: "up", "down", "left" and "right" go to the nearest thing that way, whatever it is
-## (a setting, a map's card, a tab, Pause, the X: nothing is out of reach), but on a slider left and right change its
+## (a setting, a map's card, a tab, Pause, the X: nothing is out of reach), but on a number left and right change its
 ## number, a fiftieth of its travel a step. "press" does what the thing is for: a switch flipped, a button pressed, a
 ## tab shown, a choice's next one taken, a number's pad opened (the number pad's keys are moved between and pressed the
 ## same way while it's open). "tab_prev" and "tab_next" go to the tab before or after. What it's on is marked
@@ -581,11 +591,9 @@ func nav(action: String, repeat := false) -> void:
 		if not repeat:
 			nav_press(at)
 		return
-	if at is Range and action in ["left", "right"]:
-		# A fiftieth of a slider's travel, a whole number of its own steps
-		var slider := at as Range
-		var step := maxf(slider.step, 1e-9)
-		slider.value += (-1 if action == "left" else 1) * maxf(step, roundf((slider.max_value - slider.min_value) / 50.0 / step) * step)
+	if at.has_meta("nudge") and action in ["left", "right"]:
+		# A number: a step down or up (number_row()'s: a fiftieth of its usual range)
+		at.get_meta("nudge").call(-1 if action == "left" else 1)
 		return
 	nav_to(nav_neighbor(at, action, within))
 
@@ -646,7 +654,7 @@ func nav_press(at: Control) -> void:
 			button.button_pressed = true if button.button_group != null else not button.button_pressed
 		button.pressed.emit()
 	elif at.has_meta("pad"):
-		# A number (its slider, or a vector's own box): typed on the number pad, back here when it shuts
+		# A number (its own box, or one of a vector's): typed on the number pad, back here when it shuts
 		var of: Array = at.get_meta("pad")
 		pad_from = at
 		open_pad(of[0], (of[1] as LineEdit).text, of[2])
@@ -766,6 +774,17 @@ func build() -> void:
 	pause_button.tooltip_text = "Stop the flight while you change things (it goes on when the panel closes)"
 	pause_button.toggled.connect(func(on: bool) -> void: get_tree().paused = on)
 	head.add_child(pause_button)
+	# Quit: the app left, at its second press (the first asks: a press meant for Pause or the cross beside it
+	# shouldn't end a flight)
+	quit_button = pill("Quit", Color(0.8, 0.45, 0.4))
+	quit_button.tooltip_text = "Leave the app (press it twice)"
+	quit_button.pressed.connect(func() -> void:
+		if quit_asked > 0.0:
+			quit_wanted.emit()
+		else:
+			quit_asked = QUIT_WAIT
+			quit_button.text = "Quit?")
+	head.add_child(quit_button)
 	var shut := pill("✕", Color(0.9, 0.5, 0.5))
 	shut.tooltip_text = "Close the panel"
 	shut.pressed.connect(func() -> void: shut_wanted.emit())
@@ -970,51 +989,45 @@ func name_label(title: String) -> Label:
 const UNITS := {"LENGTH": " m", "AREA": " m²", "MASS": " kg", "ACCELERATION": " m/s²", "VELOCITY": " m/s"}
 
 
-## A number's row: its name, a slider over its soft range (else its limits; with log, over its powers of ten), and its
-## exact value; an angle shown in degrees and a percentage with its sign, as Blender shows them. Returns what shows a
-## value.
-func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent: Color, title: String) -> Callable:
-	var column := VBoxContainer.new()
-	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(column)
-	var top := HBoxContainer.new()
-	column.add_child(top)
-	top.add_child(name_label(title))
+## A number's row: its name, and the number itself, which is what's changed: clicked and typed over on the screen (or
+## its arrows; a headset's click opens the number pad, which has no keys), a controller's press on it opens the pad,
+## its left and right nudge it (a fiftieth of its usual range a step). No slider: one's ends were only a number's
+## usual range (or four times its default where it has none: a Zoom Factor's slider ended at 8, which is no limit),
+## and read as its limits. A number with real limits can't be typed past them. An angle is shown in degrees and a
+## percentage with its sign, as Blender shows them. Returns what shows a value.
+func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent: Color, title: String) -> Callable:
+	row.add_child(name_label(title))
 	var factor := shown_factor(entry)
 	var logarithmic: bool = item.get("log", false)
 	var low = entry.get("soft_min", entry.get("min", 0.0))
 	var high = entry.get("soft_max", entry.get("max", maxf(1.0, 4.0 * absf(float(entry.get("default", 1.0))))))
 	var send := func(value: float) -> void:
 		change(item["group"], item["id"], int(round(value)) if entry.get("kind") == "int" else value)
-	var slider := HSlider.new()
-	slider.modulate = accent.lightened(0.2)
-	var exact: Control
+	var edit: LineEdit
+	var spin: SpinBox
 	if logarithmic:
-		# Its exact value as text (1e-06 to 3.3e+07 is no range for a spin box's steps), the slider in powers of ten
-		var field := LineEdit.new()
-		field.custom_minimum_size.x = 96
-		field.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		field.text_submitted.connect(func(text: String) -> void:
+		# Its exact value as text (1e-06 to 3.3e+07 is no range for a spin box's steps), nudged in powers of ten
+		edit = LineEdit.new()
+		edit.custom_minimum_size.x = 110
+		edit.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		edit.text_submitted.connect(func(text: String) -> void:
 			if text.is_valid_float():
 				send.call(text.to_float())
 			else:
 				refresh())
-		field.focus_exited.connect(func() -> void:
-			if field.text.is_valid_float():
-				send.call(field.text.to_float()))
-		pad_on(field, title, func(typed: float) -> void: send.call(typed))
-		# (not a stop for a controller's sticks: the slider under it is, and its press opens the pad for this text)
-		field.focus_mode = Control.FOCUS_CLICK
-		slider.set_meta("pad", field.get_meta("pad"))
-		exact = field
-		slider.min_value = log(maxf(float(low), 1e-30)) / log(10.0)
-		slider.max_value = log(maxf(float(high), 1e-30)) / log(10.0)
-		slider.step = 0.01
-		slider.value_changed.connect(func(v: float) -> void: send.call(pow(10.0, v)))
+		edit.focus_exited.connect(func() -> void:
+			if edit.text.is_valid_float():
+				send.call(edit.text.to_float()))
+		pad_on(edit, title, func(typed: float) -> void: send.call(typed))
+		var decades: float = (log(maxf(float(high), 1e-30)) - log(maxf(float(low), 1e-30))) / log(10.0)
+		edit.set_meta("nudge", func(way: int) -> void:
+			if edit.text.is_valid_float() and edit.text.to_float() > 0.0:
+				send.call(edit.text.to_float() * pow(10.0, way * decades / 50.0)))
+		row.add_child(edit)
 	else:
-		var spin := SpinBox.new()
-		spin.custom_minimum_size.x = 96
-		# (A number with no limit keeps its soft range's ends, and may pass them: a spin box counts its steps from its
+		spin = SpinBox.new()
+		spin.custom_minimum_size.x = 110
+		# (A number with no limit keeps its usual range's ends, and may pass them: a spin box counts its steps from its
 		# least value, and counted from -1e12, a step of 0.01 landed 6e-5 off: -9.81 typed was kept as -9.81006)
 		spin.min_value = float(entry.get("min", low)) * factor
 		spin.max_value = float(entry.get("max", high)) * factor
@@ -1024,24 +1037,17 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, accent:
 		spin.suffix = item.get("suffix", "°" if entry.get("subtype", "") == "ANGLE" else ("%" if entry.get("subtype", "") == "PERCENTAGE"
 			else UNITS.get(entry.get("unit", ""), " m" if entry.get("subtype", "") == "DISTANCE" else ""))).strip_edges()
 		spin.value_changed.connect(func(v: float) -> void: send.call(v / factor))
-		pad_on(spin.get_line_edit(), title, func(typed: float) -> void: spin.value = typed)
-		spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
-		slider.set_meta("pad", spin.get_line_edit().get_meta("pad"))
-		exact = spin
-		slider.min_value = float(low) * factor
-		slider.max_value = float(high) * factor
-		slider.step = spin.step
-		slider.value_changed.connect(func(v: float) -> void: send.call(v / factor))
-	top.add_child(exact)
-	column.add_child(slider)
+		edit = spin.get_line_edit()
+		pad_on(edit, title, func(typed: float) -> void: spin.value = typed)
+		var nudge: float = maxf(spin.step, roundf((float(high) - float(low)) * factor / 50.0 / spin.step) * spin.step)
+		edit.set_meta("nudge", func(way: int) -> void: spin.value += way * nudge)
+		row.add_child(spin)
 	return func(value: Variant) -> void:
 		if logarithmic:
-			if not exact.has_focus():
-				(exact as LineEdit).text = String.num_scientific(float(value)) if float(value) < 1e-3 or float(value) >= 1e5 else String.num(float(value), 6)
-			slider.set_value_no_signal(log(maxf(float(value), 1e-30)) / log(10.0))
+			if not edit.has_focus():
+				edit.text = String.num_scientific(float(value)) if float(value) < 1e-3 or float(value) >= 1e5 else String.num(float(value), 6)
 		else:
-			(exact as Range).set_value_no_signal(float(value) * factor)
-			slider.set_value_no_signal(float(value) * factor)
+			spin.set_value_no_signal(float(value) * factor)
 
 
 # ----- the number pad -----

@@ -251,12 +251,12 @@ func run() -> void:
 	# (a headless run's window has no height: the panel's page neither)
 	if shown.size.y > 50.0:
 		check("and the setting it's on is in view", main.ui.nav_mark.visible and shown.grow(8.0).encloses(mark), [mark, shown])
-	# A number: the click on its slider opens the number pad, the sticks move between its keys, the click presses them
-	var slider: HSlider = null
+	# A number: the click on it opens the number pad, the sticks move between its keys, the click presses them
+	var slider: Control = null
 	var sliders: Array = [main.ui.pages[main.ui.current_tab()]]
 	while not sliders.is_empty() and slider == null:
 		var node: Node = sliders.pop_front()
-		if node is HSlider and (node as Control).is_visible_in_tree() and node.has_meta("pad"):
+		if node is LineEdit and (node as Control).is_visible_in_tree() and node.has_meta("pad") and node.has_meta("nudge"):
 			slider = node
 		sliders.append_array(node.get_children())
 	if slider != null:

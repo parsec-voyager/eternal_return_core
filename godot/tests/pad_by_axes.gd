@@ -140,14 +140,14 @@ func run() -> void:
 	check("held for most of a second: further", later != null and later != pressed and later.global_position.y >= pressed.global_position.y, [pressed, later])
 	# A choice: A opens its list, the d-pad moves through it, A takes one; B leaves a list as it was
 	var choice: OptionButton = null
-	var slider: Range = null
+	var slider: Control = null
 	var stack: Array = [ui.pages[ui.current_tab()]]
 	while not stack.is_empty():
 		var node: Node = stack.pop_front()
 		stack.append_array(node.get_children())
 		if choice == null and node is OptionButton and node.is_visible_in_tree() and node.item_count > 1:
 			choice = node
-		if slider == null and node is HSlider and node.is_visible_in_tree() and node.has_meta("pad"):
+		if slider == null and node is LineEdit and node.is_visible_in_tree() and node.has_meta("pad") and node.has_meta("nudge"):
 			slider = node
 	if choice != null:
 		var was := choice.selected
@@ -171,11 +171,16 @@ func run() -> void:
 		choice.item_selected.emit(was)
 	else:
 		check("a choice on this tab to try", false)
-	# A number: A on its slider opens the pad to type it; B leaves it
+	# A number: the d-pad right nudges it up, A on it opens the pad to type it; B leaves it
 	if slider != null:
 		ui.nav_to(slider)
+		var number: String = slider.text
+		await tap(JOY_BUTTON_DPAD_RIGHT)
+		check("the d-pad right on a number: a step up", slider.text.to_float() > number.to_float(), [number, slider.text])
+		await tap(JOY_BUTTON_DPAD_LEFT)
+		check("left: back down", is_equal_approx(slider.text.to_float(), number.to_float()), [number, slider.text])
 		await tap(JOY_BUTTON_A)
-		check("A on a slider: the number pad opens", ui.pad.visible, ui.pad.visible)
+		check("A on a number: the number pad opens", ui.pad.visible, ui.pad.visible)
 		await tap(JOY_BUTTON_B)
 		check("B: the pad shut, the panel still open", not ui.pad.visible and ui.is_open, [ui.pad.visible, ui.is_open])
 	# Paused (the panel's Pause): the pad still moves through the panel
@@ -190,6 +195,16 @@ func run() -> void:
 	check("with the flight paused, the d-pad still moves through the panel", while_paused == one, [third, one, while_paused])
 	get_tree().paused = false
 	await wait(0.2)
+	# Quit: its first press asks, and nothing is left; its second would leave (the test takes the leaving's place)
+	var left := [0]
+	for wired in ui.quit_wanted.get_connections():
+		ui.quit_wanted.disconnect(wired["callable"])
+	ui.quit_wanted.connect(func() -> void: left[0] += 1)
+	ui.nav_to(ui.quit_button)
+	await tap(JOY_BUTTON_A)
+	check("A on Quit: it asks, nothing left yet", ui.quit_button.text == "Quit?" and left[0] == 0, [ui.quit_button.text, left[0]])
+	await tap(JOY_BUTTON_A)
+	check("A again: the app is left", left[0] == 1, left[0])
 	check("the pad flies nothing while the panel has it", main.camera.radio_rests, main.camera.radio_rests)
 	await tap(JOY_BUTTON_B)
 	await wait(0.4)
