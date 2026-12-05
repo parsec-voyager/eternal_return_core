@@ -72,6 +72,10 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [x] Tried with the real radio, on the Mac and in the headset (the user's, 4 December: "everything looks
   good"): the panel's switch (SE), the sticks and the click in the panel, a map chosen from its card, Lens Clip on
   axis 6.
+- [x] A gamepad flown by its axes (Fly With on the radio's choice, an Xbox pad connected): its sticks on the right
+  gimbals of the HUD, the right way up, and the panel worked the gamepad's way (Start, the left stick or D-pad, A,
+  B). They went by a radio's axis order (the user's, 5 December: "the gamepad gimbal axes are wrong, in the hud
+  and also when navigating the ui"). `tests/pad_by_axes.gd`. To hear: that it's right now, and the radio as it was.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
