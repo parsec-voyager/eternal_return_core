@@ -80,6 +80,10 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   thirds of the full 100 newtons (33 by the bumper, 67 with a trigger, 100 with both), not of the map's Maximum
   Thrust, which the panel hides while a gamepad flies; a missing Spectators' View setting no longer throws in its
   frame. `tests/pad_switches.gd`. The Quest's controllers' throttle is still thirds of Maximum Thrust (not asked).
+- [x] A controller still works the panel while the flight's paused; a choice's list opens for a radio's click or a
+  gamepad's A (up and down through it, a press takes one, B backs out).
+- [~] Either Quest controller works the panel (the one whose trigger was pulled last points, clicks, scrolls and
+  drags): written, `tests/xr_hands.gd` to run in the headset when it's back on the cable, then the user's to try.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
