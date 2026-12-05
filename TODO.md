@@ -96,8 +96,9 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   user's to say: the Earth at 20 frames a second and 1000 newtons, grown up to a slope, still slides under it
   (closing it would cap skimming along a surface at 50 clearances a second); the add-on's own flight still has the
   old step.
-- [~] Either Quest controller works the panel (the one whose trigger was pulled last points, clicks, scrolls and
-  drags): written, `tests/xr_hands.gd` to run in the headset when it's back on the cable, then the user's to try.
+- [x] Either Quest controller works the panel (the one whose trigger was pulled last points, clicks, scrolls and
+  drags; the pull that takes the beam over clicks nothing): `tests/xr_hands.gd` passes in the headset (5
+  December). The user's to try.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
