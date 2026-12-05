@@ -100,17 +100,23 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
   pixel, one with frames 28 to 34 dB, specks at far levels' rims) and fractals (the anchor, which carries the
   digits made up climbing, and the loops; 24 loops down and 4 above the start: 65 dB). Seen on the way: a giant frames level built from a standing start on the smooth monkey lacked
   a face right under the camera (to look at).
-- [~] The link: UDP over Wi-Fi (the Mac announces itself), TCP through `adb reverse` over the cable (adb tunnels only
-  TCP). Each packet the whole state, so a lost one costs nothing; the map files checked alike at the start;
-  timestamps for the delay. Checked with two windows on the Mac, packets dropped on purpose.
-  Done between two windows of one Mac (4 December, `link.gd`, `--send-state`, `--spectator`,
-  `tools/link_check.sh`): a fifth of the packets dropped on purpose, the spectator loads the pilot's map, follows
-  to its end, 4 to 6 ms behind. Left: the headset as the pilot, over the cable and over Wi-Fi (with the item below),
-  and a switch in the panel in place of the launch arguments.
-- [ ] Spectator mode: 1920x1080 at 60 frames a second (50 a setting) whatever the window, fullscreen on a chosen
-  display, smoothed by waiting one update (not predicting: fast stick turns would overshoot). One camera, four
-  presets (drone, head, chase, head orbit) by distance behind, head gain and smoothing, cycled and held from a Quest
-  button; a placeholder drone body; no HUD. Frame times per map at 1080p, and a 30-minute run on the fanless M1 Air.
+- [x] The link (`link.gd`): a datagram a frame over Wi-Fi to every spectator found on the network (pilot and
+  spectator each announce themselves; a headset hears no broadcast, so the spectator answers it straight), a
+  stream down the cable (`adb reverse tcp:47475 tcp:47475`). Every packet a whole state, with the pilot's frames'
+  time, its map's file and its own line (the head's turn, the view asked for). Checked between two windows of
+  the Mac with a fifth of the packets dropped (`tools/link_check.sh`), and with the headset as the pilot (5
+  December): over Wi-Fi 1751 states with 1 lost, over the cable none lost, the headset at 72 frames a second
+  while sending, the Mac loading the pilot's map by itself.
+- [~] Spectator mode (`spectator.gd`; the panel's Spectators section, or `--spectator`): 1920 x 1080 at 60 frames
+  a second (50 a setting) whatever the window, full screen on a display chosen, no HUD, out over Syphon while an
+  app reads. Smoothed by showing the flight one update and the packets' unevenness behind, between the states
+  either side of each frame's moment (not predicting): a pilot at 72 a second turning steadily, four fifths of the
+  spectator's frames within 0.2% of its rate (32% spread as they came). Four views: the drone's camera, the
+  pilot's head, chase, head orbit (keys 1 to 4 and C, the panel, or a Quest button: Spectators' View, unassigned
+  till the user picks one), a dart standing in for the drone. Frame times at 1080p on the M1 Air (recorded
+  flights followed): a steady 60 on the torus, a scene, a fractal and the Mandelbrot at half resolution; a sphere
+  with frames 1.7% of its frames over 25 ms. Left: the 30-minute run's result; the views tuned by the user's eye
+  (how far behind, how fast the chase turns); tried in Resolume or VDMX; holding a view from the Quest button.
 - [ ] The Mac's view on a living-room screen over AirPlay to an Apple TV (the Mac takes it as a display): tried
   once spectator mode runs, its delay noted. HDMI stays the way for anything timed to music; a PS5 can't take a
   picture from a Mac or a headset.
@@ -120,8 +126,10 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
   `tools/fetch_syphon.sh` builds Syphon without Xcode, `tests/syphon_out.gd`). Left: wired into spectator mode
   (published only while an app is reading), tried in Resolume or VDMX itself, the framework signed for a
   distributed app. Spout or NDI later for the Framework Desktop (no Syphon on Windows or Linux).
-- [ ] In the headset: the Quest sends its state and the head's turn; its frame rate with and without; the delay over
-  the cable and over Wi-Fi; flown, and the presets tuned.
+- [~] In the headset: the Quest sends its state and the head's turn (Send to Spectators in its panel): done, at
+  no cost to its frame rate (72 on the torus and a sphere with frames while sending). Left: flown by the user with
+  the Mac beside it, the delay judged by eye (the two clocks differ, so it can't be read off the packets), the
+  views tuned.
 - [ ] The drone's body for the chase views, chosen once spectator mode works.
 
 ## 3. Cheaper frames far away and small on screen

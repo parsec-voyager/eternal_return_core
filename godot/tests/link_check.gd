@@ -3,8 +3,9 @@ extends Node
 ## window, a pilot started beside it with --send-state: tools/link_check.sh runs both): every second the packets taken
 ## in, those too late and those never seen, the newest one's delay, the map followed and whether the map takes its
 ## states. Once the pilot has gone quiet for QUIET s: the last state followed written to <out>/last_state.txt (the
-## script holds it against the pilot's own record), the map's own state after following it beside it (it must read back
-## as the pilot's), and LINK PASS if states came, the map took the last one and gives it back; LIMIT s at most.
+## script holds it against the pilot's own record), the map's own state after following it beside it (its world and
+## its drone's pose must read back as the pilot's), and LINK PASS if states came, the map took the last one and gives it back; LIMIT s at most
+## (--limit=<s>: a long run's).
 
 const Args := preload("res://args.gd")
 const QUIET := 3.0
@@ -18,6 +19,8 @@ var last_count := -1
 var quiet := 0.0
 var delays := PackedFloat64Array()
 var maps := PackedStringArray()
+var longest := 0.0
+var limit := LIMIT
 var before := Basis.IDENTITY
 var rates := PackedFloat64Array()
 const VIEWS_FROM := 5.0
@@ -30,6 +33,8 @@ func _ready() -> void:
 	for argument in Args.user():
 		if argument.begins_with("--out="):
 			out = argument.trim_prefix("--out=")
+		elif argument.begins_with("--limit="):
+			limit = float(argument.trim_prefix("--limit="))
 
 
 func _process(delta: float) -> void:
@@ -37,6 +42,7 @@ func _process(delta: float) -> void:
 	if link == null or main.map == null:
 		return
 	clock += delta
+	longest = maxf(longest, delta)
 	if link.latest_count != last_count:
 		last_count = link.latest_count
 		quiet = 0.0
@@ -69,11 +75,22 @@ func _process(delta: float) -> void:
 				print("LINK view %s pictured, %s, %d fps" % [name, str(get_viewport().get_visible_rect().size), Engine.get_frames_per_second()])
 	if int(clock) != said:
 		said = int(clock)
-		print("LINK t %d: %d packets, %d late, %d missed, delay %.1f ms, on %s, following: %s" % [
+		print("LINK t %d: %d packets, %d late, %d missed, delay %.1f ms, on %s, following: %s, %d fps, longest frame %.1f ms" % [
 			said, link.received, link.late, link.missed, 1000.0 * link.delay, file,
-			"yes" if main.camera.follow_problem == "" else main.camera.follow_problem])
-	if quiet >= QUIET or clock >= LIMIT:
+			"yes" if main.camera.follow_problem == "" else main.camera.follow_problem, Engine.get_frames_per_second(),
+			1000.0 * longest])
+		longest = 0.0
+	if quiet >= QUIET or clock >= limit:
 		finish(link)
+
+
+## A state's world and its drone's pose, as text
+func pose(state: String) -> String:
+	var read = JSON.parse_string(state)
+	if not read is Dictionary:
+		return ""
+	var drone: Dictionary = read.get("drone", {})
+	return JSON.stringify([read.get("world"), drone.get("position"), drone.get("orientation"), drone.get("frame"), drone.get("scale")])
 
 
 func finish(link: Node) -> void:
@@ -105,8 +122,11 @@ func finish(link: Node) -> void:
 		use.sort()
 		print("LINK turning %.1f degrees a second over %d frames: spread %.1f%% of it (a tenth of the frames under %.1f, a tenth over %.1f)" % [
 			mean, use.size(), 100.0 * sqrt(spread) / maxf(mean, 1e-9), use[use.size() / 10], use[use.size() * 9 / 10]])
-	var passed: bool = link.received > 0 and main.camera.follow_problem == "" and own == link.state
-	if own != link.state:
+	print("LINK the pilot's own line last: %s" % JSON.stringify(link.extras))
+	# (the drone's pose and the world: its clip planes go by each host's own clip start, a headset's and a screen's)
+	var same := pose(own) == pose(link.state)
+	var passed: bool = link.received > 0 and main.camera.follow_problem == "" and same
+	if not same:
 		print("LINK the map's own state isn't the last one followed")
 	print("LINK PASS" if passed else "LINK FAIL")
 	get_tree().quit()
