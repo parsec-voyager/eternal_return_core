@@ -229,6 +229,12 @@ func app_changed(id: String, value: Variant) -> void:
 		"view_reach":
 			if map != null and map.has_method("set_view_reach"):
 				map.set_view_reach(bool(value))
+		"pieces_most":
+			if map != null and map.has_method("set_pieces_most"):
+				map.set_pieces_most(float(value))
+		"far_arches":
+			if map != null and map.has_method("set_far_arches"):
+				map.set_far_arches(bool(value))
 		"fps":
 			hud.show_fps = value
 		"fog":
@@ -355,13 +361,17 @@ func load_map(path: String) -> void:
 	# (a test's --view-reach in place of the panel's)
 	if map.has_method("set_view_reach"):
 		map.set_view_reach(bool(ui.app("view_reach")) or "--view-reach" in Args.user())
-	# And the frames' budget: the most pieces drawn, in thousands at Detail 100% (a test's --pieces-most=<thousands>)
+	# And its frames' budget, Most Pieces: thousands of pieces at Detail 100% (a test's --pieces-most=<thousands> in
+	# place of the panel's)
 	if map.has_method("set_pieces_most"):
+		var most := float(ui.app("pieces_most"))
 		for argument in Args.user():
 			if argument.begins_with("--pieces-most="):
-				map.set_pieces_most(float(argument.trim_prefix("--pieces-most=")))
-	# And their level of detail (a test's --frames-lod=<pixels>: the error a coarser solid may show)
-	if map.has_method("set_frames_lod"):
+				most = float(argument.trim_prefix("--pieces-most="))
+		map.set_pieces_most(most)
+	# And their Plainer Far Arches (a test's --frames-lod=<pixels> in its place: the error a coarser solid may show)
+	if map.has_method("set_far_arches"):
+		map.set_far_arches(bool(ui.app("far_arches")))
 		for argument in Args.user():
 			if argument.begins_with("--frames-lod="):
 				map.set_frames_lod(float(argument.trim_prefix("--frames-lod=")))
