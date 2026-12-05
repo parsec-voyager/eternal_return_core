@@ -385,10 +385,21 @@ pub const STATE_VERSION: i64 = 1;
 /// (Drone::state()), the world the drone's pose is in, as the node's own exact text or value (null: one that never
 /// changes), and the selected object's name (null: nothing selected)
 pub fn flight_state(kind: &str, map: &str, drone: &Drone, world: serde_json::Value, selected: Option<&str>) -> String {
+    state_frame(kind, map, drone, world, selected).to_string()
+}
+
+/// flight_state()'s frame as a value, for a node kind whose frames are drawn by more than the frame holds: its own keys
+/// put beside the frame's (a Mandelbrot floor's look)
+pub fn state_frame(
+    kind: &str,
+    map: &str,
+    drone: &Drone,
+    world: serde_json::Value,
+    selected: Option<&str>,
+) -> serde_json::Value {
     serde_json::json!({
         "v": STATE_VERSION, "kind": kind, "map": map, "drone": drone.state(), "world": world, "selected": selected,
     })
-    .to_string()
 }
 
 /// A flight state read for a follower, a node of that kind flying that map: the state, or what's wrong with it for

@@ -46,10 +46,14 @@
 //! Left out: the add-on's info line in the view's corner (show_info), whose numbers are the readout's stats here, without
 //! its frame time or its word past float64's range (a zoom of about 1e300: climb back up). The map's own settings are
 //! the map file's; the settings panel doesn't show them.
+//!
+//! A follower (the spectator view) takes a pilot's world (the mapping), pose and look each frame (flight_state(),
+//! follow()), flies nothing and never scales its world itself; its reference orbits are its own.
 
-use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
+use crate::drone::{self, DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::earth::{HEADSET_HALF_HEIGHT, HEADSET_TANGENTS};
 use crate::map::{Configs, Live, configs, field, floats};
+use dashu::integer::IBig;
 use eternal_return_core::features::{Surroundings, Target};
 use eternal_return_engine::chart::V3;
 use eternal_return_engine::mandelbrot::{
@@ -69,6 +73,7 @@ use godot::classes::{
 };
 use godot::prelude::*;
 use serde_json::Value;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -696,6 +701,36 @@ fn ring_mesh() -> Gd<ArrayMesh> {
     mesh
 }
 
+/// A mapping as a flight state writes it (the floor's world), exactly: the center's fixed point integers in hexadecimal
+/// and their bits (a digit for every four bits, written in time linear in them, where decimal digits would be worked
+/// out: the center is as many digits as the zoom is deep), the anchor and the units' mantissa as drone::exact() writes
+/// floats, and the units' exponent
+fn world_of(mapping: &Mapping) -> Value {
+    let c = &mapping.center;
+    serde_json::json!({
+        "center": [format!("{:x}", c.re), format!("{:x}", c.im)], "bits": c.bits,
+        "anchor": mapping.anchor.map(drone::exact), "mantissa": drone::exact(mapping.mantissa),
+        "exponent": mapping.exponent,
+    })
+}
+
+/// A world as world_of() writes it, read back: the mapping, exactly, or what's wrong with it
+fn mapping_of(world: &Value) -> Result<Mapping, String> {
+    let part = |i: usize| -> Result<IBig, String> {
+        let text = world.get("center").and_then(|c| c.get(i)).and_then(|x| x.as_str());
+        let text = text.ok_or("the center: not two numbers")?;
+        IBig::from_str_radix(text, 16).map_err(|_| format!("the center: {text} isn't a number"))
+    };
+    let whole = |key: &str| world.get(key).and_then(|x| x.as_i64()).ok_or_else(|| format!("{key}: not a whole number"));
+    let (bits, exponent) = (whole("bits")?, whole("exponent")?);
+    let anchor: [f64; 2] = drone::floats(world, "anchor")?;
+    let mantissa = drone::float(world, "mantissa")?;
+    if !(0.5..1.0).contains(&mantissa) || !(0..1 << 24).contains(&bits) || !anchor.iter().all(|x| x.is_finite()) {
+        return Err(format!("units {mantissa} 2^{exponent}, {bits} bits, about {anchor:?}"));
+    }
+    Ok(Mapping { center: Fixed { re: part(0)?, im: part(1)?, bits }, anchor, mantissa, exponent })
+}
+
 #[derive(GodotClass)]
 #[class(base=Node3D)]
 pub struct ErMandelbrot {
@@ -760,6 +795,17 @@ pub struct ErMandelbrot {
     live: Live,
     host_clip_start: Option<f64>,
     drone: Drone,
+    /// Whether the floor follows a pilot's flight (follow(): the spectator view): its world (the mapping), the drone's
+    /// pose and the look are the pilot's; nothing flies or moves the drone here, the world never scales on its own and
+    /// a click selects nothing. Its references are its own, searched for and iterated within its own budget.
+    following: bool,
+    /// The clock the rainbow's colors last moved by (seconds since 1970, the add-on's time.time()): this host's, or a
+    /// follower's pilot's, so the colors at a moment are the pilot's
+    clock: f64,
+    /// The world as a flight state writes it (world_of()), made the first time a state asks for it after the mapping
+    /// changed (a loop, or a follower's pilot's): the center is as many digits as the zoom is deep, and the mapping
+    /// changes only every three decades of zoom
+    world_state: OnceCell<Value>,
     zoom_log10: f64,
     loops: i64,
     /// What the references did (Counts), and the worst times a frame of each kind took
@@ -897,6 +943,9 @@ impl INode3D for ErMandelbrot {
             live: Live::none(),
             host_clip_start: None,
             drone: Drone::default(),
+            following: false,
+            clock: 0.0,
+            world_state: OnceCell::new(),
             zoom_log10: 0.0,
             loops: 0,
             counts: Counts::default(),
@@ -1059,20 +1108,29 @@ impl ErMandelbrot {
     }
 
     /// A test's --over: the drone moved across the floor onto the c it's held over (the exact difference, a float in
-    /// meters at any depth)
+    /// meters at any depth). A follower's drone is its pilot's: never moved here.
     fn hold_over(&mut self) {
         let (Some(over), Some(mapping)) = (self.over.as_ref(), self.mapping.as_ref()) else { return };
+        if self.following {
+            return;
+        }
         let p = self.drone.pose.position;
         let off = over.minus_scaled(&mapping.c_at([p[0], p[1]]), mapping.exponent);
         let moved = [off[0] / mapping.mantissa, off[1] / mapping.mantissa, 0.0];
-        if moved.iter().all(|x| x.is_finite()) && moved != [0.0; 3] {
+        // (not by less than a trillionth of its height: held still, the drone was moved every frame by the rounding of
+        // the c under it, and a held flight's states were never the same twice)
+        if moved.iter().all(|x| x.is_finite()) && moved[0].hypot(moved[1]) > 1e-12 * p[2].abs() {
             self.drone.moved(moved);
         }
     }
 
     /// The drone's height kept between LOW and HIGH: the world scaled by a power of two about the point below, which
-    /// lands on the origin (the drone's pose and the mapping together, so the view's the same)
+    /// lands on the origin (the drone's pose and the mapping together, so the view's the same). A follower's world is
+    /// its pilot's alone: it never scales on its own.
     fn keep_in_range(&mut self) {
+        if self.following {
+            return;
+        }
         let Some(mapping) = self.mapping.as_mut() else { return };
         let p = self.drone.pose.position;
         let s = if p[2] > 0.0 && p[2] < LOW {
@@ -1084,6 +1142,7 @@ impl ErMandelbrot {
         };
         self.drone.rescale(s, [-s * p[0], -s * p[1], 0.0]);
         mapping.scale(s, [p[0], p[1]], [0.0, 0.0]);
+        self.world_state = OnceCell::new();
         self.loops += if s > 1.0 { 1 } else { -1 };
     }
 
@@ -1278,9 +1337,12 @@ impl ErMandelbrot {
         if let Some(texture) = drawn.texture.as_ref() {
             set("orbit", texture.to_variant());
         }
-        // The rainbow's: where in its cycle the palette is now, by the clock as the add-on's (time.time())
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64());
-        set("color_phase", ((now * self.color_speed).rem_euclid(1.0) as f32).to_variant());
+        // The rainbow's: where in its cycle the palette is now, by the clock as the add-on's (time.time()); a
+        // follower's by its pilot's (follow()), so its colors are the pilot's at the same moment of the flight
+        if !self.following {
+            self.clock = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64());
+        }
+        set("color_phase", ((self.clock * self.color_speed).rem_euclid(1.0) as f32).to_variant());
         set("color_density", (self.color_density as f32).to_variant());
         set("filament_glow", (self.filament_glow as f32).to_variant());
     }
@@ -1328,14 +1390,56 @@ impl ErMandelbrot {
         let mut around = Around { keep: self.drone.features.clip_start * CLIP_CORNER };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
+
+    /// What the floor's colors are drawn by besides the pose and the world (the panel's Mandelbrot section but its
+    /// resolution and skip-ahead, which are each host's own to keep its frame rate by): the palette, its filaments,
+    /// and its cycling: color cycles an iteration, palettes a second, and while the rainbow moves the clock it last
+    /// moved by (draw()). Still colors have no clock (null), so a state held still is the same text frame after frame.
+    fn look_state(&self) -> Value {
+        let moving = self.look.rainbow && self.color_speed != 0.0;
+        serde_json::json!({
+            "palette": if self.look.rainbow { "rainbow" } else { "earth" },
+            "smooth_filaments": self.look.smooth_filaments, "filament_glow": drone::exact(self.filament_glow),
+            "color_density": drone::exact(self.color_density), "color_speed": drone::exact(self.color_speed),
+            "clock": moving.then(|| drone::exact(self.clock)),
+        })
+    }
+
+    /// follow(), its errors as text
+    fn follow_state(&mut self, text: &str) -> Result<(), String> {
+        let state = drone::read_state(text, "mandelbrot", &self.name)?;
+        let world = state.get("world").filter(|w| w.is_object()).ok_or("no world")?;
+        // (read only when it's another, at the pilot's loops: the state's text of it is compared as it is, and a
+        // center thousands of digits long isn't read every frame)
+        if self.world_state.get() != Some(world) {
+            let mapping = mapping_of(world).map_err(|e| format!("a world unread: {e}"))?;
+            self.world_state = OnceCell::from(world_of(&mapping));
+            self.mapping = Some(mapping);
+        }
+        self.drone.follow(state.get("drone").ok_or("no drone")?)?;
+        let look = state.get("look").filter(|l| l.is_object()).ok_or("no look")?;
+        let palette = look.get("palette").and_then(|p| p.as_str()).ok_or("look: no palette")?;
+        let smooth = look.get("smooth_filaments").and_then(|s| s.as_bool()).ok_or("look: no smooth_filaments")?;
+        self.look = Look { rainbow: palette != "earth", smooth_filaments: smooth };
+        self.filament_glow = drone::float(look, "filament_glow")?;
+        self.color_density = drone::float(look, "color_density")?;
+        self.color_speed = drone::float(look, "color_speed")?;
+        // (no clock: the colors are still, at any clock)
+        if look.get("clock").is_some_and(|c| !c.is_null()) {
+            self.clock = drone::float(look, "clock")?;
+        }
+        self.following = true;
+        Ok(())
+    }
 }
 
 #[godot_api]
 impl ErMandelbrot {
-    /// The drone flown for dt by the controller's raw axes and the keyboard's overrides (ErSurfaceMap.fly_controls())
+    /// The drone flown for dt by the controller's raw axes and the keyboard's overrides (ErSurfaceMap.fly_controls());
+    /// a follower's never (follow())
     #[func]
     fn fly_controls(&mut self, axes: PackedFloat64Array, keys: VarDictionary, dt: f64) {
-        if !self.frozen {
+        if !self.frozen && !self.following {
             self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
         }
     }
@@ -1343,10 +1447,32 @@ impl ErMandelbrot {
     /// Free flight: the camera moved by delta (Godot's axes, meters), then a frame of dt with the controls at rest
     #[func]
     fn fly(&mut self, delta: Vector3, dt: f64) {
-        if !self.frozen {
+        if !self.frozen && !self.following {
             self.drone.moved(map_axes(delta));
             self.fly_frame(&[], &BTreeMap::new(), dt);
         }
+    }
+
+    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()'s frame),
+    /// its world the mapping from the drone's space to the set (world_of(): exact, written out only when it changes),
+    /// the floor selected (it always is), and beside the frame the look its colors were drawn by (look_state())
+    #[func]
+    fn flight_state(&self) -> GString {
+        let Some(mapping) = self.mapping.as_ref() else { return GString::new() };
+        let world = self.world_state.get_or_init(|| world_of(mapping)).clone();
+        let mut state = drone::state_frame("mandelbrot", &self.name, &self.drone, world, Some(&self.name));
+        state["look"] = self.look_state();
+        GString::from(state.to_string().as_str())
+    }
+
+    /// The floor made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
+    /// else what's wrong with it. In the pilot's world (the mapping, read only when it's another), the drone held at
+    /// the pilot's pose (drone::Drone::follow()), with the pilot's look and clock, so the colors at a moment are the
+    /// pilot's; from then on nothing flies the drone here and the world never scales on its own. The references are
+    /// this host's: searched for round the point below as ever, the next orbit iterated within this host's budget.
+    #[func]
+    fn follow(&mut self, state: GString) -> GString {
+        GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
     }
 
     /// Right before a frame is drawn (the rendering server's frame_pre_draw), once every node has moved the view's
@@ -1432,9 +1558,9 @@ impl ErMandelbrot {
         (self.color_density, self.color_speed) = (density, speed);
     }
 
-    /// The references as they are (a test's): what they've done (each count), what's under way, the reference's length
-    /// and bits, and for each kind of frame (Worst) the worst time it took (ms), how many there were and how many took
-    /// over a millisecond
+    /// The references as they are (a test's): what they've done (each count), what's under way (the next reference's
+    /// drawing being made among it), the reference's length and bits, and for each kind of frame (Worst) the worst
+    /// time it took (ms), how many there were and how many took over a millisecond
     #[func]
     fn reference_state(&self) -> VarDictionary {
         let mut state = VarDictionary::new();
@@ -1445,6 +1571,7 @@ impl ErMandelbrot {
         }
         state.set("searching", r.search.is_some());
         state.set("job", r.job.is_some());
+        state.set("making", self.next.is_some());
         state.set("job_needed", r.job_needed);
         if let Some(reference) = r.reference.as_ref() {
             state.set("length", reference.values.len() as i64);
@@ -1480,9 +1607,13 @@ impl ErMandelbrot {
         self.references_held = on;
     }
 
-    /// The click pressed: the floor is all there is to select, its scaling config applied again
+    /// The click pressed: the floor is all there is to select, its scaling config applied again. A follower's selection
+    /// is its pilot's (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
+        if self.following {
+            return;
+        }
         if let Some(config) = self.config.clone() {
             self.live.apply_config(&config);
         }
