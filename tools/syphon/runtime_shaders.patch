@@ -1,0 +1,34 @@
+Syphon's Metal server draws a frame it can't copy as it is (another pixel format, flipped) with two small shaders,
+compiled by Xcode's Metal compiler into the framework's default.metallib. Built without Xcode (tools/fetch_syphon.sh:
+the Command Line Tools have no Metal compiler), the bundle has no default.metallib and the server didn't start: the
+same shaders are compiled from their source at run time instead (SyphonMetalShadersSource.h, which the script makes
+from SyphonMetalShaders.metal and SyphonServerMetalTypes.h).
+
+--- a/SyphonServerRendererMetal.m
++++ b/SyphonServerRendererMetal.m
+@@ -30,6 +30,7 @@
+ #import "SyphonServerRendererMetal.h"
+ #include <simd/simd.h>
+ #include "SyphonServerMetalTypes.h"
++#include "SyphonMetalShadersSource.h"
+ 
+ @implementation SyphonServerRendererMetal
+ {
+@@ -48,6 +49,17 @@
+         {
+             SYPHONLOG(@"Metal library could not be loaded:%@", error);
+         }
++        if(!defaultLibrary)
++        {
++            // Built without Xcode's Metal compiler (no default.metallib in the bundle): the same shaders compiled
++            // from their source at run time (SyphonMetalShadersSource.h, made from SyphonMetalShaders.metal)
++            error = NULL;
++            defaultLibrary = [device newLibraryWithSource:@(SyphonMetalShadersSource) options:nil error:&error];
++            if(!defaultLibrary)
++            {
++                NSLog(@"Syphon: Metal shaders could not be compiled: %@", error);
++            }
++        }
+         
+         // Load the vertex/shader function from the library
+         id <MTLFunction> vertexFunction = [defaultLibrary newFunctionWithName:@"textureToScreenVertexShader"];
