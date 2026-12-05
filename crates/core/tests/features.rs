@@ -426,3 +426,70 @@ fn new_scale_limits_take_hold_at_once() {
     f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
     assert!(near(p.scale, 4.0) && near(p.position[0], 10.0), "{p:?}");
 }
+
+/// A plane at z = 0 as a host measures it: a surface it always measures to (a surface map's; a sphere's at the
+/// drone's size), a step down through it crossing it (stop at surface) if `crossing`, else with no crossing() given
+struct Floor {
+    crossing: bool,
+}
+
+impl Surroundings for Floor {
+    fn measure(&mut self, p: [f64; 3]) -> Option<Target> {
+        let below = [p[0], p[1], 0.0];
+        Some(Target {
+            origin: [0.0, 0.0, -1e3],
+            nearest: Some(below),
+            surface_only: true,
+            rotation: NO_TURN,
+            selection: 1,
+        })
+    }
+
+    fn crossing(&mut self, a: [f64; 3], b: [f64; 3]) -> Option<(f64, f64)> {
+        (self.crossing && a[2] > 0.0 && b[2] <= 0.0).then_some((a[2], b[2]))
+    }
+}
+
+#[test]
+fn a_fast_drone_never_flies_through_what_auto_scale_measures_to() {
+    // Straight down at a plane (a surface measured to, with stop at surface's crossing() and without) or at an origin,
+    // from 10 of its meters (where a surface map starts it) or 0.25 (grown up to it by hand), at 30 N to 10 kN (a
+    // gamepad's full throttle is 100 N: a 0.5 kg drone's top speed 71 m/s, 0.71 of its meters a step), in frames of
+    // 1/60 and 1/20 s: it comes in and shrinks, never reaching it. Auto scale shrinks it after each step by the distance
+    // the step left; a step longer than the distance (from 0.25 m at 30 N on) came out on the far side.
+    let s = Settings { auto_scale: true, auto_brake: true, ..settings() };
+    for thrust in [30.0, 100.0, 300.0, 1000.0, 10_000.0] {
+        for dt in [1.0 / 60.0, 1.0 / 20.0] {
+            for meters in [10.0, 0.25] {
+                for kind in ["surface", "surface with no crossing()", "origin"] {
+                    let mut world: Box<dyn Surroundings> = match kind {
+                        "surface" => Box::new(Floor { crossing: true }),
+                        "origin" => Box::new(sel(0.0, 1)),
+                        _ => Box::new(Floor { crossing: false }),
+                    };
+                    // Upside down (its thrust straight down), 10 units up and that many of its meters
+                    let upside_down = [0.0, 1.0, 0.0, 0.0];
+                    let scale = 10.0 / meters;
+                    let mut p = Pose { position: [0.0, 0.0, 10.0], orientation: upside_down, frame: NO_TURN, scale };
+                    let (mut f, mut d) = (Features::new(0.1, 1e4), DroneState::default());
+                    // (a step at rest first: the distance taken where it was selected)
+                    f.frame(&mut p, &mut d, &controls(), &s, STEP, world.as_mut());
+                    let c = Controls { commands: Commands { thrust, ..Commands::default() }, ..controls() };
+                    let mut flown = 0.0;
+                    while flown < 3.0 {
+                        f.frame(&mut p, &mut d, &c, &s, dt, world.as_mut());
+                        flown += dt;
+                        assert!(
+                            p.position[2] > 0.0,
+                            "{kind}, {thrust} N, frames of {dt:.3} s, from {meters} m: through after {flown:.3} s: {p:?}"
+                        );
+                    }
+                    assert!(
+                        p.scale < 0.01 * scale,
+                        "{kind}, {thrust} N, {dt:.3} s, from {meters} m: not coming in: {p:?}"
+                    );
+                }
+            }
+        }
+    }
+}
