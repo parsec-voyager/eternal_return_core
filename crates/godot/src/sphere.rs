@@ -77,6 +77,10 @@
 //!
 //! Left out, in the add-on: 3D tiles. The fog is the screen's (fog.gdshader, from the sphere's depth) and the
 //! headset's (fog.gdshaderinc), the add-on's fog rows unset.
+//!
+//! A follower (the spectator view: flight_state(), follow()) is in its pilot's world, the world's exact text, with the
+//! drone at the pilot's pose; it neither loops nor recenters on its own, and draws the floor and builds the frames round
+//! that drone at this host's own resolution and Detail.
 
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::frames::{self, Frames, FramesMap, Lattice, SphereKept};
@@ -696,6 +700,12 @@ pub struct ErSphere {
     map_path: GString,
     name: String,
     world: Option<Globe>,
+    /// The world's text (Globe::text()), kept as the world changes (its loops, its recenters, a follower's pilot's):
+    /// flight_state()'s world, and what follow() tells the pilot's world from
+    text: String,
+    /// Whether the map follows a pilot's flight (follow(): the spectator view): its worlds and the drone's pose are the
+    /// pilot's, nothing flies the drone here, and the world neither loops nor recenters on its own
+    following: bool,
     /// The motif drawn (the map's "motif")
     motif: Motif,
     /// The scene's sky (None: the host's own) and the sun's direction (map axes, unit) the globe is shaded by
@@ -805,6 +815,8 @@ impl INode3D for ErSphere {
             map_path: GString::new(),
             name: String::new(),
             world: None,
+            text: String::new(),
+            following: false,
             motif: Motif::Stars,
             sky: None,
             sun: DEFAULT_SUN,
@@ -1050,6 +1062,7 @@ impl ErSphere {
             if self.tile_pass { "on" } else { "off" },
             if self.frames.is_some() { "frames" } else { "no frames" }
         );
+        self.text = world.text();
         (self.world, self.motif, self.quad, self.material) = (Some(world), motif, Some(quad), Some(material));
         Ok(())
     }
@@ -1064,8 +1077,12 @@ impl ErSphere {
 
     /// The world kept about the drone (the add-on's loop() and recenter_move()): a dive under LOW units, a climb over
     /// LOW L^2 (no higher than the globe), then a recenter if the drone has left the anchor's point; each time the
-    /// drone moved and scaled with the world, so the view is the same
+    /// drone moved and scaled with the world, so the view is the same. A follower's world is its pilot's alone: it
+    /// neither loops nor recenters on its own.
     fn keep_world(&mut self) {
+        if self.following {
+            return;
+        }
         let power = self.loop_power();
         let high = LOW * ldexp(1.0, 2 * power as i64);
         for _ in 0..MOST_LOOPS {
@@ -1094,6 +1111,7 @@ impl ErSphere {
         if world.n() == n {
             return false;
         }
+        self.text = world.text();
         self.drone.rescale(ldexp(1.0, power as i64), [0.0; 3]);
         self.dives += 1;
         true
@@ -1109,6 +1127,7 @@ impl ErSphere {
         }
         let k = power.min(world.n() as usize);
         let Some(offset) = world.climb(k, self.drone.pose.position) else { return false };
+        self.text = world.text();
         let s = ldexp(1.0, -(k as i64));
         self.drone.rescale(s, offset.map(|o| -s * o));
         self.climbs += 1;
@@ -1120,6 +1139,7 @@ impl ErSphere {
     fn recenter(&mut self, reach: f64) -> bool {
         let Some(world) = self.world.as_mut() else { return false };
         let Some(offset) = world.recenter(self.drone.pose.position, reach) else { return false };
+        self.text = world.text();
         self.drone.rescale(1.0, offset.map(|o| -o));
         self.recenters += 1;
         true
@@ -1400,6 +1420,57 @@ impl ErSphere {
         let mut around = Around { world, keep: self.drone.features.clip_start * CLIP_CORNER };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
+
+    /// Into a pilot's world of that text (a follower's), the pilot's drone in it already: the world, its text and its
+    /// loops and recenters counted as its own loops and recenters change them (a change of depth by so many of the
+    /// loop's powers, at the globe fewer). What's built carries through it as through a loop or a recenter: the floor's
+    /// plan is made for each world (Drawn's key), and the frames place what they built in another world themselves,
+    /// exactly, by the worlds' texts (SphereKept::transform()). The placing: where the world before is in this one (its
+    /// origin, how many times bigger its units are here), for the frames' motion; None without frames, where nothing
+    /// needs it, or if it can't be placed.
+    fn enter_world(&mut self, new: Globe, text: String) -> Option<(V3, f64)> {
+        let placing = self.frames.as_ref().and_then(|frames| frames.kept.transform(&text, new.rho(), &self.text));
+        let (was, now, power) = (self.world.as_ref().map_or(0, Globe::n), new.n(), self.loop_power() as i64);
+        match now.cmp(&was) {
+            std::cmp::Ordering::Greater => self.dives += ((now - was + power - 1) / power) as u64,
+            std::cmp::Ordering::Less => self.climbs += ((was - now + power - 1) / power) as u64,
+            std::cmp::Ordering::Equal => self.recenters += 1,
+        }
+        (self.world, self.text) = (Some(new), text);
+        placing
+    }
+
+    /// follow(), its errors as text
+    fn follow_state(&mut self, text: &str) -> Result<(), String> {
+        let Some(rho) = self.world.as_ref().map(Globe::rho) else { return Err("no map loaded".into()) };
+        let state = crate::drone::read_state(text, "sphere", &self.name)?;
+        let world = state.get("world").and_then(|w| w.as_str()).ok_or("no world's text")?;
+        // Where the last state had the drone, in the world of this one
+        let mut was = self.following.then(|| self.drone.shown().position);
+        if world != self.text {
+            let new = Globe::from_text(world, rho).ok_or_else(|| format!("a world {world} unread"))?;
+            if self.world.as_ref().is_some_and(|w| w.layout() != new.layout()) {
+                return Err(format!("a world {world} of another layout"));
+            }
+            let placing = self.enter_world(new, world.to_string());
+            was = was.zip(placing).map(|(p, (offset, scale))| [0, 1, 2].map(|a| offset[a] + scale * p[a]));
+        }
+        self.drone.follow(state.get("drone").ok_or("no drone")?)?;
+        // A jump (the first state followed, one from a standing start, or states lost or late: the drone more than
+        // DRONE_HEIGHT of its meters from where the last state had it): the drone's motion over the sphere forgotten,
+        // which the frames build ahead by, as a surface map's follower forgets it (ErSurfaceMap's follow_state():
+        // measured across a jump, the motion was a flight of thousands of heights a second, every level was built round
+        // a point that far ahead, and those builds stood)
+        if let Some(frames) = self.frames.as_mut() {
+            let shown = self.drone.shown();
+            let apart = |p: V3| (0..3).map(|a| (shown.position[a] - p[a]).powi(2)).sum::<f64>().sqrt();
+            if !was.is_some_and(|p| apart(p) <= DRONE_HEIGHT * shown.scale) {
+                (frames.motion.last, frames.motion.descent) = (None, 0.0);
+            }
+        }
+        self.following = true;
+        Ok(())
+    }
 }
 
 #[godot_api]
@@ -1407,7 +1478,7 @@ impl ErSphere {
     /// The drone flown for dt by the controller's raw axes and the keyboard's overrides (ErSurfaceMap.fly_controls())
     #[func]
     fn fly_controls(&mut self, axes: PackedFloat64Array, keys: VarDictionary, dt: f64) {
-        if !self.frozen {
+        if !self.frozen && !self.following {
             self.fly_frame(axes.as_slice(), &overrides(&keys), dt);
         }
     }
@@ -1415,10 +1486,34 @@ impl ErSphere {
     /// Free flight: the camera moved by delta (Godot's axes, map units), then a frame of dt with the controls at rest
     #[func]
     fn fly(&mut self, delta: Vector3, dt: f64) {
-        if !self.frozen {
+        if !self.frozen && !self.following {
             self.drone.moved(map_axes(delta));
             self.fly_frame(&[], &BTreeMap::new(), dt);
         }
+    }
+
+    /// The flight as drawn now, for a follower (the spectator view): one line of JSON (drone::flight_state()), its
+    /// world the world's text (exact: Globe::from_text() reads it back: N and the anchor, the icosahedron's with its
+    /// layout's name), the sphere always selected. Besides the pose and the world, what the frame draws differently by
+    /// is the clip end (the floor's plan, the frames' reach), which the drone's state has; the resolution, the tile pass,
+    /// the planet shown and the frames' Detail are each host's own.
+    #[func]
+    fn flight_state(&self) -> GString {
+        if self.world.is_none() {
+            return GString::new();
+        }
+        let (name, world) = (self.name.as_str(), self.text.as_str().into());
+        GString::from(crate::drone::flight_state("sphere", name, &self.drone, world, Some(name)).as_str())
+    }
+
+    /// The map made to follow a pilot's flight state (flight_state()'s, the pilot's each frame): "" if it's taken,
+    /// else what's wrong with it. In the pilot's world (entered as a loop or recenter enters one, everything built
+    /// carried through it: enter_world()), the drone held at the pilot's pose (drone::Drone::follow()); from then on
+    /// nothing flies the drone here and the world changes only by the pilot's. The floor's plan and the frames' tick
+    /// carry on as ever round it, at this host's own resolution and Detail.
+    #[func]
+    fn follow(&mut self, state: GString) -> GString {
+        GString::from(self.follow_state(&state.to_string()).err().unwrap_or_default().as_str())
     }
 
     /// Right before a frame is drawn (the rendering server's frame_pre_draw), once every node has moved the view's
@@ -1563,20 +1658,24 @@ impl ErSphere {
     /// A test's: the drone straight down toward the sphere, 2^octaves times nearer it and as many times smaller
     /// (scaled about the point below it: the view the same but for the sphere's curve and the levels), the world's
     /// loops and recenter at once; at most 24 octaves a call, so through the loops the drone's place stays well within
-    /// a float64 of the anchor's point
+    /// a float64 of the anchor's point. Negative octaves take it straight up, as many times further and bigger.
     #[func]
     fn descend(&mut self, octaves: f64) {
         let Some(below) = self.world.as_ref().and_then(|world| point_below(world, self.drone.pose.position)) else {
             return;
         };
-        let s = 2f64.powf(-octaves.clamp(0.0, 24.0));
+        let s = 2f64.powf(-octaves.clamp(-24.0, 24.0));
         self.drone.rescale(s, below.map(|b| (1.0 - s) * b));
         self.keep_world();
     }
 
-    /// The click pressed: the sphere is all there is to select, its scaling config applied again
+    /// The click pressed: the sphere is all there is to select, its scaling config applied again; a follower's,
+    /// nothing (its flight is its pilot's: follow())
     #[func]
     fn select_center(&mut self) {
+        if self.following {
+            return;
+        }
         if let Some(config) = self.config.clone() {
             self.live.apply_config(&config);
         }
