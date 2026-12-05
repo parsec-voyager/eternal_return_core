@@ -1328,7 +1328,8 @@ impl ErSurfaceMap {
     /// till it's built again, and with carry_drone the drone too (a loop's or a recenter's: a follower's pose is its
     /// pilot's, in the new world already). The floor and the frames place what they built in another world
     /// themselves. A world that can't be placed is entered all the same by a follower, with no surface till it's
-    /// built in it; a loop or a recenter stays where it is (Err).
+    /// built in it; a loop or a recenter stays where it is (Err). The placing: where the world before is in this one
+    /// (offset, and how many times bigger its units are here), None if it couldn't be placed.
     fn enter_world(
         &mut self,
         map: &Map,
@@ -1337,11 +1338,12 @@ impl ErSurfaceMap {
         levels: i64,
         new: World,
         carry_drone: bool,
-    ) -> Result<(), eternal_return_engine::smooth::Stop> {
+    ) -> Result<Option<(V3, f64)>, eternal_return_engine::smooth::Stop> {
         let placed = match self.world.clone() {
             Some(world) => map.asked(|| new.place_of(chart, &world, map.k, levels, self.levels)).map(Some),
             None => Ok(None),
         };
+        let placing = placed.as_ref().ok().copied().flatten();
         match placed {
             Ok(Some((offset, scale))) => {
                 if carry_drone {
@@ -1365,7 +1367,7 @@ impl ErSurfaceMap {
             self.loops += 1;
         }
         (self.world, self.text, self.levels, self.below) = (Some(Arc::new(new)), text, levels, None);
-        Ok(())
+        Ok(placing)
     }
 
     /// follow(), its errors as text
@@ -1373,14 +1375,27 @@ impl ErSurfaceMap {
         let Some(map) = self.map.clone() else { return Err("no map loaded".into()) };
         let state = drone::read_state(text, "surface", &map.name)?;
         let world = state.get("world").and_then(|w| w.as_str()).ok_or("no world's text")?;
+        // Where the last state had the drone, in the world of this one
+        let mut was = self.following.then(|| self.drone.shown().position);
         if world != self.text {
             let (levels, new) =
                 World::from_text(world, map.rho, map.k, &map.mesh).ok_or_else(|| format!("a world {world} unread"))?;
             let chart = map.chart();
             // (never an Err for a follower: unplaced, it's entered all the same)
-            let _ = self.enter_world(&map, &chart, world.to_string(), levels, new, false);
+            let placing = self.enter_world(&map, &chart, world.to_string(), levels, new, false).ok().flatten();
+            was = was.zip(placing).map(|(p, (offset, scale))| [0, 1, 2].map(|a| offset[a] + scale * p[a]));
         }
         self.drone.follow(state.get("drone").ok_or("no drone")?)?;
+        // A jump (the first state followed, one from a standing start, or states lost or late: the drone more than
+        // DRONE_HEIGHT of its meters from where the last state had it): the drone's motion over the surface forgotten,
+        // which the floor and the frames build ahead by. Measured across the jump, it was a flight of thousands of
+        // heights a second, every level was built round a point that far ahead, and those builds, round where the
+        // drone would be, stood (a jump from a Penrose sphere's bottom halfway back up drew no frames).
+        let shown = self.drone.shown();
+        let apart = |p: V3| (0..3).map(|a| (shown.position[a] - p[a]).powi(2)).sum::<f64>().sqrt();
+        if !was.is_some_and(|p| apart(p) <= DRONE_HEIGHT * shown.scale) {
+            (self.motion.last, self.motion.descent) = (None, 0.0);
+        }
         // (the pilot's drone is sized already: the first point below doesn't size this one)
         (self.started, self.following) = (true, true);
         let selected = state.get("selected").is_some_and(|s| s.is_string());
