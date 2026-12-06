@@ -85,6 +85,8 @@ const UPLOAD_TICKS: usize = 16;
 /// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
 /// floats are never more than a few clip ends, however big the map is or how deep the drone flies
 const SURFACE_REACH: f64 = 4.0;
+/// The map's own surface is uploaded this many corners a tick (some 0.3 ms of one on this Mac)
+const SURFACE_CHUNK: usize = 8192;
 /// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
 /// numbers stay near 1 however deep it flies
 const LOW: f64 = 4.0;
@@ -184,6 +186,8 @@ pub struct ErSurfaceMap {
     /// What it was last built for, placed in the world now (None: none built yet, or lost)
     surface_base: Option<SurfaceShown>,
     surface_builder: Option<SurfaceBuilder>,
+    /// A surface built, its mesh on its way to the renderer (None: an empty one)
+    surface_pending: Option<(SurfaceDone, Option<Upload>)>,
     shader: Option<Gd<Shader>>,
     clock: Instant,
     /// The last tick's levels placed, and where it stopped short ("" if it didn't): trace()
@@ -237,6 +241,7 @@ impl INode3D for ErSurfaceMap {
             frames: None,
             surface_base: None,
             surface_builder: None,
+            surface_pending: None,
             shader: None,
             clock: Instant::now(),
             placed: 0,
@@ -1154,14 +1159,26 @@ impl ErSurfaceMap {
         // The map's own surface, built about the camera (again once it's left where it was built, or in another world),
         // pushed under every level: built on its own thread, the last one drawn till the next is in
         let part = std::time::Instant::now();
-        if let Some(done) = self.surface_builder.as_mut().and_then(|b| b.finished()) {
+        if let Some(mut done) = self.surface_builder.as_mut().and_then(|b| b.finished()) {
+            let upload = done.mesh.take().map(Upload::new);
+            self.surface_pending = Some((done, upload));
+        }
+        // The one built last is uploaded a surface a tick (a smooth map's is tens of thousands of triangles: whole, 13
+        // to 15 ms of a frame on this Mac), then drawn in the one before's place
+        if let Some(upload) = self.surface_pending.as_mut().and_then(|(_, upload)| upload.as_mut()) {
+            if upload.finished().is_none() {
+                upload.step();
+            }
+        }
+        if self.surface_pending.as_ref().is_some_and(|(_, upload)| upload.as_ref().is_none_or(|u| u.finished().is_some())) {
+            let (done, upload) = self.surface_pending.take().expect("a pending surface");
             let placed = if done.text == self.text {
                 Some(([0.0; 3], 1.0))
             } else {
                 map.asked(|| world.place_of(&chart, &done.world, map.k, self.levels, done.levels)).ok()
             };
             if let (Some((offset, scale)), Some(surface)) = (placed, self.surface.as_mut()) {
-                surface.set_mesh(&done.mesh.as_ref().map_or_else(ArrayMesh::new_gd, |m| m.mesh()));
+                surface.set_mesh(&upload.and_then(|u| u.finished().flatten()).unwrap_or_else(ArrayMesh::new_gd));
                 let base = [0, 1, 2].map(|a| offset[a] + scale * done.base[a]);
                 self.surface_base = Some(SurfaceShown { built: done.text, base, reach: scale * done.reach, scale });
             }
@@ -1177,7 +1194,8 @@ impl ErSurfaceMap {
                 || 2.0 * clip_end > reach
                 || reach > 10.0 * SURFACE_REACH * clip_end
         });
-        if stale {
+        // (not while the last build is still being uploaded: it would be asked for again)
+        if stale && self.surface_pending.is_none() {
             let builder = self.surface_builder.get_or_insert_with(SurfaceBuilder::new);
             builder.ask(SurfaceJob {
                 map: map.clone(),
@@ -1569,7 +1587,7 @@ fn world_text(levels: i64, key: &Key) -> String {
 /// the camera (World::face_about(): flat however deep, a bent face too), in map units from base; None if none of it is
 /// there
 fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> Option<MeshData> {
-    let mut mesh = mesh_data::MeshBuilder::default();
+    let mut mesh = mesh_data::MeshBuilder::chunked(SURFACE_CHUNK);
     for f in 0..map.corners.len() {
         let Ok(cells) = map.asked(|| world.face_about(chart, f, map.mesh.sides(f), base, reach, map.k as u32)) else { continue };
         for p in cells {
@@ -1613,7 +1631,8 @@ struct SurfaceDone {
 }
 
 /// The map's own surface built on a thread of its own, one build at a time: on a smooth map its faces' cells about the
-/// camera are the chart's exact points (World::face_about(), every face's), 16 to 155 ms a build on this Mac in a dive
+/// camera follow its curve (World::face_about(), every face's: tens of thousands of them), 70 to 420 ms a build on this
+/// Mac in a dive
 /// and asked again at every loop; built on the frame's thread, they were a dive's worst frames by far
 struct SurfaceBuilder {
     jobs: std::sync::mpsc::Sender<SurfaceJob>,

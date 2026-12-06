@@ -15,7 +15,7 @@ use crate::mesh::{Key, Mesh};
 use crate::numbers::{ExactPoint, int_float, quotient};
 use crate::patch;
 use crate::smooth::Stop;
-use dashu::base::Gcd;
+use dashu::base::{BitTest, Gcd};
 use dashu::integer::IBig;
 use dashu::rational::RBig;
 use std::sync::{Mutex, OnceLock};
@@ -37,7 +37,7 @@ const OFFSETS_KEPT: usize = 4096;
 /// reach across: a bent face (a quad whose corners aren't in one plane) is that much nearer its cells' flat quads
 /// (a cell's bend goes as its size squared), and its corners' floats, near the camera, round to nothing
 const CELL_SHARE: f64 = 0.25;
-/// ... and, a flat chart's quad, no further off the face itself than this share of how far it is from the base: the levels' design
+/// ... and no further off the face itself than this share of how far it is from the base: the levels' design
 /// lies on the face's own lattice, and a face's corners' flat polygon that is further off it, small as it is beside
 /// the reach, stands over the design or under it there (a Penrose sphere's quads, 3 to 13 levels down, are some
 /// thousand drone meters across and meters off their two triangles: a black plane over the design, the drone between
@@ -48,8 +48,32 @@ const FLAT: f64 = 0.002;
 const EDGE_ON: f64 = 1.0 / 32.0;
 /// A cell is never split for a bend under this share of its size (a float's rounding of its corners)
 const BEND_LEAST: f64 = 1e-9;
+/// A smooth chart's cells are its float points while a face is no more than 2^FLOAT_BITS cells across at the world's
+/// level: a float's rounding of a point, times that many units a mesh unit, is still thousands of times under a drone's
+/// meter there (1e-15 x 2^34 = 2e-5 units), and deeper the surface is flat across a cell of a quarter of the reach
+/// (its curve's rise goes as 2^-levels: under a thousandth of a unit by then), so its exact points do
+const FLOAT_BITS: usize = 34;
+/// A smooth cell's side may curve off its straight line by this share of FLAT only: beside a finer cell the gap
+/// between the two is that wide (a flat chart's sides are straight: none)
+const SIDE_SHARE: f64 = 0.5;
+/// ... and a cell no bigger than this share of its distance from the base isn't split for its bend (a smooth
+/// surface's cell that small is flat to FLAT unless it curves tighter than a sixteenth of the distance; where a chart
+/// isn't smooth, by a border between quads and triangles, the split would never end)
+const CELL_LEAST: f64 = 1.0 / 32.0;
 /// How many cells a face's split looks at, at most (a guard: about the camera a few a level are split)
 const CELLS_MOST: usize = 100_000;
+
+/// A smooth chart's points in floats, as near its exact ones as floats look (by a border between quads and triangles
+/// to the default depth, not the bulk points' shallow one: the design lies on the exact ones)
+fn smooth_points(chart: &Chart, face: &[i64], u: &[f64], v: &[f64]) -> Result<Vec<V3>, Stop> {
+    match chart {
+        Chart::Smooth(smooth) => {
+            let found = smooth.evaluate(face, u, v, &[(0, 0)], None)?;
+            Ok(found[0].chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect())
+        }
+        Chart::Flat(_) => chart.points(face, u, v),
+    }
+}
 
 /// What the search for the face below a far point needs of a mesh: a ball round each face (middle, radius) and each
 /// face's polynomial for the search (a smooth chart's: a regular face's own, an irregular one's fitted to it, order x
@@ -223,11 +247,12 @@ impl World {
     /// the reach across is itself; a bigger one is its lattice's cells (the floor's own lattice points, so the two
     /// agree), each split k ways (k x k, a triangle's into its k^2) while it reaches into the cube and is bigger than
     /// that: a bent face's corners can be far off its plane near the camera (a monkey's quad 2^31 times its size is
-    /// millions of units from its corners' plane there), its small cells aren't. A flat chart's quad that small is
-    /// split on while its flat polygon is further off the face than FLAT of its distance from the base (its corners
-    /// not in one plane). A smooth chart's cells aren't yet: they curve between their corners too, and its exact
-    /// points are too dear for the cells that would take (0.4 to 0.6 s a build on the smooth monkey, tried 5 December
-    /// 2026). A cell wholly past one side of the
+    /// millions of units from its corners' plane there), its small cells aren't. A cell that small is split on while
+    /// its flat polygon is further off the face than FLAT of its distance from the base: a quad whose corners aren't
+    /// in one plane, and on a smooth chart the curve between its corners (measured at the next lattice's points: its
+    /// middle, its sides' middles). A smooth chart's cells that way are thousands, and its exact points too dear for
+    /// them (0.4 to 0.6 s a build on the smooth monkey): they're its float points down to FLOAT_BITS, where floats
+    /// hold them, and its exact ones, unsplit for their curve, below. A cell wholly past one side of the
     /// cube is left out (a bilinear cell lies within its corners' hull), so the split follows the camera down a few
     /// cells a level. Corners are World::offset_at()'s floats, each rounded once (infinite past a float's range: such a
     /// cell is split till its corners are near).
@@ -247,15 +272,41 @@ impl World {
             vec![(IBig::ZERO, IBig::ZERO), (IBig::ONE, IBig::ZERO), (IBig::ONE, IBig::ONE), (IBig::ZERO, IBig::ONE)]
         };
         let kb = IBig::from(k);
+        // A smooth chart's float points (mesh units, from the anchor's own, times the world's units a mesh unit)
+        let floats = if !chart.flat() && self.n.bit_len() <= FLOAT_BITS {
+            let anchor =
+                smooth_points(chart, &[self.face as i64], &[quotient(&self.u, &self.n)], &[quotient(&self.v, &self.n)])?[0];
+            Some((anchor, int_float(&self.n)))
+        } else {
+            None
+        };
+        // Face f's points (I, J) of a level of M cells across, in map units from base (a smooth chart's float points
+        // asked for together, and kept by their place on the face: a cell's corners were its parent's middles)
+        let mut kept: Map<(u64, u64), V3> = Map::default();
+        let mut place = |at: &[(&IBig, &IBig)], m: &IBig| -> Result<Vec<V3>, Stop> {
+            let Some((anchor, n)) = floats else {
+                return at
+                    .iter()
+                    .map(|(i, j)| self.offset_at(chart, f, i, j, m).map(|u| [0, 1, 2].map(|a| self.rho * u[a] - base[a])))
+                    .collect();
+            };
+            let uv: Vec<(f64, f64)> = at.iter().map(|(i, j)| (quotient(i, m), quotient(j, m))).collect();
+            let new: Vec<(f64, f64)> =
+                uv.iter().copied().filter(|(u, v)| !kept.contains_key(&(u.to_bits(), v.to_bits()))).collect();
+            if !new.is_empty() {
+                let (us, vs): (Vec<f64>, Vec<f64>) = new.iter().copied().unzip();
+                let points = smooth_points(chart, &vec![f as i64; new.len()], &us, &vs)?;
+                for ((u, v), p) in new.iter().zip(points) {
+                    kept.insert((u.to_bits(), v.to_bits()), [0, 1, 2].map(|a| self.rho * n * (p[a] - anchor[a]) - base[a]));
+                }
+            }
+            Ok(uv.iter().map(|(u, v)| kept[&(u.to_bits(), v.to_bits())]).collect())
+        };
         let mut cells: Vec<(Vec<Corner>, IBig)> = vec![(start, IBig::ONE)];
         let (mut out, mut looked) = (Vec::new(), 0);
         while let Some((cell, m)) = cells.pop() {
             looked += 1;
-            let mut corners = Vec::with_capacity(cell.len());
-            for (i, j) in &cell {
-                let u = self.offset_at(chart, f, i, j, &m)?;
-                corners.push([0, 1, 2].map(|a| self.rho * u[a] - base[a]));
-            }
+            let corners = place(&cell.iter().map(|(i, j)| (i, j)).collect::<Vec<_>>(), &m)?;
             if (0..3).any(|a| corners.iter().all(|c| c[a] > reach) || corners.iter().all(|c| c[a] < -reach)) {
                 continue;
             }
@@ -278,11 +329,46 @@ impl World {
             let finer = &m * &kb;
             let k = k as i64;
             let mut split = across > CELL_SHARE * reach;
-            if !split && sides != 3 && chart.flat() && looked < CELLS_MOST {
-                // How far the face is off the cell's flat polygon: a quad's corners' own bend (its two triangles'
-                // fold is off the bilinear cell's middle by a quarter of the gap between its diagonals' middles)
-                let gap = [0, 1, 2].map(|a| corners[0][a] + corners[2][a] - corners[1][a] - corners[3][a]);
-                let bend = (gap[0] * gap[0] + gap[1] * gap[1] + gap[2] * gap[2]).sqrt() / 4.0;
+            if !split && (floats.is_some() || (sides != 3 && chart.flat())) && looked < CELLS_MOST {
+                // How far the face is off the cell's flat polygon. A flat chart's quad: its corners' own bend (its two
+                // triangles' fold is off the bilinear cell's middle by a quarter of the gap between its diagonals'
+                // middles). A smooth chart's cell: how far the next lattice's points are off it, at its middle (a
+                // quad's, against its fold: the polygon is drawn as a fan from its first corner) and its sides'
+                // middles (a side's counts for more, SIDE_SHARE).
+                let mut bend = 0.0f64;
+                if floats.is_some() {
+                    let h = (k / 2).max(1);
+                    let places: &[(i64, i64, f64)] = if sides == 3 {
+                        &[(h, 0, SIDE_SHARE), (0, h, SIDE_SHARE), (k - h, h, SIDE_SHARE)]
+                    } else {
+                        &[(h, h, 1.0), (h, 0, SIDE_SHARE), (0, h, SIDE_SHARE), (h, k, SIDE_SHARE), (k, h, SIDE_SHARE)]
+                    };
+                    let at: Vec<Corner> = places.iter().map(|&(a, b, _)| step(&origin, a, b, &e1, &e2)).collect();
+                    let points = place(&at.iter().map(|(i, j)| (i, j)).collect::<Vec<_>>(), &finer)?;
+                    for (&(a, b, share), point) in places.iter().zip(points) {
+                        let (s, t) = (a as f64 / k as f64, b as f64 / k as f64);
+                        let off = (0..3)
+                            .map(|x| {
+                                let flat = if sides == 3 {
+                                    corners[0][x] + s * (corners[1][x] - corners[0][x]) + t * (corners[2][x] - corners[0][x])
+                                } else if a == b {
+                                    corners[0][x] + s * (corners[2][x] - corners[0][x])
+                                } else {
+                                    (1.0 - s) * (1.0 - t) * corners[0][x]
+                                        + s * (1.0 - t) * corners[1][x]
+                                        + s * t * corners[2][x]
+                                        + (1.0 - s) * t * corners[3][x]
+                                };
+                                (point[x] - flat).powi(2)
+                            })
+                            .sum::<f64>()
+                            .sqrt();
+                        bend = bend.max(off / share);
+                    }
+                } else {
+                    let gap = [0, 1, 2].map(|a| corners[0][a] + corners[2][a] - corners[1][a] - corners[3][a]);
+                    bend = (gap[0] * gap[0] + gap[1] * gap[1] + gap[2] * gap[2]).sqrt() / 4.0;
+                }
                 // How far the cell is from the base, at least: off its box, and off its plane (the base over its
                 // middle); seen edge on, a share of how far its middle is
                 let middle = [0, 1, 2].map(|a| corners.iter().map(|c| c[a]).sum::<f64>() / corners.len() as f64);
@@ -308,7 +394,7 @@ impl World {
                     0.0
                 };
                 let away = plane.max(boxed.min(far)).max(EDGE_ON * far);
-                split = bend > FLAT * away && bend > BEND_LEAST * across;
+                split = bend > FLAT * away && bend > BEND_LEAST * across && across > CELL_LEAST * away;
             }
             if split && looked < CELLS_MOST {
                 for a in 0..k {

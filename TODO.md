@@ -98,8 +98,8 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   ordinary flight the same to the bit), and a surface map's world keeps up with a dive that fast.
   `tests/fast_approach.gd`: none through on the torus, the scenes or a sphere at 30 to 1000 newtons. Left, the
   user's to say: the Earth at 20 frames a second and 1000 newtons, grown up to a slope, still slides under it
-  (closing it would cap skimming along a surface at 50 clearances a second); the add-on's own flight still has the
-  old step.
+  (closing it would cap skimming along a surface at 50 clearances a second); the add-on's own flight has the
+  same hold since add-on 4b6b172 (a recorded input, so replays stay exact).
 - [x] Either Quest controller works the panel (the one whose trigger was pulled last points, clicks, scrolls and
   drags; the pull that takes the beam over clicks nothing): `tests/xr_hands.gd` passes in the headset (5
   December). The user's to try.
@@ -113,12 +113,15 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
 - [x] The Quest controllers' throttle as a gamepad's (the user's, 5 December): thirds of the full 100 newtons (a
   grip squeezed up to 33, 67 with a trigger, 100 with both; the left grip back), whatever the map's Maximum Thrust,
   which the panel hides while they fly. `tests/xr_throttle.gd` passes in the headset.
-- [ ] The same on smooth maps (found with it, older): their plain surface is the mesh's flat faces while the design
-  lies on the curve between them, so at the first depths facets stand beside the design (the smooth monkey from
-  outside), and from inside a convex part they'd stand over it. Splitting by the curve as above works but takes the
-  chart's exact points: 0.4 to 0.6 s a build on the smooth monkey, never done on the smooth Darb torus. Wants the
-  smooth chart's float points for the cells a float can hold (the first 30 levels or so), the exact ones deeper.
-  About half a day.
+- [x] The same on smooth maps (found with it, older): their plain surface was the mesh's flat faces while the design
+  lies on the curve between them. From inside they covered the design (the knot: 0 to 3% of it seen at its first
+  depths, the smooth monkey 8 to 18%); from outside facets stood beside it. A smooth cell is now split while the
+  curve between its corners is over a five hundredth of its distance from the camera, on the chart's float points
+  while floats hold them (the exact ones took 0.4 to 0.6 s a build and never ended on the smooth Darb torus). Its
+  surface is 35 to 80 thousand triangles (70 to 420 ms a build on its thread), uploaded 8192 corners a tick (whole:
+  13 to 15 ms of a frame; a step: under 0.4 ms). `tests/surface_under_design.gd --inside`: all of the design seen on
+  12 maps from outside and inside. The user's to fly, and its frame rate in the headset still to measure (the
+  headset was locked).
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:

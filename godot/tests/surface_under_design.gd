@@ -1,6 +1,7 @@
 extends Node
 ## The map's own plain surface lies under its design at every depth (main.gd --map=<a surface map>
-## --test=res://tests/surface_under_design.gd --profile=<a test's own> [--levels=<n>, default 16] [--shots=<folder>: the failing depths' two pictures, with --all every depth's],
+## --test=res://tests/surface_under_design.gd --profile=<a test's own> [--inside: from under the surface, gone through
+## it let go and selected again, the user's inside test] [--levels=<n>, default 16] [--settle=<frames at each depth>, default 45] [--shots=<folder>: the failing depths' two pictures, with --all every depth's],
 ## in a window). The levels draw the design's bars alone; the plain between them is the map's surface, built about
 ## the camera from the faces' lattice cells. Where that surface is off the face the design lies on (a bent quad's
 ## two flat triangles, a smooth chart's flat faces) it stands over the design and hides it, or the drone flies
@@ -9,13 +10,15 @@ extends Node
 ## the view 25 degrees under the horizon is drawn four ways (the floor alone, out to a dozen heights): the surface
 ## with the design and without, the design alone, and nothing. The design's pixels are those the design changes: over
 ## the surface, and over nothing. The surface may hide few of those the bare design shows.
-## (A smooth map's surface is still its mesh's flat faces, the design on the curve between them: facets beside the
-## design at its first depths, which this view passes; TODO.md.) Prints a line a depth and UNDER PASS or FAIL.
+## A smooth map's surface was its mesh's flat faces: from inside (--inside) they covered all of the design at its
+## first depths (the knot: 0 to 3% seen). Another part of the body may stand in front of the view (the smooth monkey's
+## brow, at one depth: 55%), which the bare design's picture doesn't have: half is asked for. Prints a line a depth
+## and UNDER PASS or FAIL.
 
 const Args := preload("res://args.gd")
 ## The share of the bare design's pixels still seen with the surface drawn, at least; a depth with fewer than FEW of
 ## them bare isn't judged
-const SEEN := 0.6
+const SEEN := 0.5
 const FEW := 3000
 ## Two pixels differ when their channels are this far apart in all
 const DIFFERS := 0.06
@@ -25,6 +28,8 @@ const REACH := 12.0
 var main: Node
 var folder := ""
 var levels := 16
+## How many frames auto scale and the builds are given at each depth
+var settle := 45
 var failures := 0
 
 
@@ -33,6 +38,8 @@ func _ready() -> void:
 	for argument in Args.user():
 		if argument.begins_with("--shots="):
 			folder = argument.trim_prefix("--shots=")
+		elif argument.begins_with("--settle="):
+			settle = int(argument.trim_prefix("--settle="))
 		elif argument.begins_with("--levels="):
 			levels = int(argument.trim_prefix("--levels="))
 	run.call_deferred()
@@ -127,9 +134,23 @@ func run() -> void:
 	main.hud.visible = false
 	var map = main.map
 	await frames(60)
+	if "--inside" in Args.user():
+		# The user's inside test: let go, through the surface, selected again from inside (auto scale then keeps the
+		# drone off the surface's inner side, and the steps below go down toward it from there)
+		main.ui.change("control_settings", "select_nearest", false)
+		main.ui.change("control_settings", "auto_deselect", true)
+		for k in range(20):
+			map.fly(-map.up() * 0.1 * map.height(), 1.0 / 60.0)
+			await get_tree().process_frame
+		map.click_released()
+		await frames(2)
+		map.fly(-map.up() * 1.5 * map.height(), 1.0 / 60.0)
+		await frames(2)
+		main.ui.change("control_settings", "select_nearest", true)
+		await frames(120)
 	for depth in range(levels):
 		map.fly(-map.up() * 0.5 * map.height(), 1.0 / 60.0)
-		await frames(45)
+		await frames(settle)
 		var up: Vector3 = map.up()
 		var ahead: Vector3 = up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.UP).normalized()
 		main.camera.global_transform.basis = Basis.looking_at(ahead.rotated(ahead.cross(up).normalized(), deg_to_rad(-25.0)), up)

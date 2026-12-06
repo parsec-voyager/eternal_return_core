@@ -34,6 +34,8 @@ pub struct MeshBuilder {
     colors: Vec<[u8; 4]>,
     indices: Vec<u16>,
     starts: Vec<(usize, usize)>,
+    /// The most corners a surface is given
+    chunk: usize,
 }
 
 /// One surface's bytes as Godot keeps them (copied into Godot's arrays on the frame's thread: gdext won't make them
@@ -107,17 +109,24 @@ impl MeshBuilder {
             colors: Vec::with_capacity(corners),
             indices: Vec::with_capacity(3 * corners),
             starts: vec![(0, 0)],
+            chunk: CHUNK,
         }
     }
 
+    /// A builder whose surfaces have at most so many corners (CHUNK at most): a mesh uploaded a surface a tick (Upload)
+    /// takes a tick's time by its surfaces' size
+    pub fn chunked(corners: usize) -> MeshBuilder {
+        MeshBuilder { chunk: corners.min(CHUNK), ..MeshBuilder::default() }
+    }
+
     /// A flat polygon: its corners, one normal and color for them all, fanned into triangles from its first corner;
-    /// in a surface of its own if it would take the last one past CHUNK corners
+    /// in a surface of its own if it would take the last one past the builder's chunk of corners (CHUNK unless chunked())
     pub fn polygon(&mut self, corners: impl IntoIterator<Item = [f32; 3]>, normal: Vector3, color: Color) {
         let first = self.positions.len();
         self.positions.extend(corners);
         let size = self.positions.len() - first;
         let mut start = self.starts.last().expect("a surface").0;
-        if self.positions.len() - start > CHUNK && first > start {
+        if self.positions.len() - start > self.chunk && first > start {
             self.starts.push((first, self.indices.len()));
             start = first;
         }
