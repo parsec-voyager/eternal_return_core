@@ -13,7 +13,10 @@ extends Node
 ## A smooth map's surface was its mesh's flat faces: from inside (--inside) they covered all of the design at its
 ## first depths (the knot: 0 to 3% seen). Another part of the body may stand in front of the view (the smooth monkey's
 ## brow, at one depth: 55%), which the bare design's picture doesn't have: half is asked for. Prints a line a depth
-## and UNDER PASS or FAIL.
+## and UNDER PASS or FAIL. With --inside the frames are counted too, not judged: they stand on the surface's far
+## side and it hides them (the floor's layers were pushed back in depth from inside too, and the frames showed
+## through: the user's Quest screenshot of 6 December 2026: the Darb torus 43 to 85 thousand pixels of them, 2 to 21
+## thousand since), but a coarse level's long beam cuts under a curved surface and is there to see.
 
 const Args := preload("res://args.gd")
 ## The share of the bare design's pixels still seen with the surface drawn, at least; a depth with fewer than FEW of
@@ -31,6 +34,7 @@ var levels := 16
 ## How many frames auto scale and the builds are given at each depth
 var settle := 45
 var failures := 0
+var inside := false
 
 
 func _ready() -> void:
@@ -119,13 +123,26 @@ func of_floor(node: Node) -> bool:
 	return node is MeshInstance3D and node.material_override is ShaderMaterial and node.material_override.get_shader_parameter("push") != null
 
 
-## Everything the map draws but its floor (the 3D frames) out of the camera's layers: without the surface they'd
-## show through from the body's far side
-func hide_frames(node: Node) -> void:
+## Everything the map draws but its floor (the 3D frames) out of the camera's layers (without the surface they'd
+## show through from the body's far side), or back in them
+func hide_frames(node: Node, hidden: bool) -> void:
 	for child in node.get_children():
 		if child is VisualInstance3D and not of_floor(child):
-			child.layers = 0
-		hide_frames(child)
+			child.layers = 0 if hidden else 1
+		hide_frames(child, hidden)
+
+
+## How many of two pictures' pixels (every other one each way) differ
+func differ(a: Image, b: Image) -> int:
+	var found := 0
+	var size := a.get_size()
+	for y in range(0, size.y, 2):
+		for x in range(0, size.x, 2):
+			var p := a.get_pixel(x, y)
+			var q := b.get_pixel(x, y)
+			if absf(p.r - q.r) + absf(p.g - q.g) + absf(p.b - q.b) > DIFFERS:
+				found += 1
+	return found
 
 
 func run() -> void:
@@ -134,7 +151,8 @@ func run() -> void:
 	main.hud.visible = false
 	var map = main.map
 	await frames(60)
-	if "--inside" in Args.user():
+	inside = "--inside" in Args.user()
+	if inside:
 		# The user's inside test: let go, through the surface, selected again from inside (auto scale then keeps the
 		# drone off the surface's inner side, and the steps below go down toward it from there)
 		main.ui.change("control_settings", "select_nearest", false)
@@ -144,17 +162,24 @@ func run() -> void:
 			await get_tree().process_frame
 		map.click_released()
 		await frames(2)
-		map.fly(-map.up() * 1.5 * map.height(), 1.0 / 60.0)
+		map.fly(-map.up() * 1.3 * map.height(), 1.0 / 60.0)
 		await frames(2)
 		main.ui.change("control_settings", "select_nearest", true)
 		await frames(120)
+		if not map.under():
+			print("UNDER FAIL: the drone isn't under the surface (a thin part gone through and out)")
+			get_tree().quit()
+			return
 	for depth in range(levels):
 		map.fly(-map.up() * 0.5 * map.height(), 1.0 / 60.0)
 		await frames(settle)
 		var up: Vector3 = map.up()
 		var ahead: Vector3 = up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.UP).normalized()
 		main.camera.global_transform.basis = Basis.looking_at(ahead.rotated(ahead.cross(up).normalized(), deg_to_rad(-25.0)), up)
-		hide_frames(map)
+		# From inside, what stands on the surface's far side (the 3D frames) is behind it: the view with them and
+		# without must be the same picture
+		var whole: Image = await picture() if inside else null
+		hide_frames(map, true)
 		var with: Image = await picture()
 		show_levels(false)
 		var plain: Image = await picture()
@@ -163,13 +188,19 @@ func run() -> void:
 		show_levels(true)
 		var bare: Image = await picture()
 		show_surface(true)
+		hide_frames(map, false)
 		var seen := design(with, plain)
 		var there := design(bare, nothing)
+		var through := differ(whole, with) if inside else 0
 		var ok := there < FEW or seen >= SEEN * there
 		failures += 0 if ok else 1
-		print("UNDER depth %d %s: %d of the design's %d pixels seen with the surface drawn (%.0f%%); %.1f drone m up, the surface %d triangles: %s" % [
-			depth, "ok" if ok else "FAIL", seen, there, 100.0 * seen / maxf(there, 1.0), map.height() / map.drone_scale(), surface_triangles(), String(map.stats()).substr(0, 40)])
+		print("UNDER depth %d %s: %d of the design's %d pixels seen with the surface drawn (%.0f%%)%s; %.1f drone m up, the surface %d triangles: %s" % [
+			depth, "ok" if ok else "FAIL", seen, there, 100.0 * seen / maxf(there, 1.0),
+			", %d pixels of the frames seen through the surface" % through if inside else "",
+			map.height() / map.drone_scale(), surface_triangles(), String(map.stats()).substr(0, 40)])
 		if folder != "" and (not ok or "--all" in Args.user()):
+			if whole != null:
+				whole.save_png(folder.path_join("depth%d_whole.png" % depth))
 			with.save_png(folder.path_join("depth%d_with.png" % depth))
 			bare.save_png(folder.path_join("depth%d_bare.png" % depth))
 	print("UNDER %s" % ("PASS" if failures == 0 else "FAIL (%d depths)" % failures))

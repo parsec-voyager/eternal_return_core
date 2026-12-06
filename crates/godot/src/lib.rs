@@ -16,6 +16,7 @@ mod low_pass;
 mod mandelbrot;
 mod map;
 mod mesh_data;
+mod rays;
 mod planet;
 mod scene;
 mod sphere;
@@ -85,6 +86,14 @@ const UPLOAD_TICKS: usize = 16;
 /// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
 /// floats are never more than a few clip ends, however big the map is or how deep the drone flies
 const SURFACE_REACH: f64 = 4.0;
+/// Seen from under the surface the floor's layers are drawn this share of their distance nearer than they are, on top
+/// of their own steps: the frames' feet are sunk into the surface, and a long beam between two posts cuts under a
+/// curved one, and those showed on the floor's underside
+const UNDER_NEARER: f64 = 0.1;
+/// A step of flight stops this share of the surface's distance from where it was built about short of it as it's
+/// drawn (MapAround's crossing()): twice the share its cells may be off the chart's own surface by (the engine's FLAT)
+/// and a half more
+const SURFACE_OFF: f64 = 0.005;
 /// The map's own surface is uploaded this many corners a tick (some 0.3 ms of one on this Mac)
 const SURFACE_CHUNK: usize = 8192;
 /// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
@@ -171,6 +180,8 @@ pub struct ErSurfaceMap {
     live: map::Live,
     selected: bool,
     below: Option<Below>,
+    /// Whether the camera was under the surface at the last point below found (the levels' depth pushes go by it)
+    under: bool,
     height: f64,
     /// Finished builds' meshes (uploaded: None if empty) and their triangles, until they're written, and what they were
     /// built from
@@ -188,6 +199,7 @@ pub struct ErSurfaceMap {
     surface_builder: Option<SurfaceBuilder>,
     /// A surface built, its mesh on its way to the renderer (None: an empty one)
     surface_pending: Option<(SurfaceDone, Option<Upload>)>,
+    surface_rays: Option<RaysShown>,
     shader: Option<Gd<Shader>>,
     clock: Instant,
     /// The last tick's levels placed, and where it stopped short ("" if it didn't): trace()
@@ -232,6 +244,7 @@ impl INode3D for ErSurfaceMap {
             live: map::Live::none(),
             selected: true,
             below: None,
+            under: false,
             height: 1.0,
             ready: BTreeMap::new(),
             built_from: BTreeMap::new(),
@@ -242,6 +255,7 @@ impl INode3D for ErSurfaceMap {
             surface_base: None,
             surface_builder: None,
             surface_pending: None,
+            surface_rays: None,
             shader: None,
             clock: Instant::now(),
             placed: 0,
@@ -370,39 +384,54 @@ impl ErSurfaceMap {
             > 0.5
     }
 
-    /// The click pressed (the add-on's click()): the map selected if the view points at its surface (a ray from the
-    /// camera, sphere traced by the point below's height, meets it within the clip end), its scaling config applied
-    /// again; at empty sky, nothing selected. A follower's selection is its pilot's (follow()): nothing.
+    /// The click pressed (the add-on's click()): the map selected if the view points at its surface (points_at()), its
+    /// scaling config applied again; at empty sky, nothing selected. A follower's selection is its pilot's
+    /// (follow()): nothing.
     #[func]
     fn select_center(&mut self) {
-        let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return };
+        let Some(map) = self.map.clone() else { return };
         let Ok(flight) = self.live.flight.as_ref() else { return };
         if self.following {
             return;
         }
-        let chart = map.chart();
-        let (from, way) = (self.drone.shown().position, self.drone.view(Some(flight)));
-        let reach = self.drone.features.clip_end;
-        let mut start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
-        let (mut along, mut hit) = (0.0, false);
-        for _ in 0..256 {
-            let p = [from[0] + way[0] * along, from[1] + way[1] * along, from[2] + way[2] * along];
-            let Ok(found) = map.asked(|| below(&map.mesh, &chart, &map.search, &world, p, start.clone())) else { break };
-            let height = found.height.abs() * map.rho;
-            if height <= 1e-6 * (along + height) {
-                hit = true;
-                break;
-            }
-            along += height;
-            if along > reach {
-                break;
-            }
-            start = Some((found.face, found.base.0.clone(), found.base.1.clone()));
-        }
+        let hit = self.meets(self.drone.view(Some(flight)));
         self.selected = hit;
         if hit && let Some(config) = map.config.as_ref() {
             self.live.apply_config(config);
         }
+    }
+
+    /// Which side of the surface as it's drawn a ray from the camera that way (Godot's axes) meets first: 1 the side
+    /// its polygons face (their corners counterclockwise), -1 the other, 0 if it meets none within the clip end. A
+    /// test's: the side seen from where a flight starts, and after it (tests/fast_approach.gd)
+    #[func]
+    fn side_met(&self, way: Vector3) -> i64 {
+        let w = map_axes(way);
+        let length = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+        let Some(shown) = self.surface_rays.as_ref().filter(|shown| shown.scale > 0.0 && length > 0.0) else { return 0 };
+        let from = self.drone.shown().position;
+        let o = [0, 1, 2].map(|a| (from[a] - shown.base[a]) / shown.scale);
+        let way = [w[0] / length, w[1] / length, w[2] / length];
+        match shown.rays.first_facing(o, way, self.drone.features.clip_end / shown.scale) {
+            Some((_, true)) => 1,
+            Some((_, false)) => -1,
+            None => 0,
+        }
+    }
+
+    /// Whether the camera is under the surface (inside the body), as of the last point below found
+    #[func]
+    fn under(&self) -> bool {
+        self.under
+    }
+
+    /// Whether a ray from the camera that way (Godot's axes) meets the map's surface within the clip end: what a click
+    /// with the view that way would select (tests/click_what_you_see.gd holds it to the picture)
+    #[func]
+    fn points_at(&self, way: Vector3) -> bool {
+        let w = map_axes(way);
+        let length = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+        length > 0.0 && self.meets([w[0] / length, w[1] / length, w[2] / length])
     }
 
     /// The click let go (the add-on's click(), released): with Auto Deselect, the map let go and the scene's default
@@ -1115,12 +1144,22 @@ impl ErSurfaceMap {
             }
         };
         self.part(2, part);
-        // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top
+        // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top: seen
+        // from over the surface the finest at its true depth, each coarser one a step further and the map's own
+        // surface furthest, behind them all. Seen from under it (the camera inside the body) they're all that much
+        // nearer instead, the surface at its true depth: what stands on the surface's far side (the 3D frames) is
+        // behind it then. Pushed back there too, the surface let the frames' feet show through it, up to a tenth of
+        // their distance high, and as the drone came nearer it closed over them (the user, 6 December 2026: "the floor
+        // moves as i get closer to it").
+        let deepest = done.pushed.len() as f64 * map.push_step;
+        self.under = self.below.as_ref().map_or(self.under, |b| b.height < 0.0);
+        // (never so near that the near plane takes them: 1 + a push stays a fifth at least)
+        let nearer = if self.under { (deepest + UNDER_NEARER).min(0.8) } else { 0.0 };
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
-            push.insert(*d, rank as f64 * map.push_step);
+            push.insert(*d, rank as f64 * map.push_step - nearer);
         }
-        let deepest = done.pushed.len() as f64 * map.push_step;
+        let deepest = deepest - nearer;
         let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
         for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {
@@ -1160,6 +1199,16 @@ impl ErSurfaceMap {
         // pushed under every level: built on its own thread, the last one drawn till the next is in
         let part = std::time::Instant::now();
         if let Some(mut done) = self.surface_builder.as_mut().and_then(|b| b.finished()) {
+            // Its polygons for rays at once (a click, a step of flight: they don't wait for the renderer)
+            let placed = if done.text == self.text {
+                Some(([0.0; 3], 1.0))
+            } else {
+                map.asked(|| world.place_of(&chart, &done.world, map.k, self.levels, done.levels)).ok()
+            };
+            if let Some((offset, scale)) = placed {
+                let base = [0, 1, 2].map(|a| offset[a] + scale * done.base[a]);
+                self.surface_rays = Some(RaysShown { rays: done.rays.clone(), base, scale });
+            }
             let upload = done.mesh.take().map(Upload::new);
             self.surface_pending = Some((done, upload));
         }
@@ -1180,7 +1229,8 @@ impl ErSurfaceMap {
             if let (Some((offset, scale)), Some(surface)) = (placed, self.surface.as_mut()) {
                 surface.set_mesh(&upload.and_then(|u| u.finished().flatten()).unwrap_or_else(ArrayMesh::new_gd));
                 let base = [0, 1, 2].map(|a| offset[a] + scale * done.base[a]);
-                self.surface_base = Some(SurfaceShown { built: done.text, base, reach: scale * done.reach, scale });
+                self.surface_base =
+                    Some(SurfaceShown { built: done.text, base, reach: scale * done.reach, scale });
             }
         }
         let clip_end = self.drone.features.clip_end;
@@ -1262,6 +1312,39 @@ impl ErSurfaceMap {
 }
 
 impl ErSurfaceMap {
+    /// Whether a ray from the camera along way (a unit vector, the map's axes) meets the surface within the clip end:
+    /// tried against the map's own surface as it's drawn (its polygons, built about the camera: what's seen is what's
+    /// clicked). It was sphere traced by the point below's height, which on a body with hollows isn't how far the
+    /// surface is: on the monkey a third of the rays over the view were wrong (most met the sky), and on a smooth
+    /// chart a step landed just past the surface and ran on inside (the user couldn't select the monkey, 6 December
+    /// 2026; tests/click_what_you_see.gd). Before the first surface is built, traced that way still.
+    fn meets(&self, way: V3) -> bool {
+        let from = self.drone.shown().position;
+        let reach = self.drone.features.clip_end;
+        if let Some(shown) = self.surface_rays.as_ref().filter(|shown| shown.scale > 0.0) {
+            let o = [0, 1, 2].map(|a| (from[a] - shown.base[a]) / shown.scale);
+            return shown.rays.first(o, way, reach / shown.scale).is_some();
+        }
+        let (Some(map), Some(world)) = (self.map.clone(), self.world.clone()) else { return false };
+        let chart = map.chart();
+        let mut start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
+        let mut along = 0.0;
+        for _ in 0..256 {
+            let p = [from[0] + way[0] * along, from[1] + way[1] * along, from[2] + way[2] * along];
+            let Ok(found) = map.asked(|| below(&map.mesh, &chart, &map.search, &world, p, start.clone())) else { break };
+            let height = found.height.abs() * map.rho;
+            if height <= 1e-6 * (along + height) {
+                return true;
+            }
+            along += height;
+            if along > reach {
+                break;
+            }
+            start = Some((found.face, found.base.0.clone(), found.base.1.clone()));
+        }
+        false
+    }
+
     /// A frame of dt: the drone flown by the raw axes and the keyboard's overrides (drone::Drone::frame()), auto scale
     /// measuring to the surface below (the point below the camera at each step)
     fn fly_frame(&mut self, axes: &[f64], keys: &BTreeMap<String, f64>, dt: f64) {
@@ -1284,7 +1367,8 @@ impl ErSurfaceMap {
         // can't be turned about a point further out (pivoting about one 10^301 away flung the drone out of range)
         let center = Some(origin).filter(|c| c.iter().all(|x| x.abs() <= f32::MAX as f64));
         let Ok(flight) = self.live.flight.as_ref() else { return };
-        let mut around = MapAround { map: &map, chart, world: &world, start, center, selected: self.selected };
+        let drawn = self.surface_rays.as_ref().filter(|shown| shown.scale > 0.0).map(|s| (s.rays.clone(), s.base, s.scale));
+        let mut around = MapAround { map: &map, chart, world: &world, start, center, selected: self.selected, drawn };
         self.drone.frame(flight, &flight.features, axes, &|name: &str| keys.get(name).copied(), dt, &mut around);
     }
 }
@@ -1298,6 +1382,9 @@ struct MapAround<'a> {
     start: Option<(usize, IBig, IBig)>,
     center: Option<V3>,
     selected: bool,
+    /// The map's own surface as it's drawn, for rays: its polygons, and where its base is and how many times bigger
+    /// its units are in the world now
+    drawn: Option<(Arc<rays::Rays>, V3, f64)>,
 }
 
 impl MapAround<'_> {
@@ -1326,17 +1413,48 @@ impl Surroundings for MapAround<'_> {
         })
     }
 
-    /// A step down through the surface (the add-on's surface.crossing()): the point below's height at both ends (map
-    /// units), the first over it and the last not. A step that starts under it, or shorter than its height, can't
-    /// cross: the end's point below isn't looked for.
+    /// A step through the surface (the add-on's surface.crossing()): how far along it the surface as it's drawn is
+    /// met, and how far past that the step ends. It was told by the point below's height at both ends, the first over
+    /// the surface and the last under it: on a body with hollows the point below a step's end is another part's
+    /// (skimming one face into another, a wall, a fold: the end is over the face it skimmed still), and a fast drone
+    /// flew through what it had selected (the user, 6 December 2026: "i wonder if the drone doesnt have enough time to
+    /// tell which plane is closest"). Told that way as well, and the nearer of the two taken.
     fn crossing(&mut self, a: V3, b: V3) -> Option<(f64, f64)> {
-        let s = self.below(a)?.height * self.map.rho;
         let step = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
-        if s <= 0.0 || s > step {
-            return None;
+        // Where the step meets the surface as it's drawn (how far along it)
+        // (short of it by how far off the chart's own surface it may be there: its cells are flat to a share of their
+        // distance from where it was built about, SURFACE_OFF of it with room to spare. Built from far, flown up to
+        // fast, it stood inside the chart's by more than the drone's height, and a drone stopped at it was through;
+        // the next one, built from nearer, lets the drone on)
+        let met = self.drawn.as_ref().filter(|_| step > 0.0).and_then(|(rays, base, scale)| {
+            let from = [0, 1, 2].map(|x| (a[x] - base[x]) / scale);
+            let way = [0, 1, 2].map(|x| (b[x] - a[x]) / step);
+            let reach = step / scale;
+            // (a ray as long as the step and the band: the surface just past the step's end is within its band too)
+            let most = reach + SURFACE_OFF * (from.iter().map(|x| x * x).sum::<f64>().sqrt() + reach) / (1.0 - SURFACE_OFF);
+            rays.first(from, way, most).and_then(|met| {
+                let at = [0, 1, 2].map(|x| from[x] + way[x] * met);
+                let short = (met - SURFACE_OFF * at.iter().map(|x| x * x).sum::<f64>().sqrt()).max(0.0);
+                (short <= reach).then_some(short * scale)
+            })
+        });
+        // ... and by the point below, the chart's own surface where the step starts over it: the one drawn is off it
+        // by its cells' share of their distance when it was built, which after a dive of many levels is more than the
+        // drone's whole height (the last one drawn until the next is built), and a drone stopped at that one only
+        // was through the chart's
+        let below = (|| {
+            let s = self.below(a)?.height * self.map.rho;
+            if s <= 0.0 || s > step {
+                return None;
+            }
+            let e = self.below(b)?.height * self.map.rho;
+            (e <= 0.0).then_some((s, e))
+        })();
+        match (met, below) {
+            (Some(met), Some((s, e))) if met > step * s / (s - e) => Some((s, e)),
+            (Some(met), _) => Some((met, met - step)),
+            (None, below) => below,
         }
-        let e = self.below(b)?.height * self.map.rho;
-        (e <= 0.0).then_some((s, e))
     }
 }
 
@@ -1431,6 +1549,10 @@ impl ErSurfaceMap {
                 if carry_drone {
                     self.drone.rescale(scale, offset);
                 }
+                if let Some(shown) = self.surface_rays.as_mut() {
+                    shown.base = [0, 1, 2].map(|a| offset[a] + scale * shown.base[a]);
+                    shown.scale *= scale;
+                }
                 if let Some(shown) = self.surface_base.as_mut() {
                     shown.base = [0, 1, 2].map(|a| offset[a] + scale * shown.base[a]);
                     shown.reach *= scale;
@@ -1441,7 +1563,7 @@ impl ErSurfaceMap {
                 }
             }
             Err(error) if carry_drone => return Err(error),
-            _ => self.surface_base = None,
+            _ => (self.surface_base, self.surface_rays) = (None, None),
         }
         if levels == self.levels {
             self.recenters += 1;
@@ -1586,19 +1708,21 @@ fn world_text(levels: i64, key: &Key) -> String {
 /// The map's own surface about base: each face within the cube reach map units each way, as its lattice's cells about
 /// the camera (World::face_about(): flat however deep, a bent face too), in map units from base; None if none of it is
 /// there
-fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> Option<MeshData> {
+fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> (Option<MeshData>, Vec<Vec<V3>>) {
     let mut mesh = mesh_data::MeshBuilder::chunked(SURFACE_CHUNK);
+    let mut all = Vec::new();
     for f in 0..map.corners.len() {
         let Ok(cells) = map.asked(|| world.face_about(chart, f, map.mesh.sides(f), base, reach, map.k as u32)) else { continue };
-        for p in cells {
-            let normal = polygon_normal(&p);
+        for p in &cells {
+            let normal = polygon_normal(p);
             mesh.polygon(p.iter().map(|q| [q[0] as f32, q[1] as f32, q[2] as f32]), normal, Color::WHITE);
         }
+        all.extend(cells);
     }
     if mesh.triangles() == 0 {
-        return None;
+        return (None, all);
     }
-    Some(mesh.finish())
+    (Some(mesh.finish()), all)
 }
 
 /// The map's own surface as drawn: the world it was built in (its text), and its base point and reach placed in the
@@ -1607,6 +1731,15 @@ struct SurfaceShown {
     built: String,
     base: V3,
     reach: f64,
+    scale: f64,
+}
+
+/// The map's own surface for rays (the last one built, drawn yet or not): its polygons as built (its own units, from
+/// its base), and where its base is and how many times bigger its units are in the world now. What a click selects
+/// (meets()) and what a step of flight would pass through (MapAround's crossing()).
+struct RaysShown {
+    rays: Arc<rays::Rays>,
+    base: V3,
     scale: f64,
 }
 
@@ -1628,6 +1761,7 @@ struct SurfaceDone {
     base: V3,
     reach: f64,
     mesh: Option<MeshData>,
+    rays: Arc<rays::Rays>,
 }
 
 /// The map's own surface built on a thread of its own, one build at a time: on a smooth map its faces' cells about the
@@ -1647,9 +1781,10 @@ impl SurfaceBuilder {
         std::thread::spawn(move || {
             while let Ok(job) = asked.recv() {
                 let chart = job.map.chart();
-                let mesh = surface_about(&job.map, &chart, &job.world, job.base, job.reach);
+                let (mesh, cells) = surface_about(&job.map, &chart, &job.world, job.base, job.reach);
                 let SurfaceJob { world, text, levels, base, reach, .. } = job;
-                if finished.send(SurfaceDone { world, text, levels, base, reach, mesh }).is_err() {
+                let rays = Arc::new(rays::Rays::new(&cells));
+                if finished.send(SurfaceDone { world, text, levels, base, reach, mesh, rays }).is_err() {
                     return;
                 }
             }

@@ -295,11 +295,12 @@ func map_check() -> void:
 
 	# Aimed at the surface and clicked (a fractal's straight at the closest point drawn: the one place a cell is known
 	# to be; on the porous Sierpinski tetrahedron a ray at a slant goes out through its holes)
+	# (and any body's: a ray at a slant from high over a thin part, a torus's tube or a monkey's ear, goes by it)
 	var under := 0.0
-	if fractal:
-		under = await aim(-90.0, -map.up())
-	else:
+	if map.has_method("look_from"):
 		under = await aim(-UNDER)
+	else:
+		under = await aim(-90.0, -map.up())
 	map.select_center()
 	await frame()
 	check("aimed at the surface (%.0f degrees) and clicked: selected" % under, selection() == name and named.call() == name, "%s" % selection())

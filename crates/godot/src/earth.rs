@@ -117,6 +117,14 @@ pub struct ErEarth {
     /// The exported map (its .earth.json)
     #[export]
     map_path: GString,
+    /// A test's arguments (the run's own, as main.gd has them: in the headset they come from a file, which the
+    /// command line here doesn't have): "--tiles=<source>" in place of the map's tiles; "--air-in-tick", the air set
+    /// in the map's tick alone, as it was (tests/xr_air.gd shows what it did)
+    #[export]
+    test_args: PackedStringArray,
+    /// The air's numbers as last given to the shaders (er_air: the eyes' height and distance from the center at the
+    /// scale drawn, the far end's error): a test's (a running game can't read a shader's globals back)
+    air_set: Vector4,
     name: String,
     tiles: Option<Tileset>,
     ground: Ground,
@@ -235,6 +243,8 @@ impl INode3D for ErEarth {
     fn init(base: Base<Node3D>) -> Self {
         ErEarth {
             map_path: GString::new(),
+            test_args: PackedStringArray::new(),
+            air_set: Vector4::ZERO,
             name: String::new(),
             tiles: None,
             ground: Ground::new(Settings::default()),
@@ -372,7 +382,7 @@ impl ErEarth {
         }
         // A test's --tiles=<source> in place of the map's; "synthetic": a small made-up tileset about where the drone
         // starts, written into the user's folder (eternal_return_earth::synthetic: no network, no Google)
-        for argument in Os::singleton().get_cmdline_user_args().as_slice() {
+        for argument in Os::singleton().get_cmdline_user_args().as_slice().iter().chain(self.test_args.as_slice()) {
             if let Some(other) = argument.to_string().strip_prefix("--tiles=") {
                 source = other.to_string();
             }
@@ -681,10 +691,8 @@ impl ErEarth {
             Vector4::new(fit(layer[0] / per_meter), fit(layer[1] / per_meter), fit(layer[2] / per_meter), fit(scale_height * per_meter))
         };
         let error = self.target / self.pixels.max(1.0);
-        server.global_shader_parameter_set(
-            "er_air",
-            &Vector4::new(fit(height * per_meter), fit((length(camera) * per_meter).min(1e18)), fit(error), 1.0).to_variant(),
-        );
+        self.air_set = Vector4::new(fit(height * per_meter), fit((length(camera) * per_meter).min(1e18)), fit(error), 1.0);
+        server.global_shader_parameter_set("er_air", &self.air_set.to_variant());
         server.global_shader_parameter_set("er_air_up", &godot_axes(up).to_variant());
         server.global_shader_parameter_set("er_air_haze", &row(&haze, a.haze_height).to_variant());
         server.global_shader_parameter_set("er_air_clear", &row(&clear, a.clear_height).to_variant());
@@ -931,12 +939,33 @@ impl ErEarth {
         self.horizon_down_from(Vector3::ZERO)
     }
 
+    /// The air's numbers as last given to the shaders (set_air()), for tests/xr_air.gd
+    #[func]
+    fn air(&self) -> Vector4 {
+        self.air_set
+    }
+
+    /// How far the eyes are from the Earth's center as the map is drawn now (meters times the scale it's drawn at):
+    /// what the air's distance must be this frame (tests/xr_air.gd)
+    #[func]
+    fn eyes_from_center(&self) -> f64 {
+        length(add(self.drone.shown().position, self.eyes)) * self.base().get_scale().x as f64
+    }
+
     /// Where the headset's eyes are off the drone's camera (meters, Godot's axes; xr.gd's, each frame): the air and the
     /// sky are worked out from there (set_air())
     #[func]
     fn set_eyes(&mut self, eyes: Vector3) {
         let e = map_axes(eyes);
         self.eyes = if e.iter().all(|x| x.is_finite()) { e } else { [0.0; 3] };
+        // The air again, for this frame's eyes and the scale the map is drawn at now: xr.gd places the head and
+        // scales the map last in the frame, after process() set the air from the frame before's. At rest the two are
+        // the same; with the drone's size changing (a fast flight under auto scale: some percent a frame) the sky's
+        // planet was that much bigger or smaller than the tiles' globe and a share of the head's offset beside it
+        // (the user's blue orb beside the Earth, 6 December 2026: a disc 8% wider, 15% of its radius off)
+        if !self.test_args.as_slice().iter().any(|a| a.to_string() == "--air-in-tick") {
+            self.set_air();
+        }
     }
 
     /// The horizon's down from the camera moved by eyes (meters, Godot's axes: the headset's eyes off the drone's

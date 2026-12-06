@@ -123,6 +123,27 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   12 maps from outside and inside. In the headset the frame rate is as it was (the build before and this one
   turn about, 6 December: the smooth monkey 68 to 69 a second either way, its dips to the low 60s both; the
   smooth Darb torus 71.6 both). The user's to fly.
+- [x] Four from the user's flight of 6 December ("it seems like there are testing gaps here"), each with the test
+  that would have caught it:
+  - A click selects what's seen. On a body with hollows the click's ray was traced by the point below's height,
+    which isn't how far the surface is: on the monkey a third of the rays across the view were wrong, and on a
+    smooth one a ray straight at it ran on inside ("i cant select the monkey at all"). A click's ray is now tried
+    against the map's own surface as it's drawn (`rays.rs`, a tree of boxes over its polygons).
+    `tests/click_what_you_see.gd`: a grid of rays in 15 views against the picture, on all 23 surface maps.
+  - A fast drone doesn't fly through what it has selected, from the side either. A step through the surface was
+    told by the point below at its two ends: skimming one part into another, the end was still over the first.
+    Told now by the surface as it's drawn (the step's ray, a margin short of it for how far off the chart's own it
+    may be), and by the point below, the nearer taken. `tests/fast_at_what_you_see.gd`: a grid of places across
+    the body at 100 newtons; the old way 2 of 8 through on the monkey, 6 of 12 on the smooth one, 2 of 9 on the
+    knot; none on the 23 maps now.
+  - The floor hides the frames from inside. Its layers were pushed back in depth from under the surface too, so
+    what stands on its far side showed through it and the floor closed over it as the drone came near. From under
+    it they're drawn that much nearer instead (and a tenth more: the frames' feet are sunk into it). A coarse
+    level's long beam that cuts under a curved surface is still there to see.
+  - The Earth's blue orb, again: the sky's planet was worked out in the map's tick from the frame before's eyes and
+    scale, and the headset's are set after it. Still, the two agree, and every test was still; flying fast under
+    auto scale the planet was a frame's change of size off (2.7% at 2.5% a frame). Set again once the head is
+    placed. `tests/xr_air.gd` in the headset (made-up tiles, no Google): the old way 2.7% off, now none.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
