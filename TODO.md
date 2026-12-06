@@ -120,8 +120,9 @@ Marks: `[x]` done, `[~]` under way, `[ ]` not started.
   while floats hold them (the exact ones took 0.4 to 0.6 s a build and never ended on the smooth Darb torus). Its
   surface is 35 to 80 thousand triangles (70 to 420 ms a build on its thread), uploaded 8192 corners a tick (whole:
   13 to 15 ms of a frame; a step: under 0.4 ms). `tests/surface_under_design.gd --inside`: all of the design seen on
-  12 maps from outside and inside. The user's to fly, and its frame rate in the headset still to measure (the
-  headset was locked).
+  12 maps from outside and inside. In the headset the frame rate is as it was (the build before and this one
+  turn about, 6 December: the smooth monkey 68 to 69 a second either way, its dips to the low 60s both; the
+  smooth Darb torus 71.6 both). The user's to fly.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
