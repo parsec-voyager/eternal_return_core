@@ -86,10 +86,6 @@ const UPLOAD_TICKS: usize = 16;
 /// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
 /// floats are never more than a few clip ends, however big the map is or how deep the drone flies
 const SURFACE_REACH: f64 = 4.0;
-/// Seen from under the surface the floor's layers are drawn this share of their distance nearer than they are, on top
-/// of their own steps: the frames' feet are sunk into the surface, and a long beam between two posts cuts under a
-/// curved one, and those showed on the floor's underside
-const UNDER_NEARER: f64 = 0.1;
 /// A step of flight stops this share of the surface's distance from where it was built about short of it as it's
 /// drawn (MapAround's crossing()): twice the share its cells may be off the chart's own surface by (the engine's FLAT)
 /// and a half more
@@ -1148,13 +1144,15 @@ impl ErSurfaceMap {
         // from over the surface the finest at its true depth, each coarser one a step further and the map's own
         // surface furthest, behind them all. Seen from under it (the camera inside the body) they're all that much
         // nearer instead, the surface at its true depth: what stands on the surface's far side (the 3D frames) is
-        // behind it then. Pushed back there too, the surface let the frames' feet show through it, up to a tenth of
-        // their distance high, and as the drone came nearer it closed over them (the user, 6 December 2026: "the floor
-        // moves as i get closer to it").
+        // behind it then. Pushed back there too, the surface let the frames show through it, up to a tenth of their
+        // distance high, and as the drone came nearer it closed over them (the user, 6 December 2026: "the floor
+        // moves as i get closer to it"). What reaches through the surface is there to see from inside, as it is: the
+        // frames' sunk feet, a long beam cutting under a curve. The user likes that view and wants it kept (the same
+        // day: "an unplanned design piece that i have turned out to like"): nothing of it is hidden.
         let deepest = done.pushed.len() as f64 * map.push_step;
         self.under = self.below.as_ref().map_or(self.under, |b| b.height < 0.0);
         // (never so near that the near plane takes them: 1 + a push stays a fifth at least)
-        let nearer = if self.under { (deepest + UNDER_NEARER).min(0.8) } else { 0.0 };
+        let nearer = if self.under { deepest.min(0.8) } else { 0.0 };
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
             push.insert(*d, rank as f64 * map.push_step - nearer);

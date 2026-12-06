@@ -15,8 +15,8 @@ extends Node
 ## brow, at one depth: 55%), which the bare design's picture doesn't have: half is asked for. Prints a line a depth
 ## and UNDER PASS or FAIL. With --inside the frames are counted too, not judged: they stand on the surface's far
 ## side and it hides them (the floor's layers were pushed back in depth from inside too, and the frames showed
-## through: the user's Quest screenshot of 6 December 2026: the Darb torus 43 to 85 thousand pixels of them, 2 to 21
-## thousand since), but a coarse level's long beam cuts under a curved surface and is there to see.
+## through: the user's Quest screenshot of 6 December 2026), but what reaches through the surface, their sunk feet
+## and a coarse level's long beam cutting under a curve, is there to see, and the user wants that view kept.
 
 const Args := preload("res://args.gd")
 ## The share of the bare design's pixels still seen with the surface drawn, at least; a depth with fewer than FEW of
