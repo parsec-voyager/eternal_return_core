@@ -55,6 +55,7 @@ func run() -> void:
 	var at: Vector3 = xr.head.transform.origin + xr.head.transform.basis * Vector3(0.15, -0.35, -0.15)
 	hand.transform = Transform3D(Basis.looking_at(xr.panel_place.origin - at, Vector3.UP), at)
 	xr.right = hand
+	xr.test_tracked = true
 	await wait(1.5)
 	print("XR SHOT panel_beam (dot shown: %s, beam shown: %s)" % [xr.cursor.visible, xr.beam.visible])
 	await wait(6.0)
@@ -72,8 +73,16 @@ func run() -> void:
 	print("XR PANEL paused: the dot %s (shown: %s, moved %d px)" % ["follows the controller" if xr.cursor.visible and xr.cursor.position != was else "is STUCK", xr.cursor.visible, int(xr.cursor.position.distance_to(was))])
 	get_tree().paused = false
 	xr.right = real
+	xr.test_tracked = false
 	hand.queue_free()
 	await wait(1.0)
+	# The real controllers, lying still (tracked or not): no beam and no dot once they've been still IN_USE s (it
+	# stood frozen where they lay)
+	await wait(xr.IN_USE + 1.0)
+	print("XR PANEL at rest: the beam %s (tracked: left %s, right %s)" % ["hidden" if not xr.beam.visible and not xr.cursor.visible else "is SHOWN",
+		xr.left.get_has_tracking_data(), xr.right.get_has_tracking_data()])
+	print("XR SHOT panel_no_beam")
+	await wait(3.0)
 	# A dropdown's list drawn inside the panel (the first binding's), then shut
 	var choice := find_choice(main.ui)
 	if choice != null:

@@ -215,6 +215,9 @@ pub struct ErSurfaceMap {
     push_share: f64,
     /// How many of the frames' coarsest levels are kept whole (set_frames_whole())
     frames_whole: i64,
+    /// The map's own surface's builds so far: how many, their time in all and the longest (s), and of that the smooth
+    /// chart's supplier giving (which every other build waits for)
+    surface_builds: (u64, f64, f64, f64),
     /// How many ticks until a nearer part of the body is searched for again (tick())
     nearer_wait: u32,
     shader: Option<Gd<Shader>>,
@@ -275,6 +278,7 @@ impl INode3D for ErSurfaceMap {
             surface_rays: None,
             push_share: PUSH_SHARE,
             frames_whole: 1,
+            surface_builds: (0, 0.0, 0.0, 0.0),
             nearer_wait: 0,
             shader: None,
             clock: Instant::now(),
@@ -447,6 +451,14 @@ impl ErSurfaceMap {
         let from = self.drone.shown().position;
         let o = [0, 1, 2].map(|a| (from[a] - shown.base[a]) / shown.scale);
         shown.rays.nearest(o, f64::INFINITY).map_or(-1.0, |(near, _)| near * shown.scale)
+    }
+
+    /// The map's own surface's builds so far: [how many, their time in all (ms), the longest (ms), the supplier's
+    /// giving in them (ms)] (a test's: tests/frames_glide.gd)
+    #[func]
+    fn surface_builds(&self) -> PackedFloat64Array {
+        let b = self.surface_builds;
+        PackedFloat64Array::from(&[b.0 as f64, 1000.0 * b.1, 1000.0 * b.2, 1000.0 * b.3])
     }
 
     /// How many triangles the map's own surface was last built with (-1 with none built): 0 is a surface that isn't
@@ -1297,6 +1309,10 @@ impl ErSurfaceMap {
         // pushed under every level: built on its own thread, the last one drawn till the next is in
         let part = std::time::Instant::now();
         if let Some(mut done) = self.surface_builder.as_mut().and_then(|b| b.finished()) {
+            self.surface_builds.0 += 1;
+            self.surface_builds.1 += done.ran;
+            self.surface_builds.2 = self.surface_builds.2.max(done.ran);
+            self.surface_builds.3 += done.asked.given;
             // Its polygons for rays at once (a click, a step of flight: they don't wait for the renderer)
             let placed = if done.text == self.text {
                 Some(([0.0; 3], 1.0))
@@ -1882,6 +1898,9 @@ struct SurfaceDone {
     reach: f64,
     mesh: Option<MeshData>,
     rays: Arc<rays::Rays>,
+    /// How long the build ran (s), and of that how long it waited for the smooth chart's supplier and was given by it
+    ran: f64,
+    asked: map::AskedTally,
 }
 
 /// The map's own surface built on a thread of its own, one build at a time: on a smooth map its faces' cells about the
@@ -1901,10 +1920,13 @@ impl SurfaceBuilder {
         std::thread::spawn(move || {
             while let Ok(job) = asked.recv() {
                 let chart = job.map.chart();
+                let began = std::time::Instant::now();
+                map::asked_tally();
                 let (mesh, cells) = surface_about(&job.map, &chart, &job.world, job.base, job.reach);
                 let SurfaceJob { world, text, levels, base, reach, .. } = job;
                 let rays = Arc::new(rays::Rays::new(&cells));
-                if finished.send(SurfaceDone { world, text, levels, base, reach, mesh, rays }).is_err() {
+                let (ran, asked) = (began.elapsed().as_secs_f64(), map::asked_tally());
+                if finished.send(SurfaceDone { world, text, levels, base, reach, mesh, rays, ran, asked }).is_err() {
                     return;
                 }
             }

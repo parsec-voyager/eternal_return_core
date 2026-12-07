@@ -182,6 +182,16 @@ var test_grip := {}
 ## a test's controls in place of the controllers' (by quest_inputs()' names, and "menu": tests/xr_panel_list.gd)
 var panel_was := {}
 var test_inputs := {}
+## A test's stand-in controller counts as in use (tests/xr_panel.gd: it has no tracker and doesn't move)
+var test_tracked := false
+## Each controller's place when it last moved, and when it was last in use (ms): moved HAND_MOVED m or turned
+## HAND_TURNED radians from there (more than one lying still wavers), or something of it pressed; its beam shows
+## for IN_USE s after
+var hand_last := {}
+var hand_used := {}
+const HAND_MOVED := 0.01
+const HAND_TURNED := 0.035
+const IN_USE := 4.0
 ## Whether a stick was pushed past its deadzone last frame with the panel open (work_panel())
 var stick_pushed := false
 ## The sticks as the HUD shows them (the radio's axes 0 to 3) and their deadzone, this frame
@@ -417,7 +427,7 @@ func _process(delta: float) -> void:
 				taking = true
 				pointed = Vector2(-1.0, -1.0)
 			trigger_was[side] = pulled
-		point()
+		point(inputs)
 		work_panel(inputs, delta)
 		return
 	beam.visible = false
@@ -475,7 +485,39 @@ func set_panel(open: bool) -> void:
 
 ## The pointing controller's beam on the panel (either one: pointing): where it meets it, as the mouse there (moved,
 ## the trigger its button), its grip dragging it
-func point() -> void:
+func point(inputs: Dictionary) -> void:
+	# A controller that isn't in a hand points at nothing: one the headset isn't tracking keeps its last place, and one
+	# lying still on a table is tracked all the same, and its beam stood there frozen with a radio or a gamepad
+	# flying (the user's, 7 December 2026). In a hand it moves, or something of it is pressed: in use for IN_USE s
+	# after either. The other one, if it's in use, points instead
+	var in_use := {}
+	for side in ["left", "right"]:
+		var controller: XRController3D = left if side == "left" else right
+		var at: Transform3D = controller.transform
+		var last: Transform3D = hand_last.get(side, at)
+		var moved := at.origin.distance_to(last.origin) > HAND_MOVED or at.basis.z.angle_to(last.basis.z) > HAND_TURNED
+		var pressed: bool = (float(inputs[side + "_trigger"]) > 0.1 or float(inputs[side + "_grip"]) > 0.1
+			or Vector2(inputs[side + "_x"], inputs[side + "_y"]).length() > 0.2 or bool(inputs[side + "_stick"])
+			or bool(inputs["a" if side == "right" else "x"]) or bool(inputs["b" if side == "right" else "y"]))
+		if moved or pressed or not hand_last.has(side):
+			hand_last[side] = at
+		if moved or pressed:
+			hand_used[side] = Time.get_ticks_msec()
+		in_use[side] = test_tracked or (controller.get_has_tracking_data() and Time.get_ticks_msec() - int(hand_used.get(side, -1000000)) < IN_USE * 1000.0)
+	if not in_use[pointing]:
+		var other := "left" if pointing == "right" else "right"
+		if in_use[other] and not pressing and not grabbing:
+			pointing = other
+			pointed = Vector2(-1.0, -1.0)
+		else:
+			if pressing:
+				button(MOUSE_BUTTON_LEFT, false, pointed)
+				pressing = false
+			grabbing = false
+			beam.visible = false
+			cursor.visible = false
+			pointed = Vector2(-1.0, -1.0)
+			return
 	var hand: XRController3D = left if pointing == "left" else right
 	# In the origin's space in the room's meters, as the panel's place is (the controller's there scaled by the world's)
 	var size: float = maxf(XRServer.world_scale, 1e-300)

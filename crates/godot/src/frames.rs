@@ -1451,9 +1451,13 @@ impl Frames {
             let (pieces, radius, full) = (built.pieces.kinds.len() as f64, built.pieces.radius, full_radius(level));
             if radius.is_finite() && full.is_finite() && radius > 0.0 {
                 growing += pieces * (full / radius).powi(2);
-            } else {
+            } else if level == first {
                 fixed += pieces;
             }
+            // (a level past the first kept whole, the host's Whole Frame Levels, is outside the budget: counted in
+            // it, its 8,640 pieces of a torus left the levels round the drone a third of their reach, 3 cells for
+            // 10, and flying along the surface the frames stood only close by: "frames now load pretty slowly when
+            // moving horizontally after a deep dive", 7 December 2026)
         }
         self.unbudgeted = fixed + growing;
         let cut = budget_cut(self.cut, here.most * here.detail * here.detail, fixed, growing);
