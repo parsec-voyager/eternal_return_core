@@ -174,6 +174,8 @@ var tab_buttons: Array[Button] = []
 ## panel (page -> the setting: where it comes back to from the list)
 var tab_list: VBoxContainer
 var tab_left := {}
+## Pause, Quit and the X, in a row over the list: the panel's left column with it
+var head_buttons: HBoxContainer
 var pause_button: Button
 var message: Label
 var units := 1.0
@@ -583,16 +585,17 @@ var page_scroll: ScrollContainer
 
 ## The panel worked by a controller that flies (gamepad.gd: a gamepad's d-pad or left stick and buttons, a radio's
 ## two sticks and its click; on the screen and in the headset, where the panel's viewport gets no controller events of
-## its own). The sticks only move, and change nothing. The panels' list is down the left side and the open panel
-## beside it: "left" from the open panel goes to the list (onto the panel it is), "right" from the list back into the
-## panel, to the setting it left; within the panel left and right go to the thing beside it in its row where there is
-## one (a map's card, a vector's next number). "up" and "down" go to the nearest thing that way: in the list the
-## panel above or below, shown as it's come to; in the open panel a setting, a map's card, Pause, the X. Each of the
-## two is a round of its own: past its last thing is its first, and before its first its last (nav_wrap()). "press"
-## does what the thing is for: a switch flipped, a button pressed, a choice's list opened, a number's pad opened (the
-## number pad's keys are moved between and pressed the same way while it's open); on the list, into its panel.
-## "tab_prev" and "tab_next" go to the panel before or after from anywhere. What it's on is marked (nav_mark) and
-## scrolled into view. repeat: a held stick's further steps (a press isn't one).
+## its own). The sticks only move, and change nothing. The left column is Pause, Quit and the X over the panels'
+## list, the open panel beside it: "left" from the open panel goes to the list (onto the panel it is), "right" from
+## the list back into the panel, to the setting it left; within the panel left and right go to the thing beside it
+## in its row where there is one (a map's card, a vector's next number), and along the top row from Pause to the X.
+## "up" and "down" go to the nearest thing that way: in the left column the panel above or below, shown as it's come
+## to, or the top row; in the open panel a setting, a map's card. Each of the two columns is a round of its own:
+## past its last thing is its first, and before its first its last (nav_wrap()). "press" does what the thing is for:
+## a switch flipped, a button pressed, a choice's list opened, a number's pad opened (the number pad's keys are moved
+## between and pressed the same way while it's open); on the list, into its panel. "tab_prev" and "tab_next" go to
+## the panel before or after from anywhere. What it's on is marked (nav_mark) and scrolled into view. repeat: a held
+## stick's further steps (a press isn't one).
 func nav(action: String, repeat := false) -> void:
 	if not is_open:
 		return
@@ -631,67 +634,74 @@ func nav(action: String, repeat := false) -> void:
 	if at == null or not at.is_visible_in_tree() or not within.is_ancestor_of(at):
 		nav_to(pad_keys.get("5") if pad.visible else first_setting(pages[current_tab()]))
 		return
-	# On the panels' list: up and down to the panel above or below, shown as it's come to; right, or a press, into it
-	# (to the setting it was left from, if it still shows)
-	if within == panel and tab_list.is_ancestor_of(at):
+	# The left column, Pause, Quit and the X over the panels' list: up and down through it, a panel shown as it's come
+	# to, and round its ends; along the top row left and right; from the list right, or a press, into the open panel
+	# (to the setting it was left from, if it still shows); a press on Pause, Quit or the X does what it's for
+	var left_column: Array = [head_buttons, tab_list]
+	var on_list: bool = tab_list.is_ancestor_of(at)
+	if within == panel and (on_list or head_buttons.is_ancestor_of(at)):
 		if action in ["up", "down"]:
-			var to := nav_neighbor(at, action, tab_list)
+			var to := nav_neighbor(at, action, left_column)
 			if to == null and not repeat:
-				to = nav_wrap(at, action, tab_list)
+				to = nav_wrap(at, action, left_column)
 			if to != null:
 				nav_to(to)
-				(to as Button).button_pressed = true
-		elif action == "right" or (action == "press" and not repeat):
+				if tab_buttons.has(to):
+					(to as Button).button_pressed = true
+		elif (action == "right" or (action == "press" and not repeat)) and on_list:
 			var page := pages[current_tab()]
 			var back: Control = tab_left.get(page)
 			nav_to(back if is_instance_valid(back) and back.is_visible_in_tree() else first_setting(page))
+		elif action in ["left", "right"]:
+			nav_to(nav_neighbor(at, action, left_column))
+		elif action == "press" and not repeat:
+			nav_press(at)
 		return
 	if action == "press":
 		if not repeat:
 			nav_press(at)
 		return
-	# (the list is another column: nothing in the open panel, or over it, is beside or under one of its buttons)
-	var apart: Control = tab_list if within == panel else null
+	# The open panel is a column of its own (its scroller's things): nothing of the left column's is beside or
+	# over one of its settings
+	if within == panel and page_scroll.is_ancestor_of(at):
+		within = page_scroll
 	if action in ["left", "right"]:
 		# Left and right change nothing: to the thing beside it in its row where there is one (a map's card, a
 		# vector's next number, the pad's keys); with none, left from the open panel is the list, on the panel shown
-		var beside := nav_neighbor(at, action, within, apart)
+		var beside := nav_neighbor(at, action, within)
 		if beside != null:
 			nav_to(beside)
-		elif within == panel and action == "left" and page_scroll.is_ancestor_of(at):
+		elif within == page_scroll and action == "left":
 			tab_left[pages[current_tab()]] = at
 			nav_to(tab_buttons[current_tab()])
 		return
-	var to := nav_neighbor(at, action, within, apart)
-	if to == null and within == panel and not repeat:
-		to = nav_wrap(at, action, within, apart)
+	var to := nav_neighbor(at, action, within)
+	if to == null and within == page_scroll and not repeat:
+		to = nav_wrap(at, action, within)
 	nav_to(to)
 
 
-## Round the end of a column: from its last thing, down is its first, and from its first, up is its last (the
-## panels' list and the open panel each by itself, never one into the other: the user's, 7 December 2026). One a
-## push: a stick held at the end stays there. The thing furthest the other way within (apart's left out), the one
-## most in line with at where several are as far (the top row's Pause, Quit and X).
-func nav_wrap(at: Control, action: String, within: Control, apart: Control = null) -> Control:
+## Round the end of a column: from its last thing, down is its first, and from its first, up is its last (the left
+## column, Pause, Quit and the X with the panels' list, and the open panel each by itself, never one into the other:
+## the user's, 7 December 2026). One a push: a stick held at the end stays there. The thing furthest the other way
+## within (a part of the panel, or several), the one most in line with at where several are as far (the top row).
+func nav_wrap(at: Control, action: String, within: Variant) -> Control:
 	var from := at.get_global_rect()
 	var best: Control = null
 	var least := INF
-	var stack: Array = [within]
+	var stack: Array = (within as Array).duplicate() if within is Array else [within]
 	while not stack.is_empty():
 		var node: Node = stack.pop_back()
 		for child in node.get_children(true):
-			if child is CanvasItem and (child as CanvasItem).visible and child != apart:
+			if child is CanvasItem and (child as CanvasItem).visible:
 				stack.append(child)
 		var control := node as Control
 		if control == null or control == at or control.focus_mode != Control.FOCUS_ALL or not control.is_visible_in_tree():
 			continue
 		var to := control.get_global_rect()
 		var aside: float = maxf(0.0, maxf(to.position.x - from.end.x, from.position.x - to.end.x))
-		var cost: float = (to.position.y if action == "down" else -to.end.y) + 1e-3 * aside
-		# (the open panel's own things are under the top row whatever they're scrolled to: scrolled to its end, its
-		# first settings are over the top row's place)
-		if page_scroll != null and page_scroll.is_ancestor_of(control):
-			cost += 1e7 if action == "down" else -1e7
+		# (of several in line with it, the leftmost: the top row's Pause, from the list)
+		var cost: float = (to.position.y if action == "down" else -to.end.y) + 1e-3 * aside + 1e-6 * to.position.x
 		if cost < least:
 			least = cost
 			best = control
@@ -702,13 +712,13 @@ func nav_wrap(at: Control, action: String, within: Control, apart: Control = nul
 ## of the panel: up or down, the nearest whose top is under at's middle (or bottom over it), one in line with it before
 ## one aside; left or right, the nearest beside it in its own row, none if the row ends there. By the things' places
 ## whether scrolled into view or not (Godot's own neighbor search stops at what a scroller shows: three settings
-## down a tab, there was no further). Nothing of apart's is looked at (the panels' list, from the open panel).
-func nav_neighbor(at: Control, action: String, within: Control, apart: Control = null) -> Control:
+## down a tab, there was no further). within: a part of the panel, or several (the left column's two).
+func nav_neighbor(at: Control, action: String, within: Variant) -> Control:
 	var from := at.get_global_rect()
 	var middle := from.get_center()
 	var best: Control = null
 	var least := INF
-	var stack: Array = [within]
+	var stack: Array = (within as Array).duplicate() if within is Array else [within]
 	while not stack.is_empty():
 		var node: Node = stack.pop_back()
 		# (a thing's own inner parts too: a number's box is its spin box's, and with only the things put in the panel
@@ -716,7 +726,7 @@ func nav_neighbor(at: Control, action: String, within: Control, apart: Control =
 		# of its inner parts, shut, with places of its own that read as left of everything near the panel's top:
 		# left went nowhere there)
 		for child in node.get_children(true):
-			if child is CanvasItem and (child as CanvasItem).visible and child != apart:
+			if child is CanvasItem and (child as CanvasItem).visible:
 				stack.append(child)
 		var control := node as Control
 		if control == null or control == at or control.focus_mode != Control.FOCUS_ALL or not control.is_visible_in_tree():
@@ -864,20 +874,17 @@ func build() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
 	panel.add_child(column)
-	# The title, and Pause
+	# Pause, Quit and the X on the left, over the panels' list (a controller goes round them with it: the user's, 7
+	# December 2026), the title on the right
 	var head := HBoxContainer.new()
 	column.add_child(head)
-	var title := Label.new()
-	title.text = "Eternal Return"
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", TEXT)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
+	head_buttons = HBoxContainer.new()
+	head.add_child(head_buttons)
 	pause_button = pill("Pause", Color(0.55, 0.6, 0.75))
 	pause_button.toggle_mode = true
 	pause_button.tooltip_text = "Stop the flight while you change things (it goes on when the panel closes)"
 	pause_button.toggled.connect(func(on: bool) -> void: get_tree().paused = on)
-	head.add_child(pause_button)
+	head_buttons.add_child(pause_button)
 	# Quit: the app left, at its second press (the first asks: a press meant for Pause or the cross beside it
 	# shouldn't end a flight)
 	quit_button = pill("Quit", Color(0.8, 0.45, 0.4))
@@ -888,11 +895,18 @@ func build() -> void:
 		else:
 			quit_asked = QUIT_WAIT
 			quit_button.text = "Quit?")
-	head.add_child(quit_button)
+	head_buttons.add_child(quit_button)
 	var shut := pill("✕", Color(0.9, 0.5, 0.5))
 	shut.tooltip_text = "Close the panel"
 	shut.pressed.connect(func() -> void: shut_wanted.emit())
-	head.add_child(shut)
+	head_buttons.add_child(shut)
+	var title := Label.new()
+	title.text = "Eternal Return"
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", TEXT)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	head.add_child(title)
 	# The panels' list down the left, each in its own accent color, and the open one beside it
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL

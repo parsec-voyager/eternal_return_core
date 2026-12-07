@@ -3,8 +3,8 @@ extends Node
 ## --map=<a surface map> --test=res://tests/xr_panel_list.gd --profile=<a test's own>, via tools/quest_test.sh): a
 ## radio flying (gamepad.gd fed a test's sticks: none need be connected), its stick command opens the panel in
 ## front of the head; a stick left from a setting goes to the panels' list, down it shows each panel and goes
-## round from the last to the first, right comes back into the panel, and up from the panel's top goes round to its
-## last thing; the Quest controllers' sticks and buttons the same way (xr.gd fed a test's controls). Then the HUD's
+## round from the last by Pause (the top row is the left column's) to the first, right comes back into the panel,
+## and up from the panel's first thing goes round to its last; the Quest controllers' sticks and buttons the same way (xr.gd fed a test's controls). Then the HUD's
 ## displays: the horizon's mesh turned off on this map stays as it was on another and is
 ## off again back here; Readouts off hides the Engine Stats too (the headset's text). Pictures ("XR SHOT") of the
 ## panel on the list, and of the view with the readouts off and on. Prints each step, then XR LIST PASS or FAIL.
@@ -84,9 +84,9 @@ func quest() -> void:
 	await hold({"left_x": -0.4})
 	check("the left stick left: the panels' list, on the panel shown", on() == ui.tab_buttons[tab], on())
 	var last: int = ui.tab_buttons.size() - 1
-	for _k in range(last - tab + 1):
+	for _k in range(last - tab + 2):
 		await hold({"left_y": -0.4})
-	check("down the list and round its end: the first panel, shown", ui.current_tab() == 0 and on() == ui.tab_buttons[0], [ui.current_tab(), on()])
+	check("down the list, round its end by Pause: the first panel, shown", ui.current_tab() == 0 and on() == ui.tab_buttons[0], [ui.current_tab(), on()])
 	var hud_tab := -1
 	for k in range(ui.tab_buttons.size()):
 		if ui.tab_buttons[k].text == "HUD":
@@ -140,9 +140,12 @@ func run() -> void:
 		await push([0.0, -0.3, 0.0, 0.0])
 	check("down the list to its last panel, shown", ui.current_tab() == last and on() == ui.tab_buttons[last], [ui.current_tab(), on()])
 	await push([0.0, -0.3, 0.0, 0.0])
-	check("down once more: round to the first", ui.current_tab() == 0 and on() == ui.tab_buttons[0], [ui.current_tab(), on()])
+	check("down once more: round to Pause, over the list", on() == ui.pause_button and ui.current_tab() == last, [ui.current_tab(), on()])
+	await push([0.0, -0.3, 0.0, 0.0])
+	check("and down: the first panel, shown", ui.current_tab() == 0 and on() == ui.tab_buttons[0], [ui.current_tab(), on()])
 	await push([0.0, 0.3, 0.0, 0.0])
-	check("up from the first: round to the last", ui.current_tab() == last and on() == ui.tab_buttons[last], [ui.current_tab(), on()])
+	await push([0.0, 0.3, 0.0, 0.0])
+	check("up twice from the first: Pause, then round to the last", ui.current_tab() == last and on() == ui.tab_buttons[last], [ui.current_tab(), on()])
 	await push([0.0, 0.0, 0.0, -0.3])
 	check("left on the list: nowhere", on() == ui.tab_buttons[last], on())
 	# To the HUD's panel on the list, for the picture, and into it
@@ -166,7 +169,7 @@ func run() -> void:
 		if on() == top or ui.pages[hud_tab].is_ancestor_of(on()) and on().global_position.y > top.global_position.y:
 			break
 		top = on()
-	check("up past the panel's top row: round to its last thing", ui.pages[hud_tab].is_ancestor_of(on()) and on() != first, on())
+	check("up from the panel's first thing: round to its last, not the top row", ui.pages[hud_tab].is_ancestor_of(on()) and on() != first, on())
 	print("XR SHOT panel_bottom")
 	await wait(2.5)
 	# The panel shut by the command again

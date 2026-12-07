@@ -251,16 +251,30 @@ func run() -> void:
 		if ui.current_tab() != k or view.gui_get_focus_owner() != ui.tab_buttons[k]:
 			shown.append(k)
 	check("down the list: every panel in turn, shown as it's come to", shown.is_empty() and ui.current_tab() == ui.tab_buttons.size() - 1, shown)
-	# Each column is a round of its own: down from the list's last panel is its first, up from the first the last;
-	# held at the end, it stays; and in the open panel, down from its last thing is its top, up from there the last
+	# Each column is a round of its own. The left one is Pause, Quit and the X over the panels' list: down from the
+	# list's last panel is Pause, down again the first panel, up from Pause the last panel; held at the end, it
+	# stays; along the top row right and left; a press on Pause pauses. In the open panel, down from its last thing
+	# is its first, up from there the last
 	ui.nav("down", true)
 	check("a stick held down at the list's end: it stays", ui.current_tab() == ui.tab_buttons.size() - 1 and view.gui_get_focus_owner() == ui.tab_buttons[-1], ui.current_tab())
 	ui.nav("down")
 	await get_tree().process_frame
-	check("down from the list's last panel: its first, shown", ui.current_tab() == 0 and view.gui_get_focus_owner() == ui.tab_buttons[0], [ui.current_tab(), view.gui_get_focus_owner()])
+	check("down from the list's last panel: round to Pause, over the list", view.gui_get_focus_owner() == ui.pause_button and ui.current_tab() == ui.tab_buttons.size() - 1, [ui.current_tab(), view.gui_get_focus_owner()])
+	ui.nav("right")
+	check("right along the top row: Quit", view.gui_get_focus_owner() == ui.quit_button, view.gui_get_focus_owner())
+	ui.nav("left")
+	check("and left: Pause", view.gui_get_focus_owner() == ui.pause_button, view.gui_get_focus_owner())
+	ui.nav("press")
+	check("a press on Pause: paused", get_tree().paused and ui.pause_button.button_pressed, get_tree().paused)
+	ui.nav("press")
+	check("again: flying", not get_tree().paused, get_tree().paused)
+	ui.nav("down")
+	await get_tree().process_frame
+	check("down from Pause: the first panel, shown", ui.current_tab() == 0 and view.gui_get_focus_owner() == ui.tab_buttons[0], [ui.current_tab(), view.gui_get_focus_owner()])
+	ui.nav("up")
 	ui.nav("up")
 	await get_tree().process_frame
-	check("up from the first: the last", ui.current_tab() == ui.tab_buttons.size() - 1 and view.gui_get_focus_owner() == ui.tab_buttons[-1], [ui.current_tab(), view.gui_get_focus_owner()])
+	check("up twice from the first: Pause, then round to the last panel", ui.current_tab() == ui.tab_buttons.size() - 1 and view.gui_get_focus_owner() == ui.tab_buttons[-1], [ui.current_tab(), view.gui_get_focus_owner()])
 	for tab_at in [0, ui.tab_buttons.size() - 1]:
 		ui.go_to_tab(tab_at, false, false)
 		await get_tree().process_frame
@@ -276,7 +290,7 @@ func run() -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		var bottom: Control = view.gui_get_focus_owner()
-		check("%s: up from the open panel's top is its last thing, not the list" % ui.tab_buttons[tab_at].text,
+		check("%s: up from the open panel's first thing is its last, not the top row or the list" % ui.tab_buttons[tab_at].text,
 			bottom != top and not ui.tab_list.is_ancestor_of(bottom) and ui.pages[tab_at].is_ancestor_of(bottom), [top, bottom])
 		ui.nav("down", true)
 		check("held down there: it stays", view.gui_get_focus_owner() == bottom, view.gui_get_focus_owner())
@@ -284,8 +298,7 @@ func run() -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		var again: Control = view.gui_get_focus_owner()
-		check("down from the last: the top row again", again != bottom and not ui.tab_list.is_ancestor_of(again) and not ui.page_scroll.is_ancestor_of(again)
-			and absf(again.global_position.y - top.global_position.y) < 1.0, [top, again])
+		check("down from the last: the panel's first thing again, not the top row", again == top and ui.page_scroll.is_ancestor_of(again), [top, again])
 	# The shoulder buttons: the panel before and after, from anywhere, round from the last to the first
 	await tap(JOY_BUTTON_RIGHT_SHOULDER)
 	check("the right shoulder button from the last panel: round to the first, on a setting of it", ui.current_tab() == 0 and ui.pages[0].is_ancestor_of(view.gui_get_focus_owner()), [ui.current_tab(), view.gui_get_focus_owner()])
