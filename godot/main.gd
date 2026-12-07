@@ -5,7 +5,7 @@ extends Node3D
 ## camera flown about it (fly.gd), a sun, the scene's sky (sky.gdshader: its fog color, the sun's disc and glow) and
 ## fog (fog.gdshader: Blender's Rendered fog), a readout (the map, the controller and its axes as Godot reads them, and
 ## the floor's stats), and the drone's HUD (hud.gd: the add-on's ring, gimbals, horizon, velocity marker and readouts,
-## the frame rate first). F1 shows or hides the text at the top left (the panel's Text; the HUD's readouts are its
+## the frame rate first). F1 shows or hides the text at the top left (the panel's Engine Stats; the HUD's readouts are its
 ## Readouts), remembered from run to run. The maps are those the add-on's
 ## tools/export_map.py wrote into maps/, and the scenes its tools/export_scene.py did (.scene.json); N: the next one;
 ## --map=<path> starts with another. --record-state=<file> writes down the flight as drawn, a state a frame, for a
@@ -205,8 +205,8 @@ func _ready() -> void:
 			print("set %s: %s" % [parts[0], ui.message.text if ui.message.text != "" else "taken"])
 
 
-## The top left's text shown or hidden (the panel's Text, F1: the map, the controller, the stats; the readouts at the
-## bottom right are the panel's Readouts)
+## The top left's text shown or hidden (the panel's Engine Stats, F1: the map, the controller, the engine's numbers;
+## the readouts at the bottom right are the panel's Readouts)
 func show_text(shown: bool) -> void:
 	text_shown = shown
 	readout.visible = shown
@@ -215,7 +215,7 @@ func show_text(shown: bool) -> void:
 ## One of Godot's own settings changed in the panel (or another map flown, for those kept by map: the HUD's)
 func app_changed(id: String, value: Variant) -> void:
 	# (the first map's, attached before the HUD is made: _ready() reads them once it is)
-	if hud == null and id in ["readouts", "fps", "horizon_line", "horizon_dots", "horizon_rings"]:
+	if (hud == null and id in ["readouts", "fps", "horizon_line", "horizon_dots", "horizon_rings"]) or (readout == null and id == "text"):
 		return
 	match id:
 		"text":
@@ -568,4 +568,4 @@ func _process(delta: float) -> void:
 		line = "%s   %s" % [Input.get_joy_name(pads[0]), "  ".join(axes)]
 		for stick in ["throttle", "yaw", "pitch", "roll"]:
 			line += "\n%s on axis %d" % [stick, map.stick_axis(stick)] if stick == "throttle" else ", %s on %d" % [stick, map.stick_axis(stick)]
-	readout.text = "%s   (N: next map, F1: hide the text)\n%s\n%s" % [map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth").trim_suffix(".mandelbrot"), line, map.stats()]
+	readout.text = "%s   (N: next map, F1: hide these lines)\n%s\n%s" % [map_path.get_file().trim_suffix(".json").trim_suffix(".scene").trim_suffix(".earth").trim_suffix(".mandelbrot"), line, map.stats()]
