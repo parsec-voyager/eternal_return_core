@@ -81,8 +81,7 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   the headset that is free on the strapwork torus (70.8 frames a second in its dive for 71.1) and costs the
   smooth knot's dive 6 (58.1 for 64.5); a third level holds 72 at a map's start, 45,000 pieces, and isn't tried
   in a dive outside the budget. To have them for nothing: far pieces drawn much cheaper (a box for a beam, a
-  square post: some 85 triangles a piece now), and a whole level's pieces' levels of detail chosen again as the
-  drone moves (they're chosen once, about where it was when the level was built: the coarsest level's too).
+  square post: some 85 triangles a piece now).
   Measured with tests/xr_whole.gd. The user's aim: "the scaling visuals to look no different than if these crazy
   geometries existed in real life", without costing significant frames.
 - [ ] The headset's display going from 72 to 90 Hz by itself. Seen in tests on 7 December: lying on a table, its
