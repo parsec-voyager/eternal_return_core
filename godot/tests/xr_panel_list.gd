@@ -4,7 +4,8 @@ extends Node
 ## radio flying (gamepad.gd fed a test's sticks: none need be connected), its stick command opens the panel in
 ## front of the head; a stick left from a setting goes to the panels' list, down it shows each panel and goes
 ## round from the last to the first, right comes back into the panel, and up from the panel's top goes round to its
-## last thing. Then the HUD's displays: the horizon's mesh turned off on this map stays as it was on another and is
+## last thing; the Quest controllers' sticks and buttons the same way (xr.gd fed a test's controls). Then the HUD's
+## displays: the horizon's mesh turned off on this map stays as it was on another and is
 ## off again back here; Readouts off hides the Engine Stats too (the headset's text). Pictures ("XR SHOT") of the
 ## panel on the list, and of the view with the readouts off and on. Prints each step, then XR LIST PASS or FAIL.
 
@@ -57,8 +58,67 @@ func on() -> Control:
 	return main.ui.get_viewport().gui_get_focus_owner()
 
 
+## The Quest controllers' controls held a moment and let go (xr.gd's test_inputs, by quest_inputs()' names)
+func hold(controls: Dictionary) -> void:
+	main.xr.test_inputs = controls
+	await wait(0.15)
+	main.xr.test_inputs = {}
+	await wait(0.25)
+
+
+## The panel worked by the Quest controllers: the menu button opens it, either stick moves through it (left to the
+## list, down it and round, right into the panel), A flips the switch it's on and X flips it back, B shuts a
+## choice's list and then the panel, and is no press of the flight's after
+func quest() -> void:
+	var ui = main.ui
+	var flew = ui.app("fly_with")
+	ui.change("app", "fly_with", "quest")
+	await wait(0.4)
+	await hold({"menu": true})
+	check("Quest controllers: the menu button opens the panel", ui.is_open and main.xr.panel_layer.visible, ui.is_open)
+	await hold({"right_y": -0.4})
+	var setting: Control = on()
+	check("the right stick down: on a setting of the open panel", setting != null and ui.pages[ui.current_tab()].is_ancestor_of(setting), setting)
+	check("marked", ui.nav_on and ui.nav_mark.visible, [ui.nav_on, ui.nav_mark.visible])
+	var tab: int = ui.current_tab()
+	await hold({"left_x": -0.4})
+	check("the left stick left: the panels' list, on the panel shown", on() == ui.tab_buttons[tab], on())
+	var last: int = ui.tab_buttons.size() - 1
+	for _k in range(last - tab + 1):
+		await hold({"left_y": -0.4})
+	check("down the list and round its end: the first panel, shown", ui.current_tab() == 0 and on() == ui.tab_buttons[0], [ui.current_tab(), on()])
+	var hud_tab := -1
+	for k in range(ui.tab_buttons.size()):
+		if ui.tab_buttons[k].text == "HUD":
+			hud_tab = k
+	for _k in range(hud_tab):
+		await hold({"right_y": -0.4})
+	await hold({"right_x": 0.4})
+	var switch: Control = on()
+	check("down to HUD and right: on its first switch", ui.current_tab() == hud_tab and switch is CheckButton and ui.pages[hud_tab].is_ancestor_of(switch), [ui.current_tab(), switch])
+	if switch is CheckButton:
+		var was: bool = (switch as CheckButton).button_pressed
+		await hold({"a": true})
+		check("A: the switch flipped", (switch as CheckButton).button_pressed != was, (switch as CheckButton).button_pressed)
+		await hold({"x": true})
+		check("X: flipped back", (switch as CheckButton).button_pressed == was, (switch as CheckButton).button_pressed)
+	print("XR SHOT quest_on_switch")
+	await wait(2.5)
+	var path: String = main.map_path
+	var clicked: bool = main.xr.binds.clicked
+	main.xr.test_inputs = {"b": true}
+	await wait(0.6)
+	check("B: the panel shuts", not ui.is_open and not main.xr.panel_layer.visible, ui.is_open)
+	check("and held on, it's no press of the flight's (the map and the click as they were)", main.map_path == path and main.xr.binds.clicked == clicked, [main.map_path, main.xr.binds.clicked])
+	main.xr.test_inputs = {}
+	await wait(0.4)
+	ui.change("app", "fly_with", flew)
+	await wait(0.3)
+
+
 func run() -> void:
-	await wait(4.0)
+	# (the headset's log is followed from a few seconds in)
+	await wait(9.0)
 	OS.add_logger(errors)
 	var ui = main.ui
 	ui.change("app", "fly_with", "joypad")
@@ -116,6 +176,10 @@ func run() -> void:
 	await wait(0.6)
 	check("the command again shuts it", not ui.is_open, ui.is_open)
 	main.gamepad.test_sticks = []
+
+	# The Quest controllers' sticks and buttons work it too (a headset's: xr.gd, fed a test's controls)
+	if main.xr != null:
+		await quest()
 
 	# The HUD's displays by map
 	var here: String = main.map_path

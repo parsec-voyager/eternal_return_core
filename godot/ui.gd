@@ -463,7 +463,11 @@ func refresh() -> void:
 ## otherwise) and fly.gd's (Esc frees the mouse in free flight): a child's _input comes before its parent's
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
-		nav_on = false
+		# (the pointer moved on purpose: a headset's beam on the panel trembles a pixel or two every frame, and the
+		# mark went out as soon as a stick had moved it)
+		nav_pointer += (event as InputEventMouseMotion).relative.length()
+		if nav_pointer > NAV_POINTER:
+			nav_on = false
 	var key: bool = event is InputEventKey and event.pressed and not event.echo
 	if key and event.keycode == KEY_TAB:
 		toggle()
@@ -569,6 +573,9 @@ var nav_wait := 0.0
 ## panel shuts or the mouse moves
 var nav_mark: Panel
 var nav_on := false
+## How far the pointer has moved since a controller's last step (the panel's pixels), and how far hides the mark
+var nav_pointer := 0.0
+const NAV_POINTER := 40.0
 ## The pages' scroller: it follows the setting a controller is on (its own follow_focus listens to the viewport it
 ## was made in, and in the headset the panel is moved to a viewport of its own: there the page never scrolled)
 var page_scroll: ScrollContainer
@@ -590,6 +597,7 @@ func nav(action: String, repeat := false) -> void:
 	if not is_open:
 		return
 	nav_on = true
+	nav_pointer = 0.0
 	# A choice's list open (nav_press()): up and down move through it, a press takes the one it's on; a tab's button
 	# shuts it first
 	if nav_choice != null:

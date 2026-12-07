@@ -24,8 +24,10 @@ extends Node
 ## crosshairs, gimbals and text where the screen's HUD has them, the text's lines curving round the user as the horizon
 ## does (the HUD section below). The settings panel, in a viewport of its own, shown as a composition layer (the headset's compositor draws it, sharp, unblurred by the app's dropped frames)
 ## in front of the head where the left controller's menu button opened it: either controller points at it (a beam, a dot
-## where it meets it: the one whose trigger was pulled last), its trigger clicks, its stick scrolls; while it's open, the
-## triggers, the pointing hand's stick, A and B are the panel's. The fog is each material's own in the headset (fog.gdshaderinc, main.gd's show_fog()), and the lit
+## where it meets it: the one whose trigger was pulled last) and its trigger clicks; either one's stick moves through
+## it as a radio's or a gamepad's does (ui.gd's nav(): left to the panels' list, right back into the open panel, up
+## and down, each a round of its own), A or X presses what it's on and B or Y steps back, or shuts it; while it's
+## open, the triggers, the sticks, A, B, X and Y are the panel's. The fog is each material's own in the headset (fog.gdshaderinc, main.gd's show_fog()), and the lit
 ## materials leave specular out there (the Rust crate's material_code(): its half floats went NaN on far pieces).
 
 const HUD := preload("res://hud.gd")
@@ -101,11 +103,10 @@ const GRIP_STARTS := 0.05
 const QUEST_CONTROLS := ["left_x", "left_y", "right_x", "right_y", "left_grip", "right_grip", "left_trigger",
 	"right_trigger", "a", "b", "x", "y", "left_stick", "right_stick"]
 const ANALOG := ["left_grip", "right_grip", "left_trigger", "right_trigger"]
-## The pointing hand's trigger clicks past this; its stick scrolls a notch every SCROLL_EVERY s held past half
+## The pointing hand's trigger clicks past this
 const CLICK_AT := 0.6
 ## A grip holding the panel lets go of it below this
 const GRAB_LET_GO := 0.3
-const SCROLL_EVERY := 0.08
 
 const Bindings := preload("res://bindings.gd")
 
@@ -159,7 +160,7 @@ var beam: OpenXRCompositionLayerQuad
 ## Quest's own windows do), and where it sat in the hand's space when grabbed
 var grabbing := false
 var grab_hold := Transform3D()
-## Where the beam meets the panel (its pixels; negative: off it), whether the trigger's held there, the scroll's wait
+## Where the beam meets the panel (its pixels; negative: off it), whether the trigger's held there
 var pointed := Vector2(-1.0, -1.0)
 var pressing := false
 ## The controller that points at the panel ("left" or "right": the one whose trigger was pulled last), each trigger as
@@ -177,7 +178,12 @@ var test_pull := {}
 var test_head := Vector3.ZERO
 ## ... and its grips, the same way (tests/xr_throttle.gd)
 var test_grip := {}
-var scroll_wait := 0.0
+## A, B, X and Y as they were last frame while the panel was open (work_panel(): a press is their going down), and
+## a test's controls in place of the controllers' (by quest_inputs()' names, and "menu": tests/xr_panel_list.gd)
+var panel_was := {}
+var test_inputs := {}
+## Whether a stick was pushed past its deadzone last frame with the panel open (work_panel())
+var stick_pushed := false
 ## The sticks as the HUD shows them (the radio's axes 0 to 3) and their deadzone, this frame
 var sticks := [0.0, 0.0, 0.0, 0.0]
 var dead := 0.2
@@ -382,18 +388,22 @@ func _process(delta: float) -> void:
 		sticks = [main.hud.stick(0), main.hud.stick(1), main.hud.stick(2), main.hud.stick(3)]
 	# Marking the moment in the log ("XR SHOT mark <n>": a test following the log takes the headset's picture then, so
 	# what the user sees can be looked at)
-	if binds.just_pressed("mark", inputs):
+	# (not with the panel open: its buttons are the panel's then; asked all the same, so a button held as it shuts
+	# isn't a new press after)
+	var marked: bool = binds.just_pressed("mark", inputs)
+	if marked and not open:
 		marks += 1
 		print("XR SHOT mark%d %s | %s" % [marks, main.map.stats() if main.map.has_method("stats") else "", main.map.readouts().replace("\n", ", ") if main.map.has_method("readouts") else ""])
 	# The black-speck check where the user is (tests/xr_specks.gd: pictures by parts of the lighting), a debug build's
-	if binds.just_pressed("specks", inputs) and OS.is_debug_build() and not main.has_node("Specks"):
+	var specked: bool = binds.just_pressed("specks", inputs)
+	if specked and not open and OS.is_debug_build() and not main.has_node("Specks"):
 		var specks := Node.new()
 		specks.name = "Specks"
 		specks.set_script(load("res://tests/xr_specks.gd"))
 		main.add_child(specks)
 	# The left menu button opens and closes the panel, in front of the head (the one control not rebound: the way back
 	# to the bindings)
-	var menu: bool = left.is_button_pressed("menu_button")
+	var menu: bool = test_inputs.get("menu", left.is_button_pressed("menu_button"))
 	if menu and not menu_pressed:
 		set_panel(not open)
 	menu_pressed = menu
@@ -407,11 +417,21 @@ func _process(delta: float) -> void:
 				taking = true
 				pointed = Vector2(-1.0, -1.0)
 			trigger_was[side] = pulled
-		point(inputs[pointing + "_y"], delta)
+		point()
+		work_panel(inputs, delta)
 		return
 	beam.visible = false
 	if not quest_flies:
 		return
+	# (a button that worked the panel, still down as it shut, is let go before it's the flight's again: B shut the
+	# panel and was the next map's press the frame after)
+	if not panel_was.is_empty():
+		var down := false
+		for id in ["a", "b", "x", "y"]:
+			down = down or bool(inputs[id])
+		if down:
+			return
+		panel_was.clear()
 	# The click's switch and the next map, by their buttons
 	binds.switches(inputs)
 
@@ -421,7 +441,7 @@ func _process(delta: float) -> void:
 func quest_inputs() -> Dictionary:
 	var lv: Vector2 = left.get_vector2("primary")
 	var rv: Vector2 = right.get_vector2("primary")
-	return {
+	var inputs := {
 		"left_x": lv.x, "left_y": lv.y, "right_x": rv.x, "right_y": rv.y,
 		"left_grip": test_grip.get("left", left.get_float("grip")), "right_grip": test_grip.get("right", right.get_float("grip")),
 		"left_trigger": test_pull.get("left", left.get_float("trigger")), "right_trigger": test_pull.get("right", right.get_float("trigger")),
@@ -429,6 +449,9 @@ func quest_inputs() -> Dictionary:
 		"x": left.is_button_pressed("ax_button"), "y": left.is_button_pressed("by_button"),
 		"left_stick": left.is_button_pressed("primary_click"), "right_stick": right.is_button_pressed("primary_click"),
 	}
+	inputs.merge(test_inputs, true)
+	inputs.erase("menu")
+	return inputs
 
 
 ## The panel opened in front of the head (level, facing it), or closed
@@ -451,8 +474,8 @@ func set_panel(open: bool) -> void:
 
 
 ## The pointing controller's beam on the panel (either one: pointing): where it meets it, as the mouse there (moved,
-## the trigger its button), its stick scrolling it, its grip dragging it
-func point(stick_y: float, delta: float) -> void:
+## the trigger its button), its grip dragging it
+func point() -> void:
 	var hand: XRController3D = left if pointing == "left" else right
 	# In the origin's space in the room's meters, as the panel's place is (the controller's there scaled by the world's)
 	var size: float = maxf(XRServer.world_scale, 1e-300)
@@ -523,12 +546,33 @@ func point(stick_y: float, delta: float) -> void:
 	if trigger != pressing:
 		button(MOUSE_BUTTON_LEFT, trigger, hit)
 		pressing = trigger
-	scroll_wait -= delta
-	if absf(stick_y) > 0.5 and scroll_wait <= 0.0:
-		var wheel := MOUSE_BUTTON_WHEEL_UP if stick_y > 0.0 else MOUSE_BUTTON_WHEEL_DOWN
-		button(wheel, true, hit)
-		button(wheel, false, hit)
-		scroll_wait = SCROLL_EVERY
+
+
+## The panel worked by the controllers' sticks and buttons, as a radio's or a gamepad's (ui.gd's nav(); the user's, 7
+## December 2026: "make the quest controller sticks work the panel too"): the stick pushed furthest moves through it
+## (left to the panels' list, right back into the open panel, up and down), A or X presses what it's on, B or Y
+## steps back (a choice's list, the number pad) or shuts the panel. The stick had scrolled the page under the beam:
+## moving through it scrolls it too.
+func work_panel(inputs: Dictionary, delta: float) -> void:
+	var left_push := Vector2(inputs["left_x"], inputs["left_y"])
+	var right_push := Vector2(inputs["right_x"], inputs["right_y"])
+	var push := left_push if left_push.length() >= right_push.length() else right_push
+	var dead := maxf(0.25, float(main.ui.app("quest_deadzone")) / 100.0)
+	# (with a radio or a gamepad flying, its own sticks work the panel too, gamepad.gd's: these only while one is
+	# pushed, and once more as it's let go. At rest every frame, they told the panel "let go" between the radio's
+	# steps, and a radio's stick held went a step a frame)
+	var pushed := maxf(absf(push.x), absf(push.y)) > dead
+	if quest_flies or pushed or stick_pushed:
+		main.ui.nav_sticks(push.x, push.y, delta, dead)
+	stick_pushed = pushed
+	for pair in [["a", "press"], ["x", "press"], ["b", "back"], ["y", "back"]]:
+		var held: bool = inputs[pair[0]]
+		if held and not panel_was.get(pair[0], false):
+			if pair[1] == "press":
+				main.ui.nav("press")
+			elif not main.ui.nav_back():
+				set_panel(false)
+		panel_was[pair[0]] = held
 
 
 func button(index: MouseButton, down: bool, at: Vector2) -> void:
