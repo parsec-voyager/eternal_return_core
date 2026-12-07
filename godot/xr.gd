@@ -305,10 +305,32 @@ func start(owner_main) -> void:
 	late.process_priority = 1000
 	late.work = place
 	add_child(late)
-	print("xr: started (%s, %d Hz)" % [XRServer.primary_interface.get_name(), int(XRServer.primary_interface.display_refresh_rate)])
+	refresh = XRServer.primary_interface.display_refresh_rate
+	print("xr: started (%s, %d Hz)" % [XRServer.primary_interface.get_name(), int(refresh)])
+
+
+## The display's refresh rate as last seen (Hz), and when it was last looked at (s): a change is said in the log.
+## The headset raised it from 72 to 90 by itself half a minute into a test's flight, lying on a table with its
+## controllers asleep, when it changed how it tracks input (its log's hand tracking line, then "FPS=46/90"): a map
+## that holds 72 frames a second ran at exactly half of 90 from there on. Asked for 72 again each second it stayed
+## at 90, so it's only told (7 December 2026; not known to happen on a head: a flight's log will now say).
+var refresh := 0.0
+var refresh_looked := 0.0
+
+
+func watch_refresh(delta: float) -> void:
+	refresh_looked += delta
+	if refresh_looked < 1.0:
+		return
+	refresh_looked = 0.0
+	var now: float = XRServer.primary_interface.display_refresh_rate
+	if now > 0.0 and absf(now - refresh) > 0.5:
+		print("xr: the display's refresh rate is %d Hz now (it was %d)" % [int(now), int(refresh)])
+		refresh = now
 
 
 func _process(delta: float) -> void:
+	watch_refresh(delta)
 	quest_flies = main.ui.app("fly_with") == "quest"
 	var inputs := quest_inputs()
 	var open: bool = main.ui.is_open

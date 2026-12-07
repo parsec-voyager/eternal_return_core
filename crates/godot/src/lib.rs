@@ -652,6 +652,15 @@ impl ErSurfaceMap {
         self.frames_lod = if on { frames::FAR_PIXELS } else { 0.0 };
     }
 
+    /// Whether the frames are cut at their ground seen from under the surface (a test's: off shows what the cut is
+    /// for, the frames whole behind the floor as its depth pushes leave them)
+    #[func]
+    fn set_frames_cut(&mut self, cut: bool) {
+        if let Some(frames) = self.frames.as_mut() {
+            frames.set_cut(cut);
+        }
+    }
+
     /// The frames' level of detail in pixels of a headset's eye (a test's --frames-lod, in place of Plainer Far
     /// Arches'): how far a coarser solid's surface may be off from the full one's; 0 every piece in full
     #[func]

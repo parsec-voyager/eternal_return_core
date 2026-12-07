@@ -154,8 +154,9 @@ func frames_material(node: Node = main.map) -> ShaderMaterial:
 
 
 ## The frames drawn in two plain colors by which side of its piece's ground a fragment is (over: magenta, under:
-## green; unlit, unfogged), or as they were. Their shader as it's drawn from under the surface, which knows the
-## height (the add-on's frames.rs under_shader()); with --no-cut its cut left out. False if that shader isn't on.
+## green; unlit, unfogged), or as they were: their shader's text with a height added (an instanced piece's is its
+## solid's own z, a giant level's face says its side in its colors' alpha: frames.rs under_shader()). False if the
+## frames have no shader to mark.
 var marked_shader: Shader
 var marked_code := ""
 func mark(on: bool) -> bool:
@@ -166,14 +167,16 @@ func mark(on: bool) -> bool:
 		main.show_fog()
 		return true
 	var material := frames_material()
-	if material == null or not ("varying float height" in material.shader.code) or not ("    FOG = fog.fog;" in material.shader.code):
+	if material == null or not ("    FOG = fog.fog;" in material.shader.code):
 		return false
 	marked_shader = material.shader
 	marked_code = marked_shader.code
-	var code := marked_code.replace("    FOG = fog.fog;",
+	var code := marked_code
+	if not ("void vertex() {" in code):
+		code = code.replace("void fragment() {", "void vertex() {\n}\nvoid fragment() {")
+	code = code.replace("void vertex() {", "varying float height;\nvoid vertex() {\n    height = COLOR.a > 0.75 ? VERTEX.z : COLOR.a - 0.25;")
+	code = code.replace("    FOG = fog.fog;",
 		"    FOG = vec4(0.0);\n    ALBEDO = vec3(0.0);\n    EMISSION = height > 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);")
-	if "--no-cut" in Args.user():
-		code = code.replace("if (height > 0.0) { discard; }", "")
 	marked_shader.code = code
 	if main.fog:
 		main.fog.visible = false
@@ -248,6 +251,8 @@ func run() -> void:
 			print("UNDER FAIL: the drone isn't under the surface (a thin part gone through and out)")
 			get_tree().quit()
 			return
+		if "--no-cut" in Args.user():
+			map.set_frames_cut(false)
 	for depth in range(levels):
 		map.fly(-map.up() * 0.5 * map.height(), 1.0 / 60.0)
 		await frames(settle)
@@ -261,7 +266,7 @@ func run() -> void:
 		var found := Vector2i.ZERO
 		if inside and framed:
 			if not mark(true):
-				print("UNDER FAIL: the frames aren't drawn their under-the-surface way")
+				print("UNDER FAIL: the frames have no shader to mark")
 				get_tree().quit()
 				return
 			marked = await picture()

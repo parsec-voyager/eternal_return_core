@@ -162,26 +162,60 @@ void fragment() {
 }
 ";
 
-/// The pieces' material seen from under the surface they stand on (the camera inside the body, Frames::set_under()):
-/// each piece drawn up to its own ground, the height 0 of its own units, and no further. What stands over the ground
-/// is on the floor's far side from there and what's sunk under it reaches through: where a frame is cut is the
-/// frame's own, the same from any distance (the floor's depth, the map's surface as it's drawn, is off the true one
-/// by a share of the distance: it cut the frames at a line that moved as the drone came near). A piece's height is
-/// its solid's own z (an instanced piece: its colors' alpha 1); a giant level's faces, in the map's units, are cut
-/// at the ground as they're made (FramesMap's giant shape, cut_at_ground()) and say which side they're of in their
-/// colors' alpha (giant_mesh(): UNDER_ALPHA under the ground, OVER_ALPHA over it). A shader of its own, swapped in
-/// while under: a discard in the one that's drawn from outside would cost the headset its early depth test there.
+/// The frames seen from under the surface they stand on (the camera inside the body, Frames::set_under()): each
+/// piece drawn up to its own ground, the height 0 of its own units, and no further. What stands over the ground is on
+/// the floor's far side from there and what's sunk under it reaches through: where a frame is cut is the frame's own,
+/// the same from any distance (the floor's depth, the map's surface as it's drawn, is off the true one by a share of
+/// the distance: it cut the frames at a line that moved as the drone came near). Done in what's drawn, not in the
+/// pixels: an instanced piece's mesh is its solid's part under the ground alone (under_mesh(), in place of its levels
+/// of detail: a ring, a sill, a few triangles), and a giant level's faces, cut at the ground as the map loads
+/// (cut_at_ground()) and told apart by their colors' alpha, have those over it drawn to a point by this shader. (A
+/// discard on each pixel's height did the same and cost the headset 2.3 ms of GPU a frame from inside the knot, 67
+/// frames a second down to 63: with a discard its GPU tests no depth before the shader, and every pixel of every
+/// frame behind the floor ran it. 7 December 2026.)
 fn under_shader() -> String {
     SHADER.replacen(
         "void fragment() {",
-        "varying float height;
-void vertex() {
-    height = COLOR.a > 0.75 ? VERTEX.z : COLOR.a - 0.25;
+        "void vertex() {
+    if (COLOR.a > 0.25 && COLOR.a < 0.75) { VERTEX = vec3(0.0); }
 }
-void fragment() {
-    if (height > 0.0) { discard; }",
+void fragment() {",
         1,
     )
+}
+
+/// A solid's part under its ground (z <= 0 of its own units) as a mesh, none if it has none: its triangles cut at the
+/// ground, each part with its face's normal and color (a face lying in the ground itself left out: a lid on the
+/// floor)
+fn under_mesh(solid: &Solid) -> Option<Gd<ArrayMesh>> {
+    let mut part = Solid::default();
+    for t in solid.indices.chunks_exact(3) {
+        let corners = [0, 1, 2].map(|k| solid.corners[t[k] as usize]);
+        let mut polygon: Vec<Vector3> = Vec::new();
+        for i in 0..3 {
+            let (a, b) = (corners[i], corners[(i + 1) % 3]);
+            if a.z <= 0.0 {
+                polygon.push(a);
+            }
+            if (a.z < 0.0 && b.z > 0.0) || (a.z > 0.0 && b.z < 0.0) {
+                let share = a.z / (a.z - b.z);
+                polygon.push(Vector3::new(a.x + share * (b.x - a.x), a.y + share * (b.y - a.y), 0.0));
+            }
+        }
+        if polygon.len() < 3 || polygon.iter().all(|p| p.z == 0.0) {
+            continue;
+        }
+        let base = part.corners.len() as i32;
+        for p in &polygon {
+            part.corners.push(*p);
+            part.normals.push(solid.normals[t[0] as usize]);
+            part.colors.push(solid.colors[t[0] as usize]);
+        }
+        for k in 1..polygon.len() as i32 - 1 {
+            part.indices.extend([base, base + k, base + k + 1]);
+        }
+    }
+    (!part.indices.is_empty()).then(|| crate::array_mesh(part.corners, part.normals, part.colors, part.indices))
 }
 
 /// A giant level's face's colors' alpha: under its piece's ground, over it (under_shader())
@@ -369,7 +403,7 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
             let mut solid = Solid::default();
             for (piece, piece_colors) in pieces.iter().zip(&colors).filter(|(p, _)| p.kind == kind) {
                 let c = piece_colors[phase % piece_colors.len()];
-                // (alpha 1: an instanced piece, its height its solid's own z: under_shader())
+                // (alpha 1: an instanced piece, not a giant level's face: under_shader())
                 let color = Color::from_rgba(c[0], c[1], c[2], 1.0);
                 for (face, triangles) in piece.faces() {
                     let normal = newell(&face);
@@ -817,12 +851,18 @@ struct Slot {
 pub struct Frames {
     /// The node's class, which its warnings name
     host: &'static str,
-    /// The pieces' shader seen from over the surface and from under it (under_shader()), and which is on
+    /// The pieces' shader seen from over the surface and from under it (under_shader()); whether the camera is
+    /// under it, and whether the frames are cut at their ground then (not for a test that shows what the cut is
+    /// for: set_cut())
     shaders: [Gd<Shader>; 2],
     under: bool,
+    grounded: bool,
     slots: Vec<Slot>,
     /// Each solid's levels of detail (details()), the full one first, and the level objects' bins for them
     meshes: Vec<Vec<Detail>>,
+    /// Each solid's part under its ground (under_mesh()), drawn in place of every level of detail from under the
+    /// surface
+    under_meshes: Vec<Option<Gd<ArrayMesh>>>,
     bins: Bins,
     /// The levels kept whole: their whole lattices, made once (surface.Topology.level_lattice())
     wholes: std::collections::BTreeMap<i64, Whole>,
@@ -1043,6 +1083,7 @@ impl Frames {
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shaders[0]);
         let meshes: Vec<Vec<Detail>> = map.refs.iter().map(details).collect();
+        let under_meshes: Vec<Option<Gd<ArrayMesh>>> = map.refs.iter().map(under_mesh).collect();
         // (a kind's levels of detail: the most of any level color's solid of it)
         let most = |kind: usize| meshes.iter().skip(kind).step_by(2).map(|d| d.len()).max().unwrap_or(0);
         let has = [map.posts, map.beams];
@@ -1099,8 +1140,10 @@ impl Frames {
             host,
             shaders,
             under: false,
+            grounded: true,
             slots,
             meshes,
+            under_meshes,
             bins,
             wholes: Default::default(),
             boundary: None,
@@ -1127,7 +1170,45 @@ impl Frames {
     pub fn set_under(&mut self, under: bool) {
         if under != self.under {
             self.under = under;
-            self.giants.material.set_shader(&self.shaders[under as usize]);
+            self.dress();
+        }
+    }
+
+    /// Whether the frames are cut at their ground from under the surface (a test's: off, they're drawn whole from
+    /// there too, behind the floor as far as its depth pushes leave them, as they were before)
+    pub fn set_cut(&mut self, cut: bool) {
+        if cut != self.grounded {
+            self.grounded = cut;
+            self.dress();
+        }
+    }
+
+    /// The written levels' meshes and the giant levels' shader as the camera's side of the surface has them
+    fn dress(&mut self) {
+        let on = self.under && self.grounded;
+        self.giants.material.set_shader(&self.shaders[on as usize]);
+        for slot in &mut self.slots {
+            for (b, chunk) in slot.chunks.iter_mut().enumerate() {
+                if slot.counts[b] == 0 {
+                    continue;
+                }
+                let (kind, detail) = self.bins.of(b);
+                let Some(mut multimesh) = chunk.get_multimesh() else { continue };
+                let over = self.meshes.get(slot.solids + kind).and_then(|d| d.get(detail));
+                let under = self.under_meshes.get(slot.solids + kind).and_then(|m| m.as_ref());
+                match (on, under, over) {
+                    (true, Some(mesh), _) => {
+                        multimesh.set_mesh(mesh);
+                        chunk.set_visible(true);
+                    }
+                    (true, None, _) => chunk.set_visible(false),
+                    (false, _, Some(solid)) => {
+                        multimesh.set_mesh(&solid.mesh);
+                        chunk.set_visible(true);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -1250,7 +1331,7 @@ impl Frames {
                             if done.radius.is_infinite() { ("parts whole", 1.0) } else { ("parts", done.radius * done.radius) };
                         motion.costs.took(kind, Some(done.ran), units);
                         let writing = Instant::now();
-                        write(slot, &self.meshes, self.bins, &buffers, map.phase(done.level) * 2, done.limit);
+                        write(slot, &self.meshes, self.bins, &buffers, map.phase(done.level) * 2, done.limit, if self.under && self.grounded { Some(&self.under_meshes[..]) } else { None });
                         self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                         slot.built = Some(Built {
                             pieces: made.pieces,
@@ -1396,7 +1477,7 @@ impl Frames {
                 let writing = Instant::now();
                 let choice = choice(&self.meshes, self.bins, map, level, limit, roam(&tick, worker, level));
                 let buffers = instances(&built.pieces, &choice);
-                write(slot, &self.meshes, self.bins, &buffers, map.phase(level) * 2, limit);
+                write(slot, &self.meshes, self.bins, &buffers, map.phase(level) * 2, limit, if self.under && self.grounded { Some(&self.under_meshes[..]) } else { None });
                 self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
             }
         }
@@ -1571,7 +1652,7 @@ impl Frames {
                     motion.costs.took(kind, Some(ran), units);
                     let writing = Instant::now();
                     let buffers = instances(&pieces, &choice);
-                    write(slot, &self.meshes, self.bins, &buffers, map.phase(asked.level) * 2, limit);
+                    write(slot, &self.meshes, self.bins, &buffers, map.phase(asked.level) * 2, limit, if self.under && self.grounded { Some(&self.under_meshes[..]) } else { None });
                     self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                     slot.built = Some(Built {
                         pieces,
@@ -1754,8 +1835,16 @@ fn instances(pieces: &Pieces, choice: &Choice) -> Vec<Vec<f32>> {
 /// A level's instances (instances()) written into its slot, each bin's in its kind's level of detail's mesh, an empty
 /// one hidden (a MultiMesh of no instances with a mesh is still drawn, an object and a draw call each: with the levels
 /// of detail on, a plane's empty bins were some 30 more); solids the level color's posts' among meshes (its beams'
-/// next), limit the angle they were laid out for
-fn write(slot: &mut Slot, meshes: &[Vec<Detail>], bins: Bins, buffers: &[Vec<f32>], solids: usize, limit: f64) {
+/// next), limit the angle they were laid out for; under the solids' parts under the ground, from under the surface
+fn write(
+    slot: &mut Slot,
+    meshes: &[Vec<Detail>],
+    bins: Bins,
+    buffers: &[Vec<f32>],
+    solids: usize,
+    limit: f64,
+    under: Option<&[Option<Gd<ArrayMesh>>]>,
+) {
     slot.solids = solids;
     slot.limit = limit;
     for (b, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
@@ -1771,7 +1860,15 @@ fn write(slot: &mut Slot, meshes: &[Vec<Detail>], bins: Bins, buffers: &[Vec<f32
         let Some(solid) = meshes.get(solids + kind).and_then(|d| d.get(detail)).filter(|_| count > 0) else {
             continue;
         };
-        multimesh.set_mesh(&solid.mesh);
+        // (from under the surface: the solid's part under its ground, if it has one, in every level of detail's place)
+        match under.map(|list| list.get(solids + kind).and_then(|m| m.as_ref())) {
+            None => multimesh.set_mesh(&solid.mesh),
+            Some(Some(mesh)) => multimesh.set_mesh(mesh),
+            Some(None) => {
+                multimesh.set_mesh(&solid.mesh);
+                chunk.set_visible(false);
+            }
+        }
         multimesh.set_instance_count(count as i32);
         multimesh.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
     }
