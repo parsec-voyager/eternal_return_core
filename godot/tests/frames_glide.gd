@@ -17,6 +17,12 @@ const KEPT := 0.7
 ## The share of their reach the levels round the drone must have left (the frames' budget, Most Pieces, cuts it:
 ## with a second level kept whole inside the budget it was 0.3, the frames standing 3 cells out for 10)
 const REACH := 0.75
+## The furthest (cells) the drone's foot may be from the point a whole level's pieces' levels of detail were chosen
+## about: they're chosen again from half of what the lay-out allows the drone on ("margin", 3 cells: 1.5; a smooth
+## map's, built on a worker and led along the flight, 6: 3), and chosen once, about where the drone was as the map
+## loaded, the level's arches stood in their plainest solids wherever else the drone flew up to them (7 cells off
+## after this flight, and on)
+const LAID := 3.5
 const DIFFERS := 0.06
 
 var main: Node
@@ -78,6 +84,8 @@ func run() -> void:
 	main.camera.set_process(false)
 	main.gamepad.set_process(false)
 	main.hud.visible = false
+	# (Plainer Far Arches, as the headset has it: the pieces' levels of detail are what the last check is about)
+	main.ui.change("app", "far_arches", true)
 	for argument in Args.user():
 		if argument.begins_with("--whole="):
 			main.ui.change("app", "whole_levels", int(argument.trim_prefix("--whole=")))
@@ -110,7 +118,13 @@ func run() -> void:
 	var after: PackedFloat64Array = map.surface_builds() if map.has_method("surface_builds") else before
 	var builds := after[0] - before[0]
 	var reach: float = JSON.parse_string(map.frames_drawn())["reach_share"]
-	var ok := at_once >= KEPT * settled and settled > 0 and reach >= REACH
+	# (and a level kept whole, never built again, has its pieces' levels of detail chosen about where the drone is
+	# now: the furthest its foot is from the point the last choice was about, in the level's cells)
+	var laid := 0.0
+	for level in JSON.parse_string(map.frames_drawn())["shown"]:
+		if level["radius"] == null:
+			laid = maxf(laid, float(level.get("laid_off", 0.0)))
+	var ok := at_once >= KEPT * settled and settled > 0 and reach >= REACH and laid <= LAID
 	print("GLIDE %s, %d levels down, %.1f heights a second for %.0f s (%d frames): the frames in %d pixels as it stops, %d settled (%.0f%%); the surface built %d times, %.0f ms each (%.0f ms of the supplier's), the longest %.0f ms" % [
 		main.map_path.get_file().get_basename(), levels, speed, GLIDE, flown, at_once, settled, 100.0 * at_once / maxf(settled, 1.0),
 		builds, (after[1] - before[1]) / maxf(builds, 1.0), (after[3] - before[3]) / maxf(builds, 1.0), after[2]])
@@ -119,6 +133,6 @@ func run() -> void:
 	var lines := []
 	for level in drawn["shown"]:
 		lines.append("L%d %d%s" % [level["level"], level["posts"] + level["beams"], " whole" if level["radius"] == null else " r%.0f" % level["radius"]])
-	print("GLIDE frames: %d pieces, the budget's reach %.2f (%s)" % [drawn["pieces"], drawn["reach_share"], ", ".join(lines)])
+	print("GLIDE frames: %d pieces, the budget's reach %.2f, a whole level's detail chosen about a point %.1f cells from the drone at most (%s)" % [drawn["pieces"], drawn["reach_share"], laid, ", ".join(lines)])
 	print("GLIDE %s" % ("PASS" if ok else "FAIL"))
 	get_tree().quit()

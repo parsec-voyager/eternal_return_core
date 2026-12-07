@@ -841,6 +841,10 @@ struct Slot {
     limit: f64,
     /// Its level color's posts' solid among the meshes (its beams' next)
     solids: usize,
+    /// The point its pieces' levels of detail were last chosen about, if not the one built round (a level kept
+    /// whole, laid out again as the drone moves: its own units), and how far the drone's foot is from it (cells)
+    laid: Option<V3>,
+    laid_off: f64,
     built: Option<Built>,
     /// The world (text) its last build failed in: not asked again there
     failed: Option<String>,
@@ -1050,6 +1054,7 @@ impl Frames {
                 }
                 Some(serde_json::json!({
                     "level": level, "posts": posts, "beams": p.kinds.len() - posts, "radius": radius, "details": details,
+                    "laid_off": s.laid_off,
                     "world": built.text, "levels": built.levels, "foot": built.foot.map(|f| bits(&f)),
                     "corner": built.corner, "camera": built.camera.map(|c| bits(&c)), "key": built.key,
                     "origin": bits(&p.origin), "scale": p.scale.to_bits(),
@@ -1109,7 +1114,7 @@ impl Frames {
                     })
                     .collect();
                 let counts = vec![0; bins.len()];
-                Slot { level: None, node, chunks, counts, limit: 0.0, built: None, failed: None, solids: 0 }
+                Slot { level: None, node, chunks, counts, limit: 0.0, built: None, failed: None, solids: 0, laid: None, laid_off: 0.0 }
             })
             .collect();
         let mut container = Node3D::new_alloc();
@@ -1485,13 +1490,36 @@ impl Frames {
         // The pieces' level of detail: a level laid out for another (the host's Plainer Far Arches switched, or a
         // build asked before) laid out again, as it would be built now
         let limit = detail_angle(here.lod);
+        // ... and a level kept whole, never built again, laid out again about the drone once it's flown half of what
+        // the lay-out allows it from the point the last was about (one level a tick: thousands of pieces, a few ms)
+        let mut again = false;
         for slot in &mut self.slots {
             let (Some(level), Some(built)) = (slot.level, slot.built.as_ref()) else { continue };
-            if slot.limit != limit {
+            let roams = roam(&tick, worker, level);
+            let mut about = None;
+            if built.pieces.radius.is_infinite()
+                && limit > 0.0
+                && !again
+                && let Some((_, offset, scale)) = built.placed.as_ref()
+            {
+                let p = &built.pieces;
+                let foot = [0, 1, 2].map(|i| ((ground[i] - offset[i]) / scale - p.origin[i]) / p.scale);
+                let laid = slot.laid.unwrap_or(p.center.0);
+                let moved = (0..3).map(|i| (foot[i] - laid[i]).powi(2)).sum::<f64>().sqrt();
+                slot.laid_off = moved / p.center.2.max(1e-300);
+                if moved > 0.5 * roams * p.center.2 {
+                    about = Some(foot);
+                }
+            }
+            if slot.limit != limit || about.is_some() {
                 let writing = Instant::now();
-                let choice = choice(&self.meshes, self.bins, map, level, limit, roam(&tick, worker, level));
-                let buffers = instances(&built.pieces, &choice);
+                let choice = choice(&self.meshes, self.bins, map, level, limit, roams);
+                let about = about.or(slot.laid.filter(|_| built.pieces.radius.is_infinite()));
+                let buffers = instances(&built.pieces, &choice, about);
                 write(slot, &self.meshes, self.bins, &buffers, map.phase(level) * 2, limit, if self.under && self.grounded { Some(&self.under_meshes[..]) } else { None });
+                slot.laid = about;
+                slot.laid_off = 0.0;
+                again = true;
                 self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
             }
         }
@@ -1666,7 +1694,7 @@ impl Frames {
                     };
                     motion.costs.took(kind, Some(ran), units);
                     let writing = Instant::now();
-                    let buffers = instances(&pieces, &choice);
+                    let buffers = instances(&pieces, &choice, None);
                     write(slot, &self.meshes, self.bins, &buffers, map.phase(asked.level) * 2, limit, if self.under && self.grounded { Some(&self.under_meshes[..]) } else { None });
                     self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
                     slot.built = Some(Built {
@@ -1802,8 +1830,14 @@ fn choice(meshes: &[Vec<Detail>], bins: Bins, map: &FramesMap, level: i64, limit
 /// build, for its pieces one by one: chosen a chunk at a time each tick, the chunk the drone is in, most of what's on
 /// screen, never changed. Made on the level builder's thread for a smooth map (a level is tens of thousands of pieces:
 /// worked out on the frame's thread, a few ms of it).
-fn instances(pieces: &Pieces, choice: &Choice) -> Vec<Vec<f32>> {
+///
+/// about: the point the levels of detail are chosen about, if not the one built round (the level's own units): a
+/// level kept whole is never built again, so its pieces are laid out again about the drone as it moves
+/// (Frames::tick(): chosen once, about where the drone was when the map loaded, a whole level's arches stood in
+/// their plainest solids wherever else the drone flew up to them: the user's screenshot, 7 December 2026).
+fn instances(pieces: &Pieces, choice: &Choice, about: Option<V3>) -> Vec<Vec<f32>> {
     let (from, up) = (pieces.center.0, pieces.center.1);
+    let near = about.unwrap_or(from);
     let helper = if up[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
     let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let unit = |a: V3| {
@@ -1830,7 +1864,7 @@ fn instances(pieces: &Pieces, choice: &Choice) -> Vec<Vec<f32>> {
         let (f, s, p, kind) = (pieces.frames[n], pieces.sizes[n], pieces.places[n], kind as usize);
         let detail = if choice.limit > 0.0 {
             let d = pieces.distance_points.get(n).unwrap_or(&p);
-            let away = ((d[0] - from[0]).powi(2) + (d[1] - from[1]).powi(2) + (d[2] - from[2]).powi(2)).sqrt()
+            let away = ((d[0] - near[0]).powi(2) + (d[1] - near[1]).powi(2) + (d[2] - near[2]).powi(2)).sqrt()
                 - roam
                 - choice.reach[kind] * s;
             // (the full solid's error is 0: in full wherever the camera may come nearer than that)
@@ -1862,6 +1896,9 @@ fn write(
 ) {
     slot.solids = solids;
     slot.limit = limit;
+    // (laid out about the point built round, unless the caller says otherwise after)
+    slot.laid = None;
+    slot.laid_off = 0.0;
     for (b, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
         let count = buffer.len() / 12;
         if count == 0 && slot.counts[b] == 0 {
@@ -2275,7 +2312,7 @@ impl LevelBuilder {
                 // (the build's own time, what the frames' scheduling rates builds by; the instances made after it)
                 let ran = began.elapsed().as_secs_f64();
                 let built = built.map(|made| {
-                    let buffers = instances(&made.pieces, &job.choice);
+                    let buffers = instances(&made.pieces, &job.choice, None);
                     (made, buffers)
                 });
                 let (world, foot, camera) = match &job.on {

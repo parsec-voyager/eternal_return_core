@@ -40,7 +40,8 @@ const VELOCITY_HALF := 0.00045 / 0.1032
 const TICK_ANGLE := 0.0035 / 0.1032
 ## The HUD is all composition layers at infinity about the eyes, drawn by the headset's compositor (sharp at the
 ## display's own resolution, unblurred by the app's dropped frames, as the panel):
-## - the screen's HUD (the ring, crosshairs, gimbals and all the text, where the screen HUD has them): an equirect layer
+## - the screen's HUD (the ring, gimbals and all the text, where the screen HUD has them; the crosshairs in a small
+##   layer of their own, many more pixels a degree): an equirect layer
 ##   turned with the drone, SCREEN_PPD pixels a degree, SCREEN_SIDE degrees either side of ahead, SCREEN_UP above and
 ##   SCREEN_DOWN below (the screen HUD all lies in there): each line of text along its latitude, curving round the user
 ##   as the horizon does, its letters widened by 1 / cos(latitude) to keep their shape;
@@ -134,6 +135,11 @@ var horizon_texture: ImageTexture
 var horizon_view: SubViewport
 var horizon_drawn := {}
 var velocity_layer: OpenXRCompositionLayerQuad
+## The crosshairs' own layer: its picture's pixels across, and how far past the blades' ends it reaches (of their
+## length)
+var cross_layer: OpenXRCompositionLayerQuad
+const CROSS_PX := 512
+const CROSS_REACH := 1.15
 ## Its canvas, and whether the drone flies backward (the way it flies is behind the drone's camera: the marker is
 ## drawn the opposite way then, with an X on it, as the screen's HUD and the add-on mark it)
 var velocity_marker: Control
@@ -266,6 +272,26 @@ func start(owner_main) -> void:
 	velocity_layer.sort_order = 2
 	velocity_layer.visible = false
 	origin.add_child(velocity_layer)
+	# The crosshairs: a layer of their own, CROSS_PX across for the few degrees they span, drawn once (in the screen's
+	# layer, SCREEN_PPD a degree, their thin blades were a few soft pixels wide: the user, 7 December 2026, "the
+	# crosshair resolution is a little low")
+	var cross_view := viewport(Vector2i(CROSS_PX, CROSS_PX))
+	cross_view.msaa_2d = Viewport.MSAA_8X
+	cross_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var cross := Control.new()
+	cross.size = Vector2(cross_view.size)
+	cross.draw.connect(draw_cross.bind(cross))
+	cross_view.add_child(cross)
+	cross_layer = OpenXRCompositionLayerQuad.new()
+	cross_layer.layer_viewport = cross_view
+	cross_layer.quad_size = Vector2.ONE * 2.0 * VELOCITY_LAYER_DISTANCE * tan(CROSS_REACH * HUD.CROSSHAIR_LENGTH / HUD.SHAPE_DEPTH)
+	cross_layer.alpha_blend = true
+	cross_layer.sort_order = 3
+	cross_layer.visible = false
+	# (straight ahead of the drone's camera, far off as the velocity's marker is: no nearer to one eye than the other)
+	cross_layer.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -VELOCITY_LAYER_DISTANCE))
+	origin.add_child(cross_layer)
+	XRServer.find_interface("OpenXR").session_visible.connect(func() -> void: draw_once(cross_view))
 	# The settings panel: moved into a viewport of its own, its panel hidden till the menu button opens it
 	panel_view = SubViewport.new()
 	panel_view.size = PANEL_SIZE
@@ -833,18 +859,12 @@ func draw_hud() -> void:
 	if credit != "":
 		texts.append([credit, ATTRIBUTION_AT, ATTRIBUTION_DEG, HORIZONTAL_ALIGNMENT_LEFT, VERTICAL_ALIGNMENT_BOTTOM, ATTRIBUTION_WIDTH])
 	if settings.is_empty():
+		cross_layer.visible = false
 		redraw_screen()
 		return
 	var z: float = HUD.SHAPE_DEPTH
-	if settings.get("crosshairs", false):
-		var half: float = HUD.CROSSHAIR_TIP_WIDTH / 2.0
-		for turn in range(4):
-			var c := cos(turn * PI / 2.0)
-			var s := sin(turn * PI / 2.0)
-			var spike := []
-			for p in [Vector2(0.0, 0.0), Vector2(-half, HUD.CROSSHAIR_LENGTH), Vector2(half, HUD.CROSSHAIR_LENGTH)]:
-				spike.append(Vector3(c * p.x - s * p.y, s * p.x + c * p.y, z))
-			shapes.append([spike, HUD.COLOR, 0.0, true])
+	# (the crosshairs are a layer of their own: sharp)
+	show_layer(cross_layer, settings.get("crosshairs", false))
 	var travel: float = HUD.GIMBAL_HALF - HUD.GIMBAL_DOT_HALF
 	var line: float = 2.0 * HUD.GIMBAL_LINE / z
 	var gimbals := [[-1.0, 3, 2], [1.0, 0, 1]] if settings.get("gimbals", false) else []
@@ -902,6 +922,21 @@ func redraw_screen() -> void:
 	screen_drawn_at = clock
 	screen_canvas.queue_redraw()
 	(screen_canvas.get_viewport() as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## The crosshairs drawn into their own layer's picture: four blades from the middle, each a point there and
+## CROSSHAIR_TIP_WIDTH wide at CROSSHAIR_LENGTH (hud.gd's), the picture CROSS_REACH of their length either way
+func draw_cross(canvas: Control) -> void:
+	var middle := canvas.size / 2.0
+	var k: float = middle.x / (CROSS_REACH * HUD.CROSSHAIR_LENGTH)
+	var half: float = HUD.CROSSHAIR_TIP_WIDTH / 2.0
+	for turn in range(4):
+		var c := cos(turn * PI / 2.0)
+		var s := sin(turn * PI / 2.0)
+		var spike := PackedVector2Array()
+		for p in [Vector2(0.0, 0.0), Vector2(-half, HUD.CROSSHAIR_LENGTH), Vector2(half, HUD.CROSSHAIR_LENGTH)]:
+			spike.append(middle + k * Vector2(c * p.x - s * p.y, -(s * p.x + c * p.y)))
+		canvas.draw_colored_polygon(spike, HUD.COLOR)
 
 
 ## The HUD's rectangle half_x by half_y about middle at depth z (counterclockwise from bottom left)
