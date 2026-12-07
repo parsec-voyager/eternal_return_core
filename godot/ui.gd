@@ -7,7 +7,8 @@ extends CanvasLayer
 ## a number, a choice, a vector's numbers. A change goes straight to the map (set_setting(): its flight
 ## is worked out again from the settings), and flying goes on meanwhile (or pauses, with Pause). What's saved, in
 ## user://profile.json: your own settings, applied on every map (scope user); your changes to a map's own settings, for
-## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own); a controller's
+## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own; the HUD's
+## displays are kept this way, the app's own among them under the map's "app"); a controller's
 ## axes and how they're read, for that controller (scope device: under "devices", by its name, applied whenever it's
 ## the one connected); and Godot's own (the app group: app_changed tells main.gd). The Controller tab's instruments:
 ## the axes live, Assign (move the stick to give a control its axis), each rate's curve with the stick on it. The tabs
@@ -257,8 +258,15 @@ func attach(new_map, name := "", path := "") -> void:
 	map.fill_settings(JSON.stringify(schema_defaults()))
 	for saved in [profile["settings"], profile["maps"].get(map_name, {})]:
 		for group in saved:
+			# (the app's own kept for a map aren't the map's: told below)
+			if group == "app":
+				continue
 			for id in saved[group]:
 				map.set_setting(group, id, JSON.stringify(saved[group][id]))
+	# The app's settings that are kept by map (the HUD's lines and readouts): as this map has them
+	for key in items:
+		if items[key].get("group", "") == "app" and items[key].get("scope", "") == "map":
+			app_changed.emit(items[key]["id"], app(items[key]["id"]))
 	device_name = connected()
 	apply_device()
 	refresh()
@@ -276,9 +284,11 @@ func schema_defaults() -> Dictionary:
 	return out
 
 
-## An app setting's value (yours, else its default)
+## An app setting's value: the one kept for this map if it has one (a setting the layout saves by map: the HUD's),
+## else yours for every map, else its default
 func app(id: String) -> Variant:
-	return profile["app"].get(id, schema.get("app", {}).get(id, {}).get("default"))
+	var here: Dictionary = profile["maps"].get(map_name, {}).get("app", {})
+	return here[id] if here.has(id) else profile["app"].get(id, schema.get("app", {}).get(id, {}).get("default"))
 
 
 ## The map's settings now (group -> id -> value)
@@ -318,7 +328,10 @@ func change(group: String, id: String, value: Variant) -> void:
 	# (A setting the layout has no widget for is set, not saved: where it's saved is the layout's to say)
 	var item: Dictionary = items.get("%s.%s" % [group, id], {})
 	if group == "app":
-		profile["app"][id] = value
+		if item.get("scope", "") == "map" and map_name != "":
+			profile["maps"].get_or_add(map_name, {}).get_or_add("app", {})[id] = value
+		else:
+			profile["app"][id] = value
 		save()
 		app_changed.emit(id, value)
 		refresh()
@@ -357,7 +370,15 @@ func map_defaults(page: Control) -> void:
 		saved[item["group"]].erase(item["id"])
 		if saved[item["group"]].is_empty():
 			saved.erase(item["group"])
-		if own is Dictionary and own.get(item["group"], {}).has(item["id"]):
+		# Back to what it is without this map's own change: an app setting to yours for every map (or its default);
+		# a map's setting to the one kept for every map if there is one (the HUD's were, until 7 December 2026: what
+		# was set then is still what every map starts from), else to the map's own
+		var everywhere: Dictionary = profile["settings"].get(item["group"], {})
+		if item["group"] == "app":
+			app_changed.emit(item["id"], app(item["id"]))
+		elif everywhere.has(item["id"]):
+			map.set_setting(item["group"], item["id"], JSON.stringify(everywhere[item["id"]]))
+		elif own is Dictionary and own.get(item["group"], {}).has(item["id"]):
 			map.set_setting(item["group"], item["id"], JSON.stringify(own[item["group"]][item["id"]]))
 	if saved.is_empty():
 		profile["maps"].erase(map_name)

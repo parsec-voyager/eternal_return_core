@@ -382,33 +382,33 @@
     {
      "name": "Ring and gimbals",
      "items": [
-      {"group": "drone_hud", "id": "ring", "scope": "user"},
-      {"group": "drone_hud", "id": "crosshairs", "scope": "user"},
-      {"group": "drone_hud", "id": "gimbals", "scope": "user"},
-      {"group": "drone_hud", "id": "gimbal_values", "scope": "user", "under": "gimbals"},
-      {"group": "drone_hud", "id": "deadzones", "scope": "user", "under": "gimbals"}
+      {"group": "drone_hud", "id": "ring", "scope": "map"},
+      {"group": "drone_hud", "id": "crosshairs", "scope": "map"},
+      {"group": "drone_hud", "id": "gimbals", "scope": "map"},
+      {"group": "drone_hud", "id": "gimbal_values", "scope": "map", "under": "gimbals"},
+      {"group": "drone_hud", "id": "deadzones", "scope": "map", "under": "gimbals"}
      ]
     },
     {
      "name": "Horizon and velocity",
      "items": [
-      {"group": "control_settings", "id": "horizon", "scope": "user"},
-      {"group": "app", "id": "horizon_line", "scope": "user", "under": "control_settings.horizon"},
-      {"group": "app", "id": "horizon_dots", "scope": "user", "under": "control_settings.horizon"},
-      {"group": "app", "id": "horizon_rings", "scope": "user", "under": "control_settings.horizon"},
-      {"group": "control_settings", "id": "horizon_mesh", "scope": "user", "under": "horizon"},
-      {"group": "control_settings", "id": "velocity", "scope": "user"}
+      {"group": "control_settings", "id": "horizon", "scope": "map"},
+      {"group": "app", "id": "horizon_line", "scope": "map", "under": "control_settings.horizon"},
+      {"group": "app", "id": "horizon_dots", "scope": "map", "under": "control_settings.horizon"},
+      {"group": "app", "id": "horizon_rings", "scope": "map", "under": "control_settings.horizon"},
+      {"group": "control_settings", "id": "horizon_mesh", "scope": "map", "under": "horizon"},
+      {"group": "control_settings", "id": "velocity", "scope": "map"}
      ]
     },
     {
      "name": "Readouts",
      "items": [
-      {"group": "app", "id": "readouts", "scope": "user"},
-      {"group": "app", "id": "fps", "scope": "user", "under": "app.readouts"},
-      {"group": "drone_hud", "id": "altitude", "scope": "user", "under": "app.readouts"},
-      {"group": "drone_hud", "id": "speed", "scope": "user", "under": "app.readouts"},
-      {"group": "drone_hud", "id": "scale", "scope": "user", "under": "app.readouts"},
-      {"group": "drone_hud", "id": "scale_speed", "scope": "user", "under": "app.readouts"}
+      {"group": "app", "id": "readouts", "scope": "map"},
+      {"group": "app", "id": "fps", "scope": "map", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "altitude", "scope": "map", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "speed", "scope": "map", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "scale", "scope": "map", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "scale_speed", "scope": "map", "under": "app.readouts"}
      ]
     }
    ]

@@ -1,7 +1,8 @@
 extends Node
 ## The settings panel's two saved layers (main.gd --test=res://tests/ui_maps.gd, with --profile=<a test's own>, which
 ## it starts over): a change to a map's setting (scope map) is kept for that map only, under its name, and comes back
-## when the map is flown again; a change to one of your own (scope user) is kept for every map; a tab's Map Defaults
+## when the map is flown again; a change to one of your own (scope user) is kept for every map; the HUD's displays
+## are kept by map, the app's own among them; a tab's Map Defaults
 ## puts its settings back to the map's own and forgets them; the Scaling tab's options are greyed while their switches
 ## are off, all the way up (an axis under Split Axes under Auto Scale); a setting a map was exported without is there at
 ## its default; a map's card in Maps flies it, and Back to Start flies it again. Prints each step and PASS or FAIL, then
@@ -11,8 +12,25 @@ var main
 var failures := 0
 
 
+## Script errors while it runs count against it (a step that erred used to leave the checks after it to pass)
+class Errors extends Logger:
+	var found := 0
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _editor_notify: bool,
+			error_type: int, _script_backtraces: Array) -> void:
+		if error_type != Logger.ERROR_TYPE_WARNING:
+			found += 1
+
+	func _log_message(_message: String, _error: bool) -> void:
+		pass
+
+
+var errors := Errors.new()
+
+
 func _ready() -> void:
 	main = get_parent()
+	OS.add_logger(errors)
 	# Stuck (a step that errs stops the test before it quits): FAIL, not a run that never ends
 	get_tree().create_timer(30.0).timeout.connect(func() -> void:
 		print("UI MAPS FAIL (stuck)")
@@ -61,9 +79,39 @@ func run() -> void:
 	check("kept for this map", ui.profile["maps"].get(name, {}).get("control_settings", {}).get("loop_factor") == 16.0)
 	check("not for every map", not ui.profile["settings"].get("control_settings", {}).has("loop_factor"))
 	# One of your own: kept for every map
-	ui.change("drone_hud", "ring", false)
-	check("your own setting kept for every map", ui.profile["settings"].get("drone_hud", {}).get("ring") == false)
-	check("and not for the map", not ui.profile["maps"].get(name, {}).has("drone_hud"))
+	ui.change("control_settings", "flight_mode", "ANGLE")
+	check("your own setting kept for every map", ui.profile["settings"].get("control_settings", {}).get("flight_mode") == "ANGLE")
+	check("and not for the map", not ui.profile["maps"].get(name, {}).get("control_settings", {}).has("flight_mode"))
+
+	# The HUD's displays: kept for this map only (the user's, 7 December 2026: the horizon's mesh on some maps, off
+	# on others), the map's own settings and the app's own alike
+	var own_mesh = setting(ui, "control_settings", "horizon_mesh")
+	ui.change("control_settings", "horizon_mesh", not own_mesh)
+	check("a HUD display changed: kept for this map", ui.profile["maps"].get(name, {}).get("control_settings", {}).get("horizon_mesh") == (not own_mesh)
+		and not ui.profile["settings"].get("control_settings", {}).has("horizon_mesh"))
+	ui.change("app", "horizon_line", false)
+	check("one of the app's (the horizon's line): kept for this map, not for every map",
+		ui.profile["maps"].get(name, {}).get("app", {}).get("horizon_line") == false and not ui.profile["app"].has("horizon_line"))
+	check("and off on the HUD", main.hud.horizon_parts["line"] == false)
+	main.map.set_setting("control_settings", "horizon_mesh", JSON.stringify(own_mesh))
+	ui.attach(main.map, "another_map")
+	check("another map: the line on, as everywhere else", ui.app("horizon_line") == true and main.hud.horizon_parts["line"] == true)
+	check("and the mesh its own", setting(ui, "control_settings", "horizon_mesh") == own_mesh)
+	ui.attach(main.map, name)
+	check("this map again: the line off, the mesh as changed", ui.app("horizon_line") == false and main.hud.horizon_parts["line"] == false
+		and setting(ui, "control_settings", "horizon_mesh") == (not own_mesh))
+	# What was kept for every map before the HUD's were by map is still what every map starts from
+	ui.profile["settings"]["drone_hud"] = {"ring": false}
+	ui.attach(main.map, name)
+	check("a HUD display kept for every map before: still where every map starts", setting(ui, "drone_hud", "ring") == false)
+	ui.change("drone_hud", "ring", true)
+	check("changed here: for this map", ui.profile["maps"].get(name, {}).get("drone_hud", {}).get("ring") == true and ui.profile["settings"]["drone_hud"]["ring"] == false)
+	ui.map_defaults(page_named(ui, "HUD"))
+	check("the HUD's Map Defaults: the ring as it was for every map, the line on, the mesh the map's own, all forgotten",
+		setting(ui, "drone_hud", "ring") == false and ui.app("horizon_line") == true and main.hud.horizon_parts["line"] == true
+		and setting(ui, "control_settings", "horizon_mesh") == own_mesh
+		and not ui.profile["maps"].get(name, {}).has("app") and not ui.profile["maps"].get(name, {}).has("drone_hud"))
+	ui.profile["settings"].erase("drone_hud")
 
 	# Flown again: the map's own changed back behind the panel's back, then attached as a map is
 	main.map.set_setting("control_settings", "loop_factor", JSON.stringify(own_factor))
@@ -91,7 +139,7 @@ func run() -> void:
 	check("and forgets it", not ui.profile["maps"].get(name, {}).get("control_settings", {}).has("loop_factor"))
 	check("another tab's change for the map kept",
 		ui.profile["maps"].get(name, {}).get("control_settings", {}).get("auto_brake") == true)
-	check("your own settings untouched", ui.profile["settings"].get("drone_hud", {}).get("ring") == false)
+	check("your own settings untouched", ui.profile["settings"].get("control_settings", {}).get("flight_mode") == "ANGLE")
 	ui.map_defaults(page_named(ui, "Flight"))
 	check("nothing left saved for the map", not ui.profile["maps"].has(name))
 
@@ -115,5 +163,6 @@ func run() -> void:
 	# Nothing of this test left in its profile
 	ui.profile = {"settings": {}, "maps": {}, "devices": {}, "app": {}}
 	ui.write_profile()
-	print("UI MAPS %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
+	OS.remove_logger(errors)
+	print("UI MAPS %s" % ("PASS" if failures == 0 and errors.found == 0 else "FAIL (%d wrong, %d errors)" % [failures, errors.found]))
 	get_tree().quit()

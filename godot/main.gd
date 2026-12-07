@@ -212,8 +212,11 @@ func show_text(shown: bool) -> void:
 	readout.visible = shown
 
 
-## One of Godot's own settings changed in the panel
+## One of Godot's own settings changed in the panel (or another map flown, for those kept by map: the HUD's)
 func app_changed(id: String, value: Variant) -> void:
+	# (the first map's, attached before the HUD is made: _ready() reads them once it is)
+	if hud == null and id in ["readouts", "fps", "horizon_line", "horizon_dots", "horizon_rings"]:
+		return
 	match id:
 		"text":
 			show_text(value)
