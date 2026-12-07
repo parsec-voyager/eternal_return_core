@@ -580,8 +580,9 @@ var page_scroll: ScrollContainer
 ## beside it: "left" from the open panel goes to the list (onto the panel it is), "right" from the list back into the
 ## panel, to the setting it left; within the panel left and right go to the thing beside it in its row where there is
 ## one (a map's card, a vector's next number). "up" and "down" go to the nearest thing that way: in the list the
-## panel above or below, shown as it's come to; in the open panel a setting, a map's card, Pause, the X. "press" does
-## what the thing is for: a switch flipped, a button pressed, a choice's list opened, a number's pad opened (the
+## panel above or below, shown as it's come to; in the open panel a setting, a map's card, Pause, the X. Each of the
+## two is a round of its own: past its last thing is its first, and before its first its last (nav_wrap()). "press"
+## does what the thing is for: a switch flipped, a button pressed, a choice's list opened, a number's pad opened (the
 ## number pad's keys are moved between and pressed the same way while it's open); on the list, into its panel.
 ## "tab_prev" and "tab_next" go to the panel before or after from anywhere. What it's on is marked (nav_mark) and
 ## scrolled into view. repeat: a held stick's further steps (a press isn't one).
@@ -627,6 +628,8 @@ func nav(action: String, repeat := false) -> void:
 	if within == panel and tab_list.is_ancestor_of(at):
 		if action in ["up", "down"]:
 			var to := nav_neighbor(at, action, tab_list)
+			if to == null and not repeat:
+				to = nav_wrap(at, action, tab_list)
 			if to != null:
 				nav_to(to)
 				(to as Button).button_pressed = true
@@ -651,7 +654,40 @@ func nav(action: String, repeat := false) -> void:
 			tab_left[pages[current_tab()]] = at
 			nav_to(tab_buttons[current_tab()])
 		return
-	nav_to(nav_neighbor(at, action, within, apart))
+	var to := nav_neighbor(at, action, within, apart)
+	if to == null and within == panel and not repeat:
+		to = nav_wrap(at, action, within, apart)
+	nav_to(to)
+
+
+## Round the end of a column: from its last thing, down is its first, and from its first, up is its last (the
+## panels' list and the open panel each by itself, never one into the other: the user's, 7 December 2026). One a
+## push: a stick held at the end stays there. The thing furthest the other way within (apart's left out), the one
+## most in line with at where several are as far (the top row's Pause, Quit and X).
+func nav_wrap(at: Control, action: String, within: Control, apart: Control = null) -> Control:
+	var from := at.get_global_rect()
+	var best: Control = null
+	var least := INF
+	var stack: Array = [within]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		for child in node.get_children(true):
+			if child is CanvasItem and (child as CanvasItem).visible and child != apart:
+				stack.append(child)
+		var control := node as Control
+		if control == null or control == at or control.focus_mode != Control.FOCUS_ALL or not control.is_visible_in_tree():
+			continue
+		var to := control.get_global_rect()
+		var aside: float = maxf(0.0, maxf(to.position.x - from.end.x, from.position.x - to.end.x))
+		var cost: float = (to.position.y if action == "down" else -to.end.y) + 1e-3 * aside
+		# (the open panel's own things are under the top row whatever they're scrolled to: scrolled to its end, its
+		# first settings are over the top row's place)
+		if page_scroll != null and page_scroll.is_ancestor_of(control):
+			cost += 1e7 if action == "down" else -1e7
+		if cost < least:
+			least = cost
+			best = control
+	return best
 
 
 ## The nearest thing a controller can be on (what takes the keyboard's focus, shown) from at, one way, within a part
