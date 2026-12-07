@@ -70,6 +70,12 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
 
 Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 frames a second).
 
+- [~] The floor's levels a tenth as far apart in depth (7 December, the user's trial: "ill see how i like it"): a
+  frame's sunk foot shows through the floor less (the plain surface 2% of its distance back, where it was 0.6% for
+  every level drawn). Waiting on the user's flights: do they like it, and do far lines flicker in the headset
+  (levels 0.06% apart are told apart to some 600 drone meters there)? If the feet still show: frames drawn from
+  their ground up from outside too, which is exact; a floor of one layer (the design painted in the surface's
+  shader) is the experiment offered beyond that.
 - [ ] The headset's display going from 72 to 90 Hz by itself. Seen in tests on 7 December: lying on a table, its
   controllers asleep, the headset raises the rate some 35 seconds after a launch, as it changes how it tracks
   input; the app then runs at exactly 45 frames a second, and asked for 72 again the headset stays at 90. Not
