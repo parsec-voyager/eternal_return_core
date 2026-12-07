@@ -293,4 +293,6 @@ func _process(delta: float) -> void:
 		move.y = float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q)) + Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT)
 		rotate(Vector3.UP, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_X) * 2.0 * delta)
 		rotate_object_local(Vector3.RIGHT, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y) * 2.0 * delta)
-	map.fly(global_transform.basis * move * h * speed * delta, delta)
+	# (and the host's own move of the drone, the headset's Head Moves Drone, as the flown drone takes it)
+	var shift := Vector3(extra.get("shift_x", 0.0), extra.get("shift_y", 0.0), extra.get("shift_z", 0.0))
+	map.fly(global_transform.basis * move * h * speed * delta + shift, delta)

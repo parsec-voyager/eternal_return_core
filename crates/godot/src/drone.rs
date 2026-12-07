@@ -33,6 +33,9 @@ pub struct Drone {
     /// The scene's Clip Start (drone meters) as last flown, or as the drone was made: lens clip's rest without the
     /// host's own (clip_rest())
     scene_clip_start: f64,
+    /// What orbit turns the drone about, while its switch is on with something selected (the selected object's
+    /// origin as the host measures it; world units): the HUD's Orbit Pivot marker
+    pivot: Option<V3>,
 }
 
 impl Default for Drone {
@@ -59,6 +62,7 @@ impl Drone {
             features: Features::new(clip[0] * scale, clip[1] * scale),
             host_clip_start: None,
             scene_clip_start: flight.map_or(clip[0], |f| f.features.default_clip_start),
+            pivot: None,
         }
     }
 
@@ -179,7 +183,27 @@ impl Drone {
             },
             gravity: flight.gravity,
         };
-        self.features.frame(&mut self.pose, &mut self.state, &controls, &settings, dt, world)
+        // The host's own move of the drone this frame ("shift_x", "shift_y", "shift_z" among the overrides: world
+        // units, Godot's axes; the headset's Head Moves Drone, the head's own steps). Before the frame's steps, so
+        // the first of them takes it as it takes the flight's: stop at surface holds a lean through the selected
+        // object's surface as it holds a flight through it, and auto scale shrinks the drone as it nears
+        if let (Some(x), Some(y), Some(z)) = (overrides("shift_x"), overrides("shift_y"), overrides("shift_z"))
+            && [x, y, z].iter().all(|v| v.is_finite())
+        {
+            for (p, d) in self.pose.position.iter_mut().zip([x, -z, y]) {
+                *p += d;
+            }
+        }
+        let frame = self.features.frame(&mut self.pose, &mut self.state, &controls, &settings, dt, world);
+        self.pivot = if controls.orbit > 0.0 { world.measure(self.pose.position).map(|t| t.origin) } else { None };
+        frame
+    }
+
+    /// Where orbit's pivot is from the camera shown (world units, the map's axes; None with orbit off or nothing
+    /// selected): what the HUD marks
+    pub fn pivot_from_camera(&self) -> Option<V3> {
+        let (pivot, c) = (self.pivot?, self.shown().position);
+        Some([pivot[0] - c[0], pivot[1] - c[1], pivot[2] - c[2]])
     }
 
     /// The HUD's readouts as the add-on writes them (its readouts.py), those the scene shows, a line each
@@ -508,7 +532,7 @@ fn factor(log10: f64, unit: &str) -> String {
 /// The HUD's settings for main.gd's hud.gd: its switches, the velocity marker's, and each gimbal axis's (0-3)
 /// deadzone band (the stick positions the deadzone of the control on that axis takes in, low to high, NaN for none:
 /// the add-on's hud.deadzone_band())
-pub fn hud_dictionary(flight: &Flight, features: &crate::map::Features) -> godot::prelude::VarDictionary {
+pub fn hud_dictionary(flight: &Flight, features: &crate::map::Features, drone: &Drone) -> godot::prelude::VarDictionary {
     use godot::prelude::{Array, ToGodot, Variant, Vector2};
     let mut out = godot::prelude::VarDictionary::new();
     let h = flight.hud;
@@ -524,6 +548,14 @@ pub fn hud_dictionary(flight: &Flight, features: &crate::map::Features) -> godot
         bands.push(&Vector2::new(band.0 as f32, band.1 as f32).to_variant());
     }
     out.set("bands", &bands);
+    // Orbit's pivot from the camera (Godot's axes, world units; zero with orbit off or nothing selected): held within
+    // a float32's range, the way to it kept
+    let pivot = drone.pivot_from_camera().map_or(godot::prelude::Vector3::ZERO, |v| {
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let k = if length > 1e30 { 1e30 / length } else { 1.0 };
+        godot_axes([k * v[0], k * v[1], k * v[2]])
+    });
+    out.set("pivot", pivot);
     out
 }
 

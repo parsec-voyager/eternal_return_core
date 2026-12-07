@@ -550,7 +550,7 @@ impl ErSurfaceMap {
     /// The HUD's settings (drone::hud_dictionary())
     #[func]
     fn hud(&self) -> VarDictionary {
-        self.live.flight.as_ref().map(|f| drone::hud_dictionary(f, &f.features)).unwrap_or_default()
+        self.live.flight.as_ref().map(|f| drone::hud_dictionary(f, &f.features, &self.drone)).unwrap_or_default()
     }
 
     /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the map's surface below (Horizon's Mesh)

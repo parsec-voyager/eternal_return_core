@@ -164,6 +164,7 @@ func _ready() -> void:
 	hud.readouts_shown = ui.app("readouts")
 	for part in hud.horizon_parts:
 		hud.horizon_parts[part] = ui.app("horizon_" + part)
+	hud.pivot_shown = ui.app("orbit_pivot")
 	# The headset, if OpenXR started (project setting xr/openxr/enabled, on for Android: the Quest)
 	var openxr := XRServer.find_interface("OpenXR")
 	if openxr != null and openxr.is_initialized():
@@ -216,7 +217,7 @@ func show_text(shown: bool) -> void:
 ## One of Godot's own settings changed in the panel (or another map flown, for those kept by map: the HUD's)
 func app_changed(id: String, value: Variant) -> void:
 	# (the first map's, attached before the HUD is made: _ready() reads them once it is)
-	if (hud == null and id in ["readouts", "fps", "horizon_line", "horizon_dots", "horizon_rings"]) or (readout == null and id == "text"):
+	if (hud == null and id in ["readouts", "fps", "horizon_line", "horizon_dots", "horizon_rings", "orbit_pivot"]) or (readout == null and id == "text"):
 		return
 	match id:
 		"text":
@@ -227,6 +228,8 @@ func app_changed(id: String, value: Variant) -> void:
 				show_text(ui.app("text"))
 		"horizon_line", "horizon_dots", "horizon_rings":
 			hud.horizon_parts[id.trim_prefix("horizon_")] = value
+		"orbit_pivot":
+			hud.pivot_shown = value
 		"clip_start":
 			if map != null and map.has_method("set_clip_start"):
 				map.set_clip_start(float(value))

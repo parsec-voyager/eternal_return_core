@@ -135,6 +135,9 @@ var horizon_texture: ImageTexture
 var horizon_view: SubViewport
 var horizon_drawn := {}
 var velocity_layer: OpenXRCompositionLayerQuad
+## Orbit's pivot's mark (hud.gd's bullseye): a layer of its own, its picture's pixels across
+var pivot_layer: OpenXRCompositionLayerQuad
+const PIVOT_PX := 128
 ## The crosshairs' own layer: its picture's pixels across, and how far past the blades' ends it reaches (of their
 ## length)
 var cross_layer: OpenXRCompositionLayerQuad
@@ -188,6 +191,12 @@ var test_grip := {}
 ## a test's controls in place of the controllers' (by quest_inputs()' names, and "menu": tests/xr_panel_list.gd)
 var panel_was := {}
 var test_inputs := {}
+## Head Moves Drone: whether it's on as of the last frame, where the head was then (the origin's space, room meters),
+## the most it moves in a frame, and a test's head in place of the headset's (tests/xr_follow.gd)
+var following := false
+var follow_at := Vector3.ZERO
+const FOLLOW_MOST := 0.5
+var test_follow = null
 ## A test's stand-in controller counts as in use (tests/xr_panel.gd: it has no tracker and doesn't move)
 var test_tracked := false
 ## Each controller's place when it last moved, and when it was last in use (ms): moved HAND_MOVED m or turned
@@ -272,6 +281,24 @@ func start(owner_main) -> void:
 	velocity_layer.sort_order = 2
 	velocity_layer.visible = false
 	origin.add_child(velocity_layer)
+	# Orbit's pivot's mark: a layer of its own, out the way the pivot is
+	var pivot_view := viewport(Vector2i(PIVOT_PX, PIVOT_PX))
+	pivot_view.msaa_2d = Viewport.MSAA_8X
+	pivot_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var bullseye := Control.new()
+	bullseye.size = Vector2(pivot_view.size)
+	bullseye.draw.connect(func() -> void:
+		for ring in HUD.PIVOT_RINGS:
+			bullseye.draw_circle(bullseye.size / 2.0, 0.48 * PIVOT_PX * float(ring[0]), ring[1], true, -1.0, true))
+	pivot_view.add_child(bullseye)
+	pivot_layer = OpenXRCompositionLayerQuad.new()
+	pivot_layer.layer_viewport = pivot_view
+	pivot_layer.quad_size = Vector2.ONE * 2.0 * VELOCITY_LAYER_DISTANCE * tan(HUD.PIVOT_ANGLE / 0.96)
+	pivot_layer.alpha_blend = true
+	pivot_layer.sort_order = 2
+	pivot_layer.visible = false
+	origin.add_child(pivot_layer)
+	XRServer.find_interface("OpenXR").session_visible.connect(func() -> void: draw_once(pivot_view))
 	# The crosshairs: a layer of their own, CROSS_PX across for the few degrees they span, drawn once (in the screen's
 	# layer, SCREEN_PPD a degree, their thin blades were a few soft pixels wide: the user, 7 December 2026, "the
 	# crosshair resolution is a little low")
@@ -410,6 +437,9 @@ func _process(delta: float) -> void:
 		effects = kept_effects
 	elif quest_flies:
 		kept_effects = effects
+	# Head Moves Drone: the head's own move since the last frame given to the drone (follow_head())
+	effects = effects.duplicate()
+	follow_head(effects)
 	main.camera.extra = effects
 	# The panel's Quest controllers table, live
 	inputs["click"] = binds.clicked
@@ -470,6 +500,32 @@ func _process(delta: float) -> void:
 		panel_was.clear()
 	# The click's switch and the next map, by their buttons
 	binds.switches(inputs)
+
+
+## Head Moves Drone (the panel's, the user's of 7 December 2026: "i want an option for the drone position to move as
+## my head moves... id like to be able to lean my head into the selected object, and have auto scale etc. still apply
+## as the drone gets closer"): the head's move since the last frame, room meters in the drone camera's axes, given to
+## the drone as its own move in world units ("shift_x", "shift_y", "shift_z" among the frame's controls:
+## drone.rs's frame() adds it before its steps, so stop at surface and auto scale take it as a flight's), and the
+## origin kept as far behind the drone's camera as the head is off it (place()): the head is the drone's camera. The
+## map stays where it is in the room as before (at one size nothing looks different); what's new is that the drone,
+## its size, its horizon and its readouts are where the head is. Switched on, the drone goes to the head at once (the
+## view as it was). A move over FOLLOW_MOST in a frame is the tracking's, not the head's: left out.
+func follow_head(effects: Dictionary) -> void:
+	var on := bool(main.ui.app("head_moves_drone"))
+	var at: Vector3 = test_follow if test_follow != null else head.transform.origin
+	var moved := Vector3.ZERO
+	if on:
+		moved = at - (follow_at if following else Vector3.ZERO)
+		if following and moved.length() > FOLLOW_MOST:
+			moved = Vector3.ZERO
+		follow_at = at
+	following = on
+	if moved != Vector3.ZERO and main.render_scale > 0.0:
+		var world: Vector3 = main.camera.global_transform.basis.orthonormalized() * moved / main.render_scale
+		effects["shift_x"] = world.x
+		effects["shift_y"] = world.y
+		effects["shift_z"] = world.z
 
 
 ## The Quest controllers this frame, by the names the panel's bindings use: the sticks' axes, the grips and triggers
@@ -661,7 +717,8 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 ## the clamped size's, the HUD and the world the drone's: the HUD swelled and shrank on the zoom map); the clip planes
 ## and the fog's distance at the same scale; the HUD's layers for the frame (the panel's stays where it opened)
 func place() -> void:
-	origin.global_transform = main.camera.global_transform.translated_local(test_head)
+	# (with Head Moves Drone the drone is where the head is: the origin as far behind it as the head is off it)
+	origin.global_transform = main.camera.global_transform.translated_local(test_head - (follow_at if following else Vector3.ZERO))
 	var drone: float = main.map.drone_scale() if main.map.has_method("drone_scale") else 1.0
 	main.render_scale = 1.0 / drone if drone > 0.0 else 1.0
 	main.map.scale = Vector3.ONE * main.render_scale
@@ -835,6 +892,15 @@ func draw_hud() -> void:
 		var side := HUD.horizon_side(up)
 		var world := Basis(side, up, side.cross(up))
 		horizon_layer.transform = Transform3D(to_local * world, Vector3.ZERO)
+	# Orbit's pivot, while orbit is on with something selected: out the way it is from the eyes (the map's "pivot" is
+	# from the drone's camera, world units)
+	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
+	show_layer(pivot_layer, main.hud.pivot_shown and pivot != Vector3.ZERO and (pivot - eyes).length() > 0.0)
+	if pivot_layer.visible:
+		var way := (to_local * (pivot - eyes)).normalized()
+		var over := Vector3.UP - way * way.y
+		over = over.normalized() if over.length() > 1e-6 else Vector3.BACK
+		pivot_layer.transform = Transform3D(Basis(over.cross(-way), over, -way), way * VELOCITY_LAYER_DISTANCE)
 	var velocity: Vector3 = main.map.velocity() if not settings.is_empty() else Vector3.ZERO
 	velocity_layer.visible = settings.get("velocity", false) and velocity.length() > HUD.MIN_SPEED
 	if velocity_layer.visible:

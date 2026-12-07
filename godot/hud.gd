@@ -17,6 +17,8 @@ var readouts_shown := true
 var show_fps := true
 ## The horizon's parts shown (the panel's Horizon Line, Up and Down Dots, 45° Rings: main.gd)
 var horizon_parts := {"line": true, "dots": true, "rings": true}
+## Whether orbit's pivot is marked while orbit is on (the panel's Orbit Pivot)
+var pivot_shown := true
 
 # The add-on's sizes, in HUD units (hud.py, horizon.py, velocity.py)
 const SHAPE_DEPTH := 0.1008
@@ -54,6 +56,10 @@ const DOT_SECTORS := 4
 const STRIPE_LIGHT := Color(0.95, 0.95, 0.95)
 const STRIPE_DARK := Color(0.05, 0.05, 0.05)
 const DOT_ANGLE := 0.5 * DOT_RADIUS / DOT_DEPTH
+## Orbit's pivot's mark: a bullseye, its rings out from the middle light, dark, light (the horizon's dots are
+## quartered), each this share of PIVOT_ANGLE across; a little bigger than a dot
+const PIVOT_ANGLE := 1.3 * DOT_ANGLE
+const PIVOT_RINGS := [[1.0, STRIPE_LIGHT], [0.68, STRIPE_DARK], [0.34, STRIPE_LIGHT]]
 const VELOCITY_DEPTH := 0.1032
 const VELOCITY_RADIUS := 0.0035
 const TICK_LENGTH := 0.0035
@@ -213,6 +219,25 @@ func horizon(down_world: Vector3) -> Array:
 	return [curves, dots]
 
 
+## Orbit's pivot's mark toward pole (the HUD's space, a unit vector): its disks, the widest first, each its points
+## and its color; none with the pivot behind the view
+func pivot_marker(pole: Vector3) -> Array:
+	if pole.z <= MIN_VIEW_Z:
+		return []
+	var across := pole.cross(Vector3.RIGHT if absf(pole.x) < 0.9 else Vector3.UP).normalized()
+	var across_too := pole.cross(across)
+	var disks := []
+	for ring in PIVOT_RINGS:
+		var angle: float = PIVOT_ANGLE * float(ring[0])
+		var disk := PackedVector3Array()
+		for i in range(32):
+			var turn := TAU * i / 32.0
+			var direction: Vector3 = cos(angle) * pole + sin(angle) * (cos(turn) * across + sin(turn) * across_too)
+			disk.append(direction * (DOT_DEPTH / direction.z))
+		disks.append([disk, ring[1]])
+	return disks
+
+
 ## The velocity marker's lines for velocity (the HUD's space) at speed (velocity.lines())
 func velocity_marker(direction: Vector3) -> Array:
 	direction = direction.normalized()
@@ -306,6 +331,11 @@ func _draw() -> void:
 	# The horizon's dots: their sectors, black and white in turn
 	for wedge in dots:
 		fill(wedge[0], wedge[1])
+	# Orbit's pivot, while orbit is on with something selected
+	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
+	if pivot_shown and pivot != Vector3.ZERO:
+		for disk in pivot_marker(in_hud(pivot.normalized())):
+			fill(disk[0], disk[1])
 	for g in gimbals:
 		if not settings["gimbal_values"]:
 			break

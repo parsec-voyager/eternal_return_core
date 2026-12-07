@@ -1769,7 +1769,7 @@ impl ErMandelbrot {
 
     #[func]
     fn hud(&self) -> VarDictionary {
-        self.live.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features)).unwrap_or_default()
+        self.live.flight.as_ref().map(|f| crate::drone::hud_dictionary(f, &f.features, &self.drone)).unwrap_or_default()
     }
 
     /// What the HUD's horizon is level with (Godot's axes; zero while hidden): the point below, else with the floor let
