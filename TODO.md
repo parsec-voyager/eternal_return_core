@@ -76,11 +76,14 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   (levels 0.06% apart are told apart to some 600 drone meters there)? If the feet still show: frames drawn from
   their ground up from outside too, which is exact; a floor of one layer (the design painted in the surface's
   shader) is the experiment offered beyond that.
-- [ ] A third whole level of frames (and beyond). Two of the coarsest levels stand all over the shape now (Whole
-  Frame Levels, 7 December: no cost in the headset). A third holds 72 at a map's start, 45,000 pieces, but in a
-  dive it is over Most Pieces by itself and the finer levels round the drone reach next to nothing. To have it:
-  the whole levels kept out of that budget, and their far pieces drawn cheaper (some 85 triangles a piece now),
-  measured with tests/xr_whole.gd. The user's aim: "the scaling visuals to look no different than if these crazy
+- [ ] Whole levels of frames at no cost, and a third. Two of the coarsest levels stand all over the shape now
+  (Whole Frame Levels, 7 December; the second outside Most Pieces, or it starved the levels round the drone). In
+  the headset that is free on the strapwork torus (70.8 frames a second in its dive for 71.1) and costs the
+  smooth knot's dive 6 (58.1 for 64.5); a third level holds 72 at a map's start, 45,000 pieces, and isn't tried
+  in a dive outside the budget. To have them for nothing: far pieces drawn much cheaper (a box for a beam, a
+  square post: some 85 triangles a piece now), and a whole level's pieces' levels of detail chosen again as the
+  drone moves (they're chosen once, about where it was when the level was built: the coarsest level's too).
+  Measured with tests/xr_whole.gd. The user's aim: "the scaling visuals to look no different than if these crazy
   geometries existed in real life", without costing significant frames.
 - [ ] The headset's display going from 72 to 90 Hz by itself. Seen in tests on 7 December: lying on a table, its
   controllers asleep, the headset raises the rate some 35 seconds after a launch, as it changes how it tracks
