@@ -70,6 +70,12 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
 
 Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 frames a second).
 
+- [ ] The headset's display going from 72 to 90 Hz by itself. Seen in tests on 7 December: lying on a table, its
+  controllers asleep, the headset raises the rate some 35 seconds after a launch, as it changes how it tracks
+  input; the app then runs at exactly 45 frames a second, and asked for 72 again the headset stays at 90. Not
+  known to happen on a head, flying by radio: the log now says a change of rate (`xr: the display's refresh rate
+  is ... now`), so the next flights' logs tell. If it does: find what holds 72 (the input mode, a hand tracking
+  setting), or make 90 reachable.
 - [ ] View Reach on a smooth map: its ticks over 50 ms found and fixed.
 - [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
   Sierpinski sphere from 67 to 72 frames a second.
