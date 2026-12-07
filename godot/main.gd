@@ -208,8 +208,9 @@ func _ready() -> void:
 ## The top left's text shown or hidden (the panel's Engine Stats, F1: the map, the controller, the engine's numbers;
 ## the readouts at the bottom right are the panel's Readouts)
 func show_text(shown: bool) -> void:
-	text_shown = shown
-	readout.visible = shown
+	# (with the readouts: the panel's Readouts off hides them all, the user's, 7 December 2026)
+	text_shown = shown and bool(ui.app("readouts"))
+	readout.visible = text_shown
 
 
 ## One of Godot's own settings changed in the panel (or another map flown, for those kept by map: the HUD's)
@@ -222,6 +223,8 @@ func app_changed(id: String, value: Variant) -> void:
 			show_text(value)
 		"readouts":
 			hud.readouts_shown = value
+			if readout != null:
+				show_text(ui.app("text"))
 		"horizon_line", "horizon_dots", "horizon_rings":
 			hud.horizon_parts[id.trim_prefix("horizon_")] = value
 		"clip_start":
@@ -435,7 +438,7 @@ func toggle_panel() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F1:
-		ui.change("app", "text", not text_shown)
+		ui.change("app", "text", not bool(ui.app("text")))
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_N and not maps.is_empty():
 		load_map(maps[(maps.find(map_path) + 1) % maps.size()])
 

@@ -112,6 +112,17 @@ func run() -> void:
 		and setting(ui, "control_settings", "horizon_mesh") == own_mesh
 		and not ui.profile["maps"].get(name, {}).has("app") and not ui.profile["maps"].get(name, {}).has("drone_hud"))
 	ui.profile["settings"].erase("drone_hud")
+	# Readouts off hides the Engine Stats too (the top left's lines), and its switch is greyed; on again, they're back
+	check("the Engine Stats shown", main.readout.visible and main.text_shown)
+	ui.change("app", "readouts", false)
+	check("Readouts off: the Engine Stats hidden too, their switch greyed", not main.readout.visible and not main.text_shown
+		and row_of(ui, "app", "text").modulate.a < 1.0)
+	ui.change("app", "readouts", true)
+	check("Readouts on again: back", main.readout.visible and row_of(ui, "app", "text").modulate.a == 1.0)
+	ui.change("app", "text", false)
+	check("the Engine Stats off by their own switch, the readouts on", not main.readout.visible and main.hud.readouts_shown)
+	ui.map_defaults(page_named(ui, "HUD"))
+	check("Map Defaults: shown again", main.readout.visible)
 
 	# Flown again: the map's own changed back behind the panel's back, then attached as a map is
 	main.map.set_setting("control_settings", "loop_factor", JSON.stringify(own_factor))

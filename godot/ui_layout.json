@@ -409,7 +409,7 @@
       {"group": "drone_hud", "id": "speed", "scope": "map", "under": "app.readouts"},
       {"group": "drone_hud", "id": "scale", "scope": "map", "under": "app.readouts"},
       {"group": "drone_hud", "id": "scale_speed", "scope": "map", "under": "app.readouts"},
-      {"group": "app", "id": "text", "scope": "map"}
+      {"group": "app", "id": "text", "scope": "map", "under": "app.readouts"}
      ]
     }
    ]
@@ -493,8 +493,8 @@
   }
  ],
  "app": [
-  {"id": "text", "kind": "bool", "name": "Engine Stats", "description": "The lines at the top left: the map's name, the controller connected, and the engine's own numbers (how deep the drone is, the levels and frames drawn, how long its work takes). F1 shows and hides them too", "default": true},
-  {"id": "readouts", "kind": "bool", "name": "Readouts", "description": "The HUD's readouts at the bottom right: the frame rate and the Altitude, Speed, Scale and Scale Speed turned on below", "default": true},
+  {"id": "text", "kind": "bool", "name": "Engine Stats", "description": "The lines at the top left: the map's name, the controller connected, and the engine's own numbers (how deep the drone is, the levels and frames drawn, how long its work takes). F1 shows and hides them too. Hidden with the readouts, when Readouts is off", "default": true},
+  {"id": "readouts", "kind": "bool", "name": "Readouts", "description": "The HUD's readouts: at the bottom right the frame rate and the Altitude, Speed, Scale and Scale Speed turned on below, and at the top left the Engine Stats. Off hides them all", "default": true},
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
   {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},
   {"id": "fly_with", "kind": "enum", "name": "Fly With", "description": "What flies the drone: a radio (each control an axis of it: its sections below, kept for that radio), a gamepad (its sticks, triggers and buttons bound as below), or in the headset the Quest controllers. In the headset the left controller's menu button opens this panel whichever flies", "default": "joypad", "headset_default": "quest", "headset_items": ["quest"], "items": [["quest", "Quest controllers"], ["joypad", "A radio"], ["gamepad", "A gamepad"]]},
