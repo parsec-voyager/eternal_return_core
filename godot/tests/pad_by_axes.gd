@@ -171,22 +171,22 @@ func run() -> void:
 		choice.item_selected.emit(was)
 	else:
 		check("a choice on this tab to try", false)
-	# A number: the d-pad's left and right leave it as it is and go to the tab after and back; A on it opens the pad
-	# to type it; B leaves it
+	# A number: the d-pad's left leaves it as it is and goes to the panels' list, right comes back to it; A on it
+	# opens the pad to type it; B leaves it
 	if slider != null:
 		ui.nav_to(slider)
 		var number: String = slider.text
 		var tab: int = ui.current_tab()
-		await tap(JOY_BUTTON_DPAD_RIGHT)
-		check("the d-pad right on a number: the next tab, the number as it was", ui.current_tab() == posmod(tab + 1, ui.tab_buttons.size()) and slider.text == number,
-			[tab, ui.current_tab(), number, slider.text])
 		await tap(JOY_BUTTON_DPAD_LEFT)
-		check("left: the tab it came from", ui.current_tab() == tab, [tab, ui.current_tab()])
+		check("the d-pad left on a number: the panels' list, the number as it was", view.gui_get_focus_owner() == ui.tab_buttons[tab] and ui.current_tab() == tab and slider.text == number,
+			[tab, ui.current_tab(), number, slider.text, view.gui_get_focus_owner()])
+		await tap(JOY_BUTTON_DPAD_RIGHT)
+		check("right: back on the number", view.gui_get_focus_owner() == slider and ui.current_tab() == tab, [tab, ui.current_tab(), view.gui_get_focus_owner()])
 		press(JOY_BUTTON_DPAD_RIGHT, true)
 		await wait(1.2)
 		press(JOY_BUTTON_DPAD_RIGHT, false)
 		await wait(0.2)
-		check("right held: one tab on, no more", ui.current_tab() == posmod(tab + 1, ui.tab_buttons.size()), [tab, ui.current_tab()])
+		check("right held on it: no further, the same panel", ui.current_tab() == tab, [tab, ui.current_tab()])
 		ui.go_to_tab(tab, false, false)
 		ui.nav_to(slider)
 		await wait(0.2)
@@ -217,27 +217,48 @@ func run() -> void:
 		check("down from it: the next number", next != reached and next is LineEdit, next)
 	ui.go_to_tab(0, false, false)
 	await wait(0.3)
-	# From every tab's first setting, and a few down: left to the tab before, right to the one after (the Maps' cards
-	# apart: beside one is another)
+	# From every panel's first setting, and a few down: left goes to the panels' list (or to the thing beside it in
+	# its row), on the panel shown, and right from there comes back; down the list from the top shows every panel
 	var stuck := []
 	for tab_at in range(ui.tab_buttons.size()):
-		if ui.tab_buttons[tab_at].text == "Maps":
-			continue
 		for steps in [0, 2, 5]:
-			for way in ["left", "right"]:
-				ui.go_to_tab(tab_at, false, false)
+			ui.go_to_tab(tab_at, false, false)
+			await get_tree().process_frame
+			for _k in range(steps):
+				ui.nav("down")
+			var from: Control = view.gui_get_focus_owner()
+			var lefts := 0
+			while view.gui_get_focus_owner() != ui.tab_buttons[tab_at] and lefts < 6:
+				ui.nav("left")
+				lefts += 1
 				await get_tree().process_frame
-				for _k in range(steps):
-					ui.nav("down")
-				var from: Control = view.gui_get_focus_owner()
-				ui.nav(way)
-				await get_tree().process_frame
-				var to: Control = view.gui_get_focus_owner()
-				# (to the thing beside it in its row if there is one: it must have gone somewhere)
-				var beside: bool = ui.current_tab() == tab_at and to != from and to != null and to.is_visible_in_tree()
-				if not beside and ui.current_tab() != posmod(tab_at + (-1 if way == "left" else 1), ui.tab_buttons.size()):
-					stuck.append("%s, %d down, %s" % [ui.tab_buttons[tab_at].text, steps, way])
-	check("left and right from the settings of every tab: the tab before and after", stuck.is_empty(), stuck)
+			if view.gui_get_focus_owner() != ui.tab_buttons[tab_at] or ui.current_tab() != tab_at:
+				stuck.append("%s, %d down: left didn't reach the list" % [ui.tab_buttons[tab_at].text, steps])
+				continue
+			ui.nav("right")
+			await get_tree().process_frame
+			var to: Control = view.gui_get_focus_owner()
+			if to == null or not ui.pages[tab_at].is_ancestor_of(to) or (lefts == 1 and to != from):
+				stuck.append("%s, %d down: right didn't come back" % [ui.tab_buttons[tab_at].text, steps])
+	check("left from the settings of every panel: the list; right: back", stuck.is_empty(), stuck)
+	ui.go_to_tab(0, false, false)
+	await get_tree().process_frame
+	ui.nav("left")
+	var shown := []
+	for k in range(1, ui.tab_buttons.size()):
+		ui.nav("down")
+		await get_tree().process_frame
+		if ui.current_tab() != k or view.gui_get_focus_owner() != ui.tab_buttons[k]:
+			shown.append(k)
+	ui.nav("down")
+	check("down the list: every panel in turn, shown as it's come to, and no further than the last", shown.is_empty() and ui.current_tab() == ui.tab_buttons.size() - 1, shown)
+	# The shoulder buttons: the panel before and after, from anywhere, round from the last to the first
+	await tap(JOY_BUTTON_RIGHT_SHOULDER)
+	check("the right shoulder button from the last panel: round to the first, on a setting of it", ui.current_tab() == 0 and ui.pages[0].is_ancestor_of(view.gui_get_focus_owner()), [ui.current_tab(), view.gui_get_focus_owner()])
+	await tap(JOY_BUTTON_RIGHT_SHOULDER)
+	await tap(JOY_BUTTON_LEFT_SHOULDER)
+	await tap(JOY_BUTTON_LEFT_SHOULDER)
+	check("right once and left twice: the last panel again", ui.current_tab() == ui.tab_buttons.size() - 1, ui.current_tab())
 	ui.go_to_tab(0, false, false)
 	await wait(0.3)
 	# Paused (the panel's Pause): the pad still moves through the panel

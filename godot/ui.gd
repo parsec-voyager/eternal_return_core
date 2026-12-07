@@ -10,7 +10,8 @@ extends CanvasLayer
 ## that map (scope map: under "maps", by the map's name; a tab's Map Defaults goes back to the map's own); a controller's
 ## axes and how they're read, for that controller (scope device: under "devices", by its name, applied whenever it's
 ## the one connected); and Godot's own (the app group: app_changed tells main.gd). The Controller tab's instruments:
-## the axes live, Assign (move the stick to give a control its axis), each rate's curve with the stick on it. The Maps
+## the axes live, Assign (move the stick to give a control its axis), each rate's curve with the stick on it. The tabs
+## are a list down the panel's left side, the open one beside it (the user's, 7 December 2026). The Maps
 ## tab: every map with its picture (taken of its view: user://<profile>_thumbnails/), to fly; back to the start.
 
 const Args := preload("res://args.gd")
@@ -34,6 +35,10 @@ var profile_path := "user://profile.json"
 const UNIT_HEIGHT := 1000.0
 const WIDTH := 420.0
 const MARGIN := 14.0
+## The list of the panels down its left side (HUD, Flight, Maps, ...): how wide, the gap to the open panel included.
+## The whole panel is WIDTH and this across (FULL): the open panel is as wide as it was with its tabs in a row on top
+const LIST := 126.0
+const FULL := WIDTH + LIST
 const SLIDE_TIME := 0.18
 ## The glass: its tint, its edge, the text's colors
 const GLASS := Color(0.05, 0.06, 0.11, 0.84)
@@ -164,6 +169,10 @@ const SAVE_AFTER := 0.5
 var panel: PanelContainer
 var pages: Array[Control] = []
 var tab_buttons: Array[Button] = []
+## The list the tabs' buttons are in, down the panel's left side, and the setting a controller was last on in each
+## panel (page -> the setting: where it comes back to from the list)
+var tab_list: VBoxContainer
+var tab_left := {}
 var pause_button: Button
 var message: Label
 var units := 1.0
@@ -474,7 +483,7 @@ func set_open(open: bool, by_controller := false) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		refresh()
 		panel.visible = true
-		tween.tween_property(panel, "position:x", view.x - WIDTH - MARGIN, SLIDE_TIME)
+		tween.tween_property(panel, "position:x", view.x - FULL - MARGIN, SLIDE_TIME)
 		if by_controller:
 			var first := first_focus(pages[current_tab()])
 			if first != null:
@@ -498,12 +507,12 @@ func place() -> void:
 	scale = Vector2(units, units)
 	var view := get_viewport().get_visible_rect().size / units
 	panel.size = panel_size()
-	panel.position = Vector2(view.x - WIDTH - MARGIN if is_open else view.x + MARGIN, MARGIN)
+	panel.position = Vector2(view.x - FULL - MARGIN if is_open else view.x + MARGIN, MARGIN)
 
 
-## The panel's size: WIDTH wide, the window's height less its margins
+## The panel's size: FULL wide, the window's height less its margins
 func panel_size() -> Vector2:
-	return Vector2(WIDTH, get_viewport().get_visible_rect().size.y / units - 2.0 * MARGIN)
+	return Vector2(FULL, get_viewport().get_visible_rect().size.y / units - 2.0 * MARGIN)
 
 
 func current_tab() -> int:
@@ -546,12 +555,15 @@ var page_scroll: ScrollContainer
 
 ## The panel worked by a controller that flies (gamepad.gd: a gamepad's d-pad or left stick and buttons, a radio's
 ## two sticks and its click; on the screen and in the headset, where the panel's viewport gets no controller events of
-## its own). The sticks only move, and change nothing: "up" and "down" go to the nearest thing that way, whatever it
-## is (a setting, a map's card, a tab, Pause, the X: nothing is out of reach); "left" and "right" to the thing beside
-## it in its row where there is one (a map's card, a tab's button), else to the tab before or after. "press" does
-## what the thing is for: a switch flipped, a button pressed, a tab shown, a choice's list opened, a number's pad
-## opened (the number pad's keys are moved between and pressed the same way while it's open). "tab_prev" and "tab_next" go to the tab before or after. What it's on is marked
-## (nav_mark) and scrolled into view. repeat: a held stick's further steps (a press isn't one).
+## its own). The sticks only move, and change nothing. The panels' list is down the left side and the open panel
+## beside it: "left" from the open panel goes to the list (onto the panel it is), "right" from the list back into the
+## panel, to the setting it left; within the panel left and right go to the thing beside it in its row where there is
+## one (a map's card, a vector's next number). "up" and "down" go to the nearest thing that way: in the list the
+## panel above or below, shown as it's come to; in the open panel a setting, a map's card, Pause, the X. "press" does
+## what the thing is for: a switch flipped, a button pressed, a choice's list opened, a number's pad opened (the
+## number pad's keys are moved between and pressed the same way while it's open); on the list, into its panel.
+## "tab_prev" and "tab_next" go to the panel before or after from anywhere. What it's on is marked (nav_mark) and
+## scrolled into view. repeat: a held stick's further steps (a press isn't one).
 func nav(action: String, repeat := false) -> void:
 	if not is_open:
 		return
@@ -589,28 +601,44 @@ func nav(action: String, repeat := false) -> void:
 	if at == null or not at.is_visible_in_tree() or not within.is_ancestor_of(at):
 		nav_to(pad_keys.get("5") if pad.visible else first_setting(pages[current_tab()]))
 		return
+	# On the panels' list: up and down to the panel above or below, shown as it's come to; right, or a press, into it
+	# (to the setting it was left from, if it still shows)
+	if within == panel and tab_list.is_ancestor_of(at):
+		if action in ["up", "down"]:
+			var to := nav_neighbor(at, action, tab_list)
+			if to != null:
+				nav_to(to)
+				(to as Button).button_pressed = true
+		elif action == "right" or (action == "press" and not repeat):
+			var page := pages[current_tab()]
+			var back: Control = tab_left.get(page)
+			nav_to(back if is_instance_valid(back) and back.is_visible_in_tree() else first_setting(page))
+		return
 	if action == "press":
 		if not repeat:
 			nav_press(at)
 		return
+	# (the list is another column: nothing in the open panel, or over it, is beside or under one of its buttons)
+	var apart: Control = tab_list if within == panel else null
 	if action in ["left", "right"]:
 		# Left and right change nothing: to the thing beside it in its row where there is one (a map's card, a
-		# vector's next number, the pad's keys), else to the tab before or after, one a push (not while it's held)
-		var beside := nav_neighbor(at, action, within)
+		# vector's next number, the pad's keys); with none, left from the open panel is the list, on the panel shown
+		var beside := nav_neighbor(at, action, within, apart)
 		if beside != null:
 			nav_to(beside)
-		elif within == panel and not repeat:
-			go_to_tab(current_tab() + (-1 if action == "left" else 1), true, false)
+		elif within == panel and action == "left" and page_scroll.is_ancestor_of(at):
+			tab_left[pages[current_tab()]] = at
+			nav_to(tab_buttons[current_tab()])
 		return
-	nav_to(nav_neighbor(at, action, within))
+	nav_to(nav_neighbor(at, action, within, apart))
 
 
 ## The nearest thing a controller can be on (what takes the keyboard's focus, shown) from at, one way, within a part
 ## of the panel: up or down, the nearest whose top is under at's middle (or bottom over it), one in line with it before
 ## one aside; left or right, the nearest beside it in its own row, none if the row ends there. By the things' places
 ## whether scrolled into view or not (Godot's own neighbor search stops at what a scroller shows: three settings
-## down a tab, there was no further)
-func nav_neighbor(at: Control, action: String, within: Control) -> Control:
+## down a tab, there was no further). Nothing of apart's is looked at (the panels' list, from the open panel).
+func nav_neighbor(at: Control, action: String, within: Control, apart: Control = null) -> Control:
 	var from := at.get_global_rect()
 	var middle := from.get_center()
 	var best: Control = null
@@ -623,7 +651,7 @@ func nav_neighbor(at: Control, action: String, within: Control) -> Control:
 		# of its inner parts, shut, with places of its own that read as left of everything near the panel's top:
 		# left went nowhere there)
 		for child in node.get_children(true):
-			if child is CanvasItem and (child as CanvasItem).visible:
+			if child is CanvasItem and (child as CanvasItem).visible and child != apart:
 				stack.append(child)
 		var control := node as Control
 		if control == null or control == at or control.focus_mode != Control.FOCUS_ALL or not control.is_visible_in_tree():
@@ -800,17 +828,23 @@ func build() -> void:
 	shut.tooltip_text = "Close the panel"
 	shut.pressed.connect(func() -> void: shut_wanted.emit())
 	head.add_child(shut)
-	# The tabs, each in its own accent color
-	var bar := HFlowContainer.new()
-	bar.add_theme_constant_override("h_separation", 6)
-	bar.add_theme_constant_override("v_separation", 6)
-	column.add_child(bar)
+	# The panels' list down the left, each in its own accent color, and the open one beside it
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 12)
+	column.add_child(body)
+	var bar := VBoxContainer.new()
+	bar.custom_minimum_size.x = LIST - 12.0
+	bar.add_theme_constant_override("separation", 6)
+	body.add_child(bar)
+	tab_list = bar
 	var group := ButtonGroup.new()
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	page_scroll = scroll
-	column.add_child(scroll)
+	body.add_child(scroll)
 	var stack := VBoxContainer.new()
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(stack)
@@ -819,6 +853,7 @@ func build() -> void:
 		var button := pill(tab["name"], accent)
 		button.toggle_mode = true
 		button.button_group = group
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		bar.add_child(button)
 		tab_buttons.append(button)
 		var page := build_page(tab, accent)
@@ -833,7 +868,7 @@ func build() -> void:
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(message)
 	var hint := Label.new()
-	hint.text = "Tab or the menu button: open and close    Shoulder buttons: tabs    Hover a setting for what it does"
+	hint.text = "Tab or the menu button: open and close    Left and right: between the list and the open panel    Hover a setting for what it does"
 	hint.add_theme_color_override("font_color", DIM)
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

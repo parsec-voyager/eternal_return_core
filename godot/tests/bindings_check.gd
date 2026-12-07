@@ -158,33 +158,40 @@ func run() -> void:
 	main.gamepad.test_sticks = [0.0, 0.05, 0.0, 0.0]
 	await frames(3)
 	check("a stick inside its deadzone: nothing", main.ui.nav_held == Vector2i.ZERO, main.ui.nav_held)
-	# Up to the tabs' row: left and right move along it, the click shows the tab it's on
-	for _k in range(12):
-		main.gamepad.test_sticks = [0.0, 0.3, 0.0, 0.0]
-		await frames(2)
-		main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
-		await frames(2)
-		if (radio_view.gui_get_focus_owner() is Button and main.ui.tab_buttons.has(radio_view.gui_get_focus_owner())):
-			break
-	check("up from the settings: the tabs' row", (radio_view.gui_get_focus_owner() is Button and main.ui.tab_buttons.has(radio_view.gui_get_focus_owner())), radio_view.gui_get_focus_owner())
+	# The panels' list, down the panel's left side: a stick left from a setting goes to it, on the panel shown; down
+	# it, the panel below, shown as it's come to; right (or the click) back into the open panel
 	var radio_tab: int = main.ui.current_tab()
-	var on_tab: int = main.ui.tab_buttons.find(radio_view.gui_get_focus_owner())
+	var left_from: Control = radio_view.gui_get_focus_owner()
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, -0.3]
+	await frames(3)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	check("a stick left from a setting: the panels' list, on the panel shown", radio_view.gui_get_focus_owner() == main.ui.tab_buttons[radio_tab] and main.ui.current_tab() == radio_tab, [radio_tab, radio_view.gui_get_focus_owner()])
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.3]
 	await frames(3)
 	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
 	await frames(3)
-	var next_tab: int = main.ui.tab_buttons.find(radio_view.gui_get_focus_owner())
-	check("on the tabs' row, a stick right: the tab beside it, not yet shown", next_tab == on_tab + 1 and main.ui.current_tab() == radio_tab, [on_tab, next_tab, main.ui.current_tab()])
+	check("right from the list: back on the setting it left", radio_view.gui_get_focus_owner() == left_from, [left_from, radio_view.gui_get_focus_owner()])
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, -0.3]
+	await frames(3)
+	# (down the list, or up it from its last panel)
+	var step := 1 if radio_tab < main.ui.tab_buttons.size() - 1 else -1
+	main.gamepad.test_sticks = [0.0, -0.3 * step, 0.0, 0.0]
+	await frames(3)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	var next_tab: int = radio_tab + step
+	check("on the list, a stick down (up, from the last): the panel beside it there, shown", radio_view.gui_get_focus_owner() == main.ui.tab_buttons[next_tab] and main.ui.current_tab() == next_tab, [next_tab, main.ui.current_tab(), radio_view.gui_get_focus_owner()])
+	main.gamepad.test_sticks = [-0.3, 0.0, 0.0, 0.0]
+	await frames(3)
+	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
+	await frames(3)
+	check("the other stick left on the list: nothing further", radio_view.gui_get_focus_owner() == main.ui.tab_buttons[next_tab], radio_view.gui_get_focus_owner())
 	main.gamepad.test_click = true
 	await frames(3)
 	main.gamepad.test_click = false
 	await frames(3)
-	check("the click: that tab shown", main.ui.current_tab() == next_tab, [next_tab, main.ui.current_tab()])
-	main.gamepad.test_sticks = [0.0, -0.3, 0.0, 0.0]
-	await frames(3)
-	main.gamepad.test_sticks = [0.0, 0.0, 0.0, 0.0]
-	await frames(3)
-	check("down from the tabs' row: into that tab", main.ui.pages[main.ui.current_tab()].is_ancestor_of(radio_view.gui_get_focus_owner()), radio_view.gui_get_focus_owner())
+	check("the click on the list: into that panel", main.ui.current_tab() == next_tab and main.ui.pages[next_tab].is_ancestor_of(radio_view.gui_get_focus_owner()), [next_tab, main.ui.current_tab(), radio_view.gui_get_focus_owner()])
 	# A switch: the sticks' left and right leave it as it is, the click flips it
 	var switch: BaseButton = null
 	var stack: Array = [main.ui.pages[main.ui.current_tab()]]

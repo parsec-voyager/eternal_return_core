@@ -84,10 +84,10 @@ const ATTRIBUTION_WIDTH := 70.0
 const VALUE_DEG := 2.4
 const VALUE_GAP := 0.0032
 ## The settings panel's panel: how far in front of the head (m), how tall (m), its pixels (the panel's own width at a
-## window 1500 tall: ui.gd's WIDTH and MARGIN at 1.5 units, about the headset's own pixels at that size and distance)
+## window 1500 tall: ui.gd's FULL and MARGIN at 1.5 units, about the headset's own pixels at that size and distance)
 const PANEL_DISTANCE := 0.7
 const PANEL_HEIGHT := 0.6
-const PANEL_SIZE := Vector2i(672, 1500)
+const PANEL_SIZE := Vector2i(861, 1500)
 ## The pointer's dot on the panel: its radius and dark edge (the panel's pixels: big enough to see at arm's length, the
 ## user's: 7 was hard to find)
 ## The beam's color and width (meters)

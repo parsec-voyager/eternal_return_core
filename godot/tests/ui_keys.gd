@@ -67,14 +67,8 @@ func run() -> void:
 	check("Esc left the mouse as it was (captured)", Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	await press(KEY_TAB)
 	check("Tab opens it after Esc", ui.is_open)
-	# A gamepad's shoulder buttons: the next tab, the one before (round from the first to the last)
-	var first: int = ui.current_tab()
-	await pad(JOY_BUTTON_RIGHT_SHOULDER)
-	check("the right shoulder button goes to the next tab", ui.current_tab() == (first + 1) % ui.tab_buttons.size())
-	await pad(JOY_BUTTON_LEFT_SHOULDER)
-	await pad(JOY_BUTTON_LEFT_SHOULDER)
-	check("the left one back, round to the last", ui.current_tab() == posmod(first - 1, ui.tab_buttons.size()))
-	check("a widget of that tab focused", ui.pages[ui.current_tab()].is_ancestor_of(get_viewport().gui_get_focus_owner()))
+	# (A gamepad's shoulder buttons, the panel before and after, are the gamepad's own now: gamepad.gd's bindings,
+	# tried by tests/pad_by_axes.gd. Godot's own controller events stop at the panel while a gamepad or radio flies)
 	# Paused (Pause, or Assign waiting for a stick): Tab still closes it, and the flight goes on
 	ui.pause_button.button_pressed = true
 	check("Pause pauses the flight", get_tree().paused)
