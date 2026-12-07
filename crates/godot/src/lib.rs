@@ -86,10 +86,6 @@ const UPLOAD_TICKS: usize = 16;
 /// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
 /// floats are never more than a few clip ends, however big the map is or how deep the drone flies
 const SURFACE_REACH: f64 = 4.0;
-/// Seen from under the surface the floor is drawn this many times further in depth than it is, behind the frames that
-/// stand on its far side as far up as this many times their distance (the headset's depth buffer tells the floor's
-/// layers apart to a kilometer and a half then: it's coarse, tests/xr_depth.gd)
-const UNDER_BACK: f64 = 3.0;
 /// A step of flight stops this share of the surface's distance from where it was built about short of it as it's
 /// drawn (MapAround's crossing()): twice the share its cells may be off the chart's own surface by (the engine's FLAT)
 /// and a half more
@@ -432,6 +428,13 @@ impl ErSurfaceMap {
         let from = self.drone.shown().position;
         let o = [0, 1, 2].map(|a| (from[a] - shown.base[a]) / shown.scale);
         shown.rays.nearest(o, f64::INFINITY).map_or(-1.0, |(near, _)| near * shown.scale)
+    }
+
+    /// How many triangles the map's own surface was last built with (-1 with none built): 0 is a surface that isn't
+    /// there (a test's check: tests/surface_under_design.gd)
+    #[func]
+    fn surface_triangles(&self) -> i64 {
+        self.surface_rays.as_ref().map_or(-1, |shown| shown.rays.triangles() as i64)
     }
 
     /// Whether the camera is under the surface (inside the body), as of the last point below found
@@ -1025,6 +1028,22 @@ impl ErSurfaceMap {
                 _ => self.nearer_wait = NEARER_WAIT,
             }
         }
+        // Whether the camera is under the surface (inside the body): the side of it the point below is seen from, its
+        // height's sign along the chart's normal there. A smooth chart with pieces no split makes regular gives the
+        // point below no normal (the triangle monkey: its height is the distance alone, and the map was never
+        // under: from inside its frames stood whole behind the floor): there by the chart's normal asked for at
+        // that one point, as the frames stand by it.
+        let under = match found.normal {
+            Some(_) => Some(found.height < 0.0),
+            None => {
+                let u = (eternal_return_engine::numbers::quotient(&found.base.0, &world.n) + found.d[0] * eternal_return_engine::numbers::quotient(&IBig::ONE, &world.n)).clamp(0.0, 1.0);
+                let v = (eternal_return_engine::numbers::quotient(&found.base.1, &world.n) + found.d[1] * eternal_return_engine::numbers::quotient(&IBig::ONE, &world.n)).clamp(0.0, 1.0);
+                map.asked(|| chart.normal(found.face, u, v)).ok().map(|normal| {
+                    (0..3).map(|a| (camera[a] / map.rho - found.foot[a]) * normal[a]).sum::<f64>() < 0.0
+                })
+            }
+        };
+        self.under = under.unwrap_or(self.under);
         self.part(0, part);
         self.height = (found.height.abs() * map.rho).max(1e-300);
         if !self.started {
@@ -1175,19 +1194,19 @@ impl ErSurfaceMap {
         self.part(2, part);
         // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top: the
         // finest at its true depth, each coarser one a step further and the map's own surface furthest, behind them
-        // all. Seen from under the surface (the camera inside the body) the whole floor is drawn UNDER_BACK times
-        // further still, its layers in the same order: the 3D frames stand on its far side, and the user wants them
-        // seen whole from inside, standing as they do outside ("an unplanned design piece that i have turned out to
-        // like", 6 December 2026). The floor a step or two back, as it was, cut them off at a tenth of their distance
-        // high, a line that moved up them as the drone came near ("the floor moves as i get closer to it"); at its
-        // true depth only what reaches through it showed ("growing out of the floor").
-        self.under = self.below.as_ref().map_or(self.under, |b| b.height < 0.0);
-        let back = if self.under { UNDER_BACK } else { 0.0 };
+        // all. From under the surface (the camera inside the body) the same: the floor is where it is from both
+        // sides, and of the 3D frames, which stand on its far side, one sees from inside what reaches through it,
+        // their sunk feet. That's the frames' own doing (Frames::set_under(): each piece drawn up to its own ground
+        // and no further), not the floor's depth: the surface as it's drawn is off the chart's own by a share of its
+        // distance, more than a far frame's foot is deep, and every way of hiding the frames behind it moved with
+        // the distance (6 and 7 December 2026: drawn a step or two back it cut them off a tenth of their distance
+        // high, "the floor moves as i get closer to it"; at its true depth their feet were "growing out of the
+        // floor"; far back they stood whole, which isn't what's there).
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
-            push.insert(*d, (1.0 + rank as f64 * map.push_step) * (1.0 + back) - 1.0);
+            push.insert(*d, rank as f64 * map.push_step);
         }
-        let deepest = (1.0 + done.pushed.len() as f64 * map.push_step) * (1.0 + back) - 1.0;
+        let deepest = done.pushed.len() as f64 * map.push_step;
         let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
         for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {
@@ -1309,6 +1328,7 @@ impl ErSurfaceMap {
         }
         // The 3D frames, standing on the floor's surface (not pushed)
         if let (Some(frames_map), Some(frames)) = (map.frames.as_ref(), self.frames.as_mut()) {
+            frames.set_under(self.under);
             let here = frames::Here {
                 on: frames::Lattice::Surface(frames::Surface {
                     map: &map,

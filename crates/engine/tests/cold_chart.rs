@@ -192,3 +192,68 @@ fn a_coarse_level_0_kept_from_the_start_world_builds_deep_down() {
     // (13 when this was written: the faces round the drone's exact trees, fifty levels deep by a corner)
     assert!(asks.get() - before <= 40, "{} asks for the deep build", asks.get() - before);
 }
+
+/// How far the origin is from a triangle
+fn off_triangle(t: [[f64; 3]; 3]) -> f64 {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (ab, ac) = (sub(t[1], t[0]), sub(t[2], t[0]));
+    // (the nearest point's two shares along the sides, by least squares, held to the triangle a few times over)
+    let (mut s, mut u) = (1.0 / 3.0, 1.0 / 3.0);
+    let (aa, bb, cc) = (dot(ab, ab), dot(ab, ac), dot(ac, ac));
+    for _ in 0..200 {
+        let p = [0, 1, 2].map(|k| t[0][k] + s * ab[k] + u * ac[k]);
+        s = ((s - dot(p, ab) / aa.max(1e-300)).max(0.0)).min(1.0 - u);
+        let p = [0, 1, 2].map(|k| t[0][k] + s * ab[k] + u * ac[k]);
+        u = ((u - dot(p, ac) / cc.max(1e-300)).max(0.0)).min(1.0 - s);
+        let _ = bb;
+    }
+    let p = [0, 1, 2].map(|k| t[0][k] + s * ab[k] + u * ac[k]);
+    dot(p, p).sqrt()
+}
+
+/// The map's own surface about a camera 10 units over it, however deep the world (World::face_about() on the smooth
+/// chart): it is there, and as near the camera as the chart's own. Its cells were left out by their corners, and a
+/// smooth face's corners deep down are far under the cube its middle swells into: at 2^24 cells a face and deeper no
+/// cell was left, on any face (the user's smooth maps had no plain floor from some 23 levels down, 7 December 2026).
+#[test]
+fn a_smooth_maps_own_surface_about_the_camera_however_deep() {
+    let map: SubMap = sub_map(NAME);
+    let (made, supplier) = cold(&map.data);
+    let chart = Chart::Smooth(&made);
+    let asks = Cell::new(0);
+    // A face on top of the torus (the highest along its axis, the mesh's z): the tube falls away either side of it,
+    // so its corners all lie under its middle, and along z alone, which is what the cube's sides are tested along
+    // (a face whose normal is between two axes has its corners either side of the cube on both, and was never left
+    // out: the torus's rim, its inner side). The anchor at its middle, the camera 10 units out along the normal
+    let positions: Vec<[f64; 3]> = floats(&map.data["positions"]).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+    let rim = |f: &Value| {
+        let corners: Vec<usize> = f.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
+        corners.iter().map(|&c| positions[c][2]).sum::<f64>() / corners.len() as f64
+    };
+    let faces = map.data["faces"].as_array().unwrap();
+    let face = (0..faces.len()).max_by(|&a, &b| rim(&faces[a]).total_cmp(&rim(&faces[b]))).unwrap();
+    let normal = asked(&made, &supplier, &asks, || chart.normal(face, 0.5, 0.5)).unwrap();
+    let camera = normal.map(|x| 10.0 * x);
+    for levels in [10u32, 20, 24, 28, 33, 36, 45] {
+        let n = IBig::from(2).pow(levels as usize);
+        let half = &n / IBig::from(2);
+        let world = World::new(n, map.rho, face, half.clone(), half);
+        let started = std::time::Instant::now();
+        let mut nearest = f64::INFINITY;
+        let mut count = 0;
+        for f in 0..map.mesh.len() {
+            let cells = asked(&made, &supplier, &asks, || world.face_about(&chart, f, map.mesh.sides(f), camera, 1e5, 2)).unwrap();
+            count += cells.len();
+            for cell in &cells {
+                for k in 1..cell.len() - 1 {
+                    nearest = nearest.min(off_triangle([cell[0], cell[k], cell[k + 1]]));
+                }
+            }
+        }
+        let took = started.elapsed().as_secs_f64();
+        println!("{levels} levels down: {count} cells, the nearest {nearest:.4} units from the camera, {took:.2} s");
+        assert!(count > 0, "{levels} levels down: no surface");
+        assert!((nearest - 10.0).abs() < 0.2, "{levels} levels down: the surface {nearest} units from a camera 10 over it");
+    }
+}

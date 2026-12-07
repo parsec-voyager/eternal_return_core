@@ -253,8 +253,8 @@ impl World {
     /// middle, its sides' middles). A smooth chart's cells that way are thousands, and its exact points too dear for
     /// them (0.4 to 0.6 s a build on the smooth monkey): they're its float points down to FLOAT_BITS, where floats
     /// hold them, and its exact ones, unsplit for their curve, below. A cell wholly past one side of the
-    /// cube is left out (a bilinear cell lies within its corners' hull), so the split follows the camera down a few
-    /// cells a level. Corners are World::offset_at()'s floats, each rounded once (infinite past a float's range: such a
+    /// cube is left out (a bilinear cell lies within its corners' hull; a smooth chart's within its own size of it),
+    /// so the split follows the camera down a few cells a level. Corners are World::offset_at()'s floats, each rounded once (infinite past a float's range: such a
     /// cell is split till its corners are near).
     pub fn face_about(
         &self,
@@ -272,6 +272,7 @@ impl World {
             vec![(IBig::ZERO, IBig::ZERO), (IBig::ONE, IBig::ZERO), (IBig::ONE, IBig::ONE), (IBig::ZERO, IBig::ONE)]
         };
         let kb = IBig::from(k);
+        let smooth = !chart.flat();
         // A smooth chart's float points (mesh units, from the anchor's own, times the world's units a mesh unit)
         let floats = if !chart.flat() && self.n.bit_len() <= FLOAT_BITS {
             let anchor =
@@ -307,9 +308,6 @@ impl World {
         while let Some((cell, m)) = cells.pop() {
             looked += 1;
             let corners = place(&cell.iter().map(|(i, j)| (i, j)).collect::<Vec<_>>(), &m)?;
-            if (0..3).any(|a| corners.iter().all(|c| c[a] > reach) || corners.iter().all(|c| c[a] < -reach)) {
-                continue;
-            }
             let across = (0..3)
                 .map(|a| {
                     let (low, high) =
@@ -317,6 +315,17 @@ impl World {
                     high - low
                 })
                 .fold(0.0, f64::max);
+            // Wholly past one side of the cube: left out. A flat chart's cell lies within its corners' hull. A smooth
+            // chart's swells out of it, by less than its own size (a surface that turns no tighter than an eighth of
+            // the cell across): left out past the cube by that much only. Deep down a face's swell is far more than
+            // the reach (a face of 2^24 units under a camera 6 over it: its corners millions of units under the
+            // cube), and left out by its corners, as it was, the whole surface was: none was built from some 23
+            // levels down on a smooth map (the user's maps, 6 and 7 December 2026: no floor between the design's
+            // lines there, and nothing for a click or a step of flight to meet).
+            let swell = if smooth { across } else { 0.0 };
+            if (0..3).any(|a| corners.iter().all(|c| c[a] > reach + swell) || corners.iter().all(|c| c[a] < -reach - swell)) {
+                continue;
+            }
             // Its cells on the next lattice, k times finer: corner + a e1 + b e2 from the corner k times over
             let at = |c: &Corner| (&c.0 * &kb, &c.1 * &kb);
             let step = |from: &Corner, a: i64, b: i64, e1: &Corner, e2: &Corner| -> Corner {

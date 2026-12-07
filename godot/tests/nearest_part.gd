@@ -18,6 +18,8 @@ const SPREAD := 0.5
 ## drone may shrink in a frame (a step holds it to half the way there: twice a step, two steps a frame at the most)
 const NEAR := 0.4
 const SHRINK := 4.5
+## The share of a dive's frames that may have no drawn surface to ask (a build not yet in after a change of world)
+const UNASKED := 0.1
 
 var main: Node
 var thrusts: Array = [30.0, 100.0]
@@ -111,7 +113,9 @@ func trial(i: int, j: int, thrust: float) -> void:
 			shrank_at = t
 		loops = looped
 		size = map.drone_scale()
-	var ok := least >= NEAR * first and shrank <= SHRINK
+	# (and the surface must be there to ask in all but a few frames: a smooth map's wasn't built at all from some 23
+	# levels down, 7 December 2026, which this let by as "no surface to ask")
+	var ok := least >= NEAR * first and shrank <= SHRINK and unasked <= UNASKED * DIVE * fps
 	failures += 0 if ok else 1
 	print("NEAREST %s %s: from %.2f drone m, the nearest part came to %.4f (at %.2f s); the drone shrank %.1fx in a frame at most (at %.2f s)%s" % [
 		name, "ok" if ok else "FAIL", first, least, least_at, shrank, shrank_at, "" if unasked == 0 else "; %d frames with no surface to ask" % unasked])

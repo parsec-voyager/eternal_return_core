@@ -123,6 +123,11 @@ impl Rays {
         self.split(left + 1);
     }
 
+    /// How many triangles it holds
+    pub fn triangles(&self) -> usize {
+        self.triangles.len()
+    }
+
     /// The point of the triangles nearest p, and how far it is, if one is within most
     pub fn nearest(&self, p: V3, most: f64) -> Option<(f64, V3)> {
         if self.nodes.is_empty() {

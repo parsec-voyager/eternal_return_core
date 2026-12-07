@@ -162,6 +162,71 @@ void fragment() {
 }
 ";
 
+/// The pieces' material seen from under the surface they stand on (the camera inside the body, Frames::set_under()):
+/// each piece drawn up to its own ground, the height 0 of its own units, and no further. What stands over the ground
+/// is on the floor's far side from there and what's sunk under it reaches through: where a frame is cut is the
+/// frame's own, the same from any distance (the floor's depth, the map's surface as it's drawn, is off the true one
+/// by a share of the distance: it cut the frames at a line that moved as the drone came near). A piece's height is
+/// its solid's own z (an instanced piece: its colors' alpha 1); a giant level's faces, in the map's units, are cut
+/// at the ground as they're made (FramesMap's giant shape, cut_at_ground()) and say which side they're of in their
+/// colors' alpha (giant_mesh(): UNDER_ALPHA under the ground, OVER_ALPHA over it). A shader of its own, swapped in
+/// while under: a discard in the one that's drawn from outside would cost the headset its early depth test there.
+fn under_shader() -> String {
+    SHADER.replacen(
+        "void fragment() {",
+        "varying float height;
+void vertex() {
+    height = COLOR.a > 0.75 ? VERTEX.z : COLOR.a - 0.25;
+}
+void fragment() {
+    if (height > 0.0) { discard; }",
+        1,
+    )
+}
+
+/// A giant level's face's colors' alpha: under its piece's ground, over it (under_shader())
+const UNDER_ALPHA: f32 = 0.0;
+const OVER_ALPHA: f32 = 0.5;
+
+/// The giant levels' faces cut at their pieces' ground (z = 0 of a piece's own units): a face that crosses it is two,
+/// the part under it and the part over, the second's piece told by its index past the pieces' count (giant_mesh()
+/// reads it back), so that a giant level, one mesh of faces in the map's units, can be drawn up to the ground from
+/// under the surface as its instanced pieces are (under_shader()). The faces are convex (a side's quad, a cap's
+/// triangle) and so are their parts; two faces that share an edge are cut at the same point of it.
+fn cut_at_ground(shape: &mut eternal_return_engine::pieces::Shape, pieces: usize) {
+    for kind in &mut shape.kinds {
+        let (faces, index) = (std::mem::take(&mut kind.faces), std::mem::take(&mut kind.index));
+        for (face, piece) in faces.into_iter().zip(index) {
+            let low = face.iter().map(|c| c[2]).fold(f64::INFINITY, f64::min);
+            let high = face.iter().map(|c| c[2]).fold(f64::NEG_INFINITY, f64::max);
+            let over = if piece < 0 { piece } else { piece + pieces as i64 };
+            if high <= 0.0 || low >= 0.0 {
+                kind.index.push(if high <= 0.0 { piece } else { over });
+                kind.faces.push(face);
+                continue;
+            }
+            for (side, piece) in [(-1.0, piece), (1.0, over)] {
+                // (the corners on this side of the ground, and where each edge that crosses it does)
+                let mut part = Vec::new();
+                for i in 0..face.len() {
+                    let (a, b) = (face[i], face[(i + 1) % face.len()]);
+                    if side * a[2] >= 0.0 {
+                        part.push(a);
+                    }
+                    if (a[2] < 0.0 && b[2] > 0.0) || (a[2] > 0.0 && b[2] < 0.0) {
+                        let t = a[2] / (a[2] - b[2]);
+                        part.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), 0.0]);
+                    }
+                }
+                if part.len() >= 3 {
+                    kind.faces.push(part);
+                    kind.index.push(piece);
+                }
+            }
+        }
+    }
+}
+
 /// A flat polygon's unit normal by Newell's sums (right at any corner of a polygon that isn't convex, where the first
 /// three corners' cross product can point the other way)
 fn newell(p: &[V3]) -> Vector3 {
@@ -304,7 +369,8 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
             let mut solid = Solid::default();
             for (piece, piece_colors) in pieces.iter().zip(&colors).filter(|(p, _)| p.kind == kind) {
                 let c = piece_colors[phase % piece_colors.len()];
-                let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
+                // (alpha 1: an instanced piece, its height its solid's own z: under_shader())
+                let color = Color::from_rgba(c[0], c[1], c[2], 1.0);
                 for (face, triangles) in piece.faces() {
                     let normal = newell(&face);
                     let base = solid.corners.len() as i32;
@@ -335,7 +401,11 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
         reaches: measures.reach,
         posts: pieces.iter().any(|p| p.kind == 0),
         beams: pieces.iter().any(|p| p.kind == 1),
-        giant: GiantShape::of(&pieces),
+        giant: {
+            let mut giant = GiantShape::of(&pieces);
+            cut_at_ground(&mut giant.shape, pieces.len());
+            giant
+        },
         colors,
         refs,
         budget: number(c, "build_budget")?,
@@ -747,6 +817,9 @@ struct Slot {
 pub struct Frames {
     /// The node's class, which its warnings name
     host: &'static str,
+    /// The pieces' shader seen from over the surface and from under it (under_shader()), and which is on
+    shaders: [Gd<Shader>; 2],
+    under: bool,
     slots: Vec<Slot>,
     /// Each solid's levels of detail (details()), the full one first, and the level objects' bins for them
     meshes: Vec<Vec<Detail>>,
@@ -962,10 +1035,13 @@ impl Frames {
     /// The level objects, made under parent (the map's node: Blender's axes), and the pieces' meshes; host the node's
     /// class, which the frames' warnings name
     pub fn new(map: &FramesMap, parent: &mut Gd<Node3D>, host: &'static str) -> Frames {
-        let mut shader = Shader::new_gd();
-        shader.set_code(&crate::material_code(SHADER));
+        let shaders = [SHADER.to_string(), under_shader()].map(|code| {
+            let mut shader = Shader::new_gd();
+            shader.set_code(&crate::material_code(&code));
+            shader
+        });
         let mut material = ShaderMaterial::new_gd();
-        material.set_shader(&shader);
+        material.set_shader(&shaders[0]);
         let meshes: Vec<Vec<Detail>> = map.refs.iter().map(details).collect();
         // (a kind's levels of detail: the most of any level color's solid of it)
         let most = |kind: usize| meshes.iter().skip(kind).step_by(2).map(|d| d.len()).max().unwrap_or(0);
@@ -1021,6 +1097,8 @@ impl Frames {
         };
         Frames {
             host,
+            shaders,
+            under: false,
             slots,
             meshes,
             bins,
@@ -1041,6 +1119,15 @@ impl Frames {
             cut: 0,
             unbudgeted: 0.0,
             cuts: 0,
+        }
+    }
+
+    /// Whether the camera is under the surface the frames stand on (inside the body): they're drawn up to their own
+    /// ground from there (under_shader())
+    pub fn set_under(&mut self, under: bool) {
+        if under != self.under {
+            self.under = under;
+            self.giants.material.set_shader(&self.shaders[under as usize]);
         }
     }
 
@@ -2320,9 +2407,10 @@ fn giant_mesh(map: &FramesMap, corners: &[f64], sizes: &[i64], index: &[i64], ph
             (at..at + count).map(|c| [corners[3 * c], corners[3 * c + 1], corners[3 * c + 2]]).collect();
         at += count;
         let normal = newell(&points);
-        let c =
-            map.colors.get(index[face].max(0) as usize).map_or([0.8, 0.8, 0.8, 1.0], |list| list[phase % list.len()]);
-        let color = Color::from_rgba(c[0], c[1], c[2], c[3]);
+        // (the piece it's of, and which side of its ground: cut_at_ground())
+        let (piece, pieces) = (index[face].max(0) as usize, map.colors.len().max(1));
+        let c = map.colors.get(piece % pieces).map_or([0.8, 0.8, 0.8, 1.0], |list| list[phase % list.len()]);
+        let color = Color::from_rgba(c[0], c[1], c[2], if piece >= pieces { OVER_ALPHA } else { UNDER_ALPHA });
         mesh.polygon(points.iter().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]), normal, color);
     }
     mesh.finish()

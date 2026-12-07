@@ -1,7 +1,7 @@
 extends Node
 ## The map's own plain surface lies under its design at every depth (main.gd --map=<a surface map>
 ## --test=res://tests/surface_under_design.gd --profile=<a test's own> [--inside: from under the surface, gone through
-## it let go and selected again, the user's inside test] [--levels=<n>, default 16] [--settle=<frames at each depth>, default 45] [--shots=<folder>: the failing depths' two pictures, with --all every depth's],
+## it let go and selected again, the user's inside test] [--no-cut: with --inside, the frames drawn whole as from outside: what the check is for, FAIL expected] [--levels=<n>, default 16] [--settle=<frames at each depth>, default 45] [--shots=<folder>: the failing depths' two pictures, with --all every depth's],
 ## in a window). The levels draw the design's bars alone; the plain between them is the map's surface, built about
 ## the camera from the faces' lattice cells. Where that surface is off the face the design lies on (a bent quad's
 ## two flat triangles, a smooth chart's flat faces) it stands over the design and hides it, or the drone flies
@@ -9,14 +9,18 @@ extends Node
 ## The drone, selected, goes down half its height at a time (a level a step), auto scale settling it; at each depth
 ## the view 25 degrees under the horizon is drawn four ways (the floor alone, out to a dozen heights): the surface
 ## with the design and without, the design alone, and nothing. The design's pixels are those the design changes: over
-## the surface, and over nothing. The surface may hide few of those the bare design shows.
+## the surface, and over nothing. The surface may hide few of those the bare design shows, and it must be there (the
+## map's surface_triangles(): a surface of no triangles hides nothing, and passed).
 ## A smooth map's surface was its mesh's flat faces: from inside (--inside) they covered all of the design at its
 ## first depths (the knot: 0 to 3% seen). Another part of the body may stand in front of the view (the smooth monkey's
 ## brow, at one depth: 55%), which the bare design's picture doesn't have: half is asked for. Prints a line a depth
-## and UNDER PASS or FAIL. With --inside the frames are looked for too: they stand on the surface's far side, and
-## from inside the user wants them seen whole through the floor, as they stand outside (the floor is drawn behind
-## them there). On a map with frames they must change a share of the picture (FRAMES of it): at its true depth the
-## floor hid all but what reaches through it ("growing out of the floor", 6 December 2026).
+## and UNDER PASS or FAIL. With --inside the frames are looked at too. They stand on the surface's far side, and from
+## inside one sees of them what reaches through it, their sunk feet: each piece drawn up to its own ground (the height
+## 0 of its own units) and no further, the same from any distance (the user, 7 December 2026: "the floor never moves
+## relative to the frames", "no morphing or stretching as you get closer"; the floor's depth cut them at a line that
+## moved with the distance). The view is drawn once more with every frame's fragment in one of two plain colors, by
+## which side of its piece's ground it is: none over the ground may be drawn (OVER pixels at most), and on a map
+## with frames their feet must be (FEET pixels at least, at most of the depths).
 
 const Args := preload("res://args.gd")
 ## The share of the bare design's pixels still seen with the surface drawn, at least; a depth with fewer than FEW of
@@ -25,8 +29,13 @@ const SEEN := 0.5
 const FEW := 3000
 ## Two pixels differ when their channels are this far apart in all
 const DIFFERS := 0.06
-## The share of the picture the frames must change from inside, on a map that has them
-const FRAMES := 0.03
+## From inside: how many pixels of the frames over their ground may be drawn at a depth (edges' blends), how many of
+## their feet must be, and at what share of the depths
+## How many times the way in is gone on along, if the part gone into was gone out of again
+const HOPS := 10
+const OVER := 20
+const FEET := 200
+const FEET_DEPTHS := 0.75
 ## How many of the drone's heights out the pictures are drawn
 const REACH := 12.0
 
@@ -36,6 +45,8 @@ var levels := 16
 ## How many frames auto scale and the builds are given at each depth
 var settle := 45
 var failures := 0
+## At how many depths the frames' feet were seen from inside
+var feet := 0
 var inside := false
 ## Whether the map has 3D frames (its file's "frames")
 var framed := false
@@ -79,14 +90,9 @@ func show_surface(shown: bool) -> void:
 		node.layers = 1 if shown else 0
 
 
-## How many triangles the map's own surface is drawn with now
+## How many triangles the map's own surface was last built with
 func surface_triangles() -> int:
-	var node := surface_node()
-	if node == null or node.mesh == null or node.mesh.get_surface_count() == 0:
-		return 0
-	var arrays: Array = node.mesh.surface_get_arrays(0)
-	var index = arrays[Mesh.ARRAY_INDEX]
-	return (index.size() if index != null and index.size() > 0 else arrays[Mesh.ARRAY_VERTEX].size()) / 3
+	return main.map.surface_triangles()
 
 
 ## How many of a picture's pixels (every other one each way) differ from the same view drawn without the design, and
@@ -136,6 +142,59 @@ func hide_frames(node: Node, hidden: bool) -> void:
 		hide_frames(child, hidden)
 
 
+## The frames' material (their pieces': every level's instances and the giant levels' meshes share it)
+func frames_material(node: Node = main.map) -> ShaderMaterial:
+	for child in node.get_children():
+		if child is MultiMeshInstance3D and child.material_override is ShaderMaterial:
+			return child.material_override
+		var found := frames_material(child)
+		if found:
+			return found
+	return null
+
+
+## The frames drawn in two plain colors by which side of its piece's ground a fragment is (over: magenta, under:
+## green; unlit, unfogged), or as they were. Their shader as it's drawn from under the surface, which knows the
+## height (the add-on's frames.rs under_shader()); with --no-cut its cut left out. False if that shader isn't on.
+var marked_shader: Shader
+var marked_code := ""
+func mark(on: bool) -> bool:
+	if not on:
+		if marked_shader:
+			marked_shader.code = marked_code
+			marked_shader = null
+		main.show_fog()
+		return true
+	var material := frames_material()
+	if material == null or not ("varying float height" in material.shader.code) or not ("    FOG = fog.fog;" in material.shader.code):
+		return false
+	marked_shader = material.shader
+	marked_code = marked_shader.code
+	var code := marked_code.replace("    FOG = fog.fog;",
+		"    FOG = vec4(0.0);\n    ALBEDO = vec3(0.0);\n    EMISSION = height > 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);")
+	if "--no-cut" in Args.user():
+		code = code.replace("if (height > 0.0) { discard; }", "")
+	marked_shader.code = code
+	if main.fog:
+		main.fog.visible = false
+	return true
+
+
+## How many of a picture's pixels (every other one each way) are the mark's color for a fragment over its piece's
+## ground, and for one under it
+func marks(image: Image) -> Vector2i:
+	var found := Vector2i.ZERO
+	var size := image.get_size()
+	for y in range(0, size.y, 2):
+		for x in range(0, size.x, 2):
+			var p := image.get_pixel(x, y)
+			if p.r > 0.85 and p.b > 0.85 and p.g < 0.15:
+				found.x += 1
+			elif p.g > 0.85 and p.r < 0.15 and p.b < 0.15:
+				found.y += 1
+	return found
+
+
 ## How many pixels a picture's count is out of (every other one each way)
 func looked() -> float:
 	var size := get_viewport().get_texture().get_size()
@@ -167,17 +226,24 @@ func run() -> void:
 	if inside:
 		# The user's inside test: let go, through the surface, selected again from inside (auto scale then keeps the
 		# drone off the surface's inner side, and the steps below go down toward it from there)
-		main.ui.change("control_settings", "select_nearest", false)
 		main.ui.change("control_settings", "auto_deselect", true)
+		main.ui.change("control_settings", "select_nearest", false)
 		for k in range(20):
 			map.fly(-map.up() * 0.1 * map.height(), 1.0 / 60.0)
 			await get_tree().process_frame
-		map.click_released()
-		await frames(2)
-		map.fly(-map.up() * 1.3 * map.height(), 1.0 / 60.0)
-		await frames(2)
-		main.ui.change("control_settings", "select_nearest", true)
-		await frames(120)
+		# (a thin part, a monkey's ear, is gone through and out the other side: on the same way, a height at a time,
+		# to the next part)
+		var down: Vector3 = -map.up()
+		for hop in range(HOPS):
+			main.ui.change("control_settings", "select_nearest", false)
+			map.click_released()
+			await frames(2)
+			map.fly(down * (1.3 if hop == 0 else 1.0) * map.height(), 1.0 / 60.0)
+			await frames(2)
+			main.ui.change("control_settings", "select_nearest", true)
+			await frames(120)
+			if map.under():
+				break
 		if not map.under():
 			print("UNDER FAIL: the drone isn't under the surface (a thin part gone through and out)")
 			get_tree().quit()
@@ -191,6 +257,17 @@ func run() -> void:
 		# From inside, what stands on the surface's far side (the 3D frames) is behind it: the view with them and
 		# without must be the same picture
 		var whole: Image = await picture() if inside else null
+		var marked: Image = null
+		var found := Vector2i.ZERO
+		if inside and framed:
+			if not mark(true):
+				print("UNDER FAIL: the frames aren't drawn their under-the-surface way")
+				get_tree().quit()
+				return
+			marked = await picture()
+			mark(false)
+			found = marks(marked)
+			feet += 1 if found.y >= FEET else 0
 		hide_frames(map, true)
 		var with: Image = await picture()
 		show_levels(false)
@@ -204,16 +281,24 @@ func run() -> void:
 		var seen := design(with, plain)
 		var there := design(bare, nothing)
 		var through := differ(whole, with) if inside else 0
-		var ok := (there < FEW or seen >= SEEN * there) and (not inside or not framed or through >= FRAMES * looked())
+		# (and the surface must be there at all: with none, nothing hides the design, and the count above is content.
+		# A smooth map's wasn't from some 23 levels down, 7 December 2026: every cell left out by its corners)
+		var ok := (there < FEW or seen >= SEEN * there) and found.x <= OVER and surface_triangles() > 0
 		failures += 0 if ok else 1
 		print("UNDER depth %d %s: %d of the design's %d pixels seen with the surface drawn (%.0f%%)%s; %.1f drone m up, the surface %d triangles: %s" % [
 			depth, "ok" if ok else "FAIL", seen, there, 100.0 * seen / maxf(there, 1.0),
-			", the frames seen in %.0f%% of the picture" % (100.0 * through / looked()) if inside else "",
+			"" if not inside else ", the frames in %.2f%% of the picture" % (100.0 * through / looked()) if not framed else
+				", the frames in %.2f%% of the picture: %d pixels over their ground, %d of their feet" % [100.0 * through / looked(), found.x, found.y],
 			map.height() / map.drone_scale(), surface_triangles(), String(map.stats()).substr(0, 40)])
 		if folder != "" and (not ok or "--all" in Args.user()):
 			if whole != null:
 				whole.save_png(folder.path_join("depth%d_whole.png" % depth))
+			if marked != null:
+				marked.save_png(folder.path_join("depth%d_marked.png" % depth))
 			with.save_png(folder.path_join("depth%d_with.png" % depth))
 			bare.save_png(folder.path_join("depth%d_bare.png" % depth))
+	if inside and framed and feet < FEET_DEPTHS * levels:
+		failures += 1
+		print("UNDER: the frames' feet were seen at %d of %d depths only" % [feet, levels])
 	print("UNDER %s" % ("PASS" if failures == 0 else "FAIL (%d depths)" % failures))
 	get_tree().quit()
