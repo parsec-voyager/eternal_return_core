@@ -86,6 +86,19 @@ const UPLOAD_TICKS: usize = 16;
 /// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
 /// floats are never more than a few clip ends, however big the map is or how deep the drone flies
 const SURFACE_REACH: f64 = 4.0;
+/// The floor's levels are pushed apart in depth by this share of the map's own step (0.006 of the distance a level:
+/// 0.0006 with it). A trial of the user's, 7 December 2026: a headset's depth buffer tells 0.0006 apart to some 600
+/// drone meters with the lens's clip start at half a meter (tests/xr_depth.gd: a thousandth at a kilometer), so
+/// further off two levels' lines that cross may flicker there (not seen in a headset yet); the surface under them
+/// is held PLAIN_BEHIND back.
+const PUSH_SHARE: f64 = 0.1;
+/// The map's own surface is drawn this share of its distance behind the finest level at least. Its cells are flat
+/// to a five hundredth of their distance (the engine's FLAT), but seen along the surface a cell that far off the
+/// chart's own stands many times that in front of the design in a hollow: at 0.004 a smooth monkey showed 46% of
+/// its design at one depth for 56%, a Penrose sphere 20 points less; at 0.012 the sphere 10 less; at 0.02 both as
+/// with the old pushes (tests/surface_under_design.gd, 7 December 2026). What's sunk under the floor shows through
+/// it by this much (it was 0.006 a level: 0.06 ten levels down).
+const PLAIN_BEHIND: f64 = 0.02;
 /// A step of flight stops this share of the surface's distance from where it was built about short of it as it's
 /// drawn (MapAround's crossing()): twice the share its cells may be off the chart's own surface by (the engine's FLAT)
 /// and a half more
@@ -1211,11 +1224,18 @@ impl ErSurfaceMap {
         // the distance (6 and 7 December 2026: drawn a step or two back it cut them off a tenth of their distance
         // high, "the floor moves as i get closer to it"; at its true depth their feet were "growing out of the
         // floor"; far back they stood whole, which isn't what's there).
+        //
+        // The pushes are PUSH_SHARE of the map's own (the add-on's, for Blender's depth): what's sunk under the
+        // floor, a frame's foot, shows through it as far as the plain surface is pushed, by a share of its distance
+        // (posts that run on under the design's lines, longer the further off), and the user is trying them ten
+        // times smaller (7 December 2026: "ill see how i like it"). The surface no nearer than PLAIN_BEHIND all the
+        // same: its cells stand off the chart's own, and nearer than that it covered the design in the hollows.
+        let step = PUSH_SHARE * map.push_step;
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
-            push.insert(*d, rank as f64 * map.push_step);
+            push.insert(*d, rank as f64 * step);
         }
-        let deepest = done.pushed.len() as f64 * map.push_step;
+        let deepest = (done.pushed.len() as f64 * step).max(PLAIN_BEHIND);
         let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
         for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {

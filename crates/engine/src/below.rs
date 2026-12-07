@@ -41,7 +41,8 @@ const CELL_SHARE: f64 = 0.25;
 /// lies on the face's own lattice, and a face's corners' flat polygon that is further off it, small as it is beside
 /// the reach, stands over the design or under it there (a Penrose sphere's quads, 3 to 13 levels down, are some
 /// thousand drone meters across and meters off their two triangles: a black plane over the design, the drone between
-/// the two). The levels are drawn a push apart in depth (some 0.006 of the distance a level), so a third of that.
+/// the two). The surface is drawn ten times this share of its distance behind the design at least (the host's
+/// PLAIN_BEHIND: a cell this far off the face stands several times as far in front of it seen along the surface).
 const FLAT: f64 = 0.002;
 /// A cell seen edge on (its plane through the base) counts as this share of its distance away, at least: along a
 /// sphere's horizon every cell is, and they'd be split without end
