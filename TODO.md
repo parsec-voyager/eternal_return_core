@@ -4,7 +4,7 @@ One list for the add-on (`eternal_return`) and the engine and Godot host (`etern
 the top is worked on first. Nothing is parked, only lower down. The order follows what would be noticed most when
 flying, and changes as interests do. Kept current as items move.
 
-Last updated: 2026-12-06.
+Last updated: 2026-12-07.
 
 Marks: `[~]` under way, `[ ]` not started. A finished item is deleted (the user's rule, 6 December 2026: git's
 history has what was done).
@@ -18,11 +18,6 @@ history has what was done).
   user's to say: the Earth at 20 frames a second and 1000 newtons, grown up to a slope, still slides under it
   (closing it would cap skimming along a surface at 50 clearances a second); the add-on's own flight has the
   same hold since add-on 4b6b172 (a recorded input, so replays stay exact).
-- [ ] Auto scale by the nearest part of a body with hollows. It measures to the point below the part the drone is
-  over (the add-on's way), so beside another part of the same body, a knot's next strand, a monkey's ear, the drone
-  arrives bigger than it should (since 6 December it stops there; it used to fly through). The surface as it's
-  drawn can say how far the nearest part is (`rays.rs` has its polygons). About half a day. The user's, 6 December:
-  kept here, for later.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:

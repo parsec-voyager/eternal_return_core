@@ -33,6 +33,44 @@ fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// The point of a triangle nearest p (its inside, a side or a corner, by which of them p is over)
+fn nearest_on(t: &[V3; 3], p: V3) -> V3 {
+    let (ab, ac, ap) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(p, t[0]));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return t[0];
+    }
+    let bp = sub(p, t[1]);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return t[1];
+    }
+    let along = |from: V3, way: V3, share: f64| [from[0] + share * way[0], from[1] + share * way[1], from[2] + share * way[2]];
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return along(t[0], ab, d1 / (d1 - d3));
+    }
+    let cp = sub(p, t[2]);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return t[2];
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return along(t[0], ac, d2 / (d2 - d6));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        return along(t[1], sub(t[2], t[1]), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    let all = va + vb + vc;
+    if all == 0.0 {
+        return t[0];
+    }
+    let (v, w) = (vb / all, vc / all);
+    [t[0][0] + v * ab[0] + w * ac[0], t[0][1] + v * ab[1] + w * ac[1], t[0][2] + v * ab[2] + w * ac[2]]
+}
+
 impl Rays {
     /// Over polygons, each a fan from its first corner (as it's drawn)
     pub fn new(cells: &[Vec<V3>]) -> Rays {
@@ -83,6 +121,39 @@ impl Rays {
         (self.nodes[node].first, self.nodes[node].count) = (left as u32, 0);
         self.split(left);
         self.split(left + 1);
+    }
+
+    /// The point of the triangles nearest p, and how far it is, if one is within most
+    pub fn nearest(&self, p: V3, most: f64) -> Option<(f64, V3)> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let mut best = most * most;
+        let mut found = None;
+        let mut stack = vec![0usize];
+        while let Some(n) = stack.pop() {
+            let node = &self.nodes[n];
+            // (a box further than the best so far holds nothing nearer)
+            let off: f64 = (0..3).map(|a| (node.low[a] - p[a]).max(p[a] - node.high[a]).max(0.0).powi(2)).sum();
+            if off > best {
+                continue;
+            }
+            if node.count == 0 {
+                stack.push(node.first as usize);
+                stack.push(node.first as usize + 1);
+                continue;
+            }
+            for t in &self.triangles[node.first as usize..(node.first + node.count) as usize] {
+                let q = nearest_on(t, p);
+                let d = sub(q, p);
+                let square = dot(d, d);
+                if square <= best {
+                    best = square;
+                    found = Some(q);
+                }
+            }
+        }
+        found.map(|q| (best.sqrt(), q))
     }
 
     /// How far along a ray (from, a unit way) it first meets a triangle, within most, if it does
@@ -187,6 +258,19 @@ mod tests {
             }
         }
         assert!(hits > 100, "{hits} hits");
+        // The nearest point: as looking at every triangle finds it
+        for k in 0..200 {
+            let a = k as f64 * 0.61;
+            let p = [8.0 * a.sin(), 6.0 * (1.7 * a).cos(), 0.2 + (k % 9) as f64 * 0.7];
+            let (far, at) = rays.nearest(p, f64::INFINITY).expect("a nearest point");
+            let slow = rays.triangles.iter().map(|t| { let d = sub(nearest_on(t, p), p); dot(d, d).sqrt() }).fold(f64::INFINITY, f64::min);
+            assert!((far - slow).abs() <= 1e-12 * slow.max(1.0), "point {k}: {far} for {slow}");
+            let d = sub(at, p);
+            assert!((dot(d, d).sqrt() - far).abs() <= 1e-12, "point {k}");
+            // (the floor is z = 0 and the wall x = 10: the nearer of the two)
+            assert!((far - p[2].min(10.0 - p[0])).abs() <= 1e-9, "point {k}: {far}");
+        }
+        assert!(rays.nearest([0.0, 0.0, 5.0], 4.0).is_none());
         // Skimming the floor at the wall: met at the wall, not past it
         assert!((rays.first([0.0, 0.5, 0.3], [1.0, 0.0, 0.0], 100.0).unwrap() - 10.0).abs() < 1e-12);
         assert!(rays.first([0.0, 0.5, 0.3], [1.0, 0.0, 0.0], 9.0).is_none());

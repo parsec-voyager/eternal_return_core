@@ -674,6 +674,22 @@ fn nearest(chart: &Chart, f: usize, i: &IBig, j: &IBig, n: &IBig, r: V3) -> Resu
     }
 }
 
+/// The point of the surface nearest map point p, from a search of every face (global_face()) and the walk from the
+/// face it finds: the nearest part of the whole body, where below() walks from where it's told to start and stays on
+/// the part it's over (a knot's strand, with another a hair away). Not on a level of 2^GLOBAL_BITS cells across or
+/// more, where the search's floats can't tell the level's points apart.
+pub fn below_anywhere(mesh: &Mesh, chart: &Chart, search: &Search, world: &World, p: V3) -> Result<Below, Stop> {
+    if chart.len() != mesh.len() || search.middle.len() != mesh.len() || search.radius.len() != mesh.len() {
+        return bad("a chart, search or mesh of other faces");
+    }
+    if world.n >= (IBig::ONE << GLOBAL_BITS) {
+        return bad("a level too fine for a search of every face");
+    }
+    let q = [p[0] / world.rho, p[1] / world.rho, p[2] / world.rho];
+    let start = global_face(mesh, chart, search, world, q)?;
+    below(mesh, chart, search, world, p, Some(start))
+}
+
 /// The point of the surface nearest map point p (from the anchor's point; map units), walked to from the anchor's
 /// point, or from start (face, I, J: a point of the world's level there), as the add-on's Below finds it.
 /// Stop::NotHere where a smooth chart leaves a search to the host (by a border where no piece is regular).

@@ -27,7 +27,7 @@ mod workers;
 use dashu::integer::IBig;
 use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use eternal_return_core::features::{Surroundings, Target};
-use eternal_return_engine::below::{Below, World, below, cell_place, nearest_point_exact};
+use eternal_return_engine::below::{Below, World, below, below_anywhere, cell_place, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, BuildAsk, Finished, Ticked};
 use eternal_return_engine::chart::{Chart, V3};
 use eternal_return_engine::levels::{Here, Levels};
@@ -94,6 +94,8 @@ const UNDER_BACK: f64 = 3.0;
 /// drawn (MapAround's crossing()): twice the share its cells may be off the chart's own surface by (the engine's FLAT)
 /// and a half more
 const SURFACE_OFF: f64 = 0.005;
+/// How many ticks a nearer part of the body isn't searched for again, once the search of every face found none
+const NEARER_WAIT: u32 = 30;
 /// The map's own surface is uploaded this many corners a tick (some 0.3 ms of one on this Mac)
 const SURFACE_CHUNK: usize = 8192;
 /// The drone's height is kept between LOW and LOW k^2 map units by loops (a dive under it, a climb over), so the
@@ -200,6 +202,8 @@ pub struct ErSurfaceMap {
     /// A surface built, its mesh on its way to the renderer (None: an empty one)
     surface_pending: Option<(SurfaceDone, Option<Upload>)>,
     surface_rays: Option<RaysShown>,
+    /// How many ticks until a nearer part of the body is searched for again (tick())
+    nearer_wait: u32,
     shader: Option<Gd<Shader>>,
     clock: Instant,
     /// The last tick's levels placed, and where it stopped short ("" if it didn't): trace()
@@ -256,6 +260,7 @@ impl INode3D for ErSurfaceMap {
             surface_builder: None,
             surface_pending: None,
             surface_rays: None,
+            nearer_wait: 0,
             shader: None,
             clock: Instant::now(),
             placed: 0,
@@ -417,6 +422,16 @@ impl ErSurfaceMap {
             Some((_, false)) => -1,
             None => 0,
         }
+    }
+
+    /// How far the camera is from the nearest point of the surface as it's drawn (map units; -1 with none drawn): a
+    /// test's measure of how near any part of the body is (tests/nearest_part.gd)
+    #[func]
+    fn nearest_drawn(&self) -> f64 {
+        let Some(shown) = self.surface_rays.as_ref().filter(|shown| shown.scale > 0.0) else { return -1.0 };
+        let from = self.drone.shown().position;
+        let o = [0, 1, 2].map(|a| (from[a] - shown.base[a]) / shown.scale);
+        shown.rays.nearest(o, f64::INFINITY).map_or(-1.0, |(near, _)| near * shown.scale)
     }
 
     /// Whether the camera is under the surface (inside the body), as of the last point below found
@@ -996,6 +1011,20 @@ impl ErSurfaceMap {
                 return;
             }
         };
+        // The nearest part of the body, if it's another than the one the walk stays on (a knot's next strand, a
+        // monkey's ear): the surface as it's drawn says when one is nearer, and a search of every face then finds it.
+        // Looked for again only after a while where the search finds nothing nearer (the drawn one a little off)
+        let mut found = found;
+        self.nearer_wait = self.nearer_wait.saturating_sub(1);
+        if self.nearer_wait == 0
+            && let Some(drawn) = self.surface_rays.as_ref().filter(|shown| shown.scale > 0.0)
+            && nearer_part(&drawn.rays, drawn.base, drawn.scale, camera, found.height.abs() * map.rho).is_some()
+        {
+            match map.asked(|| below_anywhere(&map.mesh, &chart, &map.search, &world, camera)) {
+                Ok(other) if other.height.abs() < found.height.abs() => found = other,
+                _ => self.nearer_wait = NEARER_WAIT,
+            }
+        }
         self.part(0, part);
         self.height = (found.height.abs() * map.rho).max(1e-300);
         if !self.started {
@@ -1402,7 +1431,14 @@ impl Surroundings for MapAround<'_> {
         }
         let found = self.below(p)?;
         let rho = self.map.rho;
-        let point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
+        let mut point = [rho * found.foot[0], rho * found.foot[1], rho * found.foot[2]];
+        // (the nearest part of the body, where it's another than the one the point below is on: the drawn surface's
+        // own nearest point, until the tick's search has moved the point below there)
+        if let Some((rays, base, scale)) = &self.drawn
+            && let Some(nearer) = nearer_part(rays, *base, *scale, p, found.height.abs() * rho)
+        {
+            point = nearer;
+        }
         Some(Target {
             origin: self.center.unwrap_or(point),
             nearest: Some(point),
@@ -1722,6 +1758,19 @@ fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) 
         return (None, all);
     }
     (Some(mesh.finish()), all)
+}
+
+/// The nearest point of the surface as it's drawn (its polygons, its base and its units' size in the world now) to
+/// p, if it's clearly nearer than far, the point below's distance: by more than twice what the drawn surface may be
+/// off the chart's own there (SURFACE_OFF of its distance from where it was built about) and a tenth of far. Auto
+/// scale measures to the point below the part of the body the drone is over (the add-on's way); beside another part,
+/// a knot's next strand a hair away, it left the drone a hundred times too big for where it was, and when the search
+/// came round to the nearer part the drone shrank 128 times in a frame (6 December 2026).
+fn nearer_part(rays: &rays::Rays, base: V3, scale: f64, p: V3, far: f64) -> Option<V3> {
+    let from = [0, 1, 2].map(|a| (p[a] - base[a]) / scale);
+    let (near, at) = rays.nearest(from, 0.9 * far / scale)?;
+    let band = SURFACE_OFF * at.iter().map(|x| x * x).sum::<f64>().sqrt();
+    (near + 2.0 * band < 0.9 * far / scale).then(|| [0, 1, 2].map(|a| base[a] + scale * at[a]))
 }
 
 /// The map's own surface as drawn: the world it was built in (its text), and its base point and reach placed in the
