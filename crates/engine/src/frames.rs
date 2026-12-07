@@ -178,7 +178,9 @@ pub fn due(tick: &Tick, tunables: &Tunables, levels: &[Level]) -> Vec<Due> {
             due.push((share(size, reach), 0.0, level, reach, if quick { t.margin } else { led }, None));
             continue;
         };
-        if radius.is_infinite() {
+        // (whole, it stays as it is: the first as the add-on has it, whatever its last build reached; another level
+        // built round the drone before it was to be kept whole is built again, whole)
+        if radius.is_infinite() && (level == t.first || built.radius.is_infinite()) {
             continue;
         }
         if built.radius != radius {

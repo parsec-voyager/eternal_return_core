@@ -680,6 +680,8 @@ impl ErSurfaceMap {
 
     /// How many of the frames' coarsest levels are kept whole, where they're small enough (1: the coarsest alone, as
     /// the add-on has it): the levels after it stand all over the body from the start, not only round the drone
+    /// (the panel's Whole Frame Levels, 2 unless set: in the headset the next level whole costs no frames, 7
+    /// December 2026; a third takes up Most Pieces in a dive and the finer levels reach next to nothing)
     #[func]
     fn set_frames_whole(&mut self, levels: i64) {
         self.frames_whole = levels.max(1);

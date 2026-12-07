@@ -242,6 +242,9 @@ func app_changed(id: String, value: Variant) -> void:
 		"far_arches":
 			if map != null and map.has_method("set_far_arches"):
 				map.set_far_arches(bool(value))
+		"whole_levels":
+			if map != null and map.has_method("set_frames_whole"):
+				map.set_frames_whole(int(value))
 		"fps":
 			hud.show_fps = value
 		"fog":
@@ -383,6 +386,8 @@ func load_map(path: String) -> void:
 	# And their Plainer Far Arches (a test's --frames-lod=<pixels> in its place: the error a coarser solid may show)
 	if map.has_method("set_far_arches"):
 		map.set_far_arches(bool(ui.app("far_arches")))
+	if map.has_method("set_frames_whole"):
+		map.set_frames_whole(int(ui.app("whole_levels")))
 		for argument in Args.user():
 			if argument.begins_with("--frames-lod="):
 				map.set_frames_lod(float(argument.trim_prefix("--frames-lod=")))

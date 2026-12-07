@@ -44,6 +44,10 @@ if [[ $1 == --follow ]]; then
 else
   printf '%s\n' "$@" | $A shell "run-as $P sh -c 'cat > files/launch_args'"
   $A shell am force-stop $P
+  # (the log's ring is 256 KiB as the headset starts: with its controllers asleep the runtime writes thousands of
+  # lines a second about them, and a test's first half minute was gone from the log before it ended. 16 MiB till
+  # the headset restarts)
+  $A logcat -G 16M
   $A logcat -c
   $A shell am start -n $P/com.godot.game.GodotAppLauncher > /dev/null
 fi
