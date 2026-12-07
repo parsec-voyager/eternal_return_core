@@ -21,7 +21,8 @@ history has what was done).
 - [ ] Auto scale by the nearest part of a body with hollows. It measures to the point below the part the drone is
   over (the add-on's way), so beside another part of the same body, a knot's next strand, a monkey's ear, the drone
   arrives bigger than it should (since 6 December it stops there; it used to fly through). The surface as it's
-  drawn can say how far the nearest part is (`rays.rs` has its polygons). About half a day.
+  drawn can say how far the nearest part is (`rays.rs` has its polygons). About half a day. The user's, 6 December:
+  kept here, for later.
 - [ ] The Earth's scaling, beyond the nearest surface. Two wishes: in a city, sized by altitude, so skimming along
   buildings' edges and diving up and down them doesn't shrink the drone; in the Alps, sized by altitude to an extent,
   but with the mountains' scale felt when skipping off their tops. Ideas, none built:
