@@ -133,6 +133,10 @@ var horizon_texture: ImageTexture
 var horizon_view: SubViewport
 var horizon_drawn := {}
 var velocity_layer: OpenXRCompositionLayerQuad
+## Its canvas, and whether the drone flies backward (the way it flies is behind the drone's camera: the marker is
+## drawn the opposite way then, with an X on it, as the screen's HUD and the add-on mark it)
+var velocity_marker: Control
+var velocity_behind := false
 var font: FontVariation
 ## The screen layer's this frame: shapes (each [points in the HUD's space, color, width in radians (0: filled),
 ## closed]) and text (each [words, its anchor's azimuth and elevation, letters' height, alignment, vertical alignment,
@@ -167,6 +171,10 @@ var taking := false
 var kept_effects := {}
 ## A test's triggers (a side to how far it's pulled, 0 to 1: tests/xr_hands.gd's stand-in controllers have none)
 var test_pull := {}
+## A test's head: how far off the drone's camera the head is put (meters, the camera's axes), as a wearer who has
+## leaned or stepped away from where the headset was recentered (lying on a table it's at the camera exactly:
+## tests/xr_air.gd)
+var test_head := Vector3.ZERO
 ## ... and its grips, the same way (tests/xr_throttle.gd)
 var test_grip := {}
 var scroll_wait := 0.0
@@ -234,6 +242,7 @@ func start(owner_main) -> void:
 	marker.size = Vector2(velocity_view.size)
 	marker.draw.connect(draw_velocity.bind(marker))
 	velocity_view.add_child(marker)
+	velocity_marker = marker
 	velocity_layer = OpenXRCompositionLayerQuad.new()
 	velocity_layer.layer_viewport = velocity_view
 	velocity_layer.quad_size = Vector2.ONE * 2.0 * VELOCITY_LAYER_DISTANCE * tan(velocity_reach())
@@ -518,7 +527,7 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 ## the clamped size's, the HUD and the world the drone's: the HUD swelled and shrank on the zoom map); the clip planes
 ## and the fog's distance at the same scale; the HUD's layers for the frame (the panel's stays where it opened)
 func place() -> void:
-	origin.global_transform = main.camera.global_transform
+	origin.global_transform = main.camera.global_transform.translated_local(test_head)
 	var drone: float = main.map.drone_scale() if main.map.has_method("drone_scale") else 1.0
 	main.render_scale = 1.0 / drone if drone > 0.0 else 1.0
 	main.map.scale = Vector3.ONE * main.render_scale
@@ -645,8 +654,8 @@ func velocity_reach() -> float:
 	return VELOCITY_ANGLE + TICK_ANGLE + 2.0 * VELOCITY_HALF
 
 
-## The velocity marker's picture (its layer's canvas, drawn once): a ring and ticks right, left and up, at their angles
-## on the quad (tangents, as a flat quad at a distance shows them)
+## The velocity marker's picture (its layer's canvas): a ring and ticks right, left and up, at their angles on the
+## quad (tangents, as a flat quad at a distance shows them), and flying backward an X across the ring
 func draw_velocity(canvas: Control) -> void:
 	var middle := canvas.size / 2.0
 	var per := middle.x / tan(velocity_reach())
@@ -655,6 +664,10 @@ func draw_velocity(canvas: Control) -> void:
 	for side in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP]:
 		canvas.draw_line(middle + side * tan(VELOCITY_ANGLE) * per, middle + side * tan(VELOCITY_ANGLE + TICK_ANGLE) * per,
 			HUD.COLOR, width, true)
+	if velocity_behind:
+		var corner := tan(VELOCITY_ANGLE) * per / sqrt(2.0)
+		canvas.draw_line(middle + Vector2(-corner, -corner), middle + Vector2(corner, corner), HUD.COLOR, width, true)
+		canvas.draw_line(middle + Vector2(-corner, corner), middle + Vector2(corner, -corner), HUD.COLOR, width, true)
 
 
 ## The HUD for the frame: the horizon's layer turned so its poles are the map's up and down, the velocity marker's out
@@ -692,6 +705,15 @@ func draw_hud() -> void:
 	velocity_layer.visible = settings.get("velocity", false) and velocity.length() > HUD.MIN_SPEED
 	if velocity_layer.visible:
 		var ahead := (to_local * velocity).normalized()
+		# Flying backward (the way it flies is behind the drone's camera, which looks along -z here), the marker
+		# stands the opposite way, where the camera looks, with an X on it: out the true way it was behind the
+		# wearer and never seen (the user, 6 December 2026: "the backwards velocity marker in the hud is gone")
+		var behind := ahead.z > 0.0
+		if behind != velocity_behind:
+			velocity_behind = behind
+			velocity_marker.queue_redraw()
+		if behind:
+			ahead = -ahead
 		var up := Vector3.UP - ahead * ahead.y
 		up = up.normalized() if up.length() > 1e-6 else Vector3.BACK
 		# (Its face, the quad's +z, toward the eyes)

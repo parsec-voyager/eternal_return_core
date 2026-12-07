@@ -16,6 +16,9 @@
 
 global uniform vec4 er_air;
 global uniform vec3 er_air_up;
+// Where in the world the camera those are for is (the headset's head, the point between its eyes: earth_sky.gdshader
+// takes each eye's own place from it)
+global uniform vec3 er_air_at;
 global uniform vec4 er_air_haze;
 global uniform vec4 er_air_clear;
 global uniform vec3 er_air_color;

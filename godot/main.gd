@@ -295,6 +295,7 @@ func load_map(path: String) -> void:
 			sky_material = material
 			sky_pixel_angle = 0.0
 			material.set_shader_parameter("one_eye", 1.0 if "--sky-one-eye" in Args.user() else 0.0)
+			material.set_shader_parameter("from_view", 1.0 if "--sky-from-view" in Args.user() else 0.0)
 			earth_sky = MeshInstance3D.new()
 			var quad := QuadMesh.new()
 			quad.size = Vector2(2.0, 2.0)
@@ -381,12 +382,18 @@ func load_map(path: String) -> void:
 				map.set_frames_lod(float(argument.trim_prefix("--frames-lod=")))
 
 
+## Whether the camera is under a surface map's surface (the map's under()), as of the last frame
+var fog_inside := false
+
+
 ## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn
 ## over the view from its depth; in the headset (or with --headset-fog) each material's own (fog.gdshaderinc's
 ## er_material_fog(): two eyes, no one screen's depth to read), the same fog
 func show_fog() -> void:
 	var wanted: bool = map_fog and ui.app("fog")
-	var headset := xr != null or headset_fog_shown
+	# (and on the screen while the camera is under a surface map's surface: the floor is drawn further in depth than
+	# it is there, behind the frames, and the screen's fog, read from the depth, would take it for that far)
+	var headset := xr != null or headset_fog_shown or fog_inside
 	if fog != null:
 		fog.visible = wanted and not headset
 	RenderingServer.global_shader_parameter_set("er_fog_in_materials", wanted and headset)
@@ -510,6 +517,10 @@ func _process(delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
 	if map == null or hud == null:
 		return
+	var inside: bool = map.has_method("under") and map.under()
+	if inside != fog_inside:
+		fog_inside = inside
+		show_fog()
 	var sends: bool = link != null and link.pilot
 	if (record != null or sends) and map.has_method("flight_state"):
 		# (the state's text as the map wrote it: its floats exact)

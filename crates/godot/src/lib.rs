@@ -86,6 +86,10 @@ const UPLOAD_TICKS: usize = 16;
 /// built again once the camera is a clip end from it, or the clip end has outgrown it or shrunk to a tenth of it: its
 /// floats are never more than a few clip ends, however big the map is or how deep the drone flies
 const SURFACE_REACH: f64 = 4.0;
+/// Seen from under the surface the floor is drawn this many times further in depth than it is, behind the frames that
+/// stand on its far side as far up as this many times their distance (the headset's depth buffer tells the floor's
+/// layers apart to a kilometer and a half then: it's coarse, tests/xr_depth.gd)
+const UNDER_BACK: f64 = 3.0;
 /// A step of flight stops this share of the surface's distance from where it was built about short of it as it's
 /// drawn (MapAround's crossing()): twice the share its cells may be off the chart's own surface by (the engine's FLAT)
 /// and a half more
@@ -1140,24 +1144,21 @@ impl ErSurfaceMap {
             }
         };
         self.part(2, part);
-        // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top: seen
-        // from over the surface the finest at its true depth, each coarser one a step further and the map's own
-        // surface furthest, behind them all. Seen from under it (the camera inside the body) they're all that much
-        // nearer instead, the surface at its true depth: what stands on the surface's far side (the 3D frames) is
-        // behind it then. Pushed back there too, the surface let the frames show through it, up to a tenth of their
-        // distance high, and as the drone came nearer it closed over them (the user, 6 December 2026: "the floor
-        // moves as i get closer to it"). What reaches through the surface is there to see from inside, as it is: the
-        // frames' sunk feet, a long beam cutting under a curve. The user likes that view and wants it kept (the same
-        // day: "an unplanned design piece that i have turned out to like"): nothing of it is hidden.
-        let deepest = done.pushed.len() as f64 * map.push_step;
+        // Each level placed about the camera, and pushed in depth by its shader (1 + its push), finer on top: the
+        // finest at its true depth, each coarser one a step further and the map's own surface furthest, behind them
+        // all. Seen from under the surface (the camera inside the body) the whole floor is drawn UNDER_BACK times
+        // further still, its layers in the same order: the 3D frames stand on its far side, and the user wants them
+        // seen whole from inside, standing as they do outside ("an unplanned design piece that i have turned out to
+        // like", 6 December 2026). The floor a step or two back, as it was, cut them off at a tenth of their distance
+        // high, a line that moved up them as the drone came near ("the floor moves as i get closer to it"); at its
+        // true depth only what reaches through it showed ("growing out of the floor").
         self.under = self.below.as_ref().map_or(self.under, |b| b.height < 0.0);
-        // (never so near that the near plane takes them: 1 + a push stays a fifth at least)
-        let nearer = if self.under { deepest.min(0.8) } else { 0.0 };
+        let back = if self.under { UNDER_BACK } else { 0.0 };
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
-            push.insert(*d, rank as f64 * map.push_step - nearer);
+            push.insert(*d, (1.0 + rank as f64 * map.push_step) * (1.0 + back) - 1.0);
         }
-        let deepest = deepest - nearer;
+        let deepest = (1.0 + done.pushed.len() as f64 * map.push_step) * (1.0 + back) - 1.0;
         let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
         for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {

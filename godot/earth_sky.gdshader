@@ -26,6 +26,8 @@ render_mode unshaded, cull_disabled, depth_draw_never, fog_disabled, shadows_dis
 uniform float pixel_angle = 0.001;
 // A test's (main.gd --sky-one-eye): 1 takes both eyes' sky from the point between them, as a sky shader had to
 uniform float one_eye = 0.0;
+// A test's (main.gd --sky-from-view): 1 takes an eye's place from the view's own origin, as it was (see fragment())
+uniform float from_view = 0.0;
 
 const float SKY_K = 4.0;
 const float STAR_SIZE = 0.65;
@@ -103,7 +105,13 @@ void fragment() {
 	// eye's offset is zero on the screen), in the world's axes
 	vec4 near = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, 1.0, 1.0);
 	vec3 dir = normalize((INV_VIEW_MATRIX * vec4(near.xyz / near.w - EYE_OFFSET, 0.0)).xyz);
-	vec3 eye = (1.0 - one_eye) * (INV_VIEW_MATRIX * vec4(EYE_OFFSET, 0.0)).xyz;
+	// The eye from the head (the air's numbers are the head's: er_air_at), by where the eye is in the world. Not by
+	// its offset from the view's origin: with two eyes that origin is the one camera's whose view holds both of
+	// theirs, some centimeters behind the head, and the sky's planet was that far off the tiles' globe. Nothing to
+	// see while the Earth is meters away; a drone grown until the Earth is a ball at arm's length saw a blue orb
+	// beside it wherever the Earth stood off the view's middle (the user, 4 and 6 December 2026)
+	vec3 eye = (1.0 - one_eye) * mix((INV_VIEW_MATRIX * vec4(EYE_OFFSET, 1.0)).xyz - er_air_at,
+			(INV_VIEW_MATRIX * vec4(EYE_OFFSET, 0.0)).xyz, from_view);
 	// The eye's own distance from the center, height and way up: |c up + e| = c sqrt(1 + rise), its height the
 	// air's plus c rise / (sqrt(1 + rise) + 1), without cancellation however far the center is (air.gdshaderinc)
 	float c = max(er_air.y, 1.0e-30);

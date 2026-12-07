@@ -13,10 +13,10 @@ extends Node
 ## A smooth map's surface was its mesh's flat faces: from inside (--inside) they covered all of the design at its
 ## first depths (the knot: 0 to 3% seen). Another part of the body may stand in front of the view (the smooth monkey's
 ## brow, at one depth: 55%), which the bare design's picture doesn't have: half is asked for. Prints a line a depth
-## and UNDER PASS or FAIL. With --inside the frames are counted too, not judged: they stand on the surface's far
-## side and it hides them (the floor's layers were pushed back in depth from inside too, and the frames showed
-## through: the user's Quest screenshot of 6 December 2026), but what reaches through the surface, their sunk feet
-## and a coarse level's long beam cutting under a curve, is there to see, and the user wants that view kept.
+## and UNDER PASS or FAIL. With --inside the frames are looked for too: they stand on the surface's far side, and
+## from inside the user wants them seen whole through the floor, as they stand outside (the floor is drawn behind
+## them there). On a map with frames they must change a share of the picture (FRAMES of it): at its true depth the
+## floor hid all but what reaches through it ("growing out of the floor", 6 December 2026).
 
 const Args := preload("res://args.gd")
 ## The share of the bare design's pixels still seen with the surface drawn, at least; a depth with fewer than FEW of
@@ -25,6 +25,8 @@ const SEEN := 0.5
 const FEW := 3000
 ## Two pixels differ when their channels are this far apart in all
 const DIFFERS := 0.06
+## The share of the picture the frames must change from inside, on a map that has them
+const FRAMES := 0.03
 ## How many of the drone's heights out the pictures are drawn
 const REACH := 12.0
 
@@ -35,6 +37,8 @@ var levels := 16
 var settle := 45
 var failures := 0
 var inside := false
+## Whether the map has 3D frames (its file's "frames")
+var framed := false
 
 
 func _ready() -> void:
@@ -132,6 +136,12 @@ func hide_frames(node: Node, hidden: bool) -> void:
 		hide_frames(child, hidden)
 
 
+## How many pixels a picture's count is out of (every other one each way)
+func looked() -> float:
+	var size := get_viewport().get_texture().get_size()
+	return ceilf(size.x / 2.0) * ceilf(size.y / 2.0)
+
+
 ## How many of two pictures' pixels (every other one each way) differ
 func differ(a: Image, b: Image) -> int:
 	var found := 0
@@ -152,6 +162,8 @@ func run() -> void:
 	var map = main.map
 	await frames(60)
 	inside = "--inside" in Args.user()
+	var data = JSON.parse_string(FileAccess.get_file_as_string(main.map_path))
+	framed = data is Dictionary and data.get("frames") != null
 	if inside:
 		# The user's inside test: let go, through the surface, selected again from inside (auto scale then keeps the
 		# drone off the surface's inner side, and the steps below go down toward it from there)
@@ -192,11 +204,11 @@ func run() -> void:
 		var seen := design(with, plain)
 		var there := design(bare, nothing)
 		var through := differ(whole, with) if inside else 0
-		var ok := there < FEW or seen >= SEEN * there
+		var ok := (there < FEW or seen >= SEEN * there) and (not inside or not framed or through >= FRAMES * looked())
 		failures += 0 if ok else 1
 		print("UNDER depth %d %s: %d of the design's %d pixels seen with the surface drawn (%.0f%%)%s; %.1f drone m up, the surface %d triangles: %s" % [
 			depth, "ok" if ok else "FAIL", seen, there, 100.0 * seen / maxf(there, 1.0),
-			", %d pixels of the frames seen through the surface" % through if inside else "",
+			", the frames seen in %.0f%% of the picture" % (100.0 * through / looked()) if inside else "",
 			map.height() / map.drone_scale(), surface_triangles(), String(map.stats()).substr(0, 40)])
 		if folder != "" and (not ok or "--all" in Args.user()):
 			if whole != null:

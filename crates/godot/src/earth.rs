@@ -125,6 +125,11 @@ pub struct ErEarth {
     /// The air's numbers as last given to the shaders (er_air: the eyes' height and distance from the center at the
     /// scale drawn, the far end's error): a test's (a running game can't read a shader's globals back)
     air_set: Vector4,
+    /// ... and its way up (er_air_up); and the camera's place the tiles were last placed about (place())
+    air_up: Vector3,
+    placed_about: V3,
+    /// ... and where in the world the camera the air is for was (er_air_at)
+    air_at: Vector3,
     name: String,
     tiles: Option<Tileset>,
     ground: Ground,
@@ -245,6 +250,9 @@ impl INode3D for ErEarth {
             map_path: GString::new(),
             test_args: PackedStringArray::new(),
             air_set: Vector4::ZERO,
+            air_up: Vector3::ZERO,
+            air_at: Vector3::ZERO,
+            placed_about: [0.0; 3],
             name: String::new(),
             tiles: None,
             ground: Ground::new(Settings::default()),
@@ -657,6 +665,7 @@ impl ErEarth {
     /// they were placed about
     fn place(&mut self) {
         let shown = self.drone.shown().position;
+        self.placed_about = shown;
         let reach = REBASE * self.drone.features.clip_start;
         if self.origin.is_none_or(|o| !(length(sub(o, shown)) <= reach)) {
             for tile in self.shown.values_mut() {
@@ -693,7 +702,13 @@ impl ErEarth {
         let error = self.target / self.pixels.max(1.0);
         self.air_set = Vector4::new(fit(height * per_meter), fit((length(camera) * per_meter).min(1e18)), fit(error), 1.0);
         server.global_shader_parameter_set("er_air", &self.air_set.to_variant());
-        server.global_shader_parameter_set("er_air_up", &godot_axes(up).to_variant());
+        self.air_up = godot_axes(up);
+        server.global_shader_parameter_set("er_air_up", &self.air_up.to_variant());
+        // Where that camera is in the world: the view's own (the headset's head, the drone's camera on a screen)
+        if let Some(camera) = self.base().get_viewport().and_then(|view| view.get_camera_3d()) {
+            self.air_at = camera.get_global_position();
+            server.global_shader_parameter_set("er_air_at", &self.air_at.to_variant());
+        }
         server.global_shader_parameter_set("er_air_haze", &row(&haze, a.haze_height).to_variant());
         server.global_shader_parameter_set("er_air_clear", &row(&clear, a.clear_height).to_variant());
         server.global_shader_parameter_set(
@@ -943,6 +958,25 @@ impl ErEarth {
     #[func]
     fn air(&self) -> Vector4 {
         self.air_set
+    }
+
+    /// The air's way up as last given to the shaders (Godot's axes), for tests/xr_air.gd
+    #[func]
+    fn air_up(&self) -> Vector3 {
+        self.air_up
+    }
+
+    /// Where in the world the camera the air's numbers are for was (er_air_at), for tests/xr_air.gd
+    #[func]
+    fn air_at(&self) -> Vector3 {
+        self.air_at
+    }
+
+    /// Where the Earth's center is as the tiles are placed, in the node's own space (meters from the camera the
+    /// tiles were placed about, Godot's axes): the node's transform takes it to where the globe is drawn
+    #[func]
+    fn center_placed(&self) -> Vector3 {
+        godot_axes([-self.placed_about[0], -self.placed_about[1], -self.placed_about[2]])
     }
 
     /// How far the eyes are from the Earth's center as the map is drawn now (meters times the scale it's drawn at):
