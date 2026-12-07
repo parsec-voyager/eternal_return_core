@@ -211,6 +211,8 @@ pub struct ErSurfaceMap {
     /// A surface built, its mesh on its way to the renderer (None: an empty one)
     surface_pending: Option<(SurfaceDone, Option<Upload>)>,
     surface_rays: Option<RaysShown>,
+    /// The share of the map's own step the floor's levels are pushed apart by (PUSH_SHARE unless a test sets it)
+    push_share: f64,
     /// How many ticks until a nearer part of the body is searched for again (tick())
     nearer_wait: u32,
     shader: Option<Gd<Shader>>,
@@ -269,6 +271,7 @@ impl INode3D for ErSurfaceMap {
             surface_builder: None,
             surface_pending: None,
             surface_rays: None,
+            push_share: PUSH_SHARE,
             nearer_wait: 0,
             shader: None,
             clock: Instant::now(),
@@ -663,6 +666,13 @@ impl ErSurfaceMap {
     #[func]
     fn set_far_arches(&mut self, on: bool) {
         self.frames_lod = if on { frames::FAR_PIXELS } else { 0.0 };
+    }
+
+    /// The share of the map's own step the floor's levels are pushed apart in depth by (PUSH_SHARE; a test's: 1 is
+    /// the map's own step, to see what the smaller one changes, tests/xr_far_floor.gd)
+    #[func]
+    fn set_push_share(&mut self, share: f64) {
+        self.push_share = share.max(0.0);
     }
 
     /// Whether the frames are cut at their ground seen from under the surface (a test's: off shows what the cut is
@@ -1230,7 +1240,7 @@ impl ErSurfaceMap {
         // (posts that run on under the design's lines, longer the further off), and the user is trying them ten
         // times smaller (7 December 2026: "ill see how i like it"). The surface no nearer than PLAIN_BEHIND all the
         // same: its cells stand off the chart's own, and nearer than that it covered the design in the hollows.
-        let step = PUSH_SHARE * map.push_step;
+        let step = self.push_share * map.push_step;
         let mut push = BTreeMap::new();
         for (rank, d) in done.pushed.iter().enumerate() {
             push.insert(*d, rank as f64 * step);
