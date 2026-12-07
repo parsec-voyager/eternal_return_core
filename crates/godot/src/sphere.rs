@@ -1184,6 +1184,7 @@ impl ErSphere {
             reach: false,
             most: self.pieces_most,
             lod: self.frames_lod,
+            whole: 1,
         };
         frames.frames.tick(&frames.map, &here, &mut frames.motion, &frames.tunables);
         frames.placed = Some((text, camera));

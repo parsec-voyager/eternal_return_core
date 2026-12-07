@@ -969,6 +969,9 @@ pub struct Here<'a> {
     /// The pieces' level of detail: the pixels of a headset's eye a coarser solid's surface may be off from the full
     /// one's (the host's Plainer Far Arches: FAR_PIXELS; a test's --frames-lod); 0: every piece in full
     pub lod: f64,
+    /// How many of a cells map's coarsest levels are kept whole, where they're small enough (the map's
+    /// global_points): 1 is the coarsest alone, as the add-on keeps it
+    pub whole: i64,
 }
 
 /// What a map's frames stand on: a surface map's mesh (its cells' lattice, or a substitution rule's tiles) or a
@@ -1417,6 +1420,13 @@ impl Frames {
         let (build, ahead) = (map.build * here.detail, map.ahead * here.detail);
         let full_radius = |level: i64| -> f64 {
             if level != first {
+                // (one of the first here.whole levels, small enough to be kept whole as the coarsest is: all of it)
+                if let (Lattice::Surface(s), None) = (&here.on, rule)
+                    && level - first < here.whole
+                    && mesh_pieces::is_whole(s.mesh, &dashu::integer::IBig::from(s.k).pow(level.max(0) as usize), map.global_points)
+                {
+                    return f64::INFINITY;
+                }
                 return if in_view { ahead } else { build };
             }
             let cells = window / size(level) + map.margin;
@@ -1510,7 +1520,8 @@ impl Frames {
                     })
                 });
                 // (the first level's reach, the budget's share of it: none of whole)
-                let first_radius = if level == first { full_radius(level) * share } else { 0.0 };
+                let full = full_radius(level);
+                let first_radius = if level == first || full.is_infinite() { full * share } else { 0.0 };
                 Some(due::Level { level, size: size(level), early: None, first_radius, built })
             })
             .collect();

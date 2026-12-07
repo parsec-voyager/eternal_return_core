@@ -213,6 +213,8 @@ pub struct ErSurfaceMap {
     surface_rays: Option<RaysShown>,
     /// The share of the map's own step the floor's levels are pushed apart by (PUSH_SHARE unless a test sets it)
     push_share: f64,
+    /// How many of the frames' coarsest levels are kept whole (set_frames_whole())
+    frames_whole: i64,
     /// How many ticks until a nearer part of the body is searched for again (tick())
     nearer_wait: u32,
     shader: Option<Gd<Shader>>,
@@ -272,6 +274,7 @@ impl INode3D for ErSurfaceMap {
             surface_pending: None,
             surface_rays: None,
             push_share: PUSH_SHARE,
+            frames_whole: 1,
             nearer_wait: 0,
             shader: None,
             clock: Instant::now(),
@@ -673,6 +676,13 @@ impl ErSurfaceMap {
     #[func]
     fn set_push_share(&mut self, share: f64) {
         self.push_share = share.max(0.0);
+    }
+
+    /// How many of the frames' coarsest levels are kept whole, where they're small enough (1: the coarsest alone, as
+    /// the add-on has it): the levels after it stand all over the body from the start, not only round the drone
+    #[func]
+    fn set_frames_whole(&mut self, levels: i64) {
+        self.frames_whole = levels.max(1);
     }
 
     /// Whether the frames are cut at their ground seen from under the surface (a test's: off shows what the cut is
@@ -1388,6 +1398,7 @@ impl ErSurfaceMap {
                 reach: self.view_reach,
                 most: self.pieces_most,
                 lod: self.frames_lod,
+                whole: self.frames_whole,
             };
             let part = std::time::Instant::now();
             frames.tick(frames_map, &here, &mut self.motion, &map.tunables);

@@ -74,7 +74,8 @@ impl Built {
 }
 
 /// A level with an object this tick: its cells' size where the drone is, its time if it's built early (s from now),
-/// how far the first level reaches (lattice.first_radius(): read only for the first), and its last build
+/// how far the first level reaches (lattice.first_radius(): read only for the first, and for a level kept whole,
+/// where it's infinite), and its last build
 #[derive(Debug, Clone)]
 pub struct Level {
     pub level: i64,
@@ -144,8 +145,10 @@ pub fn due(tick: &Tick, tunables: &Tunables, levels: &[Level]) -> Vec<Due> {
             continue;
         }
         // The coarsest level has none coarser going on past its edge: it reaches as far as the window, if it can
-        let viewed = t.in_view && level != t.first;
-        let radius = if level == t.first {
+        // (and any other level the host keeps whole: its first_radius infinite)
+        let own = level == t.first || item.first_radius.is_infinite();
+        let viewed = t.in_view && !own;
+        let radius = if own {
             item.first_radius
         } else if viewed {
             t.ahead
