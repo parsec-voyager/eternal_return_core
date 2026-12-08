@@ -595,12 +595,13 @@ impl ErSurfaceMap {
         godot_axes(self.drone.velocity())
     }
 
-    /// How far the fog's distances reach now (world units): the scene's fog distance at the drone's scale, so it grows
-    /// and shrinks with the drone as Blender's does; 0 without fog
+    /// How far the fog's distances reach now (world units): the scene's fog distance at the drone's scale and its
+    /// lens clip (Drone::fog_distance()), so it grows and shrinks with the drone and with where the view ends, as
+    /// Blender's does; 0 without fog
     #[func]
     fn fog_distance(&self) -> f64 {
         let fog = self.map.as_ref().and_then(|m| m.sky.as_ref()).and_then(|s| s.fog.as_ref());
-        fog.map_or(0.0, |f| f.distance * self.drone.shown().scale)
+        fog.map_or(0.0, |f| self.drone.fog_distance(f.distance))
     }
 
     /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each

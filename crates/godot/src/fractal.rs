@@ -1403,7 +1403,7 @@ impl ErFractal {
     #[func]
     fn fog_distance(&self) -> f64 {
         let fog = self.sky.as_ref().and_then(|s| s.fog.as_ref());
-        fog.map_or(0.0, |f| f.distance * self.drone.shown().scale)
+        fog.map_or(0.0, |f| self.drone.fog_distance(f.distance))
     }
 
     #[func]

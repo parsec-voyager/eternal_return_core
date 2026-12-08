@@ -829,7 +829,7 @@ impl ErScene {
     /// How far the fog's distances reach now (world units): the scene's fog distance at the drone's scale; 0 without
     #[func]
     fn fog_distance(&self) -> f64 {
-        self.sky.as_ref().and_then(|s| s.fog.as_ref()).map_or(0.0, |f| f.distance * self.drone.shown().scale)
+        self.sky.as_ref().and_then(|s| s.fog.as_ref()).map_or(0.0, |f| self.drone.fog_distance(f.distance))
     }
 
     /// The HUD's readouts (Altitude, Speed, Scale, Scale Speed: those the scene shows), a line each

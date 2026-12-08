@@ -33,6 +33,8 @@ pub struct Drone {
     /// The scene's Clip Start (drone meters) as last flown, or as the drone was made: lens clip's rest without the
     /// host's own (clip_rest())
     scene_clip_start: f64,
+    /// The scene's clip end (drone meters): where the view ends with lens clip untouched (lens_clip())
+    scene_clip_end: f64,
     /// What orbit turns the drone about, while its switch is on with something selected (the selected object's
     /// origin as the host measures it; world units): the HUD's Orbit Pivot marker
     pivot: Option<V3>,
@@ -62,6 +64,7 @@ impl Drone {
             features: Features::new(clip[0] * scale, clip[1] * scale),
             host_clip_start: None,
             scene_clip_start: flight.map_or(clip[0], |f| f.features.default_clip_start),
+            scene_clip_end: clip[1],
             pivot: None,
         }
     }
@@ -323,6 +326,23 @@ impl Drone {
         self.pose.position = [offset[0] + s * p[0], offset[1] + s * p[1], offset[2] + s * p[2]];
         self.pose.scale *= s;
         self.features.rescale(s, offset);
+    }
+
+    /// Lens clip now: how many times as far the view ends as the scene has it at the drone's size (1 untouched; the
+    /// Lens Clip control without Bounded, or the drone scaled without Scale Lens Clip, move it)
+    pub fn lens_clip(&self) -> f64 {
+        let rest = self.scene_clip_end * self.pose.scale;
+        if rest > 0.0 && rest.is_finite() { self.features.clip_end / rest } else { 1.0 }
+    }
+
+    /// The fog's distance now (world units) for a scene's (drone meters): the same share of the way to where the
+    /// view ends as in the scene at rest, so the fog always hides that edge. With lens clip untouched that is the
+    /// scene's at the drone's scale, growing and shrinking with the drone; the clip end pulled in or pushed out
+    /// (lens_clip()) takes the fog with it. (At the drone's scale alone, a lens clip pulled in to see things up
+    /// close ended the view short of the fog: the far side of a map cut off sharp. The user's, 7 December 2026:
+    /// "have the fog follow the lens clip"; the add-on's fog the same, its solid_sky.fog_distance().)
+    pub fn fog_distance(&self, scene: f64) -> f64 {
+        if self.scene_clip_end > 0.0 { scene * self.shown_clip().1 / self.scene_clip_end } else { scene * self.shown().scale }
     }
 
     /// The clip start's rest (drone meters): the host's own, else the scene's Clip Start. Lens clip pushes the clip

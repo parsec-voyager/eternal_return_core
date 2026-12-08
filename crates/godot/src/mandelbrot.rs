@@ -1347,7 +1347,7 @@ impl ErMandelbrot {
             set("skip_ab", ab.to_variant());
             set("skip_log_r", log_r.to_variant());
         }
-        set("fog_heights", ((self.fog * pose.scale / height) as f32).to_variant());
+        set("fog_heights", ((self.fog * pose.scale * self.drone.lens_clip() / height) as f32).to_variant());
         if let Some(texture) = drawn.texture.as_ref() {
             set("orbit", texture.to_variant());
         }
@@ -1806,7 +1806,7 @@ impl ErMandelbrot {
     /// How far you see at the drone's size (map units)
     #[func]
     fn fog_distance(&self) -> f64 {
-        self.fog * self.drone.shown().scale
+        self.drone.fog_distance(self.fog)
     }
 
     #[func]
