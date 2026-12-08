@@ -630,6 +630,19 @@ impl ErSurfaceMap {
         self.drone.shown().scale
     }
 
+
+    /// The view's size: world units a meter of the viewer's (the drone's times its camera's own, the Camera
+
+    /// control's): the host draws the map at one over it
+
+    #[func]
+
+    fn view_scale(&self) -> f64 {
+
+        self.drone.view_scale()
+
+    }
+
     #[func]
     fn clip_start(&self) -> f64 {
         self.drone.shown_clip().0
@@ -828,6 +841,39 @@ impl ErSurfaceMap {
     /// with the add-on's Python), each giant level drawn (its faces), the boundary between them, and the builds' numbers
     /// (window builds taken in, a substitution map's builds that found no corner near and are asked again, the longest
     /// build and tick in ms); null for a map with no frames
+    /// How far the frames' pieces stand off the floor as it's drawn, by level (tests/frames_ground.gd): for each level
+    /// shown, [level, the pieces measured, the worst foot's distance from the drawn surface over its size, that
+    /// piece's kind (0 a post, 1 a beam), its size (map units), and its foot (map units)], pieces whose foot is within
+    /// reach drone heights of the camera only (where the floor is drawn)
+    #[func]
+    fn frames_ground(&self, reach: f64) -> PackedFloat64Array {
+        let camera = self.drone.shown().position;
+        let within = reach * self.height;
+        let mut out = Vec::new();
+        let (Some(frames), Some(shown)) = (self.frames.as_ref(), self.surface_rays.as_ref().filter(|s| s.scale > 0.0)) else {
+            return PackedFloat64Array::from(out.as_slice());
+        };
+        let mut worst: std::collections::BTreeMap<i64, (usize, f64, u8, f64, V3)> = std::collections::BTreeMap::new();
+        for (level, size, kind, at) in frames.feet() {
+            let off = ((at[0] - camera[0]).powi(2) + (at[1] - camera[1]).powi(2) + (at[2] - camera[2]).powi(2)).sqrt();
+            if !(off <= within) {
+                continue;
+            }
+            let o = [0, 1, 2].map(|a| (at[a] - shown.base[a]) / shown.scale);
+            let Some((near, _)) = shown.rays.nearest(o, f64::INFINITY) else { continue };
+            let gap = near * shown.scale / size.max(1e-300);
+            let e = worst.entry(level).or_insert((0, -1.0, 0, 0.0, [0.0; 3]));
+            e.0 += 1;
+            if gap > e.1 {
+                (e.1, e.2, e.3, e.4) = (gap, kind, size, at);
+            }
+        }
+        for (level, (count, gap, kind, size, at)) in worst {
+            out.extend([level as f64, count as f64, gap, kind as f64, size, at[0], at[1], at[2]]);
+        }
+        PackedFloat64Array::from(out.as_slice())
+    }
+
     #[func]
     fn frames_drawn(&self) -> GString {
         let drawn = self.frames.as_ref().map_or(serde_json::Value::Null, |f| f.drawn());

@@ -863,6 +863,19 @@ impl ErEarth {
         self.drone.shown().scale
     }
 
+
+    /// The view's size: world units a meter of the viewer's (the drone's times its camera's own, the Camera
+
+    /// control's): the host draws the map at one over it
+
+    #[func]
+
+    fn view_scale(&self) -> f64 {
+
+        self.drone.view_scale()
+
+    }
+
     #[func]
     fn clip_start(&self) -> f64 {
         self.drone.shown_clip().0

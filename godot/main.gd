@@ -255,7 +255,7 @@ func app_changed(id: String, value: Variant) -> void:
 			hud.show_fps = value
 		"fog":
 			show_fog()
-		"send_state", "spectator", "spectator_view", "spectator_fps", "spectator_fullscreen", "spectator_screen":
+		"send_state", "spectator", "spectator_view", "spectator_fps", "spectator_fullscreen", "spectator_screen", "spectator_hud":
 			apply_link()
 		"quest_foveation":
 			if xr != null:
@@ -517,7 +517,8 @@ func apply_link() -> void:
 ## after its flight and the map's tick (in the headset by xr.gd's place(), just before the frame is drawn, the view
 ## ending no further than far_most drawn units)
 func scale_view(far_most := INF) -> void:
-	var drone: float = map.drone_scale() if map.has_method("drone_scale") else 1.0
+	# (the viewer's size: the drone's times its camera's own, the Camera control's)
+	var drone: float = map.view_scale() if map.has_method("view_scale") else (map.drone_scale() if map.has_method("drone_scale") else 1.0)
 	render_scale = 1.0 / drone if drone > 0.0 and is_finite(drone) else 1.0
 	map.scale = Vector3.ONE * render_scale
 	if map_fog:

@@ -8,7 +8,7 @@ extends RefCounted
 ## The thrust a gamepad's or the Quest controllers' throttle is thirds of (newtons): the most a map's Maximum Thrust
 ## can be set to
 const THRUST_FULL := 100.0
-const AXES := ["scale", "roll", "pitch", "yaw", "zoom", "lens_clip"]
+const AXES := ["scale", "roll", "pitch", "yaw", "zoom", "lens_clip", "camera"]
 
 var main
 var prefix := ""

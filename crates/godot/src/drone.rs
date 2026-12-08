@@ -35,6 +35,10 @@ pub struct Drone {
     scene_clip_start: f64,
     /// The scene's clip end (drone meters): where the view ends with lens clip untouched (lens_clip())
     scene_clip_end: f64,
+    /// The drone camera's own size on the drone (the add-on's Drone_Camera scale, the Camera control's): the view is
+    /// drawn as from a camera this many times the drone's size (view_scale()), the drone's own size, speed and
+    /// flight as they are. In the headset that is the viewer's size: the world looks this many times smaller
+    pub camera_scale: f64,
     /// What orbit turns the drone about, while its switch is on with something selected (the selected object's
     /// origin as the host measures it; world units): the HUD's Orbit Pivot marker
     pivot: Option<V3>,
@@ -65,6 +69,7 @@ impl Drone {
             host_clip_start: None,
             scene_clip_start: flight.map_or(clip[0], |f| f.features.default_clip_start),
             scene_clip_end: clip[1],
+            camera_scale: 1.0,
             pivot: None,
         }
     }
@@ -134,6 +139,19 @@ impl Drone {
                 c.factor,
             )
         };
+        // The Camera control (the add-on's scale_camera()): the camera's own size, not the drone's, about the camera
+        // itself (the eyes: the view is drawn about it), its clip planes with it with Scale Lens Clip with Camera.
+        // The user's, 8 December 2026: "i want it to change the percieved scale of the user in vr, without changing
+        // the drone scale or speed"
+        let camera = control("camera");
+        if camera != 1.0 && camera.is_finite() && camera > 0.0 && dt > 0.0 {
+            let k = camera.powf(dt);
+            self.camera_scale *= k;
+            if features.scale_lens_clip_with_camera {
+                self.features.clip_start *= k;
+                self.features.clip_end *= k;
+            }
+        }
         let controls = Controls {
             commands,
             scale: control("scale"),
@@ -156,7 +174,7 @@ impl Drone {
             auto_scale_max_at_start: f.auto_scale_max_at_start,
             auto_scale_axes: f.auto_scale_axes.get(),
             bounded: f.bounded,
-            default_clip_start: self.clip_rest(),
+            default_clip_start: self.clip_rest() * self.camera_scale,
             scale_lens_clip: f.scale_lens_clip,
             scale_lens_clip_zoom: f.scale_lens_clip_zoom,
             auto_brake: f.auto_brake,
@@ -221,7 +239,8 @@ impl Drone {
                 Some(match name.as_str() {
                     "Altitude" => format!("Altitude: {}", length(altitude, "m", below)),
                     "Speed" => format!("Speed: {}", length(speed, "m/s", false)),
-                    "Scale" => format!("Scale: {}", factor(scale, "x")),
+                    // (the camera's size, as the add-on's readout reads the drone camera's world scale)
+                    "Scale" => format!("Scale: {}", factor(scale + self.camera_scale.log10(), "x")),
                     "Scale Speed" => format!("Scale Speed: {}", factor(scale_speed, "x/s")),
                     _ => return None,
                 })
@@ -335,6 +354,12 @@ impl Drone {
         if rest > 0.0 && rest.is_finite() { self.features.clip_end / rest } else { 1.0 }
     }
 
+    /// The view's size: world units a meter of the viewer's (the drone's shown scale times the camera's own,
+    /// camera_scale): what the host draws the map at one over
+    pub fn view_scale(&self) -> f64 {
+        self.shown().scale * self.camera_scale
+    }
+
     /// The fog's distance now (world units) for a scene's (drone meters): the same share of the way to where the
     /// view ends as in the scene at rest, so the fog always hides that edge. With lens clip untouched that is the
     /// scene's at the drone's scale, growing and shrinking with the drone; the clip end pulled in or pushed out
@@ -367,6 +392,7 @@ impl Drone {
         json!({
             "position": p.position.map(exact), "orientation": p.orientation.map(exact), "frame": p.frame.map(exact),
             "scale": exact(p.scale), "clip": [exact(start), exact(end)], "clip_rest": exact(self.clip_rest()),
+            "camera_scale": exact(self.camera_scale),
             "velocity": self.state.velocity.map(exact), "readings": readings,
         })
     }
@@ -384,6 +410,7 @@ impl Drone {
         };
         let [start, end] = floats(state, "clip")?;
         let rest = float(state, "clip_rest")?;
+        self.camera_scale = float(state, "camera_scale").unwrap_or(1.0);
         if !(pose.scale > 0.0 && pose.scale.is_finite() && pose.position.iter().all(|x| x.is_finite())) {
             return Err(format!("a drone of scale {} at {:?}", pose.scale, pose.position));
         }

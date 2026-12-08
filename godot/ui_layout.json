@@ -38,6 +38,8 @@
       {"group": "app", "id": "pad_zoom_invert", "scope": "user", "under": "app.pad_zoom"},
       {"group": "app", "id": "pad_lens_clip", "scope": "user"},
       {"group": "app", "id": "pad_lens_clip_invert", "scope": "user", "under": "app.pad_lens_clip"},
+      {"group": "app", "id": "pad_camera", "scope": "user"},
+      {"group": "app", "id": "pad_camera_invert", "scope": "user", "under": "app.pad_camera"},
       {"group": "app", "id": "pad_brake", "scope": "user"},
       {"group": "app", "id": "pad_orbit", "scope": "user"},
       {"group": "app", "id": "pad_click", "scope": "user"},
@@ -73,6 +75,8 @@
       {"group": "app", "id": "quest_zoom_invert", "scope": "user", "under": "app.quest_zoom"},
       {"group": "app", "id": "quest_lens_clip", "scope": "user"},
       {"group": "app", "id": "quest_lens_clip_invert", "scope": "user", "under": "app.quest_lens_clip"},
+      {"group": "app", "id": "quest_camera", "scope": "user"},
+      {"group": "app", "id": "quest_camera_invert", "scope": "user", "under": "app.quest_camera"},
       {"group": "app", "id": "quest_brake", "scope": "user"},
       {"group": "app", "id": "quest_orbit", "scope": "user"},
       {"group": "app", "id": "quest_click", "scope": "user"},
@@ -455,6 +459,7 @@
       {"group": "app", "id": "spectator", "scope": "user", "only": "screen"},
       {"group": "app", "id": "spectator_view", "scope": "user", "under": "app.spectator", "only": "screen"},
       {"group": "app", "id": "spectator_fps", "scope": "user", "under": "app.spectator", "only": "screen"},
+      {"group": "app", "id": "spectator_hud", "scope": "user", "under": "app.spectator", "only": "screen"},
       {"group": "app", "id": "spectator_fullscreen", "scope": "user", "under": "app.spectator", "only": "screen"},
       {"group": "app", "id": "spectator_screen", "scope": "user", "under": "app.spectator_fullscreen", "only": "screen"}
      ]
@@ -529,6 +534,8 @@
   {"id": "pad_yaw_invert", "kind": "bool", "name": "Invert", "description": "The yaw axis the other way round", "default": false},
   {"id": "pad_zoom_invert", "kind": "bool", "name": "Invert", "description": "The zoom axis the other way round", "default": false},
   {"id": "pad_lens_clip_invert", "kind": "bool", "name": "Invert", "description": "The lens clip axis the other way round", "default": false},
+  {"id": "pad_camera", "kind": "enum", "name": "Camera", "description": "The axis that scales the camera alone, not the drone: in the headset your own size, the world looking smaller or bigger, the drone's size and speed as they are (up: bigger)", "default": "", "items": [["left_y", "Left stick up / down"], ["left_x", "Left stick left / right"], ["right_y", "Right stick up / down"], ["right_x", "Right stick left / right"], ["dpad_y", "D-pad up / down"], ["dpad_x", "D-pad left / right"], ["", "None"]]},
+  {"id": "pad_camera_invert", "kind": "bool", "name": "Invert", "description": "The camera axis the other way round", "default": false},
   {"id": "pad_brake", "kind": "enum", "name": "Brake", "description": "The control that brakes: a trigger by how far it's squeezed (it then adds nothing to the throttle), a button all the way", "default": "", "items": [["left_trigger", "Left trigger (LT)"], ["right_trigger", "Right trigger (RT)"], ["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
   {"id": "pad_orbit", "kind": "enum", "name": "Orbit", "description": "The button that orbits, on and off as the click: while it's on, the turns turn the drone about the selected object", "default": "b", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
   {"id": "pad_click", "kind": "enum", "name": "Click", "description": "The button that clicks, on and off as the radio's switch: once on, selecting what's in the middle of the view (auto scale into it); again off", "default": "a", "items": [["a", "A"], ["b", "B"], ["x", "X"], ["y", "Y"], ["lb", "Left bumper (LB)"], ["rb", "Right bumper (RB)"], ["left_stick", "Left stick click"], ["right_stick", "Right stick click"], ["back", "View / Back"], ["", "None"]]},
@@ -553,6 +560,7 @@
   {"id": "spectator", "kind": "bool", "name": "Follow a Pilot", "description": "This copy of the app shows the flight another is flying (one with Send to Spectators on: the headset, or another computer on the network): its map, loaded here as the pilot changes it, drawn here at this machine's own detail, at 1920 x 1080 with no HUD. It flies nothing itself. The picture goes out over Syphon too, as \"Eternal Return\", for Resolume, VDMX or OBS. Keys: 1 to 4 pick the view, C the next.", "default": false},
   {"id": "spectator_view", "kind": "enum", "name": "View", "description": "Where the spectators' camera is. The drone's camera: what the pilot's screen would show. The pilot's head: what the pilot sees in the headset. Chase: from behind the drone, turning after it smoothly, so its rolls show. Head orbit: round the drone as the pilot's head turns.", "default": "drone", "items": [["drone", "The drone's camera"], ["head", "The pilot's head"], ["chase", "Chase"], ["head_orbit", "Head orbit"]]},
   {"id": "spectator_fps", "kind": "enum", "name": "Frames a Second", "description": "The picture's rate: 60, or 50 for a screen or a mixer that runs at 50", "default": "60", "items": [["60", "60"], ["50", "50"]]},
+  {"id": "spectator_hud", "kind": "bool", "name": "HUD", "description": "The HUD over the spectators' picture, as the map's HUD settings have it (the ring, horizon, velocity marker, readouts); off, the picture alone for a big screen or a mixer", "default": false},
   {"id": "spectator_fullscreen", "kind": "bool", "name": "Full Screen", "description": "The picture fills the display chosen below (a projector or a second screen); off, it stays in this window", "default": false},
   {"id": "spectator_screen", "kind": "int", "name": "Display", "description": "Which display the picture fills: 1 the main one, 2 the next (a projector, a TV by cable or AirPlay)", "default": 1, "min": 1, "max": 6},
   {"id": "quest_spectator_view", "kind": "enum", "name": "Spectators' View", "description": "The button that asks the spectators' screen for its next view: the drone's camera, the pilot's head, chase, head orbit", "default": "", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
@@ -575,7 +583,9 @@
   {"id": "quest_brake", "kind": "enum", "name": "Brake", "description": "The control that brakes: a grip or trigger by how far it's squeezed, a button all the way", "default": "", "items": [ [ "right_grip", "Right grip" ], [ "left_grip", "Left grip" ], [ "right_trigger", "Right trigger" ], [ "left_trigger", "Left trigger" ], [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
   {"id": "quest_orbit", "kind": "enum", "name": "Orbit", "description": "The button that orbits, on and off as the click: while it's on, the turns turn the drone about the selected object", "default": "right_stick", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},
   {"id": "quest_zoom_invert", "kind": "bool", "name": "Invert", "description": "The zoom axis the other way round", "default": false},
-  {"id": "quest_lens_clip_invert", "kind": "bool", "name": "Invert", "description": "The lens clip axis the other way round", "default": false}
+  {"id": "quest_lens_clip_invert", "kind": "bool", "name": "Invert", "description": "The lens clip axis the other way round", "default": false},
+  {"id": "quest_camera", "kind": "enum", "name": "Camera", "description": "The axis that scales the camera alone, not the drone: in the headset your own size, the world looking smaller or bigger, the drone's size and speed as they are (up: bigger)", "default": "", "items": [ [ "left_y", "Left stick up / down" ], [ "left_x", "Left stick left / right" ], [ "right_y", "Right stick up / down" ], [ "right_x", "Right stick left / right" ], [ "", "None" ] ]},
+  {"id": "quest_camera_invert", "kind": "bool", "name": "Invert", "description": "The camera axis the other way round", "default": false}
  ],
  "earth": [
   {"id": "tiles_error", "kind": "float", "name": "Tile Error", "description": "How coarse the Earth's tiles may look before finer ones are loaded: their error on screen, in pixels. Lower is sharper and loads more; higher is faster", "default": 16.0, "min": 4.0, "max": 64.0, "precision": 0},

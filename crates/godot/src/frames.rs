@@ -1035,6 +1035,22 @@ impl Frames {
     /// What's drawn now (ErSurfaceMap.frames_drawn()): each instanced level shown with its posts and beams (and each
     /// kind's at each of its levels of detail, the full one first), each giant level drawn with its faces, the boundary
     /// between them, the builds' numbers, and the budget's share of the reach with the pieces there'd be without it
+    /// Each piece drawn now of the instanced levels: its level, its size and where its foot is (its own ground's
+    /// origin, map units; a beam's middle, a post's foot), for a test of how far the frames stand off the floor
+    pub fn feet(&self) -> Vec<(i64, f64, u8, V3)> {
+        let mut out = Vec::new();
+        for s in self.slots.iter().filter(|s| s.node.is_visible()) {
+            let (Some(level), Some(built)) = (s.level, s.built.as_ref()) else { continue };
+            let Some((_, offset, scale)) = built.placed.as_ref() else { continue };
+            let p = &built.pieces;
+            for n in 0..p.kinds.len() {
+                let at = [0, 1, 2].map(|i| offset[i] + scale * (p.origin[i] + p.scale * p.places[n][i]));
+                out.push((level, scale * p.scale * p.sizes[n], p.kinds[n], at));
+            }
+        }
+        out
+    }
+
     pub fn drawn(&self) -> serde_json::Value {
         let shown: Vec<serde_json::Value> = self
             .slots

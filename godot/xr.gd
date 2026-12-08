@@ -220,9 +220,11 @@ const FOLLOW_MOST := 0.5
 var test_follow = null
 ## A test's stand-in controller counts as in use (tests/xr_panel.gd: it has no tracker and doesn't move)
 var test_tracked := false
-## Each controller's place when it last moved, and when it was last in use (ms): moved HAND_MOVED m or turned
-## HAND_TURNED radians from there (more than one lying still wavers), or something of it pressed; its beam shows
-## for IN_USE s after
+## A test's touch sensors: side -> touched (a test's stand-in for a finger on the controller)
+var test_touch := {}
+## Each controller's place when it last moved, and when it was last in use (ms): touched (a finger on its trigger, a
+## thumb on its stick or buttons), something of it pressed, or, while the Quest controllers fly, moved HAND_MOVED m or
+## turned HAND_TURNED radians from there; its beam shows for IN_USE s after
 var hand_last := {}
 var hand_used := {}
 const HAND_MOVED := 0.01
@@ -607,8 +609,11 @@ func set_panel(open: bool) -> void:
 func point(inputs: Dictionary) -> void:
 	# A controller that isn't in a hand points at nothing: one the headset isn't tracking keeps its last place, and one
 	# lying still on a table is tracked all the same, and its beam stood there frozen with a radio or a gamepad
-	# flying (the user's, 7 December 2026). In a hand it moves, or something of it is pressed: in use for IN_USE s
-	# after either. The other one, if it's in use, points instead
+	# flying (the user's, 7 December 2026). Moving wasn't enough to tell: one lying out of the headset's cameras'
+	# sight drifts as the head turns, and its beam came and went (the user's, 8 December: "im still seeing the quest
+	# controller yellow lines when not using them"). In a hand a finger rests on its trigger or a thumb on its stick or
+	# buttons (their touch sensors), or something of it is pressed: in use for IN_USE s after. Moving counts too
+	# while the Quest controllers fly (they're in hand then). The other one, if it's in use, points instead
 	var in_use := {}
 	for side in ["left", "right"]:
 		var controller: XRController3D = left if side == "left" else right
@@ -618,9 +623,12 @@ func point(inputs: Dictionary) -> void:
 		var pressed: bool = (float(inputs[side + "_trigger"]) > 0.1 or float(inputs[side + "_grip"]) > 0.1
 			or Vector2(inputs[side + "_x"], inputs[side + "_y"]).length() > 0.2 or bool(inputs[side + "_stick"])
 			or bool(inputs["a" if side == "right" else "x"]) or bool(inputs["b" if side == "right" else "y"]))
+		var touched: bool = test_touch.get(side, false) or (controller.is_button_pressed("trigger_touch")
+			or controller.is_button_pressed("primary_touch") or controller.is_button_pressed("ax_touch")
+			or controller.is_button_pressed("by_touch"))
 		if moved or pressed or not hand_last.has(side):
 			hand_last[side] = at
-		if moved or pressed:
+		if touched or pressed or (moved and quest_flies):
 			hand_used[side] = Time.get_ticks_msec()
 		in_use[side] = test_tracked or (controller.get_has_tracking_data() and Time.get_ticks_msec() - int(hand_used.get(side, -1000000)) < IN_USE * 1000.0)
 	if not in_use[pointing]:
