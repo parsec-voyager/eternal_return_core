@@ -147,10 +147,11 @@ const PIVOT_PX := 128
 var translucent := false
 ## The furthest a mark's layer stands from the head (room meters)
 const HUD_FAR := 1000.0
-## A mark of a place in the map (the down dot on a selected object, orbit's pivot) among the layers: under every
-## other part of the HUD (the horizon's 1, the velocity marker's and the up dot's 2, the screen's and the crosshairs'
-## 3), so where it meets them it is behind (the user's, 7 December 2026)
-const MARKS_ORDER := 0
+## The horizon's dots and orbit's pivot's mark among the layers: with the horizon, over its lines (1) and under every
+## other part of the HUD (the velocity marker's 3, the screen's and the crosshairs' 4), so where the rest of the HUD
+## meets them they are behind, as the horizon is (the user's, 7 December 2026: "when the rest of the hud overlaps
+## them, they should appear behind, like what the rest of horizon does")
+const MARKS_ORDER := 2
 ## The crosshairs' own layer: its picture's pixels across, and how far past the blades' ends it reaches (of their
 ## length)
 var cross_layer: OpenXRCompositionLayerQuad
@@ -267,7 +268,7 @@ func start(owner_main) -> void:
 	screen_canvas.draw.connect(draw_screen)
 	screen_view.add_child(screen_canvas)
 	screen_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	screen_layer = equirect(screen_view, SCREEN_SIDE, SCREEN_UP, SCREEN_DOWN, 3)
+	screen_layer = equirect(screen_view, SCREEN_SIDE, SCREEN_UP, SCREEN_DOWN, 4)
 	# (a picture drawn once is lost with the session: again when the headset wakes)
 	XRServer.find_interface("OpenXR").session_visible.connect(func() -> void: screen_drawn = [null, null])
 	horizon_view = viewport(Vector2i(HORIZON_COLUMNS, roundi(180.0 * HORIZON_PPD)))
@@ -291,7 +292,7 @@ func start(owner_main) -> void:
 	velocity_layer.layer_viewport = velocity_view
 	velocity_layer.quad_size = Vector2.ONE * 2.0 * VELOCITY_LAYER_DISTANCE * tan(velocity_reach())
 	velocity_layer.alpha_blend = true
-	velocity_layer.sort_order = 2
+	velocity_layer.sort_order = 3
 	velocity_layer.visible = false
 	origin.add_child(velocity_layer)
 	# The horizon's two dots: a layer each, stood where its point is (draw_hud())
@@ -306,7 +307,7 @@ func start(owner_main) -> void:
 		var dot := OpenXRCompositionLayerQuad.new()
 		dot.layer_viewport = dot_view
 		dot.alpha_blend = true
-		dot.sort_order = 2
+		dot.sort_order = MARKS_ORDER
 		dot.visible = false
 		origin.add_child(dot)
 		dot_layers.append(dot)
@@ -342,7 +343,7 @@ func start(owner_main) -> void:
 	cross_layer.layer_viewport = cross_view
 	cross_layer.quad_size = Vector2.ONE * 2.0 * VELOCITY_LAYER_DISTANCE * tan(CROSS_REACH * HUD.CROSSHAIR_LENGTH / HUD.SHAPE_DEPTH)
 	cross_layer.alpha_blend = true
-	cross_layer.sort_order = 3
+	cross_layer.sort_order = 4
 	cross_layer.visible = false
 	# (straight ahead of the drone's camera, far off as the velocity's marker is: no nearer to one eye than the other)
 	cross_layer.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -VELOCITY_LAYER_DISTANCE))
@@ -381,7 +382,7 @@ func start(owner_main) -> void:
 	panel_layer.layer_viewport = panel_view
 	panel_layer.quad_size = Vector2(PANEL_HEIGHT * PANEL_SIZE.x / PANEL_SIZE.y, PANEL_HEIGHT)
 	panel_layer.alpha_blend = true
-	panel_layer.sort_order = 4
+	panel_layer.sort_order = 5
 	panel_layer.visible = false
 	origin.add_child(panel_layer)
 	var beam_view := viewport(Vector2i(4, 4))
@@ -392,7 +393,7 @@ func start(owner_main) -> void:
 	XRServer.find_interface("OpenXR").session_visible.connect(draw_once.bind(beam_view))
 	beam = OpenXRCompositionLayerQuad.new()
 	beam.layer_viewport = beam_view
-	beam.sort_order = 5
+	beam.sort_order = 6
 	beam.visible = false
 	origin.add_child(beam)
 	XRServer.world_scale = 1.0
@@ -930,11 +931,8 @@ func draw_hud() -> void:
 		if dotted:
 			var side: Vector3 = to_local * HUD.horizon_side(-down.normalized())
 			# (down with nothing selected is a way alone, as long as can be: drone.rs's FAR)
-			# The down dot on a selected object is a mark of a place: under the rest of the HUD where they meet
-			# (MARKS_ORDER), as orbit's pivot's is; with no place, among the horizon's parts as the up dot is
-			var placed: bool = k == 0 and down.length() < HUD.PLACELESS
-			dot_layers[k].sort_order = MARKS_ORDER if placed else 2
-			mark(dot_layers[k], to_local * (down if k == 0 else -down), HUD.DOT_ANGLE, side, placed)
+			# (the down dot on a selected object is a mark of a place: gone with its place nearer than the view starts)
+			mark(dot_layers[k], to_local * (down if k == 0 else -down), HUD.DOT_ANGLE, side, k == 0 and down.length() < HUD.PLACELESS)
 	# Orbit's pivot, while orbit is on with something selected: where it is from the eyes (the map's "pivot" is from
 	# the drone's camera, world units)
 	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
@@ -1050,22 +1048,25 @@ func stand(layer: OpenXRCompositionLayerEquirect) -> void:
 	layer.transform.origin = head.transform.origin if near else Vector3.ZERO
 
 
-## A mark's layer stood where its point is: to, from the head (the origin's axes, world units: the map is drawn at
-## render_scale), no further than HUD_FAR room meters (what's further is as good as infinitely far: both eyes see it
-## the same way), angle (radians) across as the head sees it at any distance, facing the head, its picture's right
-## along side (the origin's axes; zero: level). Not placed (a way alone, with no point in the map: the up dot, down
-## with nothing selected): at the HUD's distance (hud_distance())
+## A mark's layer stood the way its point is: to, from the head (the origin's axes, world units: the map is drawn at
+## render_scale), angle (radians) across as the head sees it at any distance, facing the head, its picture's right
+## along side (the origin's axes; zero: level). With HUD at Clip Start, as far off as the rest of the HUD
+## (hud_distance(): the user's, 7 December 2026, "now that we have the rest of the hud adhered to the lens start
+## length, lets make it the same for the orbit marker and horizon dot too"). Without it, a mark of a place in the map
+## (placed: the down dot on a selected object, orbit's pivot) stands at the place itself, no further than HUD_FAR
+## room meters, where both eyes see it on the shape; one with no place (the up dot, down with nothing selected) as far
+## as can be. A placed mark whose place is nearer than the view starts isn't shown.
 func mark(layer: OpenXRCompositionLayerQuad, to: Vector3, angle: float, side: Vector3, placed := true) -> void:
 	var way := to.normalized()
 	var far: float = minf(to.length() * main.render_scale, HUD_FAR)
 	if way == Vector3.ZERO or not is_finite(far) or far <= 0.0:
 		far = HUD_FAR
-	if not placed:
-		far = hud_distance()
-	elif far < head.near:
+	if placed and far < head.near:
 		# (a place nearer than the view starts is cut away, and its mark with it: nothing nearer than that is seen)
 		layer.visible = false
 		return
+	if not placed or main.ui.app("hud_at_clip_start"):
+		far = hud_distance()
 	var over := Vector3.UP - way * way.y
 	over = over.normalized() if over.length() > 1e-6 else Vector3.BACK
 	var right := over.cross(-way)

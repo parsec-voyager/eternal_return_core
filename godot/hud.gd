@@ -287,15 +287,19 @@ func _draw() -> void:
 	var z := SHAPE_DEPTH
 	var travel := GIMBAL_HALF - GIMBAL_DOT_HALF
 	var axes := [stick(0), stick(1), stick(2), stick(3)]
-	# The marks of a place in the map first, under the rest of the HUD where they meet it: the horizon's down dot on
-	# the selected object, and orbit's pivot, while orbit is on with something selected. Neither with its place
-	# nearer than the view starts: nothing nearer than that is seen (placed())
+	# The horizon first, under the rest of the HUD where they meet (the headset's layers the same): its lines, its
+	# dots, and orbit's pivot's mark, while orbit is on with something selected. A mark of a place in the map (the
+	# down dot on a selected object, the pivot) not with its place nearer than the view starts: nothing nearer than
+	# that is seen (placed())
 	var down: Vector3 = map.horizon_down()
 	var drawn := horizon(down) if down != Vector3.ZERO else [[], [], []]
-	var down_placed: bool = down.length() < PLACELESS
-	if down_placed and placed(down):
+	for curve in drawn[0]:
+		polyline(curve[0], curve[1], curve[2])
+	if down.length() >= PLACELESS or placed(down):
 		for wedge in drawn[1]:
 			fill(wedge[0], wedge[1])
+	for wedge in drawn[2]:
+		fill(wedge[0], wedge[1])
 	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
 	if pivot_shown and pivot != Vector3.ZERO and placed(pivot):
 		for disk in pivot_marker(in_hud(pivot.normalized())):
@@ -329,11 +333,7 @@ func _draw() -> void:
 					corners = PackedVector3Array([Vector3(middle.x - GIMBAL_HALF, middle.y + low, z), Vector3(middle.x + GIMBAL_HALF, middle.y + low, z),
 						Vector3(middle.x + GIMBAL_HALF, middle.y + high, z), Vector3(middle.x - GIMBAL_HALF, middle.y + high, z)])
 				fill(corners, BANDS)
-	# The horizon and velocity marker, the ring, then the gimbals' marks
-	for curve in drawn[0]:
-		polyline(curve[0], curve[1], curve[2])
-	# (the dots with no place: up, and down with nothing selected)
-	var dots: Array = drawn[2] if down_placed else drawn[1] + drawn[2]
+	# The velocity marker, the ring, then the gimbals' marks
 	var velocity: Vector3 = map.velocity()
 	if settings["velocity"] and velocity.length() > MIN_SPEED:
 		for shape in velocity_marker(in_hud(velocity)):
@@ -352,9 +352,6 @@ func _draw() -> void:
 		var outline := square(dot, GIMBAL_DOT_HALF, z)
 		outline.append(outline[0])
 		polyline(outline, GIMBAL_LINE, MARKS)
-	# The horizon's dots: their sectors, black and white in turn
-	for wedge in dots:
-		fill(wedge[0], wedge[1])
 	for g in gimbals:
 		if not settings["gimbal_values"]:
 			break

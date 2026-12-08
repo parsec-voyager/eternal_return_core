@@ -154,41 +154,46 @@ func run() -> void:
 	var far: float = (center - xr.head.transform.origin).length()
 	check("grown: the map's center %.2f m from the head, a little past where the view starts (%.2f m)" % [far, xr.head.near],
 		far < 1.5 * NEAR * xr.head.near and far > xr.head.near, far)
-	check("the horizon's down dot stands at the center (%.3f m off)" % xr.dot_layers[0].transform.origin.distance_to(center),
+	# HUD at Clip Start off: the marks of a place at the place itself, the rest as far as can be
+	ui.change("app", "hud_at_clip_start", false)
+	await wait(0.5)
+	check("HUD at Clip Start off: the horizon's down dot stands at the center (%.3f m off)" % xr.dot_layers[0].transform.origin.distance_to(center),
 		xr.dot_layers[0].visible and xr.dot_layers[0].transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.dot_layers[0].visible, xr.dot_layers[0].transform.origin, center])
 	check("and orbit's pivot's mark too (%.3f m off)" % xr.pivot_layer.transform.origin.distance_to(center),
 		xr.pivot_layer.visible and xr.pivot_layer.transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.pivot_layer.visible, xr.pivot_layer.transform.origin, center])
-	# What has no place in the map stands as far as the view starts (HUD at Clip Start, on from the start): the up dot
-	# the other way from the center, the horizon's and the screen's spheres about the head, the crosshairs
-	var near: float = xr.head.near
 	var up_dot: Vector3 = xr.dot_layers[1].transform.origin - xr.head.transform.origin
-	check("the up dot the other way, as far as the view starts (%.3f m for %.3f)" % [up_dot.length(), near], xr.dot_layers[1].visible
-		and absf(up_dot.length() / near - 1.0) < 0.01 and up_dot.normalized().dot((center - xr.head.transform.origin).normalized()) < -0.99, up_dot)
+	ui.change("drone_hud", "crosshairs", true)
+	await wait(0.3)
+	check("the up dot, the horizon, the screen's parts and the crosshairs as far as can be", up_dot.length() > 900.0 and is_inf(xr.horizon_layer.radius)
+		and is_inf(xr.screen_layer.radius) and (xr.cross_layer.transform.origin - xr.head.transform.origin).length() > 900.0, [up_dot.length(), xr.horizon_layer.radius])
+	# On (as it is from the start): every part of the HUD as far as the view starts, the marks too, the way their
+	# places are
+	ui.change("app", "hud_at_clip_start", true)
+	await wait(0.5)
+	var near: float = xr.head.near
+	var toward: Vector3 = (center - xr.head.transform.origin).normalized()
+	var stands: Vector3 = xr.head.transform.origin + toward * near
+	check("HUD at Clip Start on: the down dot the way the center is, as far as the view starts (%.3f m off that)" % xr.dot_layers[0].transform.origin.distance_to(stands),
+		xr.dot_layers[0].visible and xr.dot_layers[0].transform.origin.distance_to(stands) < 0.02 * near, [xr.dot_layers[0].transform.origin, stands])
+	check("and orbit's pivot's mark too", xr.pivot_layer.visible and xr.pivot_layer.transform.origin.distance_to(stands) < 0.02 * near, [xr.pivot_layer.transform.origin, stands])
+	up_dot = xr.dot_layers[1].transform.origin - xr.head.transform.origin
+	check("the up dot the other way, as far (%.3f m for %.3f)" % [up_dot.length(), near], xr.dot_layers[1].visible
+		and absf(up_dot.length() / near - 1.0) < 0.01 and up_dot.normalized().dot(toward) < -0.99, up_dot)
 	check("the horizon and the screen's parts spheres that far about the head", absf(xr.horizon_layer.radius / near - 1.0) < 0.01
 		and absf(xr.screen_layer.radius / near - 1.0) < 0.01 and xr.horizon_layer.transform.origin.distance_to(xr.head.transform.origin) < 0.001
 		and xr.screen_layer.transform.origin.distance_to(xr.head.transform.origin) < 0.001, [xr.horizon_layer.radius, xr.screen_layer.radius])
-	ui.change("drone_hud", "crosshairs", true)
-	await wait(0.3)
 	var cross: Vector3 = xr.cross_layer.transform.origin - xr.head.transform.origin
 	check("the crosshairs that far ahead (%.3f m), as wide as before from the head" % cross.length(), xr.cross_layer.visible and absf(cross.length() / near - 1.0) < 0.01
 		and absf(atan(xr.cross_layer.quad_size.x / 2.0 / near) / (xr.CROSS_REACH * xr.HUD.CROSSHAIR_LENGTH / xr.HUD.SHAPE_DEPTH) - 1.0) < 0.05, [cross, xr.cross_layer.quad_size])
+	check("the dot as wide as before from the head (%.4f rad for %.4f)" % [atan(xr.dot_layers[0].quad_size.x / 2.0 / near), xr.HUD.DOT_ANGLE],
+		absf(atan(xr.dot_layers[0].quad_size.x / 2.0 / near) / xr.HUD.DOT_ANGLE - 1.0) < 0.05, xr.dot_layers[0].quad_size)
 	print("XR SHOT follow_clip_start")
 	await wait(3.0)
-	# Off: infinitely far again, the down dot and the pivot's mark where they were
-	ui.change("app", "hud_at_clip_start", false)
-	await wait(0.4)
-	up_dot = xr.dot_layers[1].transform.origin - xr.head.transform.origin
-	check("HUD at Clip Start off: the up dot, the horizon and the screen's parts as far as can be", up_dot.length() > 900.0 and is_inf(xr.horizon_layer.radius)
-		and is_inf(xr.screen_layer.radius) and (xr.cross_layer.transform.origin - xr.head.transform.origin).length() > 900.0, [up_dot.length(), xr.horizon_layer.radius])
-	check("the down dot and the pivot's mark still at the center", xr.dot_layers[0].transform.origin.distance_to(center) < 0.02 * far + 0.005
-		and xr.pivot_layer.transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.dot_layers[0].transform.origin, center])
-	ui.change("app", "hud_at_clip_start", true)
-	await wait(0.4)
-	# The marks of a place under the rest of the HUD where they meet it
-	check("the down dot on the map and the pivot's mark under every other layer of the HUD", xr.dot_layers[0].sort_order == xr.MARKS_ORDER
-		and xr.pivot_layer.sort_order == xr.MARKS_ORDER and xr.horizon_layer.sort_order > xr.MARKS_ORDER and xr.dot_layers[1].sort_order > xr.MARKS_ORDER
-		and xr.screen_layer.sort_order > xr.MARKS_ORDER and xr.cross_layer.sort_order > xr.MARKS_ORDER,
-		[xr.dot_layers[0].sort_order, xr.pivot_layer.sort_order, xr.horizon_layer.sort_order])
+	# The dots and the pivot's mark with the horizon: over its lines, under every other part of the HUD
+	check("the dots and the pivot's mark over the horizon's lines and under the rest of the HUD's layers", xr.dot_layers[0].sort_order == xr.MARKS_ORDER
+		and xr.dot_layers[1].sort_order == xr.MARKS_ORDER and xr.pivot_layer.sort_order == xr.MARKS_ORDER and xr.horizon_layer.sort_order < xr.MARKS_ORDER
+		and xr.velocity_layer.sort_order > xr.MARKS_ORDER and xr.screen_layer.sort_order > xr.MARKS_ORDER and xr.cross_layer.sort_order > xr.MARKS_ORDER,
+		[xr.dot_layers[0].sort_order, xr.pivot_layer.sort_order, xr.horizon_layer.sort_order, xr.velocity_layer.sort_order])
 	# Translucent HUD: every layer's picture at half strength, and whole again
 	ui.change("drone_hud", "translucent", true)
 	await wait(0.6)
@@ -214,8 +219,6 @@ func run() -> void:
 	check("grown till the center is %.2f m off, nearer than the view starts (%.2f m): the down dot and the pivot's mark gone, the up dot shown" % [off, xr.head.near],
 		off < xr.head.near and not xr.dot_layers[0].visible and not xr.pivot_layer.visible and xr.dot_layers[1].visible,
 		[off, xr.dot_layers[0].visible, xr.pivot_layer.visible, xr.dot_layers[1].visible])
-	check("each as wide as before from the head (the dot %.4f rad for %.4f)" % [atan(xr.dot_layers[0].quad_size.x / 2.0 / far), xr.HUD.DOT_ANGLE],
-		absf(atan(xr.dot_layers[0].quad_size.x / 2.0 / far) / xr.HUD.DOT_ANGLE - 1.0) < 0.05, xr.dot_layers[0].quad_size)
 	print("XR SHOT follow_near")
 	await wait(3.0)
 	OS.remove_logger(errors)
