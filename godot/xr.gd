@@ -145,7 +145,7 @@ var dot_layers: Array[OpenXRCompositionLayerQuad] = []
 const PIVOT_PX := 128
 ## Whether the layers' pictures are translucent now (set_translucent())
 var translucent := false
-## The furthest a mark's layer stands from the head (room meters)
+## How far the HUD stands with no clip start to go by (room meters: a stand-in head's, in a test)
 const HUD_FAR := 1000.0
 ## The horizon's dots and orbit's pivot's mark among the layers: with the horizon, over its lines (1) and under every
 ## other part of the HUD (the velocity marker's 3, the screen's and the crosshairs' 4), so where the rest of the HUD
@@ -1033,40 +1033,31 @@ func redraw_screen() -> void:
 	(screen_canvas.get_viewport() as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-## How far from the head the HUD's parts with no place in the map stand (room meters): with HUD at Clip Start as far
-## as the view starts, so what comes nearer than the HUD is about to be cut away (the user's, 7 December 2026: "this
-## will make dealing with objects at close distance easier, i can tell when they will disappear from view"); else as
-## good as infinitely far
+## How far from the head every part of the HUD stands (room meters): as far as the view starts (the clip start), so
+## what comes nearer than the HUD is about to be cut away (the user's, 7 December 2026: "this will make dealing with
+## objects at close distance easier, i can tell when they will disappear from view"; a switch for it at first, then
+## "get rid of the hud at clip start setting, i want it always on")
 func hud_distance() -> float:
-	return head.near if main.ui.app("hud_at_clip_start") and head.near > 0.0 else HUD_FAR
+	return head.near if head.near > 0.0 else HUD_FAR
 
 
-## An equirect layer at the HUD's distance about the head (infinitely far: about the origin, where it makes no odds)
+## An equirect layer at the HUD's distance about the head
 func stand(layer: OpenXRCompositionLayerEquirect) -> void:
-	var near: bool = main.ui.app("hud_at_clip_start") and head.near > 0.0
-	layer.radius = head.near if near else INF
-	layer.transform.origin = head.transform.origin if near else Vector3.ZERO
+	layer.radius = hud_distance()
+	layer.transform.origin = head.transform.origin
 
 
-## A mark's layer stood the way its point is: to, from the head (the origin's axes, world units: the map is drawn at
-## render_scale), angle (radians) across as the head sees it at any distance, facing the head, its picture's right
-## along side (the origin's axes; zero: level). With HUD at Clip Start, as far off as the rest of the HUD
-## (hud_distance(): the user's, 7 December 2026, "now that we have the rest of the hud adhered to the lens start
-## length, lets make it the same for the orbit marker and horizon dot too"). Without it, a mark of a place in the map
-## (placed: the down dot on a selected object, orbit's pivot) stands at the place itself, no further than HUD_FAR
-## room meters, where both eyes see it on the shape; one with no place (the up dot, down with nothing selected) as far
-## as can be. A placed mark whose place is nearer than the view starts isn't shown.
+## A mark's layer stood the way its point is, as far off as the rest of the HUD (hud_distance()): to, from the head
+## (the origin's axes, world units: the map is drawn at render_scale), angle (radians) across as the head sees it,
+## facing the head, its picture's right along side (the origin's axes; zero: level). A mark of a place in the map
+## (placed: the down dot on a selected object, orbit's pivot) isn't shown with its place nearer than the view starts:
+## nothing nearer than that is seen.
 func mark(layer: OpenXRCompositionLayerQuad, to: Vector3, angle: float, side: Vector3, placed := true) -> void:
 	var way := to.normalized()
-	var far: float = minf(to.length() * main.render_scale, HUD_FAR)
-	if way == Vector3.ZERO or not is_finite(far) or far <= 0.0:
-		far = HUD_FAR
-	if placed and far < head.near:
-		# (a place nearer than the view starts is cut away, and its mark with it: nothing nearer than that is seen)
+	if placed and to.length() * main.render_scale < head.near:
 		layer.visible = false
 		return
-	if not placed or main.ui.app("hud_at_clip_start"):
-		far = hud_distance()
+	var far := hud_distance()
 	var over := Vector3.UP - way * way.y
 	over = over.normalized() if over.length() > 1e-6 else Vector3.BACK
 	var right := over.cross(-way)

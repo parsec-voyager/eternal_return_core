@@ -154,29 +154,16 @@ func run() -> void:
 	var far: float = (center - xr.head.transform.origin).length()
 	check("grown: the map's center %.2f m from the head, a little past where the view starts (%.2f m)" % [far, xr.head.near],
 		far < 1.5 * NEAR * xr.head.near and far > xr.head.near, far)
-	# HUD at Clip Start off: the marks of a place at the place itself, the rest as far as can be
-	ui.change("app", "hud_at_clip_start", false)
-	await wait(0.5)
-	check("HUD at Clip Start off: the horizon's down dot stands at the center (%.3f m off)" % xr.dot_layers[0].transform.origin.distance_to(center),
-		xr.dot_layers[0].visible and xr.dot_layers[0].transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.dot_layers[0].visible, xr.dot_layers[0].transform.origin, center])
-	check("and orbit's pivot's mark too (%.3f m off)" % xr.pivot_layer.transform.origin.distance_to(center),
-		xr.pivot_layer.visible and xr.pivot_layer.transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.pivot_layer.visible, xr.pivot_layer.transform.origin, center])
-	var up_dot: Vector3 = xr.dot_layers[1].transform.origin - xr.head.transform.origin
+	# Every part of the HUD as far as the view starts, the marks too, the way their places are
 	ui.change("drone_hud", "crosshairs", true)
-	await wait(0.3)
-	check("the up dot, the horizon, the screen's parts and the crosshairs as far as can be", up_dot.length() > 900.0 and is_inf(xr.horizon_layer.radius)
-		and is_inf(xr.screen_layer.radius) and (xr.cross_layer.transform.origin - xr.head.transform.origin).length() > 900.0, [up_dot.length(), xr.horizon_layer.radius])
-	# On (as it is from the start): every part of the HUD as far as the view starts, the marks too, the way their
-	# places are
-	ui.change("app", "hud_at_clip_start", true)
 	await wait(0.5)
 	var near: float = xr.head.near
 	var toward: Vector3 = (center - xr.head.transform.origin).normalized()
 	var stands: Vector3 = xr.head.transform.origin + toward * near
-	check("HUD at Clip Start on: the down dot the way the center is, as far as the view starts (%.3f m off that)" % xr.dot_layers[0].transform.origin.distance_to(stands),
+	check("the down dot the way the center is, as far as the view starts (%.3f m off that)" % xr.dot_layers[0].transform.origin.distance_to(stands),
 		xr.dot_layers[0].visible and xr.dot_layers[0].transform.origin.distance_to(stands) < 0.02 * near, [xr.dot_layers[0].transform.origin, stands])
 	check("and orbit's pivot's mark too", xr.pivot_layer.visible and xr.pivot_layer.transform.origin.distance_to(stands) < 0.02 * near, [xr.pivot_layer.transform.origin, stands])
-	up_dot = xr.dot_layers[1].transform.origin - xr.head.transform.origin
+	var up_dot: Vector3 = xr.dot_layers[1].transform.origin - xr.head.transform.origin
 	check("the up dot the other way, as far (%.3f m for %.3f)" % [up_dot.length(), near], xr.dot_layers[1].visible
 		and absf(up_dot.length() / near - 1.0) < 0.01 and up_dot.normalized().dot(toward) < -0.99, up_dot)
 	check("the horizon and the screen's parts spheres that far about the head", absf(xr.horizon_layer.radius / near - 1.0) < 0.01
