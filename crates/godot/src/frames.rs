@@ -1270,8 +1270,41 @@ impl Frames {
             }
         };
         let size = &*size;
-        let wanted = wanted_levels(map, size, from, ratio, h, 2.0 * exact_from * h);
+        let mut wanted = wanted_levels(map, size, from, ratio, h, 2.0 * exact_from * h);
         let (first, kept_low) = (map.first, exact_from * h);
+        // The levels kept whole stand however far off the drone is. By its height alone a level is wanted only
+        // while its cells are 1 / fade[1] of the height or more (wanted_levels()), so past a few of the coarsest
+        // cells' lengths every frame was gone at once, a whole map's, and the bare floor left (the user's, 7 December
+        // 2026: "they disappear when the drone gets a certain distance away. i want them to always be visible").
+        // They are built once and all of them stand already: from afar they are what the map looks like. So with the
+        // drone above every level they are the levels wanted, and where the coarsest is wanted, so are the rest of
+        // them. (Whole: the coarsest by its lattice's own rule, a cells map's next here.whole - 1 if small enough.)
+        let kept_whole = |level: i64| -> bool {
+            match (&here.on, rule) {
+                (Lattice::Surface(s), None) => {
+                    level - first < here.whole.max(1)
+                        && mesh_pieces::is_whole(s.mesh, &dashu::integer::IBig::from(s.k).pow(level.max(0) as usize), map.global_points)
+                }
+                (Lattice::Surface(s), Some(rule)) => {
+                    let cells = window / size(level) + map.margin;
+                    level == first
+                        && sub_pieces::first_radius(rule, here.levels, s.mesh.len(), level, map.build, cells, map.first_reach)
+                            .is_infinite()
+                }
+                (Lattice::Sphere(_), _) => {
+                    level == first && Layout::of(here.text).first_radius(level, map.build * here.detail).is_infinite()
+                }
+            }
+        };
+        let whole: Vec<i64> = (first..first + here.whole.max(1)).take_while(|&level| kept_whole(level)).collect();
+        if let Some(&finest) = whole.last() {
+            let above = wanted.is_empty() && h.is_finite() && size(first).is_finite() && size(first) < h;
+            if above {
+                wanted = whole;
+            } else if wanted.first() == Some(&first) && wanted.last().is_some_and(|&last| last < finest) {
+                wanted = (first..finest + 1).collect();
+            }
+        }
         // The boundary (parts.settle()): a level is giant once its cells are 2 exact_from drone heights, instanced again
         // under exact_from, handed over from the boundary down once built
         let mut boundary = self.boundary.unwrap_or(i64::MIN);
