@@ -911,6 +911,8 @@ func draw_hud() -> void:
 		var side := HUD.horizon_side(up)
 		var world := Basis(side, up, side.cross(up))
 		horizon_layer.transform = Transform3D(to_local * world, Vector3.ZERO)
+		stand(horizon_layer)
+	stand(screen_layer)
 	# The horizon's dots, each where its point is: down's the point the horizon is level with (the selected object's
 	# center, or with Horizon's Mesh its surface below: down's length is how far, world units; with nothing selected
 	# a way alone, as far as can be), up's the other way as far as can be
@@ -919,7 +921,8 @@ func draw_hud() -> void:
 		show_layer(dot_layers[k], dotted)
 		if dotted:
 			var side: Vector3 = to_local * HUD.horizon_side(-down.normalized())
-			mark(dot_layers[k], to_local * (down if k == 0 else -down.normalized() * HUD_FAR / main.render_scale), HUD.DOT_ANGLE, side)
+			# (down with nothing selected is a way alone, as long as can be: drone.rs's FAR)
+			mark(dot_layers[k], to_local * (down if k == 0 else -down), HUD.DOT_ANGLE, side, k == 0 and down.length() < 1e14)
 	# Orbit's pivot, while orbit is on with something selected: where it is from the eyes (the map's "pivot" is from
 	# the drone's camera, world units)
 	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
@@ -943,7 +946,8 @@ func draw_hud() -> void:
 		up = up.normalized() if up.length() > 1e-6 else Vector3.BACK
 		# (Its face, the quad's +z, toward the eyes)
 		var face := -ahead
-		velocity_layer.transform = Transform3D(Basis(up.cross(face), up, face), ahead * VELOCITY_LAYER_DISTANCE)
+		velocity_layer.quad_size = Vector2.ONE * 2.0 * hud_distance() * tan(velocity_reach())
+		velocity_layer.transform = Transform3D(Basis(up.cross(face), up, face), head.transform.origin + ahead * hud_distance())
 	# A map of Google's tiles says whose they are always (their terms; and its tiles' trouble, a missing key, is told
 	# there too): with no flight and so no HUD as well
 	var credit: String = main.map.attribution() if main.map.has_method("attribution") else ""
@@ -956,6 +960,10 @@ func draw_hud() -> void:
 	var z: float = HUD.SHAPE_DEPTH
 	# (the crosshairs are a layer of their own: sharp)
 	show_layer(cross_layer, settings.get("crosshairs", false))
+	if cross_layer.visible:
+		# (straight ahead of the drone's camera, from the head)
+		cross_layer.quad_size = Vector2.ONE * 2.0 * hud_distance() * tan(CROSS_REACH * HUD.CROSSHAIR_LENGTH / HUD.SHAPE_DEPTH)
+		cross_layer.transform = Transform3D(Basis.IDENTITY, head.transform.origin + Vector3(0.0, 0.0, -hud_distance()))
 	var travel: float = HUD.GIMBAL_HALF - HUD.GIMBAL_DOT_HALF
 	var line: float = 2.0 * HUD.GIMBAL_LINE / z
 	var gimbals := [[-1.0, 3, 2], [1.0, 0, 1]] if settings.get("gimbals", false) else []
@@ -1015,15 +1023,33 @@ func redraw_screen() -> void:
 	(screen_canvas.get_viewport() as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
+## How far from the head the HUD's parts with no place in the map stand (room meters): with HUD at Clip Start as far
+## as the view starts, so what comes nearer than the HUD is about to be cut away (the user's, 7 December 2026: "this
+## will make dealing with objects at close distance easier, i can tell when they will disappear from view"); else as
+## good as infinitely far
+func hud_distance() -> float:
+	return head.near if main.ui.app("hud_at_clip_start") and head.near > 0.0 else HUD_FAR
+
+
+## An equirect layer at the HUD's distance about the head (infinitely far: about the origin, where it makes no odds)
+func stand(layer: OpenXRCompositionLayerEquirect) -> void:
+	var near: bool = main.ui.app("hud_at_clip_start") and head.near > 0.0
+	layer.radius = head.near if near else INF
+	layer.transform.origin = head.transform.origin if near else Vector3.ZERO
+
+
 ## A mark's layer stood where its point is: to, from the head (the origin's axes, world units: the map is drawn at
 ## render_scale), no further than HUD_FAR room meters (what's further is as good as infinitely far: both eyes see it
 ## the same way), angle (radians) across as the head sees it at any distance, facing the head, its picture's right
-## along side (the origin's axes; zero: level)
-func mark(layer: OpenXRCompositionLayerQuad, to: Vector3, angle: float, side: Vector3) -> void:
+## along side (the origin's axes; zero: level). Not placed (a way alone, with no point in the map: the up dot, down
+## with nothing selected): at the HUD's distance (hud_distance())
+func mark(layer: OpenXRCompositionLayerQuad, to: Vector3, angle: float, side: Vector3, placed := true) -> void:
 	var way := to.normalized()
 	var far: float = minf(to.length() * main.render_scale, HUD_FAR)
 	if way == Vector3.ZERO or not is_finite(far) or far <= 0.0:
 		far = HUD_FAR
+	if not placed:
+		far = hud_distance()
 	var over := Vector3.UP - way * way.y
 	over = over.normalized() if over.length() > 1e-6 else Vector3.BACK
 	var right := over.cross(-way)

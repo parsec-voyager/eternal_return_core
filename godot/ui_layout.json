@@ -439,7 +439,8 @@
     {
      "name": "Headset",
      "items": [
-      {"group": "app", "id": "head_moves_drone", "scope": "user", "only": "quest"}
+      {"group": "app", "id": "head_moves_drone", "scope": "user", "only": "quest"},
+      {"group": "app", "id": "hud_at_clip_start", "scope": "user", "only": "quest"}
      ]
     },
     {
@@ -504,6 +505,7 @@
   {"id": "text", "kind": "bool", "name": "Engine Stats", "description": "The lines at the top left: the map's name, the controller connected, and the engine's own numbers (how deep the drone is, the levels and frames drawn, how long its work takes). F1 shows and hides them too. Hidden with the readouts, when Readouts is off", "default": true},
   {"id": "orbit_pivot", "kind": "bool", "name": "Orbit Pivot", "description": "While orbit is on with something selected, a mark on the point the drone turns about (the selected object's origin): a bullseye, where the horizon's two dots are quartered", "default": true},
   {"id": "head_moves_drone", "kind": "bool", "name": "Head Moves Drone", "description": "In the headset, the drone goes where your head goes: walk round a shape, or lean into it, and the drone is there, its size following auto scale as it nears, the horizon and the readouts with it. Off, the drone stays where it is and your head looks about from it. At a small size a step is next to nothing; grown large, with a torus or a sphere the size of something to hold, it is the way round it", "default": false},
+  {"id": "hud_at_clip_start", "kind": "bool", "name": "HUD at Clip Start", "description": "In the headset, the HUD's parts that are nowhere in the map (the horizon's line and rings, the up dot, the velocity marker, the crosshairs, the ring, the gimbals and the readouts) stand as far from your eyes as the view starts (Clip Start): whatever comes nearer than the HUD is about to be cut away. Off, they are infinitely far, the same way for both eyes. The marks of a place in the map (the down dot on a selected shape, orbit's pivot) stay at their place either way.", "default": true},
   {"id": "readouts", "kind": "bool", "name": "Readouts", "description": "The HUD's readouts: at the bottom right the frame rate and the Altitude, Speed, Scale and Scale Speed turned on below, and at the top left the Engine Stats. Off hides them all", "default": true},
   {"id": "fps", "kind": "bool", "name": "Frame Rate", "description": "The frames a second, first of the HUD's readouts", "default": true},
   {"id": "fog", "kind": "bool", "name": "Fog", "description": "The map's fog, as Blender's Rendered view has it: far things fade into the sky", "default": true},

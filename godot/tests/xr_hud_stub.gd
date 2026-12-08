@@ -65,6 +65,7 @@ func run() -> void:
 	xr.font.base_font = ThemeDB.fallback_font
 	xr.font.spacing_glyph = int(round(xr.LETTER_SPACING * xr.FONT_PX))
 	xr.horizon_layer = OpenXRCompositionLayerEquirect.new()
+	xr.screen_layer = OpenXRCompositionLayerEquirect.new()
 	xr.horizon_layer.layer_viewport = xr.viewport(Vector2i(8, 8))
 	xr.horizon_drawn = main.hud.horizon_parts.duplicate()
 	xr.velocity_layer = OpenXRCompositionLayerQuad.new()

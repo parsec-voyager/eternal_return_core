@@ -23,6 +23,7 @@ func run() -> void:
 	xr.font.base_font = ThemeDB.fallback_font
 	xr.font.spacing_glyph = 3
 	xr.horizon_layer = OpenXRCompositionLayerEquirect.new()
+	xr.screen_layer = OpenXRCompositionLayerEquirect.new()
 	xr.horizon_drawn = main.hud.horizon_parts.duplicate()
 	xr.velocity_layer = OpenXRCompositionLayerQuad.new()
 	# (the marks' own layers: the crosshairs', orbit's pivot's, the horizon's two dots')
