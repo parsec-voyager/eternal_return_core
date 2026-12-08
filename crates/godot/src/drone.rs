@@ -266,12 +266,21 @@ impl Drone {
                 features.auto_scale_axes.get().map_or(way, |a| a.project(way))
             }
             None if flight.gravity != 0.0 => {
+                // (a way alone, with nothing it points at: as far as FAR, which is as good as no distance)
                 let r = rotation_matrix(self.shown().frame);
-                [r[0][2] * flight.gravity, r[1][2] * flight.gravity, r[2][2] * flight.gravity]
+                [r[0][2] * flight.gravity * FAR, r[1][2] * flight.gravity * FAR, r[2][2] * flight.gravity * FAR]
             }
             None => return None,
         };
-        (down.iter().any(|x| *x != 0.0)).then_some(down)
+        // Its length is how far the point is (world units): the headset stands the horizon's down dot there, where
+        // both eyes see it in one place. Held to FAR: a float32's squares overflow past 10^19, and Godot's Vector3
+        // of a map's center 10^30 units off normalized to nothing ("Vector3 cannot be normalized")
+        let length = (down[0] * down[0] + down[1] * down[1] + down[2] * down[2]).sqrt();
+        if !(length > 0.0) {
+            return None;
+        }
+        let k = if length > FAR { FAR / length } else { 1.0 };
+        Some([k * down[0], k * down[1], k * down[2]])
     }
 
     /// The pose to show now (between the last two steps)
@@ -396,6 +405,10 @@ impl Drone {
         Basis::from_cols(column(0), column(1), column(2))
     }
 }
+
+/// The furthest a point the HUD marks is told to be (world units): what's further is given this far the same way
+/// (Godot's float32 Vector3 squares its numbers to measure it: past 10^19 they overflow)
+pub const FAR: f64 = 1e15;
 
 /// A vector of the map's or Blender's axes (z up) in Godot's (y up): (x, z, -y)
 pub fn godot_axes(v: V3) -> Vector3 {
@@ -549,10 +562,10 @@ pub fn hud_dictionary(flight: &Flight, features: &crate::map::Features, drone: &
     }
     out.set("bands", &bands);
     // Orbit's pivot from the camera (Godot's axes, world units; zero with orbit off or nothing selected): held within
-    // a float32's range, the way to it kept
+    // FAR, the way to it kept
     let pivot = drone.pivot_from_camera().map_or(godot::prelude::Vector3::ZERO, |v| {
         let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        let k = if length > 1e30 { 1e30 / length } else { 1.0 };
+        let k = if length > FAR { FAR / length } else { 1.0 };
         godot_axes([k * v[0], k * v[1], k * v[2]])
     });
     out.set("pivot", pivot);

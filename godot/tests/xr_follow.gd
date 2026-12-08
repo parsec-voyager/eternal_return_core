@@ -12,6 +12,10 @@ const LEAN := 3.0
 
 var main
 var failures := 0
+## The scale control held (its effect, -1 to 1: the drone grown for the marks' part), and how near the map's center
+## is brought (room meters)
+var growing := 0.0
+const NEAR := 0.6
 
 
 class Errors extends Logger:
@@ -32,7 +36,14 @@ var errors := Errors.new()
 func _ready() -> void:
 	main = get_parent()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_priority = -5
 	run.call_deferred()
+
+
+func _process(_delta: float) -> void:
+	# (after xr.gd's controls, -10, before fly.gd reads them, 0: tests/xr_panel.gd's way)
+	if growing != 0.0:
+		main.camera.extra["scale"] = growing
 
 
 func check(what: String, ok: bool, got = null) -> void:
@@ -120,5 +131,37 @@ func run() -> void:
 	xr.test_inputs = {}
 	await wait(0.5)
 	check("orbit off again: the mark gone", not xr.pivot_layer.visible, xr.pivot_layer.visible)
+
+	# The marks where their points are: the drone grown till the map's center is NEAR room meters from the head (a
+	# torus to hold in the hand), orbit on. The pivot's mark and the horizon's down dot (without Horizon's Mesh: the
+	# center too) both stand at the center, in the room's meters: each eye sees them there. Infinitely far, as they
+	# were, each eye saw them the same way and so in another place on the shape (the user's screenshot).
+	ui.change("control_settings", "auto_scale", false)
+	await wait(0.3)
+	growing = 1.0
+	var until := Time.get_ticks_msec() + 25000
+	while Time.get_ticks_msec() < until and map.horizon_down().length() * main.render_scale > NEAR:
+		await get_tree().process_frame
+	growing = 0.0
+	await wait(0.5)
+	xr.test_inputs = {"right_stick": true}
+	await wait(0.2)
+	xr.test_inputs = {}
+	await wait(0.6)
+	var eyes: Vector3 = (xr.head.global_transform.origin - main.camera.global_transform.origin) / main.render_scale
+	var to_local: Basis = xr.origin.global_transform.basis.orthonormalized().inverse()
+	var center: Vector3 = xr.head.transform.origin + to_local * map.horizon_down_from(eyes) * main.render_scale
+	var far: float = (center - xr.head.transform.origin).length()
+	check("grown: the map's center %.2f m from the head" % far, far < 1.5 * NEAR and far > 0.05, far)
+	check("the horizon's down dot stands at the center (%.3f m off)" % xr.dot_layers[0].transform.origin.distance_to(center),
+		xr.dot_layers[0].visible and xr.dot_layers[0].transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.dot_layers[0].visible, xr.dot_layers[0].transform.origin, center])
+	check("and orbit's pivot's mark too (%.3f m off)" % xr.pivot_layer.transform.origin.distance_to(center),
+		xr.pivot_layer.visible and xr.pivot_layer.transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.pivot_layer.visible, xr.pivot_layer.transform.origin, center])
+	check("the up dot as far as can be the other way", xr.dot_layers[1].visible and (xr.dot_layers[1].transform.origin - xr.head.transform.origin).length() > 900.0
+		and (xr.dot_layers[1].transform.origin - xr.head.transform.origin).normalized().dot((center - xr.head.transform.origin).normalized()) < -0.99, xr.dot_layers[1].transform.origin)
+	check("each as wide as before from the head (the dot %.4f rad for %.4f)" % [atan(xr.dot_layers[0].quad_size.x / 2.0 / far), xr.HUD.DOT_ANGLE],
+		absf(atan(xr.dot_layers[0].quad_size.x / 2.0 / far) / xr.HUD.DOT_ANGLE - 1.0) < 0.05, xr.dot_layers[0].quad_size)
+	print("XR SHOT follow_near")
+	await wait(3.0)
 	OS.remove_logger(errors)
 	print("XR FOLLOW %s: %d wrong, %d errors" % ["PASS" if failures == 0 and errors.found == 0 else "FAIL", failures, errors.found])

@@ -135,9 +135,16 @@ var horizon_texture: ImageTexture
 var horizon_view: SubViewport
 var horizon_drawn := {}
 var velocity_layer: OpenXRCompositionLayerQuad
-## Orbit's pivot's mark (hud.gd's bullseye): a layer of its own, its picture's pixels across
+## Orbit's pivot's mark (hud.gd's bullseye): a layer of its own, its picture's pixels across; and the horizon's two
+## dots, down then up, a layer each. Each stands where its point is, in the room's meters from the head (mark()):
+## in the horizon's picture, infinitely far, a dot was the same way for both eyes, and with the drone grown so large
+## that the selected shape is at arm's length each eye saw it in another place on the shape (the user's, 7 December
+## 2026: "each point should appear to be in the same location in space for each eye")
 var pivot_layer: OpenXRCompositionLayerQuad
+var dot_layers: Array[OpenXRCompositionLayerQuad] = []
 const PIVOT_PX := 128
+## The furthest a mark's layer stands from the head (room meters)
+const HUD_FAR := 1000.0
 ## The crosshairs' own layer: its picture's pixels across, and how far past the blades' ends it reaches (of their
 ## length)
 var cross_layer: OpenXRCompositionLayerQuad
@@ -260,7 +267,7 @@ func start(owner_main) -> void:
 	horizon_view = viewport(Vector2i(HORIZON_COLUMNS, roundi(180.0 * HORIZON_PPD)))
 	var horizon := TextureRect.new()
 	horizon_drawn = main.hud.horizon_parts.duplicate()
-	horizon_texture = ImageTexture.create_from_image(horizon_picture(horizon_drawn))
+	horizon_texture = ImageTexture.create_from_image(horizon_picture(without_dots(horizon_drawn)))
 	horizon.texture = horizon_texture
 	horizon.stretch_mode = TextureRect.STRETCH_SCALE
 	horizon.size = Vector2(horizon_view.size)
@@ -281,7 +288,24 @@ func start(owner_main) -> void:
 	velocity_layer.sort_order = 2
 	velocity_layer.visible = false
 	origin.add_child(velocity_layer)
-	# Orbit's pivot's mark: a layer of its own, out the way the pivot is
+	# The horizon's two dots: a layer each, stood where its point is (draw_hud())
+	for k in range(2):
+		var dot_view := viewport(Vector2i(PIVOT_PX, PIVOT_PX))
+		dot_view.msaa_2d = Viewport.MSAA_8X
+		dot_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		var disk := Control.new()
+		disk.size = Vector2(dot_view.size)
+		disk.draw.connect(draw_dot.bind(disk))
+		dot_view.add_child(disk)
+		var dot := OpenXRCompositionLayerQuad.new()
+		dot.layer_viewport = dot_view
+		dot.alpha_blend = true
+		dot.sort_order = 2
+		dot.visible = false
+		origin.add_child(dot)
+		dot_layers.append(dot)
+		XRServer.find_interface("OpenXR").session_visible.connect(func() -> void: draw_once(dot_view))
+	# Orbit's pivot's mark: a layer of its own, where the pivot is
 	var pivot_view := viewport(Vector2i(PIVOT_PX, PIVOT_PX))
 	pivot_view.msaa_2d = Viewport.MSAA_8X
 	pivot_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -293,7 +317,6 @@ func start(owner_main) -> void:
 	pivot_view.add_child(bullseye)
 	pivot_layer = OpenXRCompositionLayerQuad.new()
 	pivot_layer.layer_viewport = pivot_view
-	pivot_layer.quad_size = Vector2.ONE * 2.0 * VELOCITY_LAYER_DISTANCE * tan(HUD.PIVOT_ANGLE / 0.96)
 	pivot_layer.alpha_blend = true
 	pivot_layer.sort_order = 2
 	pivot_layer.visible = false
@@ -883,7 +906,7 @@ func draw_hud() -> void:
 	show_layer(horizon_layer, down != Vector3.ZERO)
 	if main.hud.horizon_parts != horizon_drawn:
 		horizon_drawn = main.hud.horizon_parts.duplicate()
-		horizon_texture.update(horizon_picture(horizon_drawn))
+		horizon_texture.update(horizon_picture(without_dots(horizon_drawn)))
 		redraw_horizon()
 	if horizon_layer.visible:
 		# Its poles the map's up and down, its azimuth fixed in the world (hud.gd's horizon_side()), so the stripes move as
@@ -892,15 +915,21 @@ func draw_hud() -> void:
 		var side := HUD.horizon_side(up)
 		var world := Basis(side, up, side.cross(up))
 		horizon_layer.transform = Transform3D(to_local * world, Vector3.ZERO)
-	# Orbit's pivot, while orbit is on with something selected: out the way it is from the eyes (the map's "pivot" is
-	# from the drone's camera, world units)
+	# The horizon's dots, each where its point is: down's the point the horizon is level with (the selected object's
+	# center, or with Horizon's Mesh its surface below: down's length is how far, world units; with nothing selected
+	# a way alone, as far as can be), up's the other way as far as can be
+	var dotted: bool = horizon_layer.visible and main.hud.horizon_parts.get("dots", true)
+	for k in range(2):
+		show_layer(dot_layers[k], dotted)
+		if dotted:
+			var side: Vector3 = to_local * HUD.horizon_side(-down.normalized())
+			mark(dot_layers[k], to_local * (down if k == 0 else -down.normalized() * HUD_FAR / main.render_scale), HUD.DOT_ANGLE, side)
+	# Orbit's pivot, while orbit is on with something selected: where it is from the eyes (the map's "pivot" is from
+	# the drone's camera, world units)
 	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
 	show_layer(pivot_layer, main.hud.pivot_shown and pivot != Vector3.ZERO and (pivot - eyes).length() > 0.0)
 	if pivot_layer.visible:
-		var way := (to_local * (pivot - eyes)).normalized()
-		var over := Vector3.UP - way * way.y
-		over = over.normalized() if over.length() > 1e-6 else Vector3.BACK
-		pivot_layer.transform = Transform3D(Basis(over.cross(-way), over, -way), way * VELOCITY_LAYER_DISTANCE)
+		mark(pivot_layer, to_local * (pivot - eyes), HUD.PIVOT_ANGLE / 0.96, Vector3.ZERO)
 	var velocity: Vector3 = main.map.velocity() if not settings.is_empty() else Vector3.ZERO
 	velocity_layer.visible = settings.get("velocity", false) and velocity.length() > HUD.MIN_SPEED
 	if velocity_layer.visible:
@@ -988,6 +1017,44 @@ func redraw_screen() -> void:
 	screen_drawn_at = clock
 	screen_canvas.queue_redraw()
 	(screen_canvas.get_viewport() as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## A mark's layer stood where its point is: to, from the head (the origin's axes, world units: the map is drawn at
+## render_scale), no further than HUD_FAR room meters (what's further is as good as infinitely far: both eyes see it
+## the same way), angle (radians) across as the head sees it at any distance, facing the head, its picture's right
+## along side (the origin's axes; zero: level)
+func mark(layer: OpenXRCompositionLayerQuad, to: Vector3, angle: float, side: Vector3) -> void:
+	var way := to.normalized()
+	var far: float = minf(to.length() * main.render_scale, HUD_FAR)
+	if way == Vector3.ZERO or not is_finite(far) or far <= 0.0:
+		far = HUD_FAR
+	var over := Vector3.UP - way * way.y
+	over = over.normalized() if over.length() > 1e-6 else Vector3.BACK
+	var right := over.cross(-way)
+	if side != Vector3.ZERO and (side - way * side.dot(way)).length() > 1e-6:
+		right = (side - way * side.dot(way)).normalized()
+		over = (-way).cross(right)
+	layer.quad_size = Vector2.ONE * 2.0 * far * tan(angle)
+	layer.transform = Transform3D(Basis(right, over, -way), head.transform.origin + way * far)
+
+
+## The horizon's parts without its dots (they're layers of their own: its picture is infinitely far)
+func without_dots(parts: Dictionary) -> Dictionary:
+	var out := parts.duplicate()
+	out["dots"] = false
+	return out
+
+
+## A horizon's dot drawn into its layer's picture: hud.gd's quarters, light and dark in turn
+func draw_dot(canvas: Control) -> void:
+	var middle := canvas.size / 2.0
+	for sector in range(HUD.DOT_SECTORS):
+		var from := TAU * (float(sector) / HUD.DOT_SECTORS - 0.75)
+		var wedge := PackedVector2Array([middle])
+		for i in range(17):
+			var a := from + TAU / HUD.DOT_SECTORS * i / 16.0
+			wedge.append(middle + 0.48 * canvas.size.x * Vector2(cos(a), -sin(a)))
+		canvas.draw_colored_polygon(wedge, HUD.STRIPE_LIGHT if sector % 2 == 0 else HUD.STRIPE_DARK)
 
 
 ## The crosshairs drawn into their own layer's picture: four blades from the middle, each a point there and

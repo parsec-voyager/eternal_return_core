@@ -17,12 +17,23 @@ func run() -> void:
 	xr.origin = XROrigin3D.new()
 	add_child(xr.origin)
 	xr.origin.global_transform = main.camera.global_transform
+	xr.head = XRCamera3D.new()
+	xr.origin.add_child(xr.head)
 	xr.font = FontVariation.new()
 	xr.font.base_font = ThemeDB.fallback_font
 	xr.font.spacing_glyph = 3
 	xr.horizon_layer = OpenXRCompositionLayerEquirect.new()
 	xr.horizon_drawn = main.hud.horizon_parts.duplicate()
 	xr.velocity_layer = OpenXRCompositionLayerQuad.new()
+	# (the marks' own layers: the crosshairs', orbit's pivot's, the horizon's two dots')
+	for layer in ["cross_layer", "pivot_layer"]:
+		var made := OpenXRCompositionLayerQuad.new()
+		made.layer_viewport = xr.viewport(Vector2i(8, 8))
+		xr.set(layer, made)
+	for k in range(2):
+		var dot := OpenXRCompositionLayerQuad.new()
+		dot.layer_viewport = xr.viewport(Vector2i(8, 8))
+		xr.dot_layers.append(dot)
 	var view: SubViewport = xr.viewport(Vector2i(roundi(2.0 * xr.SCREEN_SIDE * xr.SCREEN_PPD), roundi((xr.SCREEN_UP + xr.SCREEN_DOWN) * xr.SCREEN_PPD)))
 	view.transparent_bg = false
 	xr.screen_canvas = Control.new()

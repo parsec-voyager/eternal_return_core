@@ -22,6 +22,7 @@ class StubMap extends Node:
 
 
 class StubHud extends Node:
+	var pivot_shown := true
 	var horizon_parts := {"line": true, "dots": true, "rings": true}
 	var readouts_shown := true
 	var show_fps := false
@@ -67,6 +68,15 @@ func run() -> void:
 	xr.horizon_layer.layer_viewport = xr.viewport(Vector2i(8, 8))
 	xr.horizon_drawn = main.hud.horizon_parts.duplicate()
 	xr.velocity_layer = OpenXRCompositionLayerQuad.new()
+	# (the marks' own layers: the crosshairs', orbit's pivot's, the horizon's two dots')
+	for layer in ["cross_layer", "pivot_layer"]:
+		var made := OpenXRCompositionLayerQuad.new()
+		made.layer_viewport = xr.viewport(Vector2i(8, 8))
+		xr.set(layer, made)
+	for k in range(2):
+		var dot := OpenXRCompositionLayerQuad.new()
+		dot.layer_viewport = xr.viewport(Vector2i(8, 8))
+		xr.dot_layers.append(dot)
 	xr.sticks = [0.3, -0.5, 0.8, -0.2]
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--sticks="):
