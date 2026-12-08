@@ -17,8 +17,6 @@ var readouts_shown := true
 var show_fps := true
 ## The horizon's parts shown (the panel's Horizon Line, Up and Down Dots, 45° Rings: main.gd)
 var horizon_parts := {"line": true, "dots": true, "rings": true}
-## Whether orbit's pivot is marked while orbit is on (the panel's Orbit Pivot)
-var pivot_shown := true
 ## The HUD's strength with its Translucent switch on (the scene's, the add-on's hud.OPACITY): every part of it, the
 ## map showing through
 const OPACITY := 0.5
@@ -301,7 +299,7 @@ func _draw() -> void:
 	for wedge in drawn[2]:
 		fill(wedge[0], wedge[1])
 	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
-	if pivot_shown and pivot != Vector3.ZERO and placed(pivot):
+	if settings.get("orbit_pivot", true) and pivot != Vector3.ZERO and placed(pivot):
 		for disk in pivot_marker(in_hud(pivot.normalized())):
 			fill(disk[0], disk[1])
 	# Fills: the crosshairs' spikes and the gimbals' squares; then the deadzones on them

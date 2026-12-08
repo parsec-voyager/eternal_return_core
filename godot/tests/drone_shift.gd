@@ -105,7 +105,7 @@ func run() -> void:
 	check("a step aside: the drone that far aside (%.3f of %.3f world units)" % [went, meters], absf(went / meters - 1.0) < 0.2, [went, meters])
 
 	# Orbit's pivot: with the switch on, the way the map's center is
-	main.ui.change("app", "orbit_pivot", true)
+	main.ui.change("drone_hud", "orbit_pivot", true)
 	await frames(5)
 	check("orbit off: no pivot", map.hud().get("pivot", Vector3.ZERO) == Vector3.ZERO, map.hud().get("pivot"))
 	main.camera.extra = {"orbit": 1.0}
@@ -121,9 +121,9 @@ func run() -> void:
 	# (the map held as it is for the two pictures: its frames go on building)
 	map.set_process(false)
 	var with: Image = await picture()
-	main.ui.change("app", "orbit_pivot", false)
+	main.ui.change("drone_hud", "orbit_pivot", false)
 	var without: Image = await picture()
-	main.ui.change("app", "orbit_pivot", true)
+	main.ui.change("drone_hud", "orbit_pivot", true)
 	map.set_process(true)
 	var size_px := with.get_size()
 	var marked := 0

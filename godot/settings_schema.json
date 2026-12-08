@@ -1588,6 +1588,13 @@
     "default": false
    },
    {
+    "id": "orbit_pivot",
+    "kind": "bool",
+    "name": "Orbit Pivot",
+    "description": "While orbit is on with something selected, a mark on the point the drone turns about: a bullseye, where the horizon's dots are plain",
+    "default": true
+   },
+   {
     "id": "translucent",
     "kind": "bool",
     "name": "Translucent",

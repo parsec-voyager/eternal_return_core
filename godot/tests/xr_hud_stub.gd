@@ -22,7 +22,6 @@ class StubMap extends Node:
 
 
 class StubHud extends Node:
-	var pivot_shown := true
 	var horizon_parts := {"line": true, "dots": true, "rings": true}
 	var readouts_shown := true
 	var show_fps := false
