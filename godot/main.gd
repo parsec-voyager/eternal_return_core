@@ -57,6 +57,8 @@ var fog_scale := 1.0
 ## cannot be normalized" and its light culler's create_frustum_points, a frame each: the user's log of a spectator
 ## following a flight grown that large, 7 December 2026)
 var render_scale := 1.0
+## The fog's distance as last set for the frame (drawn units: scale_view())
+var fog_drawn := 0.0
 ## The Earth's sky's material (its stars' size follows the view's pixels), and the line Google's terms require of a map
 ## of its tiles (ErEarth.attribution()), at the bottom left
 var sky_material: ShaderMaterial
@@ -512,13 +514,19 @@ func apply_link() -> void:
 
 
 ## The map scaled to the drone about the camera (render_scale), and the fog's distance with it: the frame's, set
-## after its flight and the map's tick (in the headset by xr.gd's place(), just before the frame is drawn)
-func scale_view() -> void:
+## after its flight and the map's tick (in the headset by xr.gd's place(), just before the frame is drawn, the view
+## ending no further than far_most drawn units)
+func scale_view(far_most := INF) -> void:
 	var drone: float = map.drone_scale() if map.has_method("drone_scale") else 1.0
 	render_scale = 1.0 / drone if drone > 0.0 and is_finite(drone) else 1.0
 	map.scale = Vector3.ONE * render_scale
 	if map_fog:
-		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale * render_scale)
+		# (a view ended short of the map's clip end, far_most drawn units, has its fog brought in by as much: the fog
+		# always hides where the view ends)
+		var end: float = map.clip_end() * render_scale
+		var share: float = minf(1.0, far_most / end) if end > 0.0 else 1.0
+		fog_drawn = map.fog_distance() * fog_scale * render_scale * share
+		RenderingServer.global_shader_parameter_set("er_fog_distance", fog_drawn)
 
 
 ## A pilot's own line of each packet (link.gd): the view it asks its spectators for, and in the headset the head's

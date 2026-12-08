@@ -147,6 +147,13 @@ const PIVOT_PX := 128
 var translucent := false
 ## How far the HUD stands with no clip start to go by (room meters: a stand-in head's, in a test)
 const HUD_FAR := 1000.0
+## The furthest the headset's view reaches (room meters): its far plane no further, whatever the clip end, the fog
+## brought in with it (main.gd's scale_view()). Past some 500 km Godot's culling for the two eyes together (its
+## light culler's create_frustum_points, and with it every instance) fails and the whole map is gone: the lens clip
+## pushed out with Bounded off took the clip end there (the user's, 8 December 2026: "with bounded off, if i expand
+## the length, everything in the map disappears"; on the headset 500 km drew, 700 km didn't, whatever the near
+## plane). At rest the view ends at 50 km.
+const FAR_MOST := 300000.0
 ## The horizon's dots and orbit's pivot's mark among the layers: with the horizon, over its lines (1) and under every
 ## other part of the HUD (the velocity marker's 3, the screen's and the crosshairs' 4), so where the rest of the HUD
 ## meets them they are behind, as the horizon is (the user's, 7 December 2026: "when the rest of the hud overlaps
@@ -749,9 +756,9 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 func place() -> void:
 	# (with Head Moves Drone the drone is where the head is: the origin as far behind it as the head is off it)
 	origin.global_transform = main.camera.global_transform.translated_local(test_head - (follow_at if following else Vector3.ZERO))
-	main.scale_view()
-	head.near = main.map.clip_start() * main.render_scale
-	head.far = main.map.clip_end() * main.render_scale
+	main.scale_view(FAR_MOST)
+	head.far = minf(main.map.clip_end() * main.render_scale, FAR_MOST)
+	head.near = minf(main.map.clip_start() * main.render_scale, 0.5 * head.far)
 	draw_hud()
 
 
