@@ -121,7 +121,8 @@ func show_levels(shown: bool) -> void:
 func picture() -> Image:
 	await frames(2)
 	var far: float = main.camera.far
-	main.camera.far = maxf(main.camera.near * 2.0, REACH * main.map.height())
+	# (in drawn units: the map is drawn at main.gd's render_scale)
+	main.camera.far = maxf(main.camera.near * 2.0, REACH * main.map.height() * main.render_scale)
 	await RenderingServer.frame_post_draw
 	var image: Image = get_viewport().get_texture().get_image()
 	main.camera.far = far

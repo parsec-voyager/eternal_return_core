@@ -201,12 +201,13 @@ func keys() -> Dictionary:
 	return out
 
 
-## The camera's clip planes and lens as the map has them, set by main.gd each frame after this frame's flight and the
+## The camera's clip planes (in drawn units: the map is drawn at render_scale, main.gd's) and lens as the map has them,
+## set by main.gd each frame after this frame's flight and the
 ## map's tick: set before a loop (a scene's in the flight, a surface map's in its tick), the frame drew with the clip end
 ## the loop's factor short of the drone's new size, black where things lay past it
-func view() -> void:
-	near = map.clip_start()
-	far = map.clip_end()
+func view(render_scale: float) -> void:
+	near = map.clip_start() * render_scale
+	far = map.clip_end() * render_scale
 	if map.has_method("fov") and map.fov() > 0.0:
 		keep_aspect = Camera3D.KEEP_WIDTH
 		fov = map.fov()

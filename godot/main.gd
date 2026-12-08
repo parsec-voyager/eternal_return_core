@@ -50,8 +50,12 @@ var gamepad: Node
 ## distance times fog_scale (that test's: things deep in the fog from where the map starts)
 var headset_fog_shown := false
 var fog_scale := 1.0
-## The map drawn this many times its size about the camera (the headset's: 1 / the drone's scale, so a drone meter is a
-## drawn unit and OpenXR's world scale stays 1, xr.gd's place(); 1 on the screen), its clip planes and fog with it
+## The map drawn this many times its size about the camera: 1 / the drone's scale, so a drone meter is a drawn unit,
+## its clip planes and fog with it (scale_view()). In the headset that's the room's meter, and OpenXR's world scale
+## stays 1 (xr.gd's place()); on the screen it keeps the camera's numbers a float32's: drawn in world units, a drone
+## grown past 10^18 had clip planes whose squares overflowed (Godot's "Plane cannot be normalized", then "Vector3
+## cannot be normalized" and its light culler's create_frustum_points, a frame each: the user's log of a spectator
+## following a flight grown that large, 7 December 2026)
 var render_scale := 1.0
 ## The Earth's sky's material (its stars' size follows the view's pixels), and the line Google's terms require of a map
 ## of its tiles (ErEarth.attribution()), at the bottom left
@@ -510,6 +514,16 @@ func apply_link() -> void:
 		spectating.settings()
 
 
+## The map scaled to the drone about the camera (render_scale), and the fog's distance with it: the frame's, set
+## after its flight and the map's tick (in the headset by xr.gd's place(), just before the frame is drawn)
+func scale_view() -> void:
+	var drone: float = map.drone_scale() if map.has_method("drone_scale") else 1.0
+	render_scale = 1.0 / drone if drone > 0.0 and is_finite(drone) else 1.0
+	map.scale = Vector3.ONE * render_scale
+	if map_fog:
+		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale * render_scale)
+
+
 ## A pilot's own line of each packet (link.gd): the view it asks its spectators for, and in the headset the head's
 ## turn from the drone's camera (a quaternion), for the views that follow it
 func own_line() -> String:
@@ -556,7 +570,9 @@ func _process(delta: float) -> void:
 	# The view's clip planes and lens, and the fog's distance, as the frame's flight and the map's tick left the drone
 	# (this runs after both: process_priority): a surface map's loop or recenter rescales the world in its tick, and set
 	# before it, both were a loop's factor off for that frame
-	camera.view()
+	if xr == null:
+		scale_view()
+	camera.view(render_scale)
 	# A map of Google's tiles says whose they are, always (their terms), text shown or not
 	attribution.text = map.attribution() if map.has_method("attribution") else ""
 	if sky_material != null:
@@ -565,9 +581,6 @@ func _process(delta: float) -> void:
 		if not is_equal_approx(angle, sky_pixel_angle):
 			sky_pixel_angle = angle
 			sky_material.set_shader_parameter("pixel_angle", angle)
-	# (In the headset xr.gd places the head and the fog just before the frame is drawn)
-	if map_fog and xr == null:
-		RenderingServer.global_shader_parameter_set("er_fog_distance", map.fog_distance() * fog_scale)
 	if not text_shown:
 		return
 	var pads := Pads.connected()

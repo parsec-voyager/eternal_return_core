@@ -742,13 +742,9 @@ func button(index: MouseButton, down: bool, at: Vector2) -> void:
 func place() -> void:
 	# (with Head Moves Drone the drone is where the head is: the origin as far behind it as the head is off it)
 	origin.global_transform = main.camera.global_transform.translated_local(test_head - (follow_at if following else Vector3.ZERO))
-	var drone: float = main.map.drone_scale() if main.map.has_method("drone_scale") else 1.0
-	main.render_scale = 1.0 / drone if drone > 0.0 else 1.0
-	main.map.scale = Vector3.ONE * main.render_scale
+	main.scale_view()
 	head.near = main.map.clip_start() * main.render_scale
 	head.far = main.map.clip_end() * main.render_scale
-	if main.map_fog:
-		RenderingServer.global_shader_parameter_set("er_fog_distance", main.map.fog_distance() * main.fog_scale * main.render_scale)
 	draw_hud()
 
 

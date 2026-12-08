@@ -147,8 +147,10 @@ func _process(delta: float) -> void:
 			# (turned by the offset in drone lengths: Godot's own looking_at() takes a drone a millionth of a unit
 			# long as standing on its target)
 			var offset: Vector3 = about * Vector3(0.0, ABOVE, BEHIND)
-			camera.global_transform = Transform3D(Basis.looking_at(-offset, about.y), offset * length)
-			body.global_transform = Transform3D(drone.scaled(Vector3.ONE * BODY * length), Vector3.ZERO)
+			# (in drawn units: main.gd's render_scale is 1 / the drone's length, so these stay a drone length's)
+			var drawn: float = length * main.render_scale
+			camera.global_transform = Transform3D(Basis.looking_at(-offset, about.y), offset * drawn)
+			body.global_transform = Transform3D(drone.scaled(Vector3.ONE * BODY * drawn), Vector3.ZERO)
 		_:
 			camera.global_transform = Transform3D(drone, Vector3.ZERO)
 
