@@ -13,9 +13,9 @@ const LEAN := 3.0
 var main
 var failures := 0
 ## The scale control held (its effect, -1 to 1: the drone grown for the marks' part), and how near the map's center
-## is brought (room meters)
+## is brought (of the distance the view starts at: nearer than that its marks aren't drawn)
 var growing := 0.0
-const NEAR := 0.6
+const NEAR := 1.2
 
 
 class Errors extends Logger:
@@ -140,7 +140,7 @@ func run() -> void:
 	await wait(0.3)
 	growing = 1.0
 	var until := Time.get_ticks_msec() + 25000
-	while Time.get_ticks_msec() < until and map.horizon_down().length() * main.render_scale > NEAR:
+	while Time.get_ticks_msec() < until and map.horizon_down().length() * main.render_scale > NEAR * xr.head.near:
 		await get_tree().process_frame
 	growing = 0.0
 	await wait(0.5)
@@ -152,7 +152,8 @@ func run() -> void:
 	var to_local: Basis = xr.origin.global_transform.basis.orthonormalized().inverse()
 	var center: Vector3 = xr.head.transform.origin + to_local * map.horizon_down_from(eyes) * main.render_scale
 	var far: float = (center - xr.head.transform.origin).length()
-	check("grown: the map's center %.2f m from the head" % far, far < 1.5 * NEAR and far > 0.05, far)
+	check("grown: the map's center %.2f m from the head, a little past where the view starts (%.2f m)" % [far, xr.head.near],
+		far < 1.5 * NEAR * xr.head.near and far > xr.head.near, far)
 	check("the horizon's down dot stands at the center (%.3f m off)" % xr.dot_layers[0].transform.origin.distance_to(center),
 		xr.dot_layers[0].visible and xr.dot_layers[0].transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.dot_layers[0].visible, xr.dot_layers[0].transform.origin, center])
 	check("and orbit's pivot's mark too (%.3f m off)" % xr.pivot_layer.transform.origin.distance_to(center),

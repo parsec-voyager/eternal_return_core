@@ -28,7 +28,7 @@ pub struct Drone {
     /// The host's own clip start (drone meters; None: the scene's), in place of the scene's Clip Start (Bounded's lower
     /// bound) and the clip start it starts with: Godot's depth buffer on the screen tells apart a millionth of the
     /// distance with the near plane at 0.1, where Blender's flickered below the scenes' 0.5 (the Quest's can't: there
-    /// it stays 0.5, tests/xr_depth.gd)
+    /// it is 1, tests/xr_depth.gd)
     host_clip_start: Option<f64>,
     /// The scene's Clip Start (drone meters) as last flown, or as the drone was made: lens clip's rest without the
     /// host's own (clip_rest())
@@ -374,7 +374,7 @@ impl Drone {
     /// The drone set to a pilot's (state()) and held there: shown() is then exactly the pilot's pose, nothing between
     /// steps, and no step is flown. The clip end the pilot's; the clip start the pilot's lens clip (its clip start over
     /// its rest) times this host's own rest, so a follower whose clip start differs (the Mac's 0.1 drone m, the
-    /// headset's 0.5) draws as near as its own depth buffer is made for, pushed out by the pilot's lens clip alike.
+    /// headset's 1) draws as near as its own depth buffer is made for, pushed out by the pilot's lens clip alike.
     pub fn follow(&mut self, state: &serde_json::Value) -> Result<(), String> {
         let pose = Pose {
             position: floats(state, "position")?,
