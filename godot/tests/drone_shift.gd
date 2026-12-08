@@ -141,5 +141,18 @@ func run() -> void:
 		if argument.begins_with("--shots="):
 			with.save_png(argument.trim_prefix("--shots=").path_join("pivot.png"))
 	OS.remove_logger(errors)
+	# Translucent HUD: every part of it at half strength (the picture changes), and whole again
+	var whole: Image = await picture()
+	main.ui.change("drone_hud", "translucent", true)
+	await frames(5)
+	var faint: Image = await picture()
+	check("Translucent HUD on: the HUD at hud.gd's OPACITY, the picture another", is_equal_approx(main.hud.modulate.a, main.hud.OPACITY) and faint.get_data() != whole.get_data(),
+		main.hud.modulate.a)
+	main.ui.change("drone_hud", "translucent", false)
+	await frames(5)
+	check("off again: whole", is_equal_approx(main.hud.modulate.a, 1.0), main.hud.modulate.a)
+	# A mark of a place nearer than the view starts isn't drawn
+	var start: float = map.clip_start()
+	check("a place nearer than the view starts has no mark, one past it has", not main.hud.placed(Vector3(0.0, 0.0, -0.5 * start)) and main.hud.placed(Vector3(0.0, 0.0, -2.0 * start)), start)
 	print("SHIFT %s: %d wrong, %d errors" % ["PASS" if failures == 0 and errors.found == 0 else "FAIL", failures, errors.found])
 	get_tree().quit()

@@ -120,7 +120,8 @@ pub struct Flight {
     pub clip: [f64; 2],
 }
 
-/// The HUD's switches (the add-on's DroneHUD): the ring, crosshairs, gimbals with their values and deadzones
+/// The HUD's switches (the add-on's DroneHUD): the ring, crosshairs, gimbals with their values and deadzones, and
+/// whether all of it is drawn translucent
 #[derive(Clone, Copy, Debug)]
 pub struct Hud {
     pub ring: bool,
@@ -128,6 +129,7 @@ pub struct Hud {
     pub gimbals: bool,
     pub gimbal_values: bool,
     pub deadzones: bool,
+    pub translucent: bool,
 }
 
 /// A feature control: its controller axis, and how its raw position converts (features::convert_control())
@@ -686,6 +688,7 @@ pub fn flight_of(scene: &Value, rig: &Value, frame: &Configs) -> Result<Flight, 
             gimbals: flag(hud, "gimbals"),
             gimbal_values: flag(hud, "gimbal_values"),
             deadzones: flag(hud, "deadzones"),
+            translucent: flag(hud, "translucent"),
         },
         pinned: cs.get("selected_obj").and_then(|n| n.as_str()).filter(|n| !n.is_empty()).map(String::from),
         drone_scale: rig.get("drone_scale").and_then(|d| d.as_f64()).filter(|d| *d > 0.0).unwrap_or(1.0),

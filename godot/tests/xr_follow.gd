@@ -182,6 +182,37 @@ func run() -> void:
 	check("the down dot and the pivot's mark still at the center", xr.dot_layers[0].transform.origin.distance_to(center) < 0.02 * far + 0.005
 		and xr.pivot_layer.transform.origin.distance_to(center) < 0.02 * far + 0.005, [xr.dot_layers[0].transform.origin, center])
 	ui.change("app", "hud_at_clip_start", true)
+	await wait(0.4)
+	# The marks of a place under the rest of the HUD where they meet it
+	check("the down dot on the map and the pivot's mark under every other layer of the HUD", xr.dot_layers[0].sort_order == xr.MARKS_ORDER
+		and xr.pivot_layer.sort_order == xr.MARKS_ORDER and xr.horizon_layer.sort_order > xr.MARKS_ORDER and xr.dot_layers[1].sort_order > xr.MARKS_ORDER
+		and xr.screen_layer.sort_order > xr.MARKS_ORDER and xr.cross_layer.sort_order > xr.MARKS_ORDER,
+		[xr.dot_layers[0].sort_order, xr.pivot_layer.sort_order, xr.horizon_layer.sort_order])
+	# Translucent HUD: every layer's picture at half strength, and whole again
+	ui.change("drone_hud", "translucent", true)
+	await wait(0.6)
+	var faint := true
+	for layer in [xr.screen_layer, xr.horizon_layer, xr.cross_layer, xr.pivot_layer, xr.dot_layers[0], xr.dot_layers[1], xr.velocity_layer]:
+		for child in layer.layer_viewport.get_children():
+			if child is CanvasItem and not is_equal_approx(child.modulate.a, xr.HUD.OPACITY):
+				faint = false
+	check("Translucent HUD on: every layer's picture at hud.gd's OPACITY", faint)
+	print("XR SHOT follow_translucent")
+	await wait(3.0)
+	ui.change("drone_hud", "translucent", false)
+	await wait(0.6)
+	check("off again: whole", is_equal_approx(xr.screen_canvas.modulate.a, 1.0) and is_equal_approx(xr.pivot_layer.layer_viewport.get_child(0).modulate.a, 1.0))
+	# Grown a little more, the map's center nearer than the view starts: its marks gone, the up dot still there
+	growing = 1.0
+	until = Time.get_ticks_msec() + 15000
+	while Time.get_ticks_msec() < until and map.horizon_down().length() * main.render_scale > 0.8 * xr.head.near:
+		await get_tree().process_frame
+	growing = 0.0
+	await wait(0.6)
+	var off: float = map.horizon_down().length() * main.render_scale
+	check("grown till the center is %.2f m off, nearer than the view starts (%.2f m): the down dot and the pivot's mark gone, the up dot shown" % [off, xr.head.near],
+		off < xr.head.near and not xr.dot_layers[0].visible and not xr.pivot_layer.visible and xr.dot_layers[1].visible,
+		[off, xr.dot_layers[0].visible, xr.pivot_layer.visible, xr.dot_layers[1].visible])
 	check("each as wide as before from the head (the dot %.4f rad for %.4f)" % [atan(xr.dot_layers[0].quad_size.x / 2.0 / far), xr.HUD.DOT_ANGLE],
 		absf(atan(xr.dot_layers[0].quad_size.x / 2.0 / far) / xr.HUD.DOT_ANGLE - 1.0) < 0.05, xr.dot_layers[0].quad_size)
 	print("XR SHOT follow_near")

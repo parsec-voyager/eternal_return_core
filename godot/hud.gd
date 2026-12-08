@@ -19,6 +19,11 @@ var show_fps := true
 var horizon_parts := {"line": true, "dots": true, "rings": true}
 ## Whether orbit's pivot is marked while orbit is on (the panel's Orbit Pivot)
 var pivot_shown := true
+## The HUD's strength with its Translucent switch on (the scene's, the add-on's hud.OPACITY): every part of it, the
+## map showing through
+const OPACITY := 0.5
+## A way with no point in the map is this long or more (drone.rs's FAR: down with nothing selected)
+const PLACELESS := 1e14
 
 # The add-on's sizes, in HUD units (hud.py, horizon.py, velocity.py)
 const SHAPE_DEPTH := 0.1008
@@ -168,8 +173,8 @@ static func stripe(a: float, count: int) -> int:
 	return int(floor(fposmod(0.75 + a / TAU, 1.0) * count)) % count
 
 
-## The horizon's circles (each piece a polyline with its thickness and color) and dots (each sector a filled wedge with
-## its color), level with down (the world's; horizon.lines(), striped)
+## The horizon's circles (each piece a polyline with its thickness and color), then the down dot's sectors and the up
+## dot's (each a filled wedge with its color), level with down (the world's; horizon.lines(), striped)
 func horizon(down_world: Vector3) -> Array:
 	var up_world := -down_world.normalized()
 	var side_world := horizon_side(up_world)
@@ -203,8 +208,9 @@ func horizon(down_world: Vector3) -> Array:
 			var dark := (stripe((a + end) / 2.0, STRIPE_SEGMENTS) % 2 == 0) == line
 			curves.append([points, HORIZON_RADIUS if line else LATITUDE_RADIUS, STRIPE_DARK if dark else STRIPE_LIGHT])
 			a = end
-	var dots := []
-	for pole in [down, -down]:
+	var dots := [[], []]
+	for k in range(2):
+		var pole: Vector3 = down if k == 0 else -down
 		if not horizon_parts["dots"] or pole.z <= MIN_VIEW_Z:
 			continue
 		for sector in range(DOT_SECTORS):
@@ -215,8 +221,15 @@ func horizon(down_world: Vector3) -> Array:
 				var angle := from + TAU / DOT_SECTORS * i / 8.0
 				var direction: Vector3 = cos(DOT_ANGLE) * pole + sin(DOT_ANGLE) * (cos(angle) * across + sin(angle) * across_too)
 				wedge.append(direction * (DOT_DEPTH / direction.z))
-			dots.append([wedge, STRIPE_LIGHT if sector % 2 == 0 else STRIPE_DARK])
-	return [curves, dots]
+			dots[k].append([wedge, STRIPE_LIGHT if sector % 2 == 0 else STRIPE_DARK])
+	return [curves, dots[0], dots[1]]
+
+
+## Whether a mark of a place in the map is drawn: to, the way to it from the camera (world units), no nearer than the
+## view starts (the map's clip start). What's nearer than that is cut away, and so is its mark (the user's, 7
+## December 2026: "nothing should be visible when its closer than that length")
+func placed(to: Vector3) -> bool:
+	return to.length() >= map.clip_start()
 
 
 ## Orbit's pivot's mark toward pole (the HUD's space, a unit vector): its disks, the widest first, each its points
@@ -270,9 +283,23 @@ func _draw() -> void:
 	var settings: Dictionary = map.hud()
 	if settings.is_empty():
 		return
+	modulate.a = OPACITY if settings.get("translucent", false) else 1.0
 	var z := SHAPE_DEPTH
 	var travel := GIMBAL_HALF - GIMBAL_DOT_HALF
 	var axes := [stick(0), stick(1), stick(2), stick(3)]
+	# The marks of a place in the map first, under the rest of the HUD where they meet it: the horizon's down dot on
+	# the selected object, and orbit's pivot, while orbit is on with something selected. Neither with its place
+	# nearer than the view starts: nothing nearer than that is seen (placed())
+	var down: Vector3 = map.horizon_down()
+	var drawn := horizon(down) if down != Vector3.ZERO else [[], [], []]
+	var down_placed: bool = down.length() < PLACELESS
+	if down_placed and placed(down):
+		for wedge in drawn[1]:
+			fill(wedge[0], wedge[1])
+	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
+	if pivot_shown and pivot != Vector3.ZERO and placed(pivot):
+		for disk in pivot_marker(in_hud(pivot.normalized())):
+			fill(disk[0], disk[1])
 	# Fills: the crosshairs' spikes and the gimbals' squares; then the deadzones on them
 	if settings["crosshairs"]:
 		var half := CROSSHAIR_TIP_WIDTH / 2.0
@@ -303,13 +330,10 @@ func _draw() -> void:
 						Vector3(middle.x + GIMBAL_HALF, middle.y + high, z), Vector3(middle.x - GIMBAL_HALF, middle.y + high, z)])
 				fill(corners, BANDS)
 	# The horizon and velocity marker, the ring, then the gimbals' marks
-	var dots := []
-	var down: Vector3 = map.horizon_down()
-	if down != Vector3.ZERO:
-		var drawn := horizon(down)
-		for curve in drawn[0]:
-			polyline(curve[0], curve[1], curve[2])
-		dots = drawn[1]
+	for curve in drawn[0]:
+		polyline(curve[0], curve[1], curve[2])
+	# (the dots with no place: up, and down with nothing selected)
+	var dots: Array = drawn[2] if down_placed else drawn[1] + drawn[2]
 	var velocity: Vector3 = map.velocity()
 	if settings["velocity"] and velocity.length() > MIN_SPEED:
 		for shape in velocity_marker(in_hud(velocity)):
@@ -331,11 +355,6 @@ func _draw() -> void:
 	# The horizon's dots: their sectors, black and white in turn
 	for wedge in dots:
 		fill(wedge[0], wedge[1])
-	# Orbit's pivot, while orbit is on with something selected
-	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
-	if pivot_shown and pivot != Vector3.ZERO:
-		for disk in pivot_marker(in_hud(pivot.normalized())):
-			fill(disk[0], disk[1])
 	for g in gimbals:
 		if not settings["gimbal_values"]:
 			break

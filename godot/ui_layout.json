@@ -380,6 +380,12 @@
    "accent": [230, 94, 127],
    "sections": [
     {
+     "name": "All of it",
+     "items": [
+      {"group": "drone_hud", "id": "translucent", "scope": "map"}
+     ]
+    },
+    {
      "name": "Ring and gimbals",
      "items": [
       {"group": "drone_hud", "id": "ring", "scope": "map"},

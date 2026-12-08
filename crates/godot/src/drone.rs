@@ -574,6 +574,7 @@ pub fn hud_dictionary(flight: &Flight, features: &crate::map::Features, drone: &
     out.set("gimbals", h.gimbals);
     out.set("gimbal_values", h.gimbal_values);
     out.set("deadzones", h.deadzones);
+    out.set("translucent", h.translucent);
     out.set("velocity", features.velocity);
     let mut bands: Array<Variant> = Array::new();
     for axis in 0..4 {

@@ -143,8 +143,14 @@ var velocity_layer: OpenXRCompositionLayerQuad
 var pivot_layer: OpenXRCompositionLayerQuad
 var dot_layers: Array[OpenXRCompositionLayerQuad] = []
 const PIVOT_PX := 128
+## Whether the layers' pictures are translucent now (set_translucent())
+var translucent := false
 ## The furthest a mark's layer stands from the head (room meters)
 const HUD_FAR := 1000.0
+## A mark of a place in the map (the down dot on a selected object, orbit's pivot) among the layers: under every
+## other part of the HUD (the horizon's 1, the velocity marker's and the up dot's 2, the screen's and the crosshairs'
+## 3), so where it meets them it is behind (the user's, 7 December 2026)
+const MARKS_ORDER := 0
 ## The crosshairs' own layer: its picture's pixels across, and how far past the blades' ends it reaches (of their
 ## length)
 var cross_layer: OpenXRCompositionLayerQuad
@@ -318,7 +324,7 @@ func start(owner_main) -> void:
 	pivot_layer = OpenXRCompositionLayerQuad.new()
 	pivot_layer.layer_viewport = pivot_view
 	pivot_layer.alpha_blend = true
-	pivot_layer.sort_order = 2
+	pivot_layer.sort_order = MARKS_ORDER
 	pivot_layer.visible = false
 	origin.add_child(pivot_layer)
 	XRServer.find_interface("OpenXR").session_visible.connect(func() -> void: draw_once(pivot_view))
@@ -913,6 +919,8 @@ func draw_hud() -> void:
 		horizon_layer.transform = Transform3D(to_local * world, Vector3.ZERO)
 		stand(horizon_layer)
 	stand(screen_layer)
+	if bool(settings.get("translucent", false)) != translucent:
+		set_translucent(not translucent)
 	# The horizon's dots, each where its point is: down's the point the horizon is level with (the selected object's
 	# center, or with Horizon's Mesh its surface below: down's length is how far, world units; with nothing selected
 	# a way alone, as far as can be), up's the other way as far as can be
@@ -922,7 +930,11 @@ func draw_hud() -> void:
 		if dotted:
 			var side: Vector3 = to_local * HUD.horizon_side(-down.normalized())
 			# (down with nothing selected is a way alone, as long as can be: drone.rs's FAR)
-			mark(dot_layers[k], to_local * (down if k == 0 else -down), HUD.DOT_ANGLE, side, k == 0 and down.length() < 1e14)
+			# The down dot on a selected object is a mark of a place: under the rest of the HUD where they meet
+			# (MARKS_ORDER), as orbit's pivot's is; with no place, among the horizon's parts as the up dot is
+			var placed: bool = k == 0 and down.length() < HUD.PLACELESS
+			dot_layers[k].sort_order = MARKS_ORDER if placed else 2
+			mark(dot_layers[k], to_local * (down if k == 0 else -down), HUD.DOT_ANGLE, side, placed)
 	# Orbit's pivot, while orbit is on with something selected: where it is from the eyes (the map's "pivot" is from
 	# the drone's camera, world units)
 	var pivot: Vector3 = settings.get("pivot", Vector3.ZERO)
@@ -1050,6 +1062,10 @@ func mark(layer: OpenXRCompositionLayerQuad, to: Vector3, angle: float, side: Ve
 		far = HUD_FAR
 	if not placed:
 		far = hud_distance()
+	elif far < head.near:
+		# (a place nearer than the view starts is cut away, and its mark with it: nothing nearer than that is seen)
+		layer.visible = false
+		return
 	var over := Vector3.UP - way * way.y
 	over = over.normalized() if over.length() > 1e-6 else Vector3.BACK
 	var right := over.cross(-way)
@@ -1058,6 +1074,21 @@ func mark(layer: OpenXRCompositionLayerQuad, to: Vector3, angle: float, side: Ve
 		over = (-way).cross(right)
 	layer.quad_size = Vector2.ONE * 2.0 * far * tan(angle)
 	layer.transform = Transform3D(Basis(right, over, -way), head.transform.origin + way * far)
+
+
+## The HUD's Translucent switch (the scene's): every layer's picture at hud.gd's OPACITY, or whole again, drawn anew
+func set_translucent(on: bool) -> void:
+	translucent = on
+	var layers: Array = [screen_layer, horizon_layer, velocity_layer, cross_layer, pivot_layer]
+	layers.append_array(dot_layers)
+	for layer in layers:
+		var view: SubViewport = layer.layer_viewport
+		for child in view.get_children():
+			if child is CanvasItem:
+				child.modulate.a = HUD.OPACITY if on else 1.0
+		if view.render_target_update_mode != SubViewport.UPDATE_ALWAYS:
+			draw_once(view)
+	screen_drawn = [null, null]
 
 
 ## The horizon's parts without its dots (they're layers of their own: its picture is infinitely far)

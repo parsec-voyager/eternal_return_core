@@ -308,7 +308,7 @@
     "id": "solid_fog",
     "kind": "bool",
     "name": "Solid Fog",
-    "description": "Draw the map's fog in Solid mode too, as in Rendered: far things fade into the fog color, at the scene's fog_distance times the drone's scale. Maps without fog, and the Earth's, are left as they are.",
+    "description": "Draw the map's fog in Solid mode too, as in Rendered: far things fade into the fog color, at the scene's fog_distance times the drone's scale and its lens clip. Maps without fog, and the Earth's, are left as they are.",
     "default": true
    },
    {
@@ -1585,6 +1585,13 @@
     "kind": "bool",
     "name": "Scale Speed",
     "description": "How fast the drone's scale changes",
+    "default": false
+   },
+   {
+    "id": "translucent",
+    "kind": "bool",
+    "name": "Translucent",
+    "description": "Every part of the HUD see-through, half as strong, so the map shows through it",
     "default": false
    },
    {
