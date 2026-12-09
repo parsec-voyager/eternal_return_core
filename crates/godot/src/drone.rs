@@ -568,10 +568,22 @@ fn plain(mantissa: f64, power: i32) -> String {
     format!("{:.*}", (2 - power).max(0) as usize, mantissa * 10f64.powi(power))
 }
 
-/// This machine's date and time, local, as YYYY-MM-DD HH:MM:SS (Godot's Time: the system's clock and zone, with a space
-/// between the date and the time, not ISO's T)
+/// This machine's date and time, local, as YYYY-MM-DD Www HH:MM:SS, the day of the week (Wed) between the date and the
+/// time (Godot's Time: the system's clock and zone; its weekday counts from Sunday = 0)
 fn clock() -> String {
-    godot::classes::Time::singleton().get_datetime_string_from_system_ex().utc(false).use_space(true).done().to_string()
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let now = godot::classes::Time::singleton().get_datetime_dict_from_system_ex().utc(false).done();
+    let part = |key: &str| now.get(key).and_then(|v| v.try_to::<i64>().ok()).unwrap_or(0);
+    format!(
+        "{:04}-{:02}-{:02} {} {:02}:{:02}:{:02}",
+        part("year"),
+        part("month"),
+        part("day"),
+        DAYS[part("weekday").rem_euclid(7) as usize],
+        part("hour"),
+        part("minute"),
+        part("second")
+    )
 }
 
 /// A length (or a speed, unit "m/s") from its log10 in meters with an SI prefix, to three figures (12.3 km); past the
