@@ -27,6 +27,12 @@ const STATE_PORT := 47475
 const BEACON := "ER SPECTATOR 1"
 const PILOT_BEACON := "ER PILOT 1"
 ## A spectator announces itself this often (s), and a pilot forgets one not heard from for this long
+## The spectator's socket takes in this many bytes of datagrams between its frames (Godot's own 64 KiB held some forty
+## states: a stall loading the pilot's map, a few seconds, filled it, and every state after it was warned of and dropped)
+const RECV_BUFFER := 1 << 20
+## After a stall, the states that piled up are thrown away but this many of the newest (about 1.7 s of a headset's 72 a
+## second): the newest is what's followed, and taking in hundreds at once would be a stall of its own
+const BACKLOG := 120
 const BEACON_EVERY := 1.0
 const BEACON_KEPT := 5.0
 ## A pilot tries the cable's stream again this often (s) while it's not connected
@@ -107,7 +113,7 @@ func start_pilot(host: String) -> void:
 ## A spectator's link: taking states in by datagram and by the cable's stream, and announcing itself
 func start_spectator() -> void:
 	started = Time.get_unix_time_from_system()
-	var error := socket.bind(STATE_PORT)
+	var error := socket.bind(STATE_PORT, "*", RECV_BUFFER)
 	if error != OK:
 		push_error("link: no listening on port %d (%s): another spectator running?" % [STATE_PORT, error_string(error)])
 	error = server.listen(STATE_PORT)
@@ -187,6 +193,8 @@ func take_in() -> void:
 		if words.size() == 4 and " ".join(words.slice(0, 3)) == PILOT_BEACON:
 			beacon.set_dest_address(hearing.get_packet_ip(), int(words[3]))
 			beacon.put_packet(("%s %d" % [BEACON, STATE_PORT]).to_utf8_buffer())
+	for i in range(maxi(socket.get_available_packet_count() - BACKLOG, 0)):
+		socket.get_packet()
 	while socket.get_available_packet_count() > 0:
 		take(socket.get_packet(), by_air)
 	while server.is_connection_available():
@@ -230,12 +238,15 @@ func take(packet: PackedByteArray, way: Array) -> void:
 		return
 	if of == latest_session:
 		missed += n - latest_count - 1
-	else:
+	# A new session, or the pilot on another map within one: the states kept are of the other flight, a map of another
+	# kind, and were followed by this end's new map for its first frames ("following: a scene map's flight state, for
+	# a earth map")
+	var fresh := of != latest_session or words[4] != map_file
+	if fresh:
 		print("link: following a pilot on %s" % words[4])
-	way[1] += 1
-	if of != latest_session:
 		history.clear()
 		offsets.clear()
+	way[1] += 1
 	latest_session = of
 	latest_count = n
 	sent_at = float(words[3])
