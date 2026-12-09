@@ -663,7 +663,7 @@ pub fn flight_of(scene: &Value, rig: &Value, frame: &Configs) -> Result<Flight, 
             pivot,
         },
         unit_log2: if unit > 0.0 { unit.log2() } else { 0.0 },
-        readouts: [("Altitude", "altitude"), ("Speed", "speed"), ("Scale", "scale"), ("Scale Speed", "scale_speed")]
+        readouts: [("Altitude", "altitude"), ("Speed", "speed"), ("Scale", "scale"), ("Scale Speed", "scale_speed"), ("Date and Time", "date_time")]
             .iter()
             .filter(|(_, k)| flag(hud, k))
             .map(|(name, _)| name.to_string())

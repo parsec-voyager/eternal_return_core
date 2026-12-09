@@ -242,6 +242,8 @@ impl Drone {
                     // (the camera's size, as the add-on's readout reads the drone camera's world scale)
                     "Scale" => format!("Scale: {}", factor(scale + self.camera_scale.log10(), "x")),
                     "Scale Speed" => format!("Scale Speed: {}", factor(scale_speed, "x/s")),
+                    // (this machine's clock, local time, as ISO 8601 with a space: YYYY-MM-DD HH:MM:SS)
+                    "Date and Time" => clock(),
                     _ => return None,
                 })
             })
@@ -564,6 +566,12 @@ fn figures(log10: f64) -> (f64, i32) {
 /// mantissa x 10^power written out to three significant figures
 fn plain(mantissa: f64, power: i32) -> String {
     format!("{:.*}", (2 - power).max(0) as usize, mantissa * 10f64.powi(power))
+}
+
+/// This machine's date and time, local, as YYYY-MM-DD HH:MM:SS (Godot's Time: the system's clock and zone, with a space
+/// between the date and the time, not ISO's T)
+fn clock() -> String {
+    godot::classes::Time::singleton().get_datetime_string_from_system_ex().utc(false).use_space(true).done().to_string()
 }
 
 /// A length (or a speed, unit "m/s") from its log10 in meters with an SI prefix, to three figures (12.3 km); past the

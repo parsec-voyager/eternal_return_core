@@ -420,6 +420,7 @@
       {"group": "drone_hud", "id": "speed", "scope": "map", "under": "app.readouts"},
       {"group": "drone_hud", "id": "scale", "scope": "map", "under": "app.readouts"},
       {"group": "drone_hud", "id": "scale_speed", "scope": "map", "under": "app.readouts"},
+      {"group": "drone_hud", "id": "date_time", "scope": "map", "under": "app.readouts"},
       {"group": "app", "id": "text", "scope": "map", "under": "app.readouts"}
      ]
     }

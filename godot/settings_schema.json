@@ -1588,6 +1588,13 @@
     "default": false
    },
    {
+    "id": "date_time",
+    "kind": "bool",
+    "name": "Date and Time",
+    "description": "This machine's clock: the date and time, as YYYY-MM-DD HH:MM:SS, last among the readouts",
+    "default": false
+   },
+   {
     "id": "orbit_pivot",
     "kind": "bool",
     "name": "Orbit Pivot",

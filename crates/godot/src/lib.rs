@@ -814,14 +814,19 @@ impl ErSurfaceMap {
                 f.shown, f.most_ms, f.most_build_ms, giants.0, giants.1, giants.2
             )
         });
+        // The floor's levels placed in the picture, and those drawn that show less than their colors (a level that's in
+        // the picture but shows the floor's own color: the user's knot, 9 December 2026), as level:share
+        let faint: Vec<String> = drawn.iter().filter(|l| l.1 && l.3 < 0.995).take(8).map(|l| format!("{}:{:.2}", l.0, l.3)).collect();
+        let faint = if faint.is_empty() { String::new() } else { format!(" faint {}", faint.join(" ")) };
         GString::from(format!(
-            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}){frames}",
+            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}){frames}",
             self.levels,
             self.loops,
             self.recenters,
             self.height,
             drawn.len(),
             drawn.last().map(|d| d.0),
+            self.placed,
             ready.len(),
             waiting,
             running,
