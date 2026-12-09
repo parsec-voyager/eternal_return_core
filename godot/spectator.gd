@@ -38,8 +38,6 @@ var before := {}
 
 func start(owner_main: Node) -> void:
 	main = owner_main
-	# (after the camera has followed the frame's state, before main.gd reads the camera's planes)
-	process_priority = 5
 	var window := get_window()
 	before = {"mode": window.content_scale_mode, "aspect": window.content_scale_aspect, "size": window.content_scale_size,
 		"fps": Engine.max_fps, "window": window.mode, "text": main.readout.visible}
@@ -112,7 +110,9 @@ func show_view(name: String) -> void:
 		main.ui.change("app", "spectator_view", name)
 
 
-func _process(delta: float) -> void:
+## The camera and the body placed for this frame (fly.gd's frame calls it once the drone's camera has followed the
+## frame's state, before the map's own frame, which reads the camera, and main.gd's, which reads its planes)
+func place(delta: float) -> void:
 	var camera: Camera3D = main.camera
 	if main.map == null or camera.following == "":
 		return

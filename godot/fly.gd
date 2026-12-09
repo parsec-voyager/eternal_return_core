@@ -216,6 +216,12 @@ func view(render_scale: float) -> void:
 func _process(delta: float) -> void:
 	if spectator:
 		follow_frame(delta)
+		# The spectator view's camera set here, before any map's own frame reads the camera (the Earth's tiles are
+		# chosen for it, the sphere's, the fractal's and the Mandelbrot's views too): placed later in the frame, they
+		# were chosen for the drone's camera, not the one the picture is drawn from
+		var spectating: Node = get_parent().spectating
+		if spectating != null:
+			spectating.place(delta)
 		return
 	var h: float = map.height()
 	if click_at >= 0.0 and map.has_method("select_center"):
