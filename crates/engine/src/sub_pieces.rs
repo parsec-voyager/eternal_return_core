@@ -324,6 +324,7 @@ pub fn lay(
         frames: Vec::new(),
         kinds: Vec::new(),
         tops: Vec::new(),
+        bends: Vec::new(),
         distance_points: Vec::new(),
         center: (points[inner[laid.middle]], found.normals[inner[laid.middle]], laid.sizes[laid.middle]),
     };
@@ -335,6 +336,7 @@ pub fn lay(
             out.frames.push(laid.frames[n]);
             out.kinds.push(0);
             out.tops.push(solids.vertex_top);
+            out.bends.push(0.0);
             out.distance_points.push(points[r]);
         }
     }
@@ -347,6 +349,8 @@ pub fn lay(
             out.frames.push(laid.edge_frames[n]);
             out.kinds.push(1);
             out.tops.push(laid.edge_tops[n]);
+            // (on a smooth chart only: mesh_pieces' reason)
+            out.bends.push(if map.chart.flat() { 0.0 } else { laid.edge_bends[n] });
             out.distance_points.push([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])]);
         }
     }

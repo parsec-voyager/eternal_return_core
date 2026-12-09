@@ -841,35 +841,36 @@ impl ErSurfaceMap {
     /// with the add-on's Python), each giant level drawn (its faces), the boundary between them, and the builds' numbers
     /// (window builds taken in, a substitution map's builds that found no corner near and are asked again, the longest
     /// build and tick in ms); null for a map with no frames
-    /// How far the frames' pieces stand off the floor as it's drawn, by level (tests/frames_ground.gd): for each level
-    /// shown, [level, the pieces measured, the worst foot's distance from the drawn surface over its size, that
-    /// piece's kind (0 a post, 1 a beam), its size (map units), and its foot (map units)], pieces whose foot is within
-    /// reach drone heights of the camera only (where the floor is drawn)
+    /// How the frames' beams follow the floor as it's drawn, by level (tests/frames_bend.gd): for each level shown,
+    /// [level, beams measured, the worst of (the middle's height over the floor less its ends' mean) over the beam's
+    /// length, straight, then bent as drawn], beams within reach drone heights of the camera only
     #[func]
-    fn frames_ground(&self, reach: f64) -> PackedFloat64Array {
-        let camera = self.drone.shown().position;
-        let within = reach * self.height;
+    fn frames_bend(&self, reach: f64) -> PackedFloat64Array {
         let mut out = Vec::new();
         let (Some(frames), Some(shown)) = (self.frames.as_ref(), self.surface_rays.as_ref().filter(|s| s.scale > 0.0)) else {
             return PackedFloat64Array::from(out.as_slice());
         };
-        let mut worst: std::collections::BTreeMap<i64, (usize, f64, u8, f64, V3)> = std::collections::BTreeMap::new();
-        for (level, size, kind, at) in frames.feet() {
-            let off = ((at[0] - camera[0]).powi(2) + (at[1] - camera[1]).powi(2) + (at[2] - camera[2]).powi(2)).sqrt();
-            if !(off <= within) {
+        let camera = self.drone.shown().position;
+        let within = reach * self.height;
+        let height = |at: V3| -> Option<f64> {
+            let o = [0, 1, 2].map(|a| (at[a] - shown.base[a]) / shown.scale);
+            shown.rays.nearest(o, f64::INFINITY).map(|(near, _)| near * shown.scale)
+        };
+        let mut worst: std::collections::BTreeMap<i64, (usize, f64, f64)> = std::collections::BTreeMap::new();
+        for (level, length, [start, straight, bent, end]) in frames.beam_grounds() {
+            let off = ((straight[0] - camera[0]).powi(2) + (straight[1] - camera[1]).powi(2) + (straight[2] - camera[2]).powi(2)).sqrt();
+            if !(off <= within) || !(length > 0.0) {
                 continue;
             }
-            let o = [0, 1, 2].map(|a| (at[a] - shown.base[a]) / shown.scale);
-            let Some((near, _)) = shown.rays.nearest(o, f64::INFINITY) else { continue };
-            let gap = near * shown.scale / size.max(1e-300);
-            let e = worst.entry(level).or_insert((0, -1.0, 0, 0.0, [0.0; 3]));
+            let (Some(a), Some(b), Some(s), Some(t)) = (height(start), height(end), height(straight), height(bent)) else { continue };
+            let ends = 0.5 * (a + b);
+            let e = worst.entry(level).or_insert((0, 0.0, 0.0));
             e.0 += 1;
-            if gap > e.1 {
-                (e.1, e.2, e.3, e.4) = (gap, kind, size, at);
-            }
+            e.1 = e.1.max((s - ends).abs() / length);
+            e.2 = e.2.max((t - ends).abs() / length);
         }
-        for (level, (count, gap, kind, size, at)) in worst {
-            out.extend([level as f64, count as f64, gap, kind as f64, size, at[0], at[1], at[2]]);
+        for (level, (count, straight, bent)) in worst {
+            out.extend([level as f64, count as f64, straight, bent]);
         }
         PackedFloat64Array::from(out.as_slice())
     }

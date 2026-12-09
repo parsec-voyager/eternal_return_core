@@ -33,6 +33,9 @@ pub struct Pieces {
     pub frames: Vec<[f64; 9]>,
     pub kinds: Vec<u8>,
     pub tops: Vec<f64>,
+    /// Each piece's bend to follow the floor (layout::edge_bend(): a beam's middle lifted, its own z units; 0 for a
+    /// post), as many as the pieces or none (none bent)
+    pub bends: Vec<f64>,
     pub distance_points: Vec<V3>,
     pub center: (V3, V3, f64),
 }
@@ -162,6 +165,7 @@ pub fn laid(
         frames: Vec::new(),
         kinds: Vec::new(),
         tops: Vec::new(),
+        bends: Vec::new(),
         distance_points: Vec::new(),
         center: (near.places[inner[laid.middle]], near.normals[inner[laid.middle]], laid.sizes[laid.middle]),
     };
@@ -173,6 +177,7 @@ pub fn laid(
             out.frames.push(laid.frames[n]);
             out.kinds.push(0);
             out.tops.push(solids.vertex_top);
+            out.bends.push(0.0);
             out.distance_points.push(near.places[r]);
         }
     }
@@ -185,6 +190,10 @@ pub fn laid(
             out.frames.push(laid.edge_frames[n]);
             out.kinds.push(1);
             out.tops.push(laid.edge_tops[n]);
+            // (only where the floor curves between lattice points: a smooth chart's; a flat-faced mesh's floor is
+            // flat between its creases, and a post on a crease has the two faces' normals' mean, which bent beams
+            // where nothing bows)
+            out.bends.push(if chart.flat() { 0.0 } else { laid.edge_bends[n] });
             out.distance_points.push([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])]);
         }
     }

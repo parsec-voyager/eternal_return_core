@@ -106,6 +106,84 @@ fn detail_angle(pixels: f64) -> f64 {
 /// importer's own, as the scenes' meshes: scene.rs)
 const DETAIL_MERGE_ANGLE: f32 = 60.0;
 
+/// An instance's floats in a MultiMesh's buffer: its 3 x 4 transform, then its custom data (its bend: instances())
+const INSTANCE_FLOATS: usize = 16;
+/// A beam's mesh is cut into this many lengths so the shader can bend it to follow the floor: two, its middle on the
+/// floor, each half a chord of the bend's parabola, off it by an eighth of the bend at most (a smooth knot's coarsest
+/// beams bend some 8% of their length: 1% off). Four cut every beam into some three times its triangles and took a
+/// dive on the knot from 50 frames a second to 38 on the Mac; two meshes a beam, cut and not (the cut only where its
+/// bend would show), doubled its draws and saved nothing
+const BEAM_LENGTHS: usize = 2;
+
+/// mesh (a beam's, its x from post to post 0 to 1) cut at x = 1 / BEAM_LENGTHS, 2 / BEAM_LENGTHS, ...: each triangle
+/// across a cut split at it, its corners' normals and colors carried along, so the shader's bend (a parabola along
+/// x) bends the whole beam and not only its ends
+fn sliced(mesh: &Gd<ArrayMesh>) -> Gd<ArrayMesh> {
+    if mesh.get_surface_count() == 0 {
+        return mesh.clone();
+    }
+    let arrays = mesh.surface_get_arrays(0);
+    let corners: PackedVector3Array = arrays.at(ArrayType::VERTEX.ord() as usize).to();
+    let normals: PackedVector3Array = arrays.at(ArrayType::NORMAL.ord() as usize).to();
+    let colors: PackedColorArray = arrays.at(ArrayType::COLOR.ord() as usize).to();
+    let index: PackedInt32Array = arrays.at(ArrayType::INDEX.ord() as usize).to();
+    let (c, n, k, ix) = (corners.as_slice(), normals.as_slice(), colors.as_slice(), index.as_slice());
+    let cuts: Vec<f32> = (1..BEAM_LENGTHS).map(|i| i as f32 / BEAM_LENGTHS as f32).collect();
+    let (mut oc, mut on, mut ok, mut oi): (Vec<Vector3>, Vec<Vector3>, Vec<Color>, Vec<i32>) = (vec![], vec![], vec![], vec![]);
+    type Corner = (Vector3, Vector3, Color);
+    let lerp = |a: &Corner, b: &Corner, t: f32| -> Corner {
+        (a.0 + (b.0 - a.0) * t, (a.1 + (b.1 - a.1) * t).normalized(), a.2.lerp(b.2, t as f64))
+    };
+    // A polygon's part on one side of x = at (keep: the side x >= at if above, else x <= at)
+    let clip = |poly: &[Corner], at: f32, above: bool| -> Vec<Corner> {
+        let inside = |p: &Corner| if above { p.0.x >= at } else { p.0.x <= at };
+        let mut out = Vec::new();
+        for i in 0..poly.len() {
+            let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
+            if inside(a) {
+                out.push(*a);
+            }
+            if inside(a) != inside(b) {
+                out.push(lerp(a, b, (at - a.0.x) / (b.0.x - a.0.x)));
+            }
+        }
+        out
+    };
+    for t in ix.chunks_exact(3) {
+        let tri: Vec<Corner> = t.iter().map(|&i| (c[i as usize], n[i as usize], k[i as usize])).collect();
+        let (lo, hi) = tri.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.0.x), hi.max(p.0.x)));
+        // (each slab between two cuts, the first and the last open-ended; a triangle within one kept whole)
+        let mut edges: Vec<f32> = vec![f32::NEG_INFINITY];
+        edges.extend(cuts.iter().copied());
+        edges.push(f32::INFINITY);
+        for slab in edges.windows(2) {
+            if hi <= slab[0] || lo >= slab[1] {
+                continue;
+            }
+            let mut poly = tri.clone();
+            if lo < slab[0] {
+                poly = clip(&poly, slab[0], true);
+            }
+            if hi > slab[1] {
+                poly = clip(&poly, slab[1], false);
+            }
+            if poly.len() < 3 {
+                continue;
+            }
+            let base = oc.len() as i32;
+            for p in &poly {
+                oc.push(p.0);
+                on.push(p.1);
+                ok.push(p.2);
+            }
+            for i in 1..poly.len() as i32 - 1 {
+                oi.extend([base, base + i, base + i + 1]);
+            }
+        }
+    }
+    crate::array_mesh(oc, on, ok, oi)
+}
+
 /// One of a solid's levels of detail: its mesh (the full solid's vertices, fewer triangles over them) and how far its
 /// surface is from the full one's at most (the solid's own units; 0 for the full one)
 struct Detail {
@@ -154,6 +232,18 @@ fn details(solid: &Solid) -> Vec<Detail> {
 const SHADER: &str = "shader_type spatial;
 render_mode cull_disabled;
 #include \"res://fog.gdshaderinc\"
+void vertex() {
+    // An instanced piece (alpha 1) bent to follow the floor between its posts: its middle lifted by its bend (the
+    // instance's custom x, its own z units), the parabola 4 x (1 - x) along its x from post to post
+    float bend = INSTANCE_CUSTOM.x;
+    if (COLOR.a > 0.75 && bend != 0.0) {
+        float x = VERTEX.x;
+        VERTEX.z += bend * 4.0 * x * (1.0 - x);
+        float slope = bend * 4.0 * (1.0 - 2.0 * x);
+        NORMAL = normalize(vec3(NORMAL.x - slope * NORMAL.z, NORMAL.y, NORMAL.z));
+    }
+    // UNDER
+}
 void fragment() {
     ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
     ALBEDO = COLOR.rgb * fog.tint;
@@ -174,14 +264,7 @@ void fragment() {
 /// frames a second down to 63: with a discard its GPU tests no depth before the shader, and every pixel of every
 /// frame behind the floor ran it. 7 December 2026.)
 fn under_shader() -> String {
-    SHADER.replacen(
-        "void fragment() {",
-        "void vertex() {
-    if (COLOR.a > 0.25 && COLOR.a < 0.75) { VERTEX = vec3(0.0); }
-}
-void fragment() {",
-        1,
-    )
+    SHADER.replacen("    // UNDER", "    if (COLOR.a > 0.25 && COLOR.a < 0.75) { VERTEX = vec3(0.0); }", 1)
 }
 
 /// A solid's part under its ground (z <= 0 of its own units) as a mesh, none if it has none: its triangles cut at the
@@ -1035,17 +1118,25 @@ impl Frames {
     /// What's drawn now (ErSurfaceMap.frames_drawn()): each instanced level shown with its posts and beams (and each
     /// kind's at each of its levels of detail, the full one first), each giant level drawn with its faces, the boundary
     /// between them, the builds' numbers, and the budget's share of the reach with the pieces there'd be without it
-    /// Each piece drawn now of the instanced levels: its level, its size and where its foot is (its own ground's
-    /// origin, map units; a beam's middle, a post's foot), for a test of how far the frames stand off the floor
-    pub fn feet(&self) -> Vec<(i64, f64, u8, V3)> {
+    /// Each beam drawn now of the instanced levels: its level, its length, and (map units) its ground's points at
+    /// its first end, its middle straight, its middle bent as the shader bends it, its second end: a test of how
+    /// it follows the floor
+    pub fn beam_grounds(&self) -> Vec<(i64, f64, [V3; 4])> {
         let mut out = Vec::new();
         for s in self.slots.iter().filter(|s| s.node.is_visible()) {
             let (Some(level), Some(built)) = (s.level, s.built.as_ref()) else { continue };
             let Some((_, offset, scale)) = built.placed.as_ref() else { continue };
             let p = &built.pieces;
-            for n in 0..p.kinds.len() {
-                let at = [0, 1, 2].map(|i| offset[i] + scale * (p.origin[i] + p.scale * p.places[n][i]));
-                out.push((level, scale * p.scale * p.sizes[n], p.kinds[n], at));
+            for n in (0..p.kinds.len()).filter(|&n| p.kinds[n] == 1) {
+                let (f, size, at) = (p.frames[n], p.sizes[n], p.places[n]);
+                let bend = p.bends.get(n).copied().unwrap_or(0.0);
+                let point = |x: f64, z: f64| -> V3 {
+                    [0, 1, 2].map(|r| {
+                        let local = at[r] + size * (f[3 * r] * x + f[3 * r + 2] * z);
+                        offset[r] + scale * (p.origin[r] + p.scale * local)
+                    })
+                };
+                out.push((level, scale * p.scale * size, [point(0.0, 0.0), point(0.5, 0.0), point(0.5, bend), point(1.0, 0.0)]));
             }
         }
         out
@@ -1106,8 +1197,24 @@ impl Frames {
         });
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shaders[0]);
-        let meshes: Vec<Vec<Detail>> = map.refs.iter().map(details).collect();
-        let under_meshes: Vec<Option<Gd<ArrayMesh>>> = map.refs.iter().map(under_mesh).collect();
+        // (a beam's levels of detail cut across its length so the shader can bend it: refs are each level color's
+        // posts then beams. A test's --uncut-beams: uncut, what the cut costs)
+        let cut = !godot::classes::Os::singleton().get_cmdline_user_args().as_slice().iter().any(|a| a.to_string() == "--uncut-beams");
+        let meshes: Vec<Vec<Detail>> = map
+            .refs
+            .iter()
+            .enumerate()
+            .map(|(r, solid)| {
+                let made = details(solid);
+                if r % 2 == 0 || !cut { made } else { made.into_iter().map(|d| Detail { error: d.error, mesh: sliced(&d.mesh) }).collect() }
+            })
+            .collect();
+        let under_meshes: Vec<Option<Gd<ArrayMesh>>> = map
+            .refs
+            .iter()
+            .enumerate()
+            .map(|(r, solid)| under_mesh(solid).map(|m| if r % 2 == 0 { m } else { sliced(&m) }))
+            .collect();
         // (a kind's levels of detail: the most of any level color's solid of it)
         let most = |kind: usize| meshes.iter().skip(kind).step_by(2).map(|d| d.len()).max().unwrap_or(0);
         let has = [map.posts, map.beams];
@@ -1123,6 +1230,8 @@ impl Frames {
                         chunk.set_visible(false);
                         let mut multimesh = MultiMesh::new_gd();
                         multimesh.set_transform_format(TransformFormat::TRANSFORM_3D);
+                        // (each instance's bend to follow the floor: instances(), the shader's INSTANCE_CUSTOM)
+                        multimesh.set_use_custom_data(true);
                         chunk.set_multimesh(&multimesh);
                         chunk.set_material_override(&material);
                         node.add_child(&chunk);
@@ -1922,10 +2031,12 @@ fn instances(pieces: &Pieces, choice: &Choice, about: Option<V3>) -> Vec<Vec<f32
             0
         };
         let buffer = &mut buffers[bins.at(kind, detail, bin(plan[n].0) * grid + bin(plan[n].1))];
-        // A 3 x 4 transform row by row: the frame's row times the size, then the place's coordinate
+        // A 3 x 4 transform row by row: the frame's row times the size, then the place's coordinate; then its custom
+        // data, its bend to follow the floor (the shader's)
         for r in 0..3 {
             buffer.extend([(f[3 * r] * s) as f32, (f[3 * r + 1] * s) as f32, (f[3 * r + 2] * s) as f32, p[r] as f32]);
         }
+        buffer.extend([pieces.bends.get(n).copied().unwrap_or(0.0) as f32, 0.0, 0.0, 0.0]);
     }
     buffers
 }
@@ -1949,7 +2060,7 @@ fn write(
     slot.laid = None;
     slot.laid_off = 0.0;
     for (b, (chunk, buffer)) in slot.chunks.iter_mut().zip(buffers).enumerate() {
-        let count = buffer.len() / 12;
+        let count = buffer.len() / INSTANCE_FLOATS;
         if count == 0 && slot.counts[b] == 0 {
             continue;
         }

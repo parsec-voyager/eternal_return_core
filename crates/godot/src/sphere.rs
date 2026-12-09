@@ -1597,6 +1597,36 @@ impl ErSphere {
     /// The 3D frames drawn now, as JSON (tests/sphere_frames_flight.gd): ErSurfaceMap.frames_drawn()'s, each instanced
     /// level with the camera it was built for and the lattice point it's round (its key as the add-on writes keys), and
     /// the level and window builds asked and not back; null for a map without frames
+    /// How the frames' beams follow the sphere, by level (tests/frames_bend.gd, the surface maps' frames_bend()): for
+    /// each level shown, [level, beams measured, the worst of (the middle's height over the sphere less its ends'
+    /// mean) over the beam's length, straight, then bent as drawn], within reach drone heights of the camera; the
+    /// sphere's own height, exact
+    #[func]
+    fn frames_bend(&self, reach: f64) -> PackedFloat64Array {
+        let mut out = Vec::new();
+        let (Some(frames), Some(world)) = (self.frames.as_ref(), self.world.as_ref()) else {
+            return PackedFloat64Array::from(out.as_slice());
+        };
+        let camera = self.drone.shown().position;
+        let within = reach * world.height(camera).abs();
+        let mut worst: std::collections::BTreeMap<i64, (usize, f64, f64)> = std::collections::BTreeMap::new();
+        for (level, length, [start, straight, bent, end]) in frames.frames.beam_grounds() {
+            let off = ((straight[0] - camera[0]).powi(2) + (straight[1] - camera[1]).powi(2) + (straight[2] - camera[2]).powi(2)).sqrt();
+            if !(off <= within) || !(length > 0.0) {
+                continue;
+            }
+            let ends = 0.5 * (world.height(start) + world.height(end));
+            let e = worst.entry(level).or_insert((0, 0.0, 0.0));
+            e.0 += 1;
+            e.1 = e.1.max((world.height(straight) - ends).abs() / length);
+            e.2 = e.2.max((world.height(bent) - ends).abs() / length);
+        }
+        for (level, (count, straight, bent)) in worst {
+            out.extend([level as f64, count as f64, straight, bent]);
+        }
+        PackedFloat64Array::from(out.as_slice())
+    }
+
     #[func]
     fn frames_drawn(&self) -> GString {
         let drawn = self.frames.as_ref().map_or(Value::Null, |f| f.frames.drawn());

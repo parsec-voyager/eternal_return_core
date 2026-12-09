@@ -525,6 +525,7 @@ pub fn build(
         frames: Vec::new(),
         kinds: Vec::new(),
         tops: Vec::new(),
+        bends: Vec::new(),
         distance_points: Vec::new(),
         center: (points[inner[laid.middle]], normals[inner[laid.middle]], laid.sizes[laid.middle]),
     };
@@ -536,6 +537,7 @@ pub fn build(
             built.frames.push(laid.frames[n]);
             built.kinds.push(0);
             built.tops.push(solids.vertex_top);
+            built.bends.push(0.0);
             built.distance_points.push(points[r]);
         }
     }
@@ -548,6 +550,7 @@ pub fn build(
             built.frames.push(laid.edge_frames[n]);
             built.kinds.push(1);
             built.tops.push(laid.edge_tops[n]);
+            built.bends.push(laid.edge_bends[n]);
             built.distance_points.push([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])]);
         }
     }

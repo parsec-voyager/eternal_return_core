@@ -46,6 +46,9 @@ pub struct Layout {
     pub edge_lengths: Vec<f64>,
     pub edge_ups: Vec<V3>,
     pub edge_tops: Vec<f64>,
+    /// How far each edge piece is bent to follow the floor between its posts (edge_bend()): its middle's lift, in
+    /// its own z units (its posts' sizes), the parabola 4 x (1 - x) along it times this
+    pub edge_bends: Vec<f64>,
 }
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -134,6 +137,27 @@ pub fn edge_frame(start: V3, end: V3, up_start: V3, up_end: V3, meet: f64, scale
     (columns(x, y, z), place, length)
 }
 
+/// How far an edge piece must bend, its middle lifted (its own z units: frame's z column times length), to stand as
+/// high over the floor all along as at its ends: where the floor bows like a bowl between its posts, a straight
+/// piece's middle stood off it, the gap a share of the piece's length (some 8% on a smooth knot's coarsest level: the
+/// user's, 8 December 2026, "one of the frames is hovering above the floor"; asked, "bend with the floor"); where it
+/// bulges, the middle sank into it. The floor's middle off the chord between the two points, along their normals'
+/// mean: a circle's through them with those normals, (n_end - n_start) . (end - start) / 8 (positive where it bulges,
+/// as a sphere's, negative in a bowl), the same from any distance (the piece's own shape). None where the floor
+/// folds back between the ends.
+pub fn edge_bend(start: V3, end: V3, up_start: V3, up_end: V3, frame: &[f64; 9], length: f64) -> f64 {
+    let mean = [up_start[0] + up_end[0], up_start[1] + up_end[1], up_start[2] + up_end[2]];
+    let z = [frame[2], frame[5], frame[8]];
+    let (m, zn) = (norm(mean), norm(z));
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    if !(m > 2.0 * FOLDED_BACK) || !(zn > 0.0) || !(length > 0.0) {
+        return 0.0;
+    }
+    let sag = dot(sub(up_end, up_start), sub(end, start)) / 8.0;
+    let bend = sag * dot(mean, z) / (m * zn * zn * length);
+    if bend.is_finite() { bend } else { 0.0 }
+}
+
 /// The pieces on lattice points (places points, normals normals): a vertex piece on each of inner (rows), its
 /// neighbors' rows in neighbors (width a point, -1 for none: the first is its x axis, and a -1 there stands for the
 /// last point, as numpy indexes), stretched to the floor by slopes (each point's, see foot_stretch(); none on a
@@ -200,6 +224,7 @@ pub fn lay_out(
         edge_lengths: Vec::with_capacity(edges.len()),
         edge_ups: Vec::with_capacity(edges.len()),
         edge_tops: Vec::with_capacity(edges.len()),
+        edge_bends: Vec::with_capacity(edges.len()),
     };
     for &[i, j] in edges {
         let length = norm(sub(points[j], points[i]));
@@ -212,6 +237,7 @@ pub fn lay_out(
         layout.edge_lengths.push(length);
         layout.edge_ups.push(divided(mean, norm(mean)));
         layout.edge_tops.push(solids.edge_top * 0.5 * (scales[0] + scales[1]));
+        layout.edge_bends.push(edge_bend(points[i], points[j], normals[i], normals[j], &frame, length));
     }
     Ok(layout)
 }
