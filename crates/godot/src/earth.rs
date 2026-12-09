@@ -163,7 +163,8 @@ pub struct ErEarth {
     /// The view's pixels per unit of its tangent (the screen-space error's scale), and the error the tiles are selected
     /// for there (the setting's; the headset's HEADSET_ERROR times it)
     pixels: f64,
-    /// The headset's eyes off the drone's camera (the map's axes and units: set_eyes()); zero on the screen
+    /// The headset's eyes off the drone's camera (the map's axes and units: set_eyes()); on the screen the spectators'
+    /// camera's, off the drone, else zero
     eyes: V3,
     target: f64,
     attribution: String,
@@ -453,7 +454,7 @@ impl ErEarth {
     }
 
     /// The view the tiles are selected for: the camera drawn from (the screen's, or the headset's head), from the
-    /// drone's place
+    /// drone's place (the screen's moved by its eyes: the spectators' chase view)
     fn view(&mut self) -> Option<View> {
         let camera: Gd<Camera3D> = self.base().get_viewport()?.get_camera_3d()?;
         let basis = camera.get_global_transform().basis;
@@ -493,7 +494,10 @@ impl ErEarth {
             side(above, tangent_y, -1.0),
             [-ahead[0], -ahead[1], -ahead[2], far],
         ];
-        Some(View { camera: self.drone.shown().position, forward: ahead, planes, k: pixels, target: self.target })
+        // From where the screen's camera is: off the drone's by the eyes (the spectators' chase view stands behind it).
+        // The headset's tiles are chosen from the drone's, its head covered by their margin (HEADSET_TANGENTS)
+        let eyes = if headset_view { [0.0; 3] } else { self.eyes };
+        Some(View { camera: add(self.drone.shown().position, eyes), forward: ahead, planes, k: pixels, target: self.target })
     }
 
     /// A tile that came in made its node: a mesh of its parts in Godot's axes from its center, each part's texture in
@@ -574,7 +578,7 @@ impl ErEarth {
         if let Some(view) = self.view() {
             // The drone's distance to the ground (searched again only as the drone moves): the Altitude readout's,
             // and what the tiles select the ground around the drone by
-            self.altitude = self.ground.surface_distance(&mut tiles, view.camera);
+            self.altitude = self.ground.surface_distance(&mut tiles, self.drone.shown().position);
             let around = self.altitude.map_or(0.0, |d| d.max(0.0));
             // How far the view may move before it's selected for again: a share of the drone's distance to the ground
             // (under the ground, or with none loaded below: of its distance to the nearest tile selected)

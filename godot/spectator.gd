@@ -133,6 +133,8 @@ func place(delta: float) -> void:
 	var length: float = main.map.drone_scale() if main.map.has_method("drone_scale") else 1.0
 	var outside := view == "chase" or view == "head_orbit"
 	body.visible = outside
+	# Where the camera stands off the drone, in the map's units (the Earth chooses its tiles from there)
+	var eyes := Vector3.ZERO
 	match view:
 		"head":
 			camera.global_transform = Transform3D(drone * head, Vector3.ZERO)
@@ -148,9 +150,12 @@ func place(delta: float) -> void:
 			# (in drawn units: main.gd's render_scale is 1 / the drone's length, so these stay a drone length's)
 			var drawn: float = length * main.render_scale
 			camera.global_transform = Transform3D(Basis.looking_at(-offset, about.y), offset * drawn)
+			eyes = offset * length
 			body.global_transform = Transform3D(drone.scaled(Vector3.ONE * BODY * drawn), Vector3.ZERO)
 		_:
 			camera.global_transform = Transform3D(drone, Vector3.ZERO)
+	if main.map.has_method("set_eyes"):
+		main.map.set_eyes(eyes)
 
 
 ## The stand-in body: a dart along the drone's forward (-z), flat, white above and orange below, lit by nothing
