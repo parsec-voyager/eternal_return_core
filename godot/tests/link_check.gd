@@ -35,9 +35,6 @@ func _ready() -> void:
 			out = argument.trim_prefix("--out=")
 		elif argument.begins_with("--limit="):
 			limit = float(argument.trim_prefix("--limit="))
-		elif argument == "--hud":
-			# (the spectators' HUD on: the views' pictures with it)
-			main.ui.change.call_deferred("app", "spectator_hud", true)
 
 
 func _process(delta: float) -> void:

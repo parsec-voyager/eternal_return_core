@@ -2,7 +2,7 @@ extends Node
 ## The spectator view (main.gd's, while it follows a pilot: --spectator or the panel's Follow a Pilot): the flight
 ## someone else is flying, as a picture for a big screen or a VJ's mixer. The picture is 1920 x 1080 whatever the
 ## window (the window's content scaled to it), at 60 frames a second (50: the panel's), full screen on the display
-## chosen, with no text and the HUD only with the panel's HUD on; the map follows the pilot's states (fly.gd's follow_frame(), link.gd's shown()), and
+## chosen, with no text (the HUD is this machine's own, as its settings have it, and spectator mode leaves it alone); the map follows the pilot's states (fly.gd's follow_frame(), link.gd's shown()), and
 ## this node places the camera about the drone:
 ## - drone: the drone's own camera, as the pilot's screen would show it;
 ## - head: that turned as the pilot's head is in the headset: what the pilot sees;
@@ -42,11 +42,10 @@ func start(owner_main: Node) -> void:
 	process_priority = 5
 	var window := get_window()
 	before = {"mode": window.content_scale_mode, "aspect": window.content_scale_aspect, "size": window.content_scale_size,
-		"fps": Engine.max_fps, "hud": main.hud.visible, "window": window.mode, "text": main.readout.visible}
+		"fps": Engine.max_fps, "window": window.mode, "text": main.readout.visible}
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	window.content_scale_size = SIZE
-	main.hud.visible = false
 	main.show_text(false)
 	body = MeshInstance3D.new()
 	body.mesh = dart()
@@ -65,9 +64,6 @@ func start(owner_main: Node) -> void:
 func settings() -> void:
 	Engine.max_fps = int(main.ui.app("spectator_fps"))
 	view = String(main.ui.app("spectator_view"))
-	# The HUD over the picture only if asked (the panel's Spectators HUD: the user's, 8 December 2026, "i cant load
-	# any hud in the spectator view on mac"), as the map's HUD settings have it; Engine Stats never
-	main.hud.visible = bool(main.ui.app("spectator_hud"))
 	var window := get_window()
 	# (a test's window stays as it is: hidden)
 	if main.testing:
@@ -88,7 +84,6 @@ func stop() -> void:
 	Engine.max_fps = before["fps"]
 	if window.mode == Window.MODE_FULLSCREEN and before["window"] != Window.MODE_FULLSCREEN:
 		window.mode = before["window"]
-	main.hud.visible = before["hud"]
 	main.show_text(before["text"])
 	main.camera.position = Vector3.ZERO
 	body.queue_free()

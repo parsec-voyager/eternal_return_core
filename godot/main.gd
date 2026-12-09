@@ -255,7 +255,7 @@ func app_changed(id: String, value: Variant) -> void:
 			hud.show_fps = value
 		"fog":
 			show_fog()
-		"send_state", "spectator", "spectator_view", "spectator_fps", "spectator_fullscreen", "spectator_screen", "spectator_hud":
+		"send_state", "spectator", "spectator_view", "spectator_fps", "spectator_fullscreen", "spectator_screen":
 			apply_link()
 		"quest_foveation":
 			if xr != null:

@@ -1,7 +1,7 @@
 extends Node
 ## The panel's Spectators switches worked as the panel works them (main.gd --test=res://tests/spectator_switch.gd
 ## --profile=<a test's own>, in a window): Follow a Pilot on (the spectator view up: the picture 1920 x 1080, the HUD
-## off, the link listening), its view changed, off again (the window and the HUD as they were, the map loaded again
+## as it was, the link listening), its view changed, off again (the window and the HUD as they were, the map loaded again
 ## and flown by this machine), then Send to Spectators on and off (the link a pilot's, then none). SWITCH PASS if
 ## each step left things so.
 
@@ -32,7 +32,7 @@ func run() -> void:
 	main.ui.change("app", "spectator", true)
 	await wait(1.5)
 	check(main.spectating != null and main.link != null and not main.link.pilot, "Follow a Pilot on: the spectator view and its link up")
-	check(window.content_scale_size == Vector2i(1920, 1080) and not main.hud.visible, "the picture 1920 x 1080, the HUD off")
+	check(window.content_scale_size == Vector2i(1920, 1080) and main.hud.visible == hud_before, "the picture 1920 x 1080, the HUD as it was")
 	check(main.camera.spectator, "the camera flies nothing")
 	main.ui.change("app", "spectator_view", "chase")
 	await wait(0.5)

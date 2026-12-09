@@ -459,7 +459,6 @@
       {"group": "app", "id": "spectator", "scope": "user", "only": "screen"},
       {"group": "app", "id": "spectator_view", "scope": "user", "under": "app.spectator", "only": "screen"},
       {"group": "app", "id": "spectator_fps", "scope": "user", "under": "app.spectator", "only": "screen"},
-      {"group": "app", "id": "spectator_hud", "scope": "user", "under": "app.spectator", "only": "screen"},
       {"group": "app", "id": "spectator_fullscreen", "scope": "user", "under": "app.spectator", "only": "screen"},
       {"group": "app", "id": "spectator_screen", "scope": "user", "under": "app.spectator_fullscreen", "only": "screen"}
      ]
@@ -560,7 +559,6 @@
   {"id": "spectator", "kind": "bool", "name": "Follow a Pilot", "description": "This copy of the app shows the flight another is flying (one with Send to Spectators on: the headset, or another computer on the network): its map, loaded here as the pilot changes it, drawn here at this machine's own detail, at 1920 x 1080 with no HUD. It flies nothing itself. The picture goes out over Syphon too, as \"Eternal Return\", for Resolume, VDMX or OBS. Keys: 1 to 4 pick the view, C the next.", "default": false},
   {"id": "spectator_view", "kind": "enum", "name": "View", "description": "Where the spectators' camera is. The drone's camera: what the pilot's screen would show. The pilot's head: what the pilot sees in the headset. Chase: from behind the drone, turning after it smoothly, so its rolls show. Head orbit: round the drone as the pilot's head turns.", "default": "drone", "items": [["drone", "The drone's camera"], ["head", "The pilot's head"], ["chase", "Chase"], ["head_orbit", "Head orbit"]]},
   {"id": "spectator_fps", "kind": "enum", "name": "Frames a Second", "description": "The picture's rate: 60, or 50 for a screen or a mixer that runs at 50", "default": "60", "items": [["60", "60"], ["50", "50"]]},
-  {"id": "spectator_hud", "kind": "bool", "name": "HUD", "description": "The HUD over the spectators' picture, as the map's HUD settings have it (the ring, horizon, velocity marker, readouts); off, the picture alone for a big screen or a mixer", "default": false},
   {"id": "spectator_fullscreen", "kind": "bool", "name": "Full Screen", "description": "The picture fills the display chosen below (a projector or a second screen); off, it stays in this window", "default": false},
   {"id": "spectator_screen", "kind": "int", "name": "Display", "description": "Which display the picture fills: 1 the main one, 2 the next (a projector, a TV by cable or AirPlay)", "default": 1, "min": 1, "max": 6},
   {"id": "quest_spectator_view", "kind": "enum", "name": "Spectators' View", "description": "The button that asks the spectators' screen for its next view: the drone's camera, the pilot's head, chase, head orbit", "default": "", "items": [ [ "a", "A (right)" ], [ "b", "B (right)" ], [ "x", "X (left)" ], [ "y", "Y (left)" ], [ "left_stick", "Left stick click" ], [ "right_stick", "Right stick click" ], [ "", "None" ] ]},

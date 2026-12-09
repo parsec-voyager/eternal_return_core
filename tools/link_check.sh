@@ -7,7 +7,7 @@
 # end is tests/link_check.gd: it must load the pilot's map, follow to the pilot's end, and its last state must be one
 # of the pilot's last (with LINK_DROP, default 0.2, that share of the packets is left unsent: the very last may be).
 # LINK_RAW=1: the spectator shows the states as they come (no smoothing), to compare; LINK_PILOT: Godot's own options
-# for the pilot (--max-fps 72: a headset's rate). LINK_VIEWS=1: the spectator shows each of its views in turn, a picture of each in <out>/spectator. LINK_HUD=1: with the spectators' HUD on.
+# for the pilot (--max-fps 72: a headset's rate). LINK_VIEWS=1: the spectator shows each of its views in turn, a picture of each in <out>/spectator.
 #   tools/link_check.sh torus_strapwork /tmp/link/torus
 set -u
 here=${0:A:h}
@@ -19,7 +19,7 @@ shift 2
 mkdir -p $out/spectator $out/pilot
 $here/godot_test.sh $out/spectator --resolution 1280x720 -- --spectator --window --test=res://tests/link_check.gd \
   --profile=user://test_profile_link.json \
-  ${LINK_VIEWS:+--views} ${LINK_RAW:+--link-raw} ${LINK_HUD:+--hud} &
+  ${LINK_VIEWS:+--views} ${LINK_RAW:+--link-raw} &
 sleep 5
 $here/godot_test.sh $out/pilot --resolution 1280x720 ${=LINK_PILOT:-} -- --map=$map --window --autopilot=20 --dive=0.5 --send-state \
   --link-drop=${LINK_DROP:-0.2} --record-state=$out/flight.jsonl --test=res://tests/draw_counts.gd --profile=user://test_profile_link.json "$@" \
