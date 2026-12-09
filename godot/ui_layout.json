@@ -235,7 +235,7 @@
      "name": "Throttle",
      "only": "!gamepad,quest",
      "items": [
-      {"group": "control_settings", "id": "max_thrust", "scope": "map"}
+      {"group": "control_settings", "id": "max_thrust", "scope": "map", "slider": true}
      ]
     },
     {

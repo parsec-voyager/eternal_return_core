@@ -224,6 +224,8 @@ pub struct ErSurfaceMap {
     clock: Instant,
     /// The last tick's levels placed, and where it stopped short ("" if it didn't): trace()
     placed: usize,
+    /// What the floor's last tick wanted drawn, for the stats line
+    wanted_note: String,
     stopped: &'static str,
     spent: f64,
     /// The tick's parts' time (s): the point below, the floor's decisions, its finish, the surface, the world, the
@@ -283,6 +285,7 @@ impl INode3D for ErSurfaceMap {
             shader: None,
             clock: Instant::now(),
             placed: 0,
+            wanted_note: String::new(),
             stopped: "",
             spent: 0.0,
             parts: [0.0; 7],
@@ -838,8 +841,9 @@ impl ErSurfaceMap {
         // the picture but shows the floor's own color: the user's knot, 9 December 2026), as level:share
         let faint: Vec<String> = drawn.iter().filter(|l| l.1 && l.3 < 0.995).take(8).map(|l| format!("{}:{:.2}", l.0, l.3)).collect();
         let faint = if faint.is_empty() { String::new() } else { format!(" faint {}", faint.join(" ")) };
+        let wanted_note = &self.wanted_note;
         GString::from(format!(
-            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}){frames}",
+            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}, {wanted_note}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}){frames}",
             self.levels,
             self.loops,
             self.recenters,
@@ -1309,6 +1313,17 @@ impl ErSurfaceMap {
             }
         }
         self.part(5, acting);
+        // What the floor wants drawn, for the stats line: its fine levels (the plain ones, fading in), its coarse ones
+        // (whole bars, out to where one holds the view) and whether one does (9 December 2026: the knot's floor
+        // pattern missing in a screenshot: which levels were wanted then)
+        {
+            let range = |coarse: bool| {
+                let mut ds = decided.wanted.iter().filter(|w| w.2 == coarse).map(|w| w.0);
+                let first = ds.next();
+                first.map(|a| ds.fold((a, a), |(lo, hi), d| (lo.min(d), hi.max(d)))).map_or(String::from("-"), |(lo, hi)| format!("{lo}..{hi}"))
+            };
+            self.wanted_note = format!("wants fine {} coarse {}{}", range(false), range(true), if decided.covered { " covered" } else { "" });
+        }
         let part = std::time::Instant::now();
         let done = match map.asked(|| match sub.as_ref() {
             Some(sub) => self.floor.finish(sub, &kept, &decided.wanted, decided.covered),

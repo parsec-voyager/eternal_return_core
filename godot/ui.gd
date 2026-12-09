@@ -1116,10 +1116,12 @@ const UNITS := {"LENGTH": " m", "AREA": " m²", "MASS": " kg", "ACCELERATION": "
 
 ## A number's row: its name, and the number itself, which is what's changed: clicked and typed over on the screen (or
 ## its arrows; a headset's click opens the number pad, which has no keys), a controller's press on it opens the pad,
-## (its left and right go to the tab before or after, as on any setting). No slider: one's ends were only a number's
-## usual range (or four times its default where it has none: a Zoom Factor's slider ended at 8, which is no limit),
-## and read as its limits. A number with real limits can't be typed past them. An angle is shown in degrees and a
-## percentage with its sign, as Blender shows them. Returns what shows a value.
+## (its left and right go to the tab before or after, as on any setting). A number with a real top (Detail's 100) has a
+## slider beside it too, and one the layout asks for (item "slider": true, a soft top like Throttle's 100) the same:
+## a drag sets it, and what's typed is the exact value, which may pass a soft top (the slider then rests at its end).
+## Not a number with no top: one's ends were only its usual range (four times its default: a Zoom Factor's slider
+## ended at 8, which is no limit), and read as its limits. A number with real limits can't be typed past them. An angle
+## is shown in degrees and a percentage with its sign, as Blender shows them. Returns what shows a value.
 func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent: Color, title: String) -> Callable:
 	row.add_child(name_label(title))
 	var factor := shown_factor(entry)
@@ -1130,6 +1132,7 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent
 		change(item["group"], item["id"], int(round(value)) if entry.get("kind") == "int" else value)
 	var edit: LineEdit
 	var spin: SpinBox
+	var slider: HSlider
 	if logarithmic:
 		# Its exact value as text (1e-06 to 3.3e+07 is no range for a spin box's steps)
 		edit = LineEdit.new()
@@ -1157,7 +1160,22 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent
 		spin.step = 1.0 if entry.get("kind") == "int" else pow(10.0, -float(entry.get("precision", 2)))
 		spin.suffix = item.get("suffix", "°" if entry.get("subtype", "") == "ANGLE" else ("%" if entry.get("subtype", "") == "PERCENTAGE"
 			else UNITS.get(entry.get("unit", ""), " m" if entry.get("subtype", "") == "DISTANCE" else ""))).strip_edges()
-		spin.value_changed.connect(func(v: float) -> void: send.call(v / factor))
+		if (entry.has("max") and (entry.has("min") or entry.has("soft_min"))) or item.get("slider", false):
+			slider = HSlider.new()
+			slider.custom_minimum_size = Vector2(150, 24)
+			slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			slider.min_value = float(low) * factor
+			slider.max_value = float(high) * factor
+			slider.step = spin.step
+			# (the panel is worked by its own presses and the pointer: no focus for the arrow keys and a controller's
+			# stick to land on and move a value by accident)
+			slider.focus_mode = Control.FOCUS_NONE
+			slider.value_changed.connect(func(v: float) -> void: spin.value = v)
+			row.add_child(slider)
+		spin.value_changed.connect(func(v: float) -> void:
+			if slider != null:
+				slider.set_value_no_signal(v)
+			send.call(v / factor))
 		edit = spin.get_line_edit()
 		pad_on(edit, title, func(typed: float) -> void: spin.value = typed)
 		row.add_child(spin)
@@ -1167,6 +1185,8 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent
 				edit.text = String.num_scientific(float(value)) if float(value) < 1e-3 or float(value) >= 1e5 else String.num(float(value), 6)
 		else:
 			spin.set_value_no_signal(float(value) * factor)
+			if slider != null:
+				slider.set_value_no_signal(float(value) * factor)
 
 
 # ----- the number pad -----
