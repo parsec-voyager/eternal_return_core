@@ -461,6 +461,26 @@ impl ErSurfaceMap {
         PackedFloat64Array::from(&[b.0 as f64, 1000.0 * b.1, 1000.0 * b.2, 1000.0 * b.3])
     }
 
+    /// The floor levels shown now as the nodes have them, flat: each level's number, the push its material has and the
+    /// log of its cells' size in today's units (its node's scale over k to its number), read off the nodes (a test's:
+    /// the pushes must grow with the sizes, finest nearest)
+    #[func]
+    fn floor_pushes(&self) -> PackedFloat64Array {
+        let ln_k = self.map.as_ref().map_or(0.0, |m| (m.k as f64).ln());
+        let mut flat = Vec::new();
+        for (d, node) in self.nodes.iter() {
+            if !node.is_visible() {
+                continue;
+            }
+            let push = node
+                .get_material_override()
+                .and_then(|m| m.try_cast::<ShaderMaterial>().ok())
+                .map_or(f64::NAN, |m| m.get_shader_parameter("push").try_to::<f64>().unwrap_or(f64::NAN));
+            flat.extend([*d as f64, push, (node.get_scale().x as f64).ln() - *d as f64 * ln_k]);
+        }
+        PackedFloat64Array::from(flat.as_slice())
+    }
+
     /// How many triangles the map's own surface was last built with (-1 with none built): 0 is a surface that isn't
     /// there (a test's check: tests/surface_under_design.gd)
     #[func]
@@ -1317,12 +1337,22 @@ impl ErSurfaceMap {
         // (posts that run on under the design's lines, longer the further off), and the user is trying them ten
         // times smaller (7 December 2026: "ill see how i like it"). The surface no nearer than PLAIN_BEHIND all the
         // same: its cells stand off the chart's own, and nearer than that it covered the design in the hollows.
+        //
+        // Ranked by the levels' true sizes, not by their numbers: a level kept from before a loop is numbered in the
+        // world it was built in, and its place's scale says how its cells compare to today's (a level's cells are its
+        // scale over k to its number: 9 December 2026, the user's knot, "the floor is at the wrong level" for a few
+        // seconds in a dive at any speed: a level of today's world, a finer one, pushed behind two kept from before, its
+        // design hidden under their bigger bars). The levels nearest in size keep their order of number.
         let step = self.push_share * map.push_step;
+        let ln_k = (map.k as f64).ln();
+        let mut by_size: Vec<(f64, i64)> =
+            done.places.iter().filter(|(_, _, scale)| scale.is_finite() && *scale > 0.0).map(|(d, _, scale)| (scale.ln() - *d as f64 * ln_k, *d)).collect();
+        by_size.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)));
         let mut push = BTreeMap::new();
-        for (rank, d) in done.pushed.iter().enumerate() {
+        for (rank, (_, d)) in by_size.iter().enumerate() {
             push.insert(*d, rank as f64 * step);
         }
-        let deepest = (done.pushed.len() as f64 * step).max(PLAIN_BEHIND);
+        let deepest = (done.pushed.len().max(by_size.len()) as f64 * step).max(PLAIN_BEHIND);
         let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
         for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {
