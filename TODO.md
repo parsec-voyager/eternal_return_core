@@ -15,10 +15,11 @@ history has what was done).
   `tools/quest_battery.sh`, found it on `darb_torus_smooth_frames`, and the Mac fails it too): the dive onto an
   extraordinary vertex of the Loop chart stuck (the point below was the vertex, 7 units off, with the surface at the camera)
   and is FIXED in the core (`Smooth.vertex_fix`, on in the Godot host: `surface_level` on the dive 0 of 1,800 frames off,
-  depth 87 reached). Still open: the floor lags the dive (finest level about a third of the depth: the Darb floor builds
-  fast enough, or queued so the finest levels the drone needs come first), depth 31 and past over a vertex (the expansions
-  branch), the search of every face for a far camera near a vertex (`below(None)`), and the add-on's Python has no such fix
-  (Blender still sticks). The plug: every smooth and Darb map's flight tests on the Mac per change (not only the map being
+  depth 87 reached; the point below over a vertex right to depth 27, both the walk and the search of every face, in
+  `tests/darb_surface_deep.rs`). Still open: the floor lags the dive (finest level about a third of the depth: the Darb
+  floor builds fast enough, or queued so the finest levels the drone needs come first), depth 30 and past over a vertex
+  (2.99 for 3 at 30; at 33 the expansions branch is wrong), and the add-on's Python has no such fix (Blender still
+  sticks; porting it lets `Smooth.vertex_fix` go, with the parity vectors recorded again). The plug: every smooth and Darb map's flight tests on the Mac per change (not only the map being
   touched), and a check that the finest level is within a few of the depth after a dive.
 - [~] Two pictures that jump outside a loop or a recenter in the headset's 60 s autopilot dive (`xr_loops`): on
   `darb_torus_smooth_frames` and `monkey_penrose_smooth`. Looked at whole (9 December night: `xr_loops --out` now saves the

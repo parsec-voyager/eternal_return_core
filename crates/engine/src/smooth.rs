@@ -2099,8 +2099,9 @@ impl Smooth {
             if self.vertex_fix && (uf - corner.0).abs() + (vf - corner.1).abs() < 1e-2 {
                 let (du, dv) = (if corner.0 < 0.5 { 1.0 } else { -1.0 }, if corner.1 < 0.5 { 1.0 } else { -1.0 });
                 let mut nearest_start: Option<(f64, (f64, f64))> = None;
+                // (out to a hundredth of the face: the window this start is tried in)
                 let mut cells = 1.0;
-                while cells <= 1e7 {
+                while cells <= 1e-2 * count {
                     for (a, b) in [(1.0, 1.0), (1.0, 0.0), (0.0, 1.0)] {
                         let (cs, ct) = kind.clamp(corner.0 + du * a * cells / count, corner.1 + dv * b * cells / count);
                         let x = self.point_frame(face, cs, ct, depth)?.0;
@@ -2130,16 +2131,18 @@ impl Smooth {
                     let (du, dv) = (-(g22 * c1 - g12 * c2) / det, -(g11 * c2 - g12 * c1) / det);
                     // A step is taken only if it brings the surface no further from the target, halved till it does (where
                     // the derivatives are a stand-in, by an extraordinary vertex, a whole step went far off the surface and
-                    // was kept: the smooth Darb torus's point below 5e5 units for 3, 9 December 2026)
+                    // was kept: the smooth Darb torus's point below 5e5 units for 3, 9 December 2026). A step too small to
+                    // move the parameters ends the search as before, and a rounding's worth further is no further (at the
+                    // answer every step is one, and halving it 40 times was 40 evaluations a search for nothing)
                     let mut moved = None;
                     if self.vertex_fix {
                         let here = dot3(e, e);
                         let mut share = 1.0;
-                        for _ in 0..40 {
+                        while (share * du).abs().max((share * dv).abs()) > 1e-15 {
                             let (cs, ct) = kind.clamp(s + share * du, t + share * dv);
                             let y = self.point_frame(face, cs, ct, depth)?.0;
                             let there = (y[0] - target[0]).powi(2) + (y[1] - target[1]).powi(2) + (y[2] - target[2]).powi(2);
-                            if there <= here {
+                            if there <= here * (1.0 + 1e-12) {
                                 moved = Some((cs, ct));
                                 break;
                             }
