@@ -180,11 +180,17 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     recenters). Left: the Earth of 3D tiles streams no tiles headless (no window draws), so its flight there measures
     to the valley level it starts with, not the ground: its valley levels (sphere.follow_base()) want a flight with
     tiles, in a window.
-  - [ ] c. The switch: the drone, camera and clip written from the `Drone`'s pose; flight.py keeps picking (the click's
-    ray), the selection and its configs (Scene.apply_config()), the HUD, the maps' hooks (a loop's anchored.loop(),
-    endless recenters, the sphere's follow_base, mandelbrot), recording and the sound. Keep Drone at Origin stays the
-    host's (the pose is f64; Blender draws in float32, so the world is still moved round a drone kept near the
-    origin).
+  - [~] c. The switch: the add-on's Extras has "Fly by the Core (Experimental)" (flight_options.core_flight, off by
+    default; add-on df2f1fe, core 0.22.0 shipped): on, the drone is flown by a `Drone` once a frame (fly_core_frame():
+    the 0.01 s ticks beat against the 1/60 s frames, a judder; once a frame, even), its pose written to the rig and
+    get_camera_matrix(); the add-on keeps picking, the selection and its configs, the HUD (readouts from the core's
+    state()), Record Camera, Keep Drone at Origin (Drone.rescale()), the sound. On plain objects: the 13 recorded
+    scenarios fly by it (tools/core_flight_check.py: against the add-on's own flight, 0.3 to 1% apart, the per-frame
+    against per-tick physics), off frame for frame the same as before. It falls back to the add-on's own flight (and
+    says why) on sphere, surface, Earth, endless, fractal and Mandelbrot maps, with Record (inputs) on, or a parented
+    Drone. Left: the maps (their loops and recenters as the shadow gives them to the core), Record (inputs) under the
+    core, the scale's limits without a loop (Blender draws in float32), a Camera Tilt change mid-flight, the user's
+    flight with the sticks.
   - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
     gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
     core's side from then on.
