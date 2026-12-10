@@ -836,8 +836,14 @@ pub fn below(
             // (only near the corner: the exact searches' nearest stands, not the floats' one they're held against,
             // which is off by more than they differ: the floats' surface 0.02 nearer the camera came out nearer)
             let mut star: Option<Looked> = None;
+            // This face is looked at from the corner too unless the best already is that look (on the corner, or found
+            // from the corner's own lattice point: a host's next tick starts from the last foot, whose base is the
+            // corner after a search here). Skipped, the best is held against the other faces' looks, not replaced by
+            // them: replaced, every other tick took the nearest of the faces round the vertex, each clamped to its own
+            // sides, millions of units off (a review, 10 December 2026: past 2^32 cells, 3e-3 from a corner)
+            let own = !(on_corner || at_base == (cu.clone(), cv.clone()));
             for g in 0..mesh.len() {
-                if g == from && (on_corner || at_base == (cu.clone(), cv.clone())) {
+                if g == from && !own {
                     continue;
                 }
                 let Some((gi, gj)) = mesh.param_in(&key, n, g) else { continue };
@@ -855,7 +861,7 @@ pub fn below(
                 }
             }
             if let Some(star) = star
-                && (!on_corner || best.as_ref().is_none_or(|b| star.square < b.square))
+                && (own || best.as_ref().is_none_or(|b| star.square < b.square))
             {
                 best = Some(star);
             }
