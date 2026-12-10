@@ -219,6 +219,71 @@ fn the_point_below_over_a_vertex_at_each_depth() {
 }
 
 
+/// The same over face 1363's corner (an extraordinary vertex) far deeper, each point below a first question of its
+/// level, as a host's each level change in a dive over the vertex is: an answer within a time bound, 3 units, searched
+/// and walked alike. (Before the deep search's corner starts were a golden-section search, 10 December 2026: 5.5 s at
+/// 2^50, 42 s at 2^100, no answer within minutes at 2^200 and 2^400; with vertex_fix off a fraction of a second, and
+/// 9.8 units.) Past 2^1024 cells, where the levels' floats are infinite, only that the question ends
+#[test]
+fn the_point_below_over_an_extraordinary_vertex_far_down_in_time() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let map = darb();
+    let face = 1363usize;
+    let limit = Duration::from_secs(10);
+    let mut off = Vec::new();
+    for levels in [100usize, 200, 400, 1100] {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let chart = map.chart();
+            let n = IBig::from(488) * IBig::from(2).pow(levels);
+            let world = World::new(n.clone(), map.rho, face, IBig::ZERO, IBig::ZERO);
+            let normal = map.asked(|| chart.normal(face, 0.0, 0.0)).unwrap();
+            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            let camera = [3.0 * normal[0] / length, 3.0 * normal[1] / length, 3.0 * normal[2] / length];
+            for start in [None, Some((face, IBig::ZERO, IBig::ZERO))] {
+                let t = Instant::now();
+                let found = map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, start.clone()));
+                let _ = tx.send((start.is_none(), t.elapsed(), found.map(|f| f.height.abs() * map.rho)));
+            }
+        });
+        let mut heights = Vec::new();
+        for _ in 0..2 {
+            match rx.recv_timeout(limit) {
+                Ok((searched, took, found)) => {
+                    let how = if searched { "searched" } else { "walked" };
+                    println!("depth {levels} {how}: {:.3} s, {found:?}", took.as_secs_f64());
+                    if took > limit {
+                        off.push(format!("depth {levels} {how}: {:.1} s", took.as_secs_f64()));
+                    }
+                    if levels < 1024 {
+                        match found {
+                            Ok(height) => heights.push(height),
+                            Err(e) => off.push(format!("depth {levels} {how}: {e:?}")),
+                        }
+                    }
+                }
+                Err(_) => {
+                    off.push(format!("depth {levels}: no answer within {limit:?}"));
+                    break;
+                }
+            }
+        }
+        for height in &heights {
+            if (height - 3.0).abs() > 0.01 {
+                off.push(format!("depth {levels}: the point below {height}, not 3"));
+            }
+        }
+        if let [searched, walked] = heights[..]
+            && (searched - walked).abs() > 1e-3
+        {
+            off.push(format!("depth {levels}: searched {searched}, walked {walked}"));
+        }
+    }
+    assert!(off.is_empty(), "over the vertex far down: {off:?}");
+}
+
+
 /// The dive's world and camera at the moment the drawn surface was at the camera and the point below said 6.96 (captured in
 /// flight, 9 December 2026): the world n = 2^21 anchored on the corner (u = n, v = 0) of face 592, the camera 6.959 from
 /// it. Every face's cells against the point below.
