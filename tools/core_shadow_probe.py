@@ -93,6 +93,14 @@ class Surroundings:
         if selected is None or not hasattr(selected, "matrix_world"):
             return None
         world = selected.matrix_world
+        anchored = m.anchored_map(selected)
+        if anchored is not None:
+            # A sphere or surface map: its center (the pivot zoom and orbit go about) and the nearest point of its
+            # surface, which it's always measured to (flight.get_selected_object_diff_vector())
+            camera = mathutils.Vector(p)
+            surface = camera + mathutils.Vector(anchored.surface_vector(selected, camera))
+            center = camera + mathutils.Vector(anchored.center_vector(selected, camera))
+            return (tuple(center), tuple(surface), True, quat(world.to_quaternion()), hash(selected.name) & 0xFFFFFFFF)
         nearest = None
         if selected.type == 'MESH':
             evaluated = selected.evaluated_get(bpy.context.view_layer.depsgraph)
@@ -103,15 +111,18 @@ class Surroundings:
 
 
 def scene_now(m):
-    """The scene's flight from its settings as they are now (a click's config changes them)"""
+    """The scene's flight from its settings as they are now (a click's config changes them); on a sphere or surface
+    map (selected), the scene's own loop off: the map's world loops (as Godot's host builds its maps' flight)"""
     import bpy
     export = STATE.setdefault("export", exporter())
     settings = json.dumps(export.scene_settings())
     import mathutils
     rig = export.rig(mathutils.Matrix.Identity(4))
-    if STATE.get("settings") != settings or STATE["scene"] is None:
-        STATE["settings"] = settings
-        STATE["scene"] = native().Scene(settings, json.dumps(rig), None, False)
+    selected = m.selected_obj if m.selected_obj_bool else None
+    surface = selected is not None and m.anchored_map(selected) is not None
+    if STATE.get("settings") != (settings, surface) or STATE["scene"] is None:
+        STATE["settings"] = (settings, surface)
+        STATE["scene"] = native().Scene(settings, json.dumps(rig), None, surface)
         STATE["on_drone"] = tuple(rig.get("camera", (1.0, 0.0, 0.0, 0.0)))
     return STATE["scene"]
 
@@ -120,6 +131,7 @@ def start_tick(m, orbiting):
     """The tick's start: the add-on's pose and the axes read, for the core's tick (flown at the tick's end, when the
     tick's own click has made its selection, as the add-on's moves see it)"""
     STATE["start"] = (pose(m), list(STATE["axes"] or []), orbiting)
+    STATE["loops"] = []
 
 
 def core_tick(m):
@@ -143,6 +155,14 @@ def core_tick(m):
         "clip": clip, "clip_rest": bpy.context.scene.control_settings.default_clip_start,
         "velocity": (0.0, 0.0, 0.0)}.items()}))
     rest = {"throttle": 0.0} if orbiting else {"throttle": 0.0, "yaw": 0.0, "pitch": 0.0, "roll": 0.0}
+    # The map's loops this tick (a sphere's or a surface map's world relabeled: flight._loop_scale() moves the drone
+    # back by the map's move, then scales it by the factor about the map's origin), the core's drone relabeled alike,
+    # first: its step measures the map as it is now, after them (auto scale goes by ratios, so the order is the same)
+    if STATE.get("loops") and os.environ.get("SHADOW_DEBUG"):
+        print(f"SHADOWDEBUG tick {STATE['ticks'] + 1}: loops {STATE['loops']}")
+    for factor, move, origin in STATE.pop("loops", []):
+        move = move or (0.0, 0.0, 0.0)
+        drone.rescale(factor, tuple(o * (1.0 - factor) - factor * v for o, v in zip(origin, move)))
     drone.frame(scene, axes, rest, 0.01, Surroundings(m))
     return True
 
@@ -192,6 +212,16 @@ def setup(m):
         return set_shown(on)
 
     controls.read_axes, controls.convert, velocity.set_shown = read, converted, shown
+
+    # The maps' loops: each one's factor, the map origin's move, and the map's origin after it
+    for name in ("surface", "sphere"):
+        module = importlib.import_module(m.__package__ + "." + name)
+        def wrapped(obj, factor, camera_world, real=module.loop):
+            move = real(obj, factor, camera_world)
+            STATE.setdefault("loops", []).append(
+                (float(factor), None if move is None else tuple(move), tuple(obj.matrix_world.translation)))
+            return move
+        module.loop = wrapped
 
 
 def report(out):
