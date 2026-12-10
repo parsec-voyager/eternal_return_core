@@ -29,6 +29,11 @@ history has what was done).
   setting better (the same setting varies as much between runs). So there's no pop-in on this map to fix without a fade;
   open: tell the detector a slab sweeping by from a piece appearing (e.g. count only changes where the piece set
   changed), then look at the other map for a real pop-in.
+- [ ] The smooth knot from inside (the user's, 8 and 9 December, headset screenshots): the strapwork pattern missing or
+  flickering on the floor, and a giant slab of a frame suspended in the sky (a guess: a giant window's cut edge; a test:
+  Detail 100). Neither reproduced on the Mac or in the headset's battery; the stats line now prints placed / faint /
+  wants to catch it the next time it's seen.
+- [ ] `monkey_smooth` at 7 to 11 frames a second in a fast dive in the headset.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
