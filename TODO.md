@@ -18,8 +18,12 @@ history has what was done).
 - [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in (10 December, the Mac: 2 of 6
   runs, View Reach off; once with 14 to 24 frames a second for 5 s before it): one renderer call blocking, with the
   ticks themselves cheap. Possibly the user's 7 to 11 frames a second in a fast dive in the headset. `dive_cost.gd`
-  now counts pipelines compiled while drawing (a stall of its own on Metal): 0 in two runs, which didn't stall;
-  catch one with the count, then a capture (Metal's or Godot's visual profiler) if it isn't that.
+  now counts pipelines compiled while drawing (a stall of its own on Metal) and logs each second's most triangles
+  and draw calls a frame and the video memory: 4 more runs, none stalled (2 of 10 so far), 0 pipelines compiled;
+  the frame rate follows the triangles (1.4 million a frame at the start, 120 a second; 5.6 million at 16 to 19 s,
+  56 to 61), where the stalled runs fell to 14 to 24: most likely the renderer's staging buffer waiting on a GPU
+  already behind. In the headset the same dive's loops test runs (the battery). Next time it stalls, the log says
+  what was drawn; a capture (Metal's, Godot's visual profiler) if that doesn't.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.

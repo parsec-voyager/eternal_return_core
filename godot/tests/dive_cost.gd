@@ -80,6 +80,10 @@ func _process(delta: float) -> void:
 	var gpu := RenderingServer.viewport_get_measured_render_time_gpu(rid)
 	second["ticks"] += 1
 	second["sum"] += tick
+	# (what the GPU was given: the most triangles and draw calls a frame this second, and the video memory in use)
+	second["triangles_drawn"] = maxi(second.get("triangles_drawn", 0), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+	second["draws"] = maxi(second.get("draws", 0), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+	second["gpu_most"] = maxf(second.get("gpu_most", 0.0), gpu)
 	second["written"] += cost["written"]
 	second["triangles"] += cost["triangles"]
 	second["retries"] += cost["retries"]
@@ -108,7 +112,8 @@ func _process(delta: float) -> void:
 		# (the renderer's pipelines compiled so far: one compiled while drawing is a stall of its own, of tenths of a
 		# second on a Mac's Metal)
 		var pipelines := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)
-		print("DIVE t %.0f: %d frames, tick mean %.2f most %.2f ms (%s), %d levels written (%dk tris), %d retries, at most %dk corners left to upload, %d pipelines compiled while drawing" % [flown, second["ticks"], second["sum"] / n, second["worst"], parts(second["cost"]), second["written"], second["triangles"] / 1000, second["retries"], second["waiting"] / 1000, pipelines])
+		var memory := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
+		print("DIVE t %.0f: %d frames, tick mean %.2f most %.2f ms (%s), %d levels written (%dk tris), %d retries, at most %dk corners left to upload, %d pipelines compiled while drawing; drawn at most %dk triangles in %d draws a frame, GPU %.1f ms at most, %d MB video memory" % [flown, second["ticks"], second["sum"] / n, second["worst"], parts(second["cost"]), second["written"], second["triangles"] / 1000, second["retries"], second["waiting"] / 1000, pipelines, second.get("triangles_drawn", 0) / 1000, second.get("draws", 0), second.get("gpu_most", 0.0), memory / 1048576])
 		second = {"ticks": 0, "sum": 0.0, "worst": 0.0, "cost": {}, "written": 0, "triangles": 0, "retries": 0, "waiting": 0}
 
 
