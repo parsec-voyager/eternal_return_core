@@ -54,6 +54,7 @@
 //! never makes digits up, and builds its levels round that drone, relabeling what it built as the pilot's loops and
 //! recenters relabel the world.
 
+use crate::drone::GodotDrone;
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
 use crate::map::{Live, Selection, Sky, configs, field, floats, ray_meets};
 use dashu::base::{BitTest, DivRemEuclid};

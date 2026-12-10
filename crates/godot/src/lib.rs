@@ -24,6 +24,7 @@ mod syphon;
 mod window;
 mod workers;
 
+use crate::drone::GodotDrone;
 use dashu::integer::IBig;
 use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use eternal_return_core::features::{Surroundings, Target};

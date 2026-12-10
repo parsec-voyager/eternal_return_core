@@ -1,0 +1,12 @@
+[package]
+name = "eternal_return_flight"
+description = "Eternal Return's flight for any host: a scene's settings made into the core's flight, and the drone flown by raw axes."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+eternal_return_core = { path = "../core" }
+serde_json = "1.0.154"

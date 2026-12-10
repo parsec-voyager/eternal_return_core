@@ -15,6 +15,7 @@
 //! its own units, so a face of an object 10^15 across can't be drawn a hair from the camera (nearer, the screen went
 //! black).
 
+use crate::drone::GodotDrone;
 use crate::drone::{Drone, godot_axes, map_axes, overrides};
 use crate::map::{Configs, Live, Sky, color, configs, field, floats, sky};
 use eternal_return_core::Quat;

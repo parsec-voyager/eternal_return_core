@@ -56,6 +56,7 @@
 //! A follower (the spectator view) takes a pilot's world (the mapping), pose, look and selection each frame
 //! (flight_state(), follow()), flies nothing and never scales its world itself; its reference orbits are its own.
 
+use crate::drone::GodotDrone;
 use crate::drone::{self, DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::earth::{HEADSET_HALF_HEIGHT, HEADSET_TANGENTS};
 use crate::map::{Live, Selection, configs, field, floats, ray_meets};

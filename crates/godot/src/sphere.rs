@@ -89,6 +89,7 @@
 //! drone at the pilot's pose and the sphere selected as the pilot's is; it neither loops nor recenters on its own, and
 //! draws the floor and builds the frames round that drone at this host's own resolution and Detail.
 
+use crate::drone::GodotDrone;
 use crate::drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use crate::frames::{self, Frames, FramesMap, Lattice, SphereKept};
 use crate::low_pass::{self, AutoResolution};

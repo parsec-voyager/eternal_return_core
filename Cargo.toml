@@ -1,10 +1,10 @@
 [workspace]
-members = ["crates/core", "crates/engine", "crates/earth", "crates/python", "crates/godot"]
+members = ["crates/core", "crates/engine", "crates/earth", "crates/flight", "crates/python", "crates/godot"]
 # Plain `cargo test` / `cargo build` cover the two host-free crates. The Python binding is built by maturin, which
 # sets PYO3_BUILD_EXTENSION_MODULE and the macOS linker flags an extension module needs; built by plain cargo it
 # would try to link libpython instead. The Godot host (crates/godot) is built on its own too: `cargo build --release -p
 # eternal_return_godot`.
-default-members = ["crates/core", "crates/engine"]
+default-members = ["crates/core", "crates/engine", "crates/flight"]
 resolver = "3"
 
 [workspace.package]

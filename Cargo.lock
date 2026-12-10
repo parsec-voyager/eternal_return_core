@@ -172,6 +172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "eternal_return_flight"
+version = "0.21.0"
+dependencies = [
+ "eternal_return_core",
+ "serde_json",
+]
+
+[[package]]
 name = "eternal_return_godot"
 version = "0.21.0"
 dependencies = [
@@ -179,6 +187,7 @@ dependencies = [
  "eternal_return_core",
  "eternal_return_earth",
  "eternal_return_engine",
+ "eternal_return_flight",
  "godot",
  "serde_json",
 ]
