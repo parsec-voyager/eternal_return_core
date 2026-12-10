@@ -57,9 +57,9 @@ fn settings(s: &Value, camera: [f64; 4]) -> Settings {
         loop_factor: flag(s, "loop").then(|| number(s, "loop_factor").min(max_scale / min_scale)),
         loops_go_deeper: false,
         tidal_lock: flag(s, "tidal_lock"),
-        tidal_lock_mesh: false,
+        tidal_lock_mesh: s.get("tidal_lock_mesh").and_then(|x| x.as_bool()).unwrap_or(false),
         tidal_lock_axes: None,
-        gravity_mesh: false,
+        gravity_mesh: s.get("gravity_mesh").and_then(|x| x.as_bool()).unwrap_or(false),
         orbit_axes: match s["orbit_axes"].as_str() {
             Some("selected_obj_axes") => OrbitAxes::Selected,
             Some("world_axes") => OrbitAxes::World,
@@ -136,12 +136,15 @@ fn features_vectors() {
                 brake: number(c, "brake"),
                 orbit: number(c, "orbit"),
             };
-            // The selection the add-on had this tick (its origin: Mesh off), the same selection throughout
+            // The selection the add-on had this tick, the same selection throughout: its origin, and where it's a box
+            // (the scenes' target cube) the nearest point of its surface to where the core measures from (the
+            // add-on's Mesh settings measure to it)
             let selected = (!step["selected"].is_null()).then(|| three(&step["selected"]));
-            let mut measure = |_: [f64; 3]| {
+            let half = step.get("box").filter(|b| !b.is_null()).map(three);
+            let mut measure = |p: [f64; 3]| {
                 selected.map(|origin| Target {
                     origin,
-                    nearest: None,
+                    nearest: half.map(|h| [0, 1, 2].map(|k| origin[k] + (p[k] - origin[k]).clamp(-h[k], h[k]))),
                     surface_only: false,
                     rotation: [1.0, 0.0, 0.0, 0.0],
                     selection: 1,

@@ -12,7 +12,7 @@ The scene: the add-on's template (eternal_return.blend) with a cube to aim at, K
 ~/blender_tests/features_vectors/features.blend. A controller has eight axes, all mapped by default, so a scenario
 that moves an unmapped control (zoom) takes another's axis in a copy of the scene. Run with the system Python, from the repo root:
 
-    python3 tools/record_reference_features.py [vectors/features]
+    python3 tools/record_reference_features.py [vectors/features [scenario ...]]
 
 Nothing is saved to the template.
 """
@@ -44,6 +44,8 @@ bpy.ops.wm.save_as_mainfile(filepath={SCENE!r})
 """
 
 START = {"location": [0.0, 0.0, 0.0], "look_at": [0.0, 60.0, 0.0], "scale": 1.0, "click_select": "Target"}
+# A scenario's own start, where it isn't START
+STARTS = {"tidal_lock_mesh": dict(START, look_at=[30.0, 60.0, 0.0])}
 
 # The click held from just after the start: the target selected (the harness clicks on a press it saw released) and
 # kept so with Auto Deselect
@@ -78,6 +80,20 @@ SCENARIOS = {
                               "at its starting size",
                               {"auto_scale": True, "auto_scale_max_at_start": True},
                               HOLD + [{"t": 0.0, "throttle": 0.0}, {"t": 0.05, "throttle": -0.8}], 2.0, {}),
+    "auto_scale_mesh": ("Auto scale on with its Mesh setting and the throttle held for two seconds: the drone flies at "
+                        "the target cube's near face (55 away), auto scale shrinking it with its distance to the face",
+                        {"auto_scale": True, "auto_scale_mesh": True, "auto_scale_max_at_start": False},
+                        HOLD + [{"t": 0.0, "throttle": 0.0}, {"t": 0.05, "throttle": 0.8}], 2.0, {}),
+    "tidal_lock": ("Tidal lock on and the throttle held back for two seconds: the drone's frame turned to keep its down "
+                   "toward the target's origin as it flies away", {"tidal_lock": True},
+                   HOLD + [{"t": 0.0, "throttle": 0.0}, {"t": 0.05, "throttle": -0.8}], 2.0, {}),
+    "tidal_lock_mesh": ("Tidal lock with its Mesh setting, the drone aimed past the target cube's edge and the throttle "
+                        "held for two and a half seconds: the way to the cube's nearest point stays straight at its "
+                        "face, then turns about its edge, and the frame with it, till just short of the face (the "
+                        "sticks that turn the drone are left alone: the add-on's physics turns it a frame at a time, "
+                        "the core a tick at a time; and the drone isn't let into the cube)",
+                        {"tidal_lock": True, "tidal_lock_mesh": True},
+                        HOLD + [{"t": 0.0, "throttle": 0.0}, {"t": 0.05, "throttle": 0.8}], 2.5, {}),
     "orbit_pitch": ("The orbit switch on and the pitch stick at half for a second: the drone swings round the target's "
                     "origin", {}, HOLD + [{"t": 0.0, "orbit": 1.0, "pitch": 0.0}, {"t": 0.05, "pitch": 0.5}], 1.0, {}),
 }
@@ -89,8 +105,11 @@ def main():
     if not os.path.exists(SCENE):
         os.makedirs(os.path.dirname(SCENE), exist_ok=True)
         subprocess.run([BLENDER, "-b", TEMPLATE, "--python-expr", MAKE_SCENE], check=True, capture_output=True)
+    only = set(sys.argv[2:])
     with tempfile.TemporaryDirectory() as work:
         for name, (description, settings, sticks, duration, axes) in SCENARIOS.items():
+            if only and name not in only:
+                continue
             scene = SCENE
             if axes:
                 scene = os.path.join(work, name + ".blend")
@@ -99,7 +118,7 @@ def main():
                 subprocess.run([BLENDER, "-b", SCENE, "--python-expr", expr], check=True, capture_output=True)
             plan = os.path.join(work, name + ".json")
             with open(plan, "w") as f:
-                json.dump({"start": START, "settings": settings, "duration": duration, "sticks": sticks}, f)
+                json.dump({"start": STARTS.get(name, START), "settings": settings, "duration": duration, "sticks": sticks}, f)
             env = dict(os.environ, FEATURES_VECTOR=os.path.join(out, name + ".json"), FEATURES_NAME=name,
                        FEATURES_DESCRIPTION=description)
             run = subprocess.run([BLENDER, "-b", scene, "--python", os.path.join(ADDON, "tools", "flight_sim.py"), "--",

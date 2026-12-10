@@ -951,11 +951,16 @@ def test_features_vectors():
         return 4.0 * math.atan2(minus, plus)
 
     class Selected:
+        """The add-on's selection: its origin, and a box's (the target cube's) nearest point to p for the Mesh settings"""
         def __init__(self):
-            self.origin = None
+            self.origin, self.half = None, None
 
         def measure(self, p):
-            return None if self.origin is None else (self.origin, None, False, (1.0, 0.0, 0.0, 0.0), 1)
+            if self.origin is None:
+                return None
+            nearest = None if self.half is None else tuple(
+                o + min(max(x - o, -h), h) for x, o, h in zip(p, self.origin, self.half))
+            return (self.origin, nearest, False, (1.0, 0.0, 0.0, 0.0), 1)
 
     files = sorted((ROOT / "vectors/features").glob("*.json"))
     assert files, "no feature vectors"
@@ -973,7 +978,8 @@ def test_features_vectors():
             scale_lens_clip_zoom=s["scale_lens_clip_zoom"], auto_brake=s["auto_brake"], brake_factor=s["brake_factor"],
             min_scale=min_scale, max_scale=s["max_scale"],
             loop_factor=min(s["loop_factor"], s["max_scale"] / min_scale) if s["loop"] else None,
-            tidal_lock=s["tidal_lock"], tidal_lock_mesh=False, gravity_mesh=False,
+            tidal_lock=s["tidal_lock"], tidal_lock_mesh=s.get("tidal_lock_mesh", False),
+            gravity_mesh=s.get("gravity_mesh", False),
             orbit_axes={"selected_obj_axes": "selected", "world_axes": "world"}.get(s["orbit_axes"], "drone"),
             camera=on_drone, camera_tilt=s["camera_tilt"], physics=_native.DroneParams(gravity=(0.0, 0.0, 0.0)),
             gravity=s["gravity"])
@@ -988,6 +994,7 @@ def test_features_vectors():
             controls = dict(commands=_native.Commands(0.0 if moved else c["throttle"], c["pitch"], c["roll"], c["yaw"]),
                             scale=c["scale"], zoom=c["zoom"], lens_clip=c["lens_clip"], brake=c["brake"], orbit=c["orbit"])
             selected.origin = tuple(step["selected"]) if step["selected"] is not None else None
+            selected.half = tuple(step["box"]) if step.get("box") else None
             pose, drone, _, _ = features.frame(pose, drone, controls, settings, v["dt"], selected)
             if moved:
                 pose = (tuple(step["position"]), pose[1], pose[2], pose[3])

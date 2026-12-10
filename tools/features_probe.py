@@ -29,7 +29,7 @@ def settings(scene, m):
     keys = ("auto_scale", "auto_scale_mesh", "bounded", "default_clip_start", "scale_lens_clip", "scale_lens_clip_zoom",
             "scale_camera", "scale_camera_zoom", "auto_brake", "brake_factor", "min_scale", "max_scale", "loop",
             "loop_factor", "orbit_axes", "tidal_lock", "wrap", "keep_drone_at_origin", "auto_scale_max_distance",
-            "auto_scale_max_at_start")
+            "auto_scale_max_at_start", "tidal_lock_mesh", "gravity_mesh")
     out = {k: getattr(c, k) for k in keys}
     out["camera_tilt"] = scene.drone_physics.camera_tilt
     out["gravity"] = scene.drone_physics.gravity
@@ -68,8 +68,13 @@ FLIGHT = []
 def record(m):
     """The last tick's controls and the state it left"""
     selected = m.selected_obj if m.selected_obj_bool else None
-    STEPS.append({"controls": {k: float(v) for k, v in PENDING[0].items()}, **state(m),
-                  "selected": None if selected is None else list(selected.matrix_world.translation)})
+    step = {"controls": {k: float(v) for k, v in PENDING[0].items()}, **state(m),
+            "selected": None if selected is None else list(selected.matrix_world.translation)}
+    # A selected box (the scenes' target: an unrotated cube), its half sizes: the replay measures the nearest point of
+    # its surface from wherever the core asks, as the add-on's Mesh settings do (flight.get_closest_point_on_mesh())
+    if selected is not None and getattr(selected, "type", None) == "MESH" and selected.rotation_euler.to_quaternion().angle < 1e-9:
+        step["box"] = [d / 2.0 for d in selected.dimensions]
+    STEPS.append(step)
 
 
 def report(out):
