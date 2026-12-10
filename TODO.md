@@ -209,9 +209,6 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 
 ## 10. Housekeeping
 
-- [ ] tests/xr_maps.gd counts no meshes on the substitution maps without frames (darb_torus, darb_sphere, torus_penrose,
-  sphere_penrose: 0 shown, FAIL) while their floors draw (floor_order in the headset: 23 levels a frame on torus_penrose):
-  count what those floors are drawn with, or wait for their first levels.
 - [ ] Map format and host interface written up as a spec with vectors.
 - [ ] An aarch64 (Quest) CI job; a 72 to 90 Hz budget as a formal target.
 - [ ] PC VR confirmed.

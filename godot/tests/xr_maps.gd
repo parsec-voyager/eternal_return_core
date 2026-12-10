@@ -2,8 +2,10 @@ extends Node
 ## Every map in the headset (main.gd --test=res://tests/xr_maps.gd, written to user://launch_args: see args.gd): each
 ## loaded, its builds given SETTLE s, then its meshes counted (MeshInstance3D and MultiMeshInstance3D under the map with
 ## something to draw, and of those the ones shown) and "XR SHOT <map>" printed with SHOT s to take the headset's picture
-## (adb exec-out screencap). Prints "XR MAPS PASS" if every map has something shown, else FAIL with the empty ones.
+## (adb exec-out screencap). Prints "XR MAPS PASS" if every map has something shown, else FAIL with the empty ones. On
+## the Mac (no headset: tools/godot_test.sh <out> -- --window --test=res://tests/xr_maps.gd) it quits at the end.
 
+const Args := preload("res://args.gd")
 const SETTLE := 8.0
 const SHOT := 3.0
 
@@ -21,6 +23,16 @@ func wait(seconds: float) -> void:
 		await get_tree().process_frame
 
 
+## Whether a mesh node has something to draw. A plain mesh's surfaces are asked of the renderer, not of the Mesh: a
+## surface map's floor levels and its own surface are uploaded a surface at a time straight into the renderer's mesh
+## behind an ArrayMesh (mesh_data.rs's Upload), whose own list of surfaces stays empty, so get_surface_count() on it
+## is 0 for everything those maps draw (a substitution map without frames counted nothing). An empty one is 0 either way.
+func has_something(node: Node) -> bool:
+	if node is MeshInstance3D:
+		return node.mesh != null and RenderingServer.mesh_get_surface_count(node.mesh.get_rid()) > 0
+	return node is MultiMeshInstance3D and node.multimesh != null and node.multimesh.instance_count > 0
+
+
 func run() -> void:
 	var empty := []
 	for path in main.maps:
@@ -35,9 +47,7 @@ func run() -> void:
 		while not stack.is_empty():
 			var node: Node = stack.pop_back()
 			stack.append_array(node.get_children())
-			var drawn: bool = (node is MeshInstance3D and node.mesh != null and node.mesh.get_surface_count() > 0) \
-				or (node is MultiMeshInstance3D and node.multimesh != null and node.multimesh.instance_count > 0)
-			if drawn:
+			if has_something(node):
 				meshes += 1
 				if node.is_visible_in_tree():
 					shown += 1
@@ -48,3 +58,5 @@ func run() -> void:
 		print("XR SHOT %s" % name)
 		await wait(SHOT)
 	print("XR MAPS %s%s" % ["PASS" if empty.is_empty() else "FAIL: nothing shown in ", ", ".join(empty)])
+	if Args.user().has("--quit-after") or main.xr == null:
+		get_tree().quit()
