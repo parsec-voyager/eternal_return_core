@@ -3,7 +3,8 @@
 //! features (eternal_return_core::features: the physics in fixed 0.01 s steps, the brake, auto scale, the scale and
 //! zoom controls, lens clip, stop at surface, tidal lock, gravity, orbit, wrap, loop and the readouts), flown by the
 //! controller's raw axes as the scene maps and converts them (the flight sticks through its rates, the feature controls
-//! through convert_control()). The scale's limits apply only where the scene loops at them. The camera sits on the
+//! through convert_control()). The scale's limits apply only where the scene loops at them, or where a float32 host
+//! holds them (Live::set_hold_limits()). The camera sits on the
 //! drone as the scene's rig has it; the host shows the pose between the last two steps (shown()). A follower (the
 //! spectator view) sets it to a pilot's as drawn (state(), follow()) and flies nothing. Moved here from the Godot host
 //! (its drone.rs), 10 December 2026; the host's own parts (Godot's axes and Basis, its clock, the HUD's dictionary)
@@ -164,9 +165,12 @@ impl Drone {
         let (level, limit) = flight_mode_params(s);
         let f = features;
         self.scene_clip_start = f.default_clip_start;
-        // The scale's limits only where the scene loops at them: a float64 host needs none of its own. The loop's
-        // factor no more than their ratio, as the add-on keeps it, so a loop always lands within them.
-        let (min_scale, max_scale) = if f.loop_on { (f.min_scale, f.max_scale) } else { (0.0, f64::INFINITY) };
+        // The scale's limits only where the scene loops at them, or where the host holds them (a float32 host's:
+        // Live::set_hold_limits(); the core holds finite limits wherever there's no loop): a float64 host needs none of
+        // its own. The loop's factor no more than their ratio, as the add-on keeps it, so a loop always lands within
+        // them.
+        let held = f.loop_on || f.hold_limits;
+        let (min_scale, max_scale) = if held { (f.min_scale, f.max_scale) } else { (0.0, f64::INFINITY) };
         let loop_factor = f.loop_on.then(|| f.loop_factor.min(f.max_scale / f.min_scale));
         let settings = Settings {
             auto_scale: f.auto_scale,

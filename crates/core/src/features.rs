@@ -11,8 +11,10 @@
 //! through its own moves, which scale about the camera or the pivot or turn about the pivot, and so change it in known
 //! ways; only a zoom toward a surface (the Mesh setting), a wrap or a loop measures again. The physics flies in its own
 //! frame, as the add-on's flies in the Drone object's space: tidal lock and orbit turn the frame, so the drone's
-//! velocity and the way auto leveling levels turn with it. The scale limits are settings: a float64 host needs none,
-//! except where a self-similar scene loops at them.
+//! velocity and the way auto leveling levels turn with it. The scale limits are settings, held wherever they're finite
+//! (the add-on's scale() and fit_scale_range()), looped at where the scene loops: a float64 host needs none, except
+//! where a self-similar scene loops at them; a float32 host (Blender's) needs them held, looping or not, or its drone's
+//! matrix rounds to a scale of 0 (the flight crate's Live::set_hold_limits() passes them on for it).
 
 use crate::physics::{
     Commands, DroneParams, DroneState, Quat, Vec3, quat_from_euler_xyz, quat_multiply, rotation_matrix, step,
@@ -113,7 +115,8 @@ pub struct Wrap {
 ///   (the scale control grows the drone, and lens clip pushes the clip start, only as far as what auto scale measures
 ///   to allows); the default clip start (drone meters: the lower bound); whether scaling and zooming scale the clip
 ///   planes too; Auto Brake and its factor
-/// - the drone's scale's limits (0 and infinity for none: a float64 host's, unless the scene loops) and the loop's
+/// - the drone's scale's limits (0 and infinity for none: a float64 host's, unless the scene loops; finite ones are
+///   always held, whatever's selected, so a float32 host gives its own here, the scene looping or not) and the loop's
 ///   factor (None: no loop, held at the limits), and whether a loop goes deeper into the world (a self-similar map's:
 ///   relabels its meters) or only jumps the drone (a plain mesh's)
 /// - tidal lock, with its own Mesh setting and Split Axes; gravity's Mesh setting; the axes orbit turns about, the
@@ -511,6 +514,12 @@ impl Features {
                 (None, None, None, None, None, None);
             // With nothing selected, the scale control works unbounded, and zoom scales about the camera (the add-on's
             // selection falls back to the drone camera); no loop, which needs something to loop about
+            if pose.scale < settings.min_scale || pose.scale > settings.max_scale {
+                // Outside the scale's limits (letting go applied a default config that changed them): held at the
+                // nearer at once, in place, as the add-on's fit_scale_range() holds it whatever's selected. A float32
+                // host's limits are what keep its drone drawable, and they'd otherwise wait for the next scaling.
+                self.scale_about(pose, 1.0, None, true, false, None, settings);
+            }
             if controls.scale != 1.0 {
                 let factor = controls.scale.powf(STEP);
                 self.scale_about(pose, factor, None, settings.scale_lens_clip, false, None, settings);

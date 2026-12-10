@@ -1056,6 +1056,34 @@ def test_drone():
             raise AssertionError("bad input taken")
 
 
+def test_drone_hold_limits():
+    """A float32 host's hold on the scale's limits (Scene(..., hold_limits=True): Blender's): the scale control held
+    down for a minute with the scene's loop off and nothing selected leaves the drone at min_scale; without the hold
+    (Godot's, the default) it shrinks on far below it, and on a surface map (whose loops are the host's) it's never
+    held"""
+    data = json.loads((ROOT / "vectors/flight/scene_monkey_smooth.json").read_text())
+    data["scene"]["control_settings"]["loop"] = False
+    min_scale = data["scene"]["control_settings"]["min_scale"]
+    settings, rig = json.dumps(data["scene"]), json.dumps(data["rig"])
+
+    def scaled_down(scene):
+        drone = _native.Drone(scene, (0.0, 0.0, 10.0), 1.0)
+        for _ in range(3600):
+            drone.frame(scene, [], {"scale": -1.0}, 1.0 / 60.0)
+        return drone.pose[3]
+
+    held = _native.Scene(settings, rig, None, False, hold_limits=True)
+    assert held.error is None and held.hold_limits, held.error
+    scale = scaled_down(held)
+    assert abs(scale / min_scale - 1.0) < 1e-9, f"held at min_scale {min_scale}: {scale}"
+    free = _native.Scene(settings, rig)
+    assert not free.hold_limits
+    scale = scaled_down(free)
+    assert scale < min_scale * 1e-20, f"unheld, it shrinks on: {scale}"
+    scale = scaled_down(_native.Scene(settings, rig, None, True, hold_limits=True))
+    assert scale < min_scale * 1e-20, f"a surface map's limits are the host's loops: {scale}"
+
+
 if __name__ == "__main__":
     test_bar_at()
     print("engine: which of a level's bars a point is in, as the add-on answered on recorded asks")
@@ -1105,3 +1133,5 @@ if __name__ == "__main__":
     print("engine: the flight features (Features.frame()) fly the golden vectors")
     test_drone()
     print("engine: the drone flies a map's scene as Godot's host flies it (Scene, Drone)")
+    test_drone_hold_limits()
+    print("engine: a float32 host's drone is held at the scale's limits without a loop (Scene(hold_limits=True))")

@@ -19,22 +19,41 @@ fn json(text: &str, what: &str) -> PyResult<Value> {
 /// A scene's flight: its settings groups (the add-on's names: control_settings, control_axes, stick_rates,
 /// drone_physics, drone_hud, ...), its rig (the drone's scale, the camera's clip, lens and rotation) and its scaling
 /// configs' frame (configs: the export's, None for an identity frame), surface: a surface map's (whose loops are its
-/// world's). error is None while the settings make a flight, else what's wrong.
+/// world's), hold_limits: the scene's scale limits held where it doesn't loop at them (Blender draws in float32: its
+/// drone scaled past them rounds to a scale of 0; never on a surface map, whose loops are the host's:
+/// Live::set_hold_limits()). error is None while the settings make a flight, else what's wrong.
 #[pyclass(name = "Scene", module = "eternal_return_core._native")]
 pub(crate) struct PyScene(pub(crate) Live);
 
 #[pymethods]
 impl PyScene {
     #[new]
-    #[pyo3(signature = (settings, rig, configs=None, surface=false))]
-    pub(crate) fn new(settings: &str, rig: &str, configs: Option<&str>, surface: bool) -> PyResult<Self> {
+    #[pyo3(signature = (settings, rig, configs=None, surface=false, hold_limits=false))]
+    pub(crate) fn new(
+        settings: &str,
+        rig: &str,
+        configs: Option<&str>,
+        surface: bool,
+        hold_limits: bool,
+    ) -> PyResult<Self> {
         let configs = configs.map(|c| json(c, "configs")).transpose()?;
-        Ok(Self(Live::new(Some(json(settings, "settings")?), json(rig, "rig")?, scene::configs(configs.as_ref()), surface)))
+        let mut live =
+            Live::new(Some(json(settings, "settings")?), json(rig, "rig")?, scene::configs(configs.as_ref()), surface);
+        if hold_limits {
+            live.set_hold_limits(true);
+        }
+        Ok(Self(live))
     }
 
     #[getter]
     pub(crate) fn error(&self) -> Option<String> {
         self.0.flight.as_ref().err().cloned()
+    }
+
+    /// Whether the scene's scale limits are held where it doesn't loop (as made: hold_limits)
+    #[getter]
+    pub(crate) fn hold_limits(&self) -> bool {
+        self.0.holds_limits()
     }
 
     /// The settings as they are now (JSON)

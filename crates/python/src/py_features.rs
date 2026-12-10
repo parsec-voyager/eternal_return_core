@@ -72,8 +72,9 @@ fn wrap_of(d: &Bound<'_, PyDict>) -> PyResult<Option<Wrap>> {
 
 /// The scene's settings by the core's names (features::Settings): every one given but the optional ones
 /// (auto_scale_max_distance 0, auto_scale_max_at_start False, the Split Axes None, loop_factor None, loops_go_deeper
-/// False, wrap None, unit_log2 0); orbit_axes "drone", "selected" or "world"; physics a DroneParams. An unknown key is
-/// an error (a misspelled setting would otherwise fly at its default).
+/// False, wrap None, unit_log2 0); orbit_axes "drone", "selected" or "world"; physics a DroneParams. min_scale and
+/// max_scale are held wherever finite (0 and inf for none), looped at with a loop_factor: a float32 host gives its own,
+/// the scene looping or not. An unknown key is an error (a misspelled setting would otherwise fly at its default).
 fn settings_of(d: &Bound<'_, PyDict>) -> PyResult<Settings> {
     const KNOWN: &[&str] = &[
         "auto_scale", "auto_scale_mesh", "auto_scale_max_distance", "auto_scale_max_at_start", "auto_scale_axes", "bounded",

@@ -190,11 +190,15 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     for frame the same as before. Then (add-on 3b53b84) a Mandelbrot floor (the add-on's loops and mandelbrot.loop(), the
     core's drone relabeled about the point below: the dive 82/84 loops, no jump) and an Earth of 3D tiles
     (sphere.floor_move() as the core's floor(), follow_base() a tick at a time; untested with tiles, which don't stream
-    headless), and the add-on's scale limits kept on a scene without a loop (the core keeps none there: a minute of
+    headless), and the add-on's scale limits kept on a scene without a loop (the core kept none there: a minute of
     scaling down took Blender's float32 drone to scale 0). Falls back only with Record (inputs) on or a parented
-    Drone. Left: those, a core-side Scene option for a float32 host's limits (in place of the add-on's held_limits()),
-    the maps without a loop, a Camera Tilt change mid-flight, the maps' loops in the frame-change handler in a windowed
-    Blender, and the user's flight with the sticks (the Earth's tiles and a Mandelbrot floor among them).
+    Drone. The scale's limits without a loop, the core's side: the flight crate's Live::set_hold_limits(), the binding's
+    `Scene(..., hold_limits=True)` (the scene's limits held where it doesn't loop, never on a surface map; the core's
+    features hold any finite limits, and now fit them with nothing selected too, as fit_scale_range()). Left: those
+    two fallbacks, the add-on's held_limits() switched from its loop by 1 to `hold_limits=True` after a core release
+    (keeping its own clamps: DEFAULT_MIN_SCALE and DEFAULT_MAX_SCALE, Maintain Ratio's raised min), the maps without
+    a loop, a Camera Tilt change mid-flight, the maps' loops in the frame-change handler in a windowed Blender, and the
+    user's flight with the sticks (the Earth's tiles and a Mandelbrot floor among them).
   - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
     gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
     core's side from then on.
@@ -205,6 +209,9 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 
 ## 10. Housekeeping
 
+- [ ] tests/xr_maps.gd counts no meshes on the substitution maps without frames (darb_torus, darb_sphere, torus_penrose,
+  sphere_penrose: 0 shown, FAIL) while their floors draw (floor_order in the headset: 23 levels a frame on torus_penrose):
+  count what those floors are drawn with, or wait for their first levels.
 - [ ] Map format and host interface written up as a spec with vectors.
 - [ ] An aarch64 (Quest) CI job; a 72 to 90 Hz budget as a formal target.
 - [ ] PC VR confirmed.

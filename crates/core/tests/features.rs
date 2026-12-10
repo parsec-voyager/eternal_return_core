@@ -425,6 +425,47 @@ fn new_scale_limits_take_hold_at_once() {
     let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
     f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(0.0, 1));
     assert!(near(p.scale, 4.0) && near(p.position[0], 10.0), "{p:?}");
+    // With nothing selected too (the add-on's fit_scale_range() holds it whatever's selected), not at the next scaling
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut nothing());
+    assert!(near(p.scale, 4.0) && near(p.position[0], 10.0), "{p:?}");
+    assert!(near(f.clip_start, 0.4), "the clip planes with it: {}", f.clip_start);
+}
+
+#[test]
+fn finite_limits_hold_a_long_flight_without_a_loop() {
+    // A float32 host's limits (Blender's: Live::set_hold_limits() in the flight crate passes them on), no loop. The
+    // scale control held down (1/6 a second) for a minute with nothing selected: held at min_scale, the clip planes
+    // with it; with no limits (a float64 host's), it goes on shrinking, as Blender's float32 drone can't follow
+    let held = Settings { min_scale: 1e-3, max_scale: 1e3, ..vacuum() };
+    let down = Controls { scale: 1.0 / 6.0, ..controls() };
+    for (s, limited) in [(held, true), (vacuum(), false)] {
+        let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+        for _ in 0..6000 {
+            f.frame(&mut p, &mut d, &down, &s, STEP, &mut nothing());
+        }
+        if limited {
+            assert!(near(p.scale, 1e-3) && near(f.clip_start / p.scale, 0.1), "held at min_scale: {p:?}");
+        } else {
+            assert!(p.scale < 1e-40, "unlimited, it shrinks on: {}", p.scale);
+        }
+    }
+    // Zooming in about the selected object for 20 s: held at min_scale, its place scaled about the object as far as the
+    // limit let it (10 away at scale 1, so 1e-2 away at 1e-3)
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    let zoom_in = Controls { zoom: 0.25, ..controls() };
+    for _ in 0..2000 {
+        f.frame(&mut p, &mut d, &zoom_in, &held, STEP, &mut sel(0.0, 1));
+    }
+    assert!(near(p.scale, 1e-3) && near(p.position[0], 1e-2), "{p:?}");
+    // Auto scale's owed share: the object comes 5 times nearer (scale 0.2 wanted, held at min_scale 0.5, 0.4 owed),
+    // then back out by 2.5 (the owed share paid: still 0.5) and by 2 more: back at scale 1 where it started, not 2.5
+    let s = Settings { auto_scale: true, min_scale: 0.5, max_scale: 1e3, ..vacuum() };
+    let (mut f, mut p, mut d) = (Features::new(0.1, 1e4), pose(), DroneState::default());
+    for (x, scale) in [(0.0, 1.0), (8.0, 0.5), (5.0, 0.5), (0.0, 1.0)] {
+        f.frame(&mut p, &mut d, &controls(), &s, STEP, &mut sel(x, 1));
+        assert!(near(p.scale, scale), "the object at {x}: scale {} (wanted {scale})", p.scale);
+    }
 }
 
 /// A plane at z = 0 as a host measures it: a surface it always measures to (a surface map's; a sphere's at the
