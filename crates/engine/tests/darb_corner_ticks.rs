@@ -1,9 +1,10 @@
-//! The point below near (not on) a corner of the smooth Darb torus past 2^CORNER_BITS cells across a face, as a host
-//! walks it tick after tick (Godot's tick(): each below() started from the last foot's face and base). Past
-//! CORNER_BITS the walk's answer near a corner is the exact leaves' searched from the corner's lattice point, so after
-//! one tick the start's base is the corner itself; below.rs's corner block then skipped the face flown over and took
-//! the other faces' nearest unconditionally, every other tick millions of units off (a review, 10 December 2026).
-//! darb_surface_deep.rs's many-places test runs under CORNER_BITS, and its vertex test only exactly over the vertex.
+//! The point below near (not on) a corner of the smooth Darb torus past 2^CORNER_BITS cells across a face, with the
+//! vertex fix. darb_surface_deep.rs's many-places test runs under CORNER_BITS, and its vertex tests only exactly over
+//! the vertex; a review (10 December 2026) found what that left: the corner block measured a foot near a corner from the
+//! corner's own level point, up to 1e-2 of a face off, where floats don't hold a height any more (2.66 to 3.61 for 3
+//! at 2^50 cells and up), took the other faces' looks in the walk's answer's place every other tick (a host starts
+//! each below() from the last foot's face and base), or a far point its search ended on. Now a foot near a corner is
+//! searched for from the level's point nearest it.
 
 mod common;
 #[path = "common/sub_map.rs"]
@@ -20,7 +21,7 @@ fn ticks_near_a_corner_past_corner_bits() {
     let (mut off, mut tried) = (Vec::new(), 0);
     // (extraordinary vertices' faces among them: 1363, 594, 1648)
     for face in [1363usize, 1131, 319, 0, 594, 1648] {
-        for levels in [24usize, 30] {
+        for levels in [24usize, 30, 50, 100] {
             for (u, v) in [(1e-3f64, 1e-3f64), (2e-4, 5e-4), (3e-3, 1e-3)] {
                 let n = IBig::from(488) * IBig::from(2).pow(levels);
                 // (a whole number of cells: u of the face's 488 * 2^levels)
@@ -63,11 +64,9 @@ fn ticks_near_a_corner_past_corner_bits() {
     assert!(off.is_empty(), "{} of the runs off the height 3 (of {tried} ticks)", off.len());
 }
 
-/// Many places near a corner (every 29th face, 6 places within 1e-2 of a corner, 3 depths past CORNER_BITS), walked
-/// from the anchor: the exact search from the corner took the walk's answer's place whatever it found, and it can't
-/// reach a foot 1e-2 of a face from the corner (some 4e7 cells at 2^32): 210 of 1242 walked to heights of 1e7 to 3e8 for
-/// 3. Held to 0.05: 3 places on a face's side at depth 40 come out 2.987 to 2.989 (the corner's exact search a point
-/// 0.4 % nearer than the walk's: TODO.md, not settled which is the surface's)
+/// Many places near a corner (every 29th face, 6 places within 1e-2 of a corner, depths past CORNER_BITS to 2^100),
+/// walked from the anchor: 210 of 1242 came out 1e7 to 3e8 for 3 at first (the far point a search from the corner ended
+/// on), then 126 of 414 at depth 50 2.66 to 3.61 (measured from the corner)
 #[test]
 fn many_places_near_a_corner_past_corner_bits() {
     let mut map = sub_map::sub_map("darb_torus_smooth");
@@ -75,7 +74,7 @@ fn many_places_near_a_corner_past_corner_bits() {
     let chart = map.chart();
     let places: [(f64, f64); 6] = [(1e-3, 1e-3), (5e-3, 0.0), (0.0, 4e-3), (1e-6, 1e-6), (0.995, 0.002), (0.004, 0.004)];
     let (mut tried, mut off) = (0, Vec::new());
-    for levels in [24usize, 30, 40] {
+    for levels in [24usize, 30, 40, 50, 60, 100] {
         let n = IBig::from(488) * IBig::from(2).pow(levels);
         for face in (0..map.mesh.len()).step_by(29) {
             for &(u, v) in &places {
@@ -93,7 +92,7 @@ fn many_places_near_a_corner_past_corner_bits() {
                 let camera = [3.0 * normal[0] / length, 3.0 * normal[1] / length, 3.0 * normal[2] / length];
                 tried += 1;
                 match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, Some((face, ui.clone(), vi.clone())))) {
-                    Ok(w) if (w.height.abs() * map.rho - 3.0).abs() <= 0.05 => {}
+                    Ok(w) if (w.height.abs() * map.rho - 3.0).abs() <= 0.01 => {}
                     Ok(w) => off.push(format!("depth {levels} face {face} at ({u}, {v}): {}", w.height.abs() * map.rho)),
                     Err(e) => off.push(format!("depth {levels} face {face} at ({u}, {v}): {e:?}")),
                 }
@@ -103,6 +102,75 @@ fn many_places_near_a_corner_past_corner_bits() {
     for line in &off {
         println!("{line}");
     }
-    assert!(tried > 1000, "only {tried} places tried");
+    assert!(tried > 2000, "only {tried} places tried");
     assert!(off.is_empty(), "{} of {tried} places off the height 3", off.len());
+}
+
+/// A camera held 3 over the surface and flown tick by tick, the world anchored under it each tick as a host keeps it
+/// and each below() started from the last foot: (cells from the corner along u, along v) for each tick
+fn flown(map: &sub_map::SubMap, face: usize, levels: usize, path: &[(i64, i64)]) -> Vec<String> {
+    let chart = map.chart();
+    let n = IBig::from(488) * IBig::from(2).pow(levels);
+    let size = 488.0 * 2f64.powi(levels as i32);
+    let mut start: Option<(usize, IBig, IBig)> = None;
+    let mut off = Vec::new();
+    for (tick, &(i, j)) in path.iter().enumerate() {
+        let (ui, vi) = (IBig::from(i), IBig::from(j));
+        let world = World::new(n.clone(), map.rho, face, ui.clone(), vi.clone());
+        let Ok(normal) = map.asked(|| chart.normal(face, i as f64 / size, j as f64 / size)) else { continue };
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        let camera = [3.0 * normal[0] / length, 3.0 * normal[1] / length, 3.0 * normal[2] / length];
+        match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, start.clone())) {
+            Ok(b) => {
+                let h = b.height.abs() * map.rho;
+                if (h - 3.0).abs() > 0.01 {
+                    off.push(format!("face {face} depth {levels} tick {tick} at ({i}, {j}) cells: {h} (face {})", b.face));
+                }
+                start = Some((b.face, b.base.0.clone(), b.base.1.clone()));
+            }
+            Err(e) => off.push(format!("face {face} depth {levels} tick {tick} at ({i}, {j}) cells: {e:?}")),
+        }
+    }
+    off
+}
+
+/// Up to a vertex two cells a tick, along the face's diagonal and along its side, onto the vertex itself
+#[test]
+fn an_approach_to_a_vertex() {
+    let mut map = sub_map::sub_map("darb_torus_smooth");
+    map.smooth.as_mut().unwrap().chart.vertex_fix = true;
+    let mut off = Vec::new();
+    for face in [1363usize, 1131, 594, 1648] {
+        for levels in [24usize, 30, 50, 100] {
+            let diagonal: Vec<(i64, i64)> = (0..=30).rev().map(|k| (2 * k, 2 * k)).collect();
+            let side: Vec<(i64, i64)> = (0..=30).rev().map(|k| (2 * k, 0)).collect();
+            off.extend(flown(&map, face, levels, &diagonal));
+            off.extend(flown(&map, face, levels, &side));
+        }
+    }
+    for line in &off {
+        println!("{line}");
+    }
+    assert!(off.is_empty(), "{} ticks off the height 3", off.len());
+}
+
+/// Through a corner's surroundings fast: from 2e-2 of the face off the corner (outside them, where the search is the
+/// floats' up to 2^40 cells) to 1e-4 of it, 40 ticks, each millions of cells from the last foot
+#[test]
+fn a_fast_pass_into_a_corners_surroundings() {
+    let mut map = sub_map::sub_map("darb_torus_smooth");
+    map.smooth.as_mut().unwrap().chart.vertex_fix = true;
+    let mut off = Vec::new();
+    for face in [1363usize, 1131, 594, 1648] {
+        for levels in [24usize, 30, 40, 60] {
+            let size = 488.0 * 2f64.powi(levels as i32);
+            let path: Vec<(i64, i64)> =
+                (0..40).map(|k| 2e-2 - (2e-2 - 1e-4) * k as f64 / 39.0).map(|u| ((u * size) as i64, (0.3 * u * size) as i64)).collect();
+            off.extend(flown(&map, face, levels, &path));
+        }
+    }
+    for line in &off {
+        println!("{line}");
+    }
+    assert!(off.is_empty(), "{} ticks off the height 3", off.len());
 }

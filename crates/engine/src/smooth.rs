@@ -349,8 +349,8 @@ pub struct Smooth {
     trees: RwLock<Trees>,
 }
 
-/// From this many bits of a level's cells across a face, a nearest point by an irregular face's corner is searched on
-/// the exact leaves (with vertex_fix; without, from 2^40 as everywhere)
+/// From this many bits of a level's cells across a face, an irregular face's nearest point is searched on the exact
+/// leaves (with vertex_fix; without, from 2^40). The name is from when that was by a corner only.
 pub const CORNER_BITS: usize = 32;
 
 impl Smooth {
@@ -2102,23 +2102,18 @@ impl Smooth {
         }
         // By a border, the float walks as deep as the level's steps need: half the level's bits and some
         let depth = BORDER_DEPTH.min(COARSE_DEPTH.max(n.bit_len() / 2 + 12));
-        // (vertex_fix: by a corner the floats' stand-in for the surface is only good to some 1e-3 of a height a few cells
-        // off from 2^34 cells across a face (2.98 for 3 at 2^40), where the exact leaves' answer is right: the exact
-        // search from CORNER_BITS)
-        let by_corner = self.vertex_fix && {
-            let (uf, vf) = (to_float(&u), to_float(&v));
-            let corners: &[(f64, f64)] = match kind {
-                Kind::Quad => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)],
-                Kind::Triangle => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
-            };
-            corners.iter().any(|c| (uf - c.0).abs() + (vf - c.1).abs() < 1e-2)
-        };
-        let shallow = n.bit_len() <= if by_corner { CORNER_BITS } else { 40 };
+        // (vertex_fix: the floats' stand-in for the surface is good to 3e-5 of a height at 2^33 cells across a face, 7e-4
+        // at 2^37 and 1e-2 at 2^39, by a corner or 2e-2 of the face from one, where the exact leaves' answer is right:
+        // the exact search from CORNER_BITS, wherever the base is in the face. Up to 2^40 the floats' search is still
+        // made first, and the exact one starts from its point: the exact search alone goes a leaf at a time, and from
+        // a base millions of cells off (a search of every face's start, a host's last foot) it ended far short)
+        let floats = n.bit_len() <= 40;
+        let shallow = n.bit_len() <= if self.vertex_fix { CORNER_BITS } else { 40 };
         let (uf, vf, count) = (to_float(&u), to_float(&v), int_float(n));
         let mut d = [0.0, 0.0];
         let mut uv = [uf, vf];
         let mut base = [0.0; 3];
-        if shallow {
+        if floats {
             base = self.point_frame(face, uf, vf, depth)?.0;
             let target = [base[0] + r[0] / count, base[1] + r[1] / count, base[2] + r[2] / count];
             let mut best: Option<(f64, [f64; 2])> = None;
