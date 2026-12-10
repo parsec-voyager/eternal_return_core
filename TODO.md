@@ -184,13 +184,16 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     default; add-on df2f1fe, core 0.22.0 shipped): on, the drone is flown by a `Drone` once a frame (fly_core_frame():
     the 0.01 s ticks beat against the 1/60 s frames, a judder; once a frame, even), its pose written to the rig and
     get_camera_matrix(); the add-on keeps picking, the selection and its configs, the HUD (readouts from the core's
-    state()), Record Camera, Keep Drone at Origin (Drone.rescale()), the sound. On plain objects: the 13 recorded
-    scenarios fly by it (tools/core_flight_check.py: against the add-on's own flight, 0.3 to 1% apart, the per-frame
-    against per-tick physics), off frame for frame the same as before. It falls back to the add-on's own flight (and
-    says why) on sphere, surface, Earth, endless, fractal and Mandelbrot maps, with Record (inputs) on, or a parented
-    Drone. Left: the maps (their loops and recenters as the shadow gives them to the core), Record (inputs) under the
-    core, the scale's limits without a loop (Blender draws in float32), a Camera Tilt change mid-flight, the user's
-    flight with the sticks.
+    state()), Record Camera, Keep Drone at Origin (Drone.rescale()), the sound, and the maps' own moves (add-on 92f5884:
+    sphere, surface and endless maps' loops and recenters decided by the add-on's own code, their drone part given to the
+    core's drone as relabels, as the shadow does; the core's flight never held at the limits on a map whose world
+    loops, as Godot's). Checked (tools/core_flight_check.py, against the add-on's own flight): the 13 recorded
+    scenarios 0.3 to 1% apart (the per-frame against per-tick physics); the Darb torus, the cube sphere, the Blue
+    Marble Earth and the gem galaxy dives the same loops and recenters, heights 0.2 to 3.5% apart, no jumps; off, frame
+    for frame the same as before. Falls back (and says why) on an Earth of 3D tiles (sphere.floor_move: the core's
+    floor()), a Mandelbrot floor (mandelbrot.loop), with Record (inputs) on, or a parented Drone. Left: those, the
+    scale's limits without a loop (Blender draws in float32), a Camera Tilt change mid-flight, the maps' loops run in
+    the frame-change handler in a windowed Blender, and the user's flight with the sticks.
   - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
     gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
     core's side from then on.
