@@ -105,6 +105,7 @@ func run() -> void:
 		map.fly(-up * speed * map.height(), 1.0 / 60.0)
 		await get_tree().process_frame
 	print("HOVER down %d levels after %d frames: %s" % [depth(), count, String(map.stats()).substr(0, 120)])
+	var reached_depth := depth()
 	# held still: the frames' pieces come in (their number stops changing for STABLE s), the picture settles
 	started = Time.get_ticks_msec() / 1000.0
 	var last := pieces()
@@ -123,7 +124,11 @@ func run() -> void:
 		measuring = now >= measured_from
 	print("HOVER the frames' pieces: %s (%d pieces)" % ["stopped coming %.1f s after the drone stopped" % settled_at if settled_at >= 0.0 else "still coming after %.0f s" % (SETTLE + hover), last])
 	print("HOVER %d frames still, %d changed by more than %.3f, the most %.4f" % [frames, flickering, FLICKER, worst])
-	print("HOVER PASS" if flickering <= ALLOWED and frames > 100 else "HOVER FAIL")
+	# (A hover short of the depth asked for isn't the test asked for: the descent gave up at 3000 frames)
+	var reached := reached_depth >= deep
+	if not reached:
+		print("HOVER the descent stopped at %d levels of the %d asked for" % [reached_depth, deep])
+	print("HOVER PASS" if flickering <= ALLOWED and frames > 100 and reached else "HOVER FAIL")
 	print("XR HOVER DONE")
 	set_process(false)
 	if Args.user().has("--quit-after"):

@@ -84,9 +84,14 @@ func _process(delta: float) -> void:
 	second["triangles_drawn"] = maxi(second.get("triangles_drawn", 0), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
 	second["draws"] = maxi(second.get("draws", 0), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 	second["gpu_most"] = maxf(second.get("gpu_most", 0.0), gpu)
+	second["frame_most"] = maxf(second.get("frame_most", 0.0), delta * 1000.0)
+	# (a stall: the frame or its tick over 100 ms, said at once with what was drawn)
+	if flown >= skip and (delta > 0.1 or tick > 100.0):
+		print("DIVE SLOW wall %.3f at %.2f s: frame %.1f ms, tick %.2f ms (%s), drawn %dk triangles in %d draws, GPU %.1f ms, %d MB video memory, %d pipelines" % [Time.get_unix_time_from_system(), flown, delta * 1000.0, tick, parts(cost), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), gpu, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)])
 	second["written"] += cost["written"]
 	second["triangles"] += cost["triangles"]
 	second["retries"] += cost["retries"]
+	second["uploaded"] = second.get("uploaded", 0) + cost.get("uploaded", 0)
 	second["waiting"] = maxi(second["waiting"], cost.get("upload_waiting", 0))
 	if tick > second["worst"]:
 		second["worst"] = tick
@@ -113,7 +118,8 @@ func _process(delta: float) -> void:
 		# second on a Mac's Metal)
 		var pipelines := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)
 		var memory := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
-		print("DIVE t %.0f: %d frames, tick mean %.2f most %.2f ms (%s), %d levels written (%dk tris), %d retries, at most %dk corners left to upload, %d pipelines compiled while drawing; drawn at most %dk triangles in %d draws a frame, GPU %.1f ms at most, %d MB video memory" % [flown, second["ticks"], second["sum"] / n, second["worst"], parts(second["cost"]), second["written"], second["triangles"] / 1000, second["retries"], second["waiting"] / 1000, pipelines, second.get("triangles_drawn", 0) / 1000, second.get("draws", 0), second.get("gpu_most", 0.0), memory / 1048576])
+		print("DIVE wall %.3f" % Time.get_unix_time_from_system())
+		print("DIVE t %.0f: %d frames, tick mean %.2f most %.2f ms (%s), %d levels written (%dk tris), %d retries, at most %dk corners left to upload, %d pipelines compiled while drawing; drawn at most %dk triangles in %d draws a frame, GPU %.1f ms at most, %d MB video memory, worst frame %.1f ms, %dk corners uploaded" % [flown, second["ticks"], second["sum"] / n, second["worst"], parts(second["cost"]), second["written"], second["triangles"] / 1000, second["retries"], second["waiting"] / 1000, pipelines, second.get("triangles_drawn", 0) / 1000, second.get("draws", 0), second.get("gpu_most", 0.0), memory / 1048576, second.get("frame_most", 0.0), second.get("uploaded", 0) / 1000])
 		second = {"ticks": 0, "sum": 0.0, "worst": 0.0, "cost": {}, "written": 0, "triangles": 0, "retries": 0, "waiting": 0}
 
 
