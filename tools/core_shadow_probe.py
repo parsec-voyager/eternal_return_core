@@ -112,7 +112,10 @@ class Surroundings:
             center = camera + mathutils.Vector(anchored.center_vector(selected, camera))
             return (tuple(center), tuple(surface), True, quat(world.to_quaternion()), hash(selected.name) & 0xFFFFFFFF)
         nearest = None
-        if selected.type == 'MESH':
+        if m.fractal.is_fractal(selected):
+            # An endless fractal has no mesh of its own: the nearest point of the shapes it draws round the drone
+            nearest = tuple(m.fractal.closest_point(selected, mathutils.Vector(p)))
+        elif selected.type == 'MESH':
             evaluated = selected.evaluated_get(bpy.context.view_layer.depsgraph)
             found, point, _normal, _index = evaluated.closest_point_on_mesh(world.inverted_safe() @ mathutils.Vector(p))
             if found:
@@ -129,7 +132,7 @@ def scene_now(m):
     import mathutils
     rig = export.rig(mathutils.Matrix.Identity(4))
     selected = m.selected_obj if m.selected_obj_bool else None
-    surface = selected is not None and m.anchored_map(selected) is not None
+    surface = selected is not None and (m.anchored_map(selected) is not None or m.endless.is_endless(selected))
     if STATE.get("settings") != (settings, surface) or STATE["scene"] is None:
         STATE["settings"] = (settings, surface)
         STATE["scene"] = native().Scene(settings, json.dumps(rig), None, surface)
@@ -170,9 +173,8 @@ def core_tick(m):
     # first: its step measures the map as it is now, after them (auto scale goes by ratios, so the order is the same)
     if STATE.get("loops") and os.environ.get("SHADOW_DEBUG"):
         print(f"SHADOWDEBUG tick {STATE['ticks'] + 1}: loops {STATE['loops']}")
-    for factor, move, origin in STATE.pop("loops", []):
-        move = move or (0.0, 0.0, 0.0)
-        drone.rescale(factor, tuple(o * (1.0 - factor) - factor * v for o, v in zip(origin, move)))
+    for factor, offset in STATE.pop("loops", []):
+        drone.rescale(factor, offset)
     drone.frame(scene, axes, rest, 0.01, Surroundings(m))
     return True
 
@@ -228,8 +230,9 @@ def setup(m):
         module = importlib.import_module(m.__package__ + "." + name)
         def wrapped(obj, factor, camera_world, real=module.loop):
             move = real(obj, factor, camera_world)
-            STATE.setdefault("loops", []).append(
-                (float(factor), None if move is None else tuple(move), tuple(obj.matrix_world.translation)))
+            # (moved back by the map origin's move, then scaled by the factor about its origin)
+            f, origin, v = float(factor), tuple(obj.matrix_world.translation), tuple(move) if move is not None else (0.0,) * 3
+            STATE.setdefault("loops", []).append((f, tuple(o * (1.0 - f) - f * x for o, x in zip(origin, v))))
             return move
         module.loop = wrapped
 
@@ -238,9 +241,36 @@ def setup(m):
         def recentered(obj, camera_world, real=module.recenter_move):
             move = real(obj, camera_world)
             if move is not None:
-                STATE.setdefault("loops", []).append((1.0, tuple(move), (0.0, 0.0, 0.0)))
+                STATE.setdefault("loops", []).append((1.0, tuple(-x for x in move)))
             return move
         module.recenter_move = recentered
+
+    # An endless map's loops (flight._loop_scale(): scaled by the factor about the map's origin, then moved by the
+    # anchor's remainder, endless.scale_anchor()) and recenters (by whole steps, endless.recenter_steps())
+    endless = importlib.import_module(m.__package__ + ".endless")
+    def anchor_scaled(obj, factor, camera_location, real=endless.scale_anchor):
+        remainder = real(obj, factor, camera_location)
+        f, origin = float(factor), tuple(obj.matrix_world.translation)
+        move = (obj.matrix_world.to_3x3() @ endless.along_axes(obj, remainder)) if remainder else (0.0, 0.0, 0.0)
+        STATE.setdefault("loops", []).append((f, tuple(o * (1.0 - f) + x for o, x in zip(origin, move))))
+        return remainder
+    def recenter_steps(obj, camera_location, real=endless.recenter_steps):
+        steps = real(obj, camera_location)
+        if any(steps):
+            step = float(obj[endless.PROPERTY]["step"])
+            move = obj.matrix_world.to_3x3() @ endless.along_axes(obj, [-s * step for s in steps])
+            STATE.setdefault("loops", []).append((1.0, tuple(move)))
+        return steps
+    endless.scale_anchor, endless.recenter_steps = anchor_scaled, recenter_steps
+
+    # Keep Drone at Origin (flight.move_world_origin()): the world moved by minus the shift world_offset took (after its
+    # float32 rounding), the drone with it: a relabel of factor 1
+    def world_moved(scene, location, real=m.move_world_origin):
+        before = tuple(scene.drone_rig.world_offset)
+        real(scene, location)
+        shift = tuple(n - o for n, o in zip(scene.drone_rig.world_offset, before))
+        STATE.setdefault("loops", []).append((1.0, tuple(-x for x in shift)))
+    m.move_world_origin = world_moved
 
 
 def report(out):
