@@ -229,8 +229,12 @@ pub struct Upload {
 }
 
 impl Upload {
+    /// The ArrayMesh carries its triangles as metadata ("triangles"): its own list of surfaces stays empty, so a
+    /// test counting what's drawn (tests/draw_counts.gd) reads them there, not back from the GPU
     pub fn new(data: MeshData) -> Upload {
-        Upload { data, mesh: ArrayMesh::new_gd(), next: 0 }
+        let mut mesh = ArrayMesh::new_gd();
+        mesh.set_meta("triangles", &(data.triangles() as i64).to_variant());
+        Upload { data, mesh, next: 0 }
     }
 
     /// Its next surface uploaded: its corners (none if it's all there), and the time (s) its bytes took to copy into

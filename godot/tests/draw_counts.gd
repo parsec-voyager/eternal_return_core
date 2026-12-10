@@ -19,8 +19,12 @@ func _ready() -> void:
 	main = get_parent()
 
 
-## A mesh's triangles (its surfaces' indices, or corners, in threes)
+## A mesh's triangles (its surfaces' indices, or corners, in threes). A mesh uploaded a surface at a time (a surface
+## map's floor levels: mesh_data.rs's Upload) has no surfaces of its own (they're the renderer's), and carries its
+## count as metadata instead.
 func triangles_of(mesh: Mesh) -> int:
+	if mesh.has_meta("triangles"):
+		return mesh.get_meta("triangles")
 	var count := 0
 	if mesh is ArrayMesh:
 		for surface in range(mesh.get_surface_count()):
@@ -41,7 +45,9 @@ func nodes() -> Array:
 	while not stack.is_empty():
 		var node: Node = stack.pop_back()
 		stack.append_array(node.get_children())
-		var drawn: bool = (node is MeshInstance3D and node.mesh != null and node.mesh.get_surface_count() > 0) \
+		# The renderer's count of surfaces, not the mesh's own (empty for an uploaded one: see triangles_of())
+		var drawn: bool = (node is MeshInstance3D and node.mesh != null \
+				and RenderingServer.mesh_get_surface_count(node.mesh.get_rid()) > 0) \
 			or (node is MultiMeshInstance3D and node.multimesh != null and node.multimesh.instance_count > 0)
 		if drawn:
 			meshes += 1
