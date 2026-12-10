@@ -131,7 +131,6 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   at, on `monkey_triangles_smooth`, was the autopilot leaving an orange beam or a giant blue piece, the frame pieces and
   giant windows unchanged across it). No pop-in found so far.
 - [ ] Outlines and materials against Blender's.
-- [ ] A late fine level fading in over a few frames, not appearing at once.
 - [ ] A coarse pillar filling the view at a map's start or low over a lattice.
 - [ ] The fractal maps' colors as Blender's (its emission, MatCap and sun term; Godot lights them with its own sun).
 - [ ] Should the frames count as ground for auto scale?
@@ -144,7 +143,6 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 ## 8. Smaller port pieces
 
 - [ ] Exact places past a float's range for a sphere map's instanced frames levels (very deep dives).
-- [ ] The frames' fade (no exported map uses it).
 
 ## 9. Blender on the Rust engine
 
@@ -218,8 +216,6 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
   Tested on 10 December: right to 1e6 units to the side at every depth to 2^300, and right at any depth to 2^100.
   Not reached by flying: a dive would have to be aimed at the vertex to one part in 2^129, or fly 3e8 heights
   sideways from it. Rungs inside a cell (3^-k) would mend it.
-- [ ] The map files' loose ends (spec/maps-and-hosts.md's "Found while writing"): fields written and never read (`kind`,
-  `level_batch`, a scene object's `level`) or read and never written (`earth.scale_by`, a sphere's `resolution`).
 - [ ] A 72 to 90 Hz budget as a formal target.
 - [ ] PC VR confirmed.
 - [ ] Old agent worktrees cleared out.
