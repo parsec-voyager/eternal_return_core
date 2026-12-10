@@ -1146,7 +1146,10 @@ impl Map {
             "bilinear" => None,
             _ => {
                 let mut supplier = Supplier::new(positions.clone(), corners.clone())?;
-                let chart = supplier.chart().map_err(|e| format!("the smooth chart: {e:?}"))?;
+                let mut chart = supplier.chart().map_err(|e| format!("the smooth chart: {e:?}"))?;
+                // (this host isn't held to the add-on's Python question by question: its nearest points near an extraordinary
+                // vertex are searched the robust way)
+                chart.vertex_fix = true;
                 // Its float trees given whole here, with the map, as the add-on's chart has them once made (it samples
                 // its faces): asked for as the tick and the builds walk them, the first tick's point below took a
                 // second giving them (the smooth Darb-i Imam torus's 1,976 roots and their shapes) and each build

@@ -334,6 +334,10 @@ pub struct Smooth {
     pub triangle: Option<Patch>,
     /// Where normals are taken near extraordinary corners (none given: wherever they're asked for)
     pub off_corners: Option<OffCorners>,
+    /// Whether a nearest point near an extraordinary corner is looked for the robust way (starts a few cells off the
+    /// corner, only steps that bring the surface no further from the target): a host that isn't held to the add-on's
+    /// Python question by question sets it (the Godot host); off, the searches are exactly Python's
+    pub vertex_fix: bool,
     trees: RwLock<Trees>,
 }
 
@@ -360,7 +364,7 @@ impl Smooth {
                 return bad("a scheme's patch doesn't fit the chart's order");
             }
         }
-        Ok(Smooth { order, border, kinds, regular, patches, sides, quad, triangle, off_corners: None, trees: RwLock::new(Trees::default()) })
+        Ok(Smooth { order, border, kinds, regular, patches, sides, quad, triangle, off_corners: None, vertex_fix: false, trees: RwLock::new(Trees::default()) })
     }
 
     pub fn len(&self) -> usize {
@@ -2080,7 +2084,39 @@ impl Smooth {
             base = self.point_frame(face, uf, vf, depth)?.0;
             let target = [base[0] + r[0] / count, base[1] + r[1] / count, base[2] + r[2] / count];
             let mut best: Option<(f64, [f64; 2])> = None;
-            for (first, start) in [(true, (uf, vf)), (false, kind.middle())] {
+            // Where the face's point is by one of its corners (an extraordinary vertex of the chart is at one: the surface
+            // there goes as a power of the distance from it, its derivatives at the corner itself a stand-in), a start more:
+            // of points a level's cell off it, then three, nine, ... cells, into the face, the one nearest the target.
+            // From the corner itself or from the face's middle, Newton's 24 steps didn't reach a target a few cells off it
+            // (the smooth Darb torus over a vertex, depth 15 and down: the point below was the vertex, 7 units off, with the
+            // drone on the surface a few cells from it: held still above a floor it was in)
+            let corners: &[(f64, f64)] = match kind {
+                Kind::Quad => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)],
+                Kind::Triangle => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            };
+            let corner = corners.iter().copied().min_by(|a, b| ((uf - a.0).abs() + (vf - a.1).abs()).total_cmp(&((uf - b.0).abs() + (vf - b.1).abs()))).unwrap();
+            let mut starts: Vec<(bool, (f64, f64))> = vec![(true, (uf, vf))];
+            if self.vertex_fix && (uf - corner.0).abs() + (vf - corner.1).abs() < 1e-2 {
+                let (du, dv) = (if corner.0 < 0.5 { 1.0 } else { -1.0 }, if corner.1 < 0.5 { 1.0 } else { -1.0 });
+                let mut nearest_start: Option<(f64, (f64, f64))> = None;
+                let mut cells = 1.0;
+                while cells <= 1e7 {
+                    for (a, b) in [(1.0, 1.0), (1.0, 0.0), (0.0, 1.0)] {
+                        let (cs, ct) = kind.clamp(corner.0 + du * a * cells / count, corner.1 + dv * b * cells / count);
+                        let x = self.point_frame(face, cs, ct, depth)?.0;
+                        let square = (x[0] - target[0]).powi(2) + (x[1] - target[1]).powi(2) + (x[2] - target[2]).powi(2);
+                        if square.is_finite() && nearest_start.is_none_or(|(least, _)| square < least) {
+                            nearest_start = Some((square, (cs, ct)));
+                        }
+                    }
+                    cells *= 3.0;
+                }
+                if let Some((_, start)) = nearest_start {
+                    starts.push((false, start));
+                }
+            }
+            starts.push((false, kind.middle()));
+            for (first, start) in starts {
                 let (mut s, mut t) = kind.clamp(start.0, start.1);
                 for _ in 0..24 {
                     let (x, ju, jv) = self.point_frame(face, s, t, depth)?;
@@ -2092,7 +2128,27 @@ impl Smooth {
                         break;
                     }
                     let (du, dv) = (-(g22 * c1 - g12 * c2) / det, -(g11 * c2 - g12 * c1) / det);
-                    let (nu, nv) = kind.clamp(s + du, t + dv);
+                    // A step is taken only if it brings the surface no further from the target, halved till it does (where
+                    // the derivatives are a stand-in, by an extraordinary vertex, a whole step went far off the surface and
+                    // was kept: the smooth Darb torus's point below 5e5 units for 3, 9 December 2026)
+                    let mut moved = None;
+                    if self.vertex_fix {
+                        let here = dot3(e, e);
+                        let mut share = 1.0;
+                        for _ in 0..40 {
+                            let (cs, ct) = kind.clamp(s + share * du, t + share * dv);
+                            let y = self.point_frame(face, cs, ct, depth)?.0;
+                            let there = (y[0] - target[0]).powi(2) + (y[1] - target[1]).powi(2) + (y[2] - target[2]).powi(2);
+                            if there <= here {
+                                moved = Some((cs, ct));
+                                break;
+                            }
+                            share *= 0.5;
+                        }
+                    } else {
+                        moved = Some(kind.clamp(s + du, t + dv));
+                    }
+                    let Some((nu, nv)) = moved else { break };
                     let done = !((nu - s).abs().max((nv - t).abs()) > 1e-15);
                     (s, t) = (nu, nv);
                     if done {

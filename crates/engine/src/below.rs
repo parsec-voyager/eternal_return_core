@@ -780,6 +780,43 @@ pub fn below(
         vb = gj;
         base_offset = world.offset(chart, f, &ub, &vb)?;
     }
+    // A nearest point at a corner of its face: the surface about a vertex is every face that has it, not only those the walk
+    // crosses a side to (a face by a vertex alone is no neighbour): each of them looked at from the vertex, and the nearest
+    // taken (the smooth Darb torus, 9 December 2026: the dive's foot stuck on a vertex of face 1648 while the drone was on the
+    // surface of face 594 a few cells from it; the height 7 for 0)
+    if let Some(at) = best.as_ref().filter(|_| matches!(chart, Chart::Smooth(smooth) if smooth.vertex_fix)) {
+        let (cu, cv) = (&at.base.0 + IBig::from(round_even(at.d[0]) as i64), &at.base.1 + IBig::from(round_even(at.d[1]) as i64));
+        let sides = mesh.sides(at.face);
+        let on_corner = (cu == IBig::ZERO || &cu == n)
+            && (cv == IBig::ZERO || &cv == n)
+            && !(sides == 3 && &cu == n && &cv == n)
+            && (at.d[0] - round_even(at.d[0])).abs() < 1e-6
+            && (at.d[1] - round_even(at.d[1])).abs() < 1e-6;
+        if on_corner {
+            let key: Key = mesh.key(at.face, &cu, &cv, n);
+            let from = at.face;
+            // (the vertex where the face puts it: another face's corner for the same key must be there too)
+            let vertex = world.offset(chart, from, &cu, &cv)?;
+            for g in 0..mesh.len() {
+                if g == from {
+                    continue;
+                }
+                let Some((gi, gj)) = mesh.param_in(&key, n, g) else { continue };
+                let offset = world.offset(chart, g, &gi, &gj)?;
+                let apart = ((offset[0] - vertex[0]).powi(2) + (offset[1] - vertex[1]).powi(2) + (offset[2] - vertex[2]).powi(2)).sqrt();
+                if !(apart <= 1e-3 + 1e-9 * norm(vertex)) {
+                    continue;
+                }
+                let r = [q[0] - offset[0], q[1] - offset[1], q[2] - offset[2]];
+                let found = nearest(chart, g, &gi, &gj, n, r)?;
+                let x = found.place;
+                let square = (x[0] - r[0]).powi(2) + (x[1] - r[1]).powi(2) + (x[2] - r[2]).powi(2);
+                if best.as_ref().is_none_or(|b| square < b.square) {
+                    best = Some(Looked { square, face: g, base: (gi, gj), d: found.d, base_offset: offset, place: x });
+                }
+            }
+        }
+    }
     let Looked { face: f, base: (ub, vb), d, base_offset, place: x, .. } = best.expect("at least one face looked at");
     let foot = [base_offset[0] + x[0], base_offset[1] + x[1], base_offset[2] + x[2]];
     let inv_n = quotient(&IBig::ONE, n);
