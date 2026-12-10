@@ -4,7 +4,7 @@ One list for the add-on (`eternal_return`) and the engine and Godot host (`etern
 the top is worked on first. Nothing is parked, only lower down. The order follows what would be noticed most when
 flying, and changes as interests do. Kept current as items move.
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-10.
 
 Marks: `[~]` under way, `[ ]` not started. A finished item is deleted (the user's rule, 6 December 2026: git's
 history has what was done).
@@ -145,9 +145,6 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 - [ ] Exact places past a float's range for a sphere map's instanced frames levels (very deep dives).
 - [ ] The frames' fade (no exported map uses it).
-- [ ] The Mandelbrot's own auto resolution folded into the shared one.
-- [ ] Panel leftovers: "Saved for this map" note on the View tab, long attribution wrapping, `--tiles=` and
-  `--over=` read through `Args.user()`, cycling maps onto the Earth starting a new Google session.
 
 ## 9. Blender on the Rust engine
 

@@ -1,8 +1,8 @@
 //! What a floor drawn through a lower resolution pass needs whatever it draws (the add-on's auto_resolution.py and the
 //! Mandelbrot floor's lens): the share of the view's pixels to draw at, lowered while frames miss the display's refresh
 //! (AutoResolution), and the lens the pass is taken through (lens()): the view's own on a screen, on a headset one wide
-//! enough for both eyes, so a single pass, taken from between them, serves both. The sphere maps' node uses these; the
-//! Mandelbrot floor's (mandelbrot.rs) still has its own copy of both, the same numbers.
+//! enough for both eyes, so a single pass, taken from between them, serves both. The sphere maps' node and the
+//! Mandelbrot floor's (mandelbrot.rs) use these; only the sphere maps' ask for a headset's own count (headset()).
 
 use crate::earth::{HEADSET_HALF_HEIGHT, HEADSET_TANGENTS};
 use godot::classes::camera_3d::KeepAspect;

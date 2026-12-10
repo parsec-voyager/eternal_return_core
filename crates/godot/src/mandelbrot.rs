@@ -39,9 +39,10 @@
 //! (skip-ahead, the engine's skip_tables()). The tables' float64 offsets run out at a zoom of about 1e300.
 //!
 //! The set is worked out at a share of the view's pixels (the map's "resolution", lowered while frames miss the
-//! display's refresh: AutoResolution) in a viewport of its own and scaled up to the view on the floor's own mesh, so
-//! its depth is the floor's. The picture is put on the floor by the floor's own points (where the pass's camera saw
-//! each), so a headset's two eyes share one pass, taken from between them through a lens wide enough for both.
+//! display's refresh: low_pass::AutoResolution, the sphere maps' too) in a viewport of its own and scaled up to the
+//! view on the floor's own mesh, so its depth is the floor's. The picture is put on the floor by the floor's own
+//! points (where the pass's camera saw each), so a headset's two eyes share one pass, taken from between them through
+//! a lens wide enough for both (low_pass::lens()).
 //!
 //! Left out: the add-on's info line in the view's corner (show_info), whose numbers are the readout's stats here, without
 //! its frame time or its word past float64's range (a zoom of about 1e300: climb back up). The map's own settings are
@@ -58,7 +59,7 @@
 
 use crate::drone::GodotDrone;
 use crate::drone::{self, DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
-use crate::earth::{HEADSET_HALF_HEIGHT, HEADSET_TANGENTS};
+use crate::low_pass::{self, AutoResolution, Lens};
 use crate::map::{Live, Selection, configs, field, floats, ray_meets};
 use dashu::integer::IBig;
 use eternal_return_core::features::{Surroundings, Target};
@@ -81,7 +82,7 @@ use godot::classes::{
 use godot::prelude::*;
 use serde_json::Value;
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// The reference orbit is a texture this many texels wide, one complex number a texel
@@ -96,20 +97,6 @@ const SCALED_BELOW: i64 = -96;
 /// near the camera, where iteration counts are highest), with room for the view to zoom out twice as far before
 /// they're rebuilt
 const SKIP_NEAR: f64 = 40.0;
-/// Auto resolution (the add-on's auto_resolution.py). A frame slower than MISSED_FRAME missed the display's refresh
-/// (it took two, 33 ms at 60 Hz; flight jitters a few ms around 16.7 without missing any). MISSED_TO_LOWER of the last
-/// RECENT_FRAMES lower the resolution a step (a lone hitch doesn't), and FAST_FRAMES_TO_RAISE in a row without a miss
-/// raise it a step. A step up that turns out too slow doubles the wait before trying it again (up to
-/// MAX_RAISE_WAIT), so a resolution on the edge doesn't pulse. Frames further apart than IN_FLIGHT seconds aren't
-/// frames in a row.
-const MISSED_FRAME: f64 = 0.025;
-const RECENT_FRAMES: usize = 12;
-const MISSED_TO_LOWER: usize = 2;
-const FAST_FRAMES_TO_RAISE: usize = 60;
-const MAX_RAISE_WAIT: usize = 480;
-const RESOLUTION_STEP: f64 = 0.05;
-const MIN_RESOLUTION: f64 = 0.2;
-const IN_FLIGHT: f64 = 0.1;
 /// The set is about this wide, for the zoom shown and the iteration limit
 const SET_WIDTH: f64 = 3.0;
 /// The drone's height is kept between LOW and HIGH map units by scaling the world LOOP times (a dive under LOW) or
@@ -580,86 +567,6 @@ impl Drawn {
             }
         }
     }
-}
-
-/// The share of the view's pixels, across and down, the floor is worked out at (the add-on's AutoResolution): it drops
-/// a step while frames miss the display's refresh and comes back up once they've kept up for a while
-struct AutoResolution {
-    /// A multiple of RESOLUTION_STEP, up to the setting
-    resolution: Option<f64>,
-    fast_frames: usize,
-    recent_missed: VecDeque<bool>,
-    raise_wait: usize,
-    /// The last step was up, so slowing down now means it was one too far
-    raised: bool,
-    last_draw: Option<Instant>,
-}
-
-impl AutoResolution {
-    fn new() -> AutoResolution {
-        AutoResolution {
-            resolution: None,
-            fast_frames: 0,
-            recent_missed: VecDeque::new(),
-            raise_wait: FAST_FRAMES_TO_RAISE,
-            raised: false,
-            last_draw: None,
-        }
-    }
-
-    /// The resolution to draw at now. top: the setting (the most it may draw at), on: whether it adjusts itself
-    fn current(&mut self, top: f64, on: bool) -> f64 {
-        let top = top.clamp(MIN_RESOLUTION, 1.0);
-        if !on {
-            return top;
-        }
-        if self.resolution.is_none_or(|resolution| resolution > top) {
-            self.resolution = Some(top);
-        }
-        self.resolution.unwrap_or(top)
-    }
-
-    /// As a frame draws: only frames drawn one after another, as in flight, change the resolution
-    fn drawn(&mut self, top: f64, on: bool) {
-        let now = Instant::now();
-        if let Some(last) = self.last_draw {
-            let interval = (now - last).as_secs_f64();
-            if interval < IN_FLIGHT && on {
-                self.adjust(interval, top);
-            }
-        }
-        self.last_draw = Some(now);
-    }
-
-    fn adjust(&mut self, interval: f64, top: f64) {
-        let top = top.clamp(MIN_RESOLUTION, 1.0);
-        let current = self.current(top, true);
-        let missed = interval > MISSED_FRAME;
-        if self.recent_missed.len() == RECENT_FRAMES {
-            self.recent_missed.pop_front();
-        }
-        self.recent_missed.push_back(missed);
-        self.fast_frames = if missed { 0 } else { self.fast_frames + 1 };
-        if self.recent_missed.iter().filter(|missed| **missed).count() >= MISSED_TO_LOWER && current > MIN_RESOLUTION {
-            let lower = ((current - RESOLUTION_STEP) / RESOLUTION_STEP).round() * RESOLUTION_STEP;
-            self.resolution = Some(lower.max(MIN_RESOLUTION));
-            self.raise_wait = if self.raised { (self.raise_wait * 2).min(MAX_RAISE_WAIT) } else { FAST_FRAMES_TO_RAISE };
-            self.raised = false;
-            self.recent_missed.clear();
-            self.fast_frames = 0;
-        } else if self.fast_frames >= self.raise_wait && current < top {
-            self.resolution = Some((current + RESOLUTION_STEP).min(top));
-            self.raised = true;
-            self.fast_frames = 0;
-        }
-    }
-}
-
-/// A view's lens: the tangents of its half angles across and up, and its pixels to a unit of tangent
-struct Lens {
-    across: f64,
-    up: f64,
-    pixels: f64,
 }
 
 /// The lower resolution pass's picture for a frame: its pixels, and the tangent of the half angle it spans upward
@@ -1298,6 +1205,8 @@ impl ErMandelbrot {
         let (Some(mapping), Some(drawn)) = (self.mapping.as_ref(), self.drawn.as_ref()) else { return };
         let pose = self.drone.shown();
         let height = pose.position[2];
+        // (by missed frames in a headset too: the sphere maps' averaging there, low_pass's headset(), was never asked
+        // of the set, which holds the headset's rate by this count, 3 December 2026)
         let resolution = self.auto.current(self.resolution, self.auto_resolution);
         self.auto.drawn(self.resolution, self.auto_resolution);
         self.drawn_resolution = resolution;
@@ -1380,23 +1289,12 @@ impl ErMandelbrot {
         }
     }
 
-    /// The lens of the view drawn to. A headset's: wide enough for both eyes' sides (and the head free to turn a
-    /// little), its eye's pixels over the tangents they span (both as the Earth's view() takes them).
+    /// The lens of the view drawn to (low_pass::lens(): a headset's wide enough for both eyes' sides, as the Earth's
+    /// view() takes it)
     fn lens(&self) -> Option<Lens> {
-        if let Some(size) = headset_size() {
-            let (across, up) = HEADSET_TANGENTS;
-            return (size.y >= 1.0).then(|| Lens { across, up, pixels: 0.5 * size.y as f64 / HEADSET_HALF_HEIGHT });
-        }
         let viewport = self.base().get_viewport()?;
         let camera: Gd<Camera3D> = viewport.get_camera_3d()?;
-        let size = viewport.get_visible_rect().size;
-        if !(size.x >= 1.0 && size.y >= 1.0) {
-            return None;
-        }
-        let (half, aspect) = ((0.5 * camera.get_fov() as f64).to_radians().tan(), (size.x / size.y) as f64);
-        // (fly.gd keeps the lens's width: the field of view is across)
-        let (across, up) = if camera.get_keep_aspect_mode() == KeepAspect::WIDTH { (half, half / aspect) } else { (half * aspect, half) };
-        Some(Lens { across, up, pixels: 0.5 * size.y as f64 / up })
+        low_pass::lens(&viewport, &camera, headset_size())
     }
 
     /// A frame of dt: Select Nearest's selection, then the drone flown by the raw axes and the keyboard's overrides
