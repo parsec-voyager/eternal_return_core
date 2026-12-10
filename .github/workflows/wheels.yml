@@ -1,10 +1,15 @@
-# Build and test the core on every platform Blender 5.2 ships for, and keep each platform's Python wheel as a
+# Build and test the core on the platforms Blender 5.2 ships for, and keep each platform's Python wheel as a
 # workflow artifact (and, for a v* tag, as a release asset) for the Eternal Return add-on to bundle.
 #
 # Each matrix entry is one target: the runner it builds and tests on, its Rust target triple and the platform name
 # Blender's extension manifest uses for it. Every target builds on a native runner, so its wheel is tested on the
 # machine type it was built for rather than only cross-compiled. Blender 5 dropped Intel Macs, so there's no
-# macos-x64. The Quest's target isn't a Python wheel but the Godot extension (aarch64-linux-android via cargo-ndk):
+# macos-x64.
+#
+# The Mac's wheel (macos-arm64) isn't built here: tools/mac_wheel.sh builds and tests it on the owner's Mac, as this
+# job did, and attaches it to the release this workflow makes. GitHub's macOS runners are a fixed pool of real Macs:
+# on 10 December 2026 the macOS job waited 15 minutes for one and was cancelled five times in a day, a release
+# skipped with it, while every change is built and tested on that Mac before it's pushed anyway. The Quest's target isn't a Python wheel but the Godot extension (aarch64-linux-android via cargo-ndk):
 # the quest job below cross-builds it and the tests, which no runner can run.
 
 name: wheels
@@ -32,12 +37,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-arm64
-            # (the current image's pool: pinned to macos-15, the job waited 15 minutes for a runner and was
-            # cancelled, four times on 10 December 2026: "capacity constraints"; the wheel's floor is
-            # MACOSX_DEPLOYMENT_TARGET below, whatever the image)
-            runner: macos-latest
-            target: aarch64-apple-darwin
           - platform: windows-x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
@@ -49,9 +48,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
             # Blender's Linux builds need glibc 2.28, like the add-on's SDL wheel
             manylinux: "2_28"
-    env:
-      # Same floor as the wheel built on the Mac by hand (macosx_11_0_arm64)
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v7
 
@@ -157,7 +153,8 @@ jobs:
           -p eternal_return_core -p eternal_return_engine -p eternal_return_flight -p eternal_return_earth
 
   release:
-    # A v* tag publishes every platform's wheel as one release, the add-on's download source
+    # A v* tag publishes these platforms' wheels as one release, the add-on's download source (the Mac's wheel is
+    # attached to it by tools/mac_wheel.sh)
     if: startsWith(github.ref, 'refs/tags/v')
     needs: wheel
     runs-on: ubuntu-latest
