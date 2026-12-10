@@ -14,7 +14,7 @@ use crate::hash::Map;
 use crate::mesh::{Key, Mesh};
 use crate::numbers::{ExactPoint, int_float, quotient};
 use crate::patch;
-use crate::smooth::Stop;
+use crate::smooth::{self, Stop};
 use dashu::base::{BitTest, Gcd};
 use dashu::integer::IBig;
 use dashu::rational::RBig;
@@ -811,22 +811,33 @@ pub fn below(
     // A nearest point at a corner of its face: the surface about a vertex is every face that has it, not only those the walk
     // crosses a side to (a face by a vertex alone is no neighbour): each of them looked at from the vertex, and the nearest
     // taken (the smooth Darb torus, 9 December 2026: the dive's foot stuck on a vertex of face 1648 while the drone was on the
-    // surface of face 594 a few cells from it; the height 7 for 0)
+    // surface of face 594 a few cells from it; the height 7 for 0). Also a point only near a corner, past 2^CORNER_BITS
+    // cells across a face: from a base away from the corner the search is the floats', whose stand-in by an
+    // extraordinary vertex is good to some 1e-3 of a height there; from the corner's own lattice point it's the exact
+    // leaves' (each face round it, this one too)
     if let Some(at) = best.as_ref().filter(|_| matches!(chart, Chart::Smooth(smooth) if smooth.vertex_fix)) {
-        let (cu, cv) = (&at.base.0 + IBig::from(round_even(at.d[0]) as i64), &at.base.1 + IBig::from(round_even(at.d[1]) as i64));
         let sides = mesh.sides(at.face);
-        let on_corner = (cu == IBig::ZERO || &cu == n)
-            && (cv == IBig::ZERO || &cv == n)
-            && !(sides == 3 && &cu == n && &cv == n)
+        let (fu, fv) = (quotient(&at.base.0, n) + at.d[0] / int_float(n), quotient(&at.base.1, n) + at.d[1] / int_float(n));
+        let (ru, rv) = (if fu < 0.5 { 0.0 } else { 1.0 }, if fv < 0.5 { 0.0 } else { 1.0 });
+        let (cu, cv) = (if ru == 0.0 { IBig::ZERO } else { n.clone() }, if rv == 0.0 { IBig::ZERO } else { n.clone() });
+        let corner = !(sides == 3 && ru == 1.0 && rv == 1.0);
+        let on_corner = corner
+            && at.base.0.clone() + IBig::from(round_even(at.d[0]) as i64) == cu
+            && at.base.1.clone() + IBig::from(round_even(at.d[1]) as i64) == cv
             && (at.d[0] - round_even(at.d[0])).abs() < 1e-6
             && (at.d[1] - round_even(at.d[1])).abs() < 1e-6;
-        if on_corner {
+        let near_corner = corner && n.bit_len() > smooth::CORNER_BITS && (fu - ru).abs() + (fv - rv).abs() < 1e-2;
+        if on_corner || near_corner {
             let key: Key = mesh.key(at.face, &cu, &cv, n);
             let from = at.face;
+            let at_base = (at.base.0.clone(), at.base.1.clone());
             // (the vertex where the face puts it: another face's corner for the same key must be there too)
             let vertex = world.offset(chart, from, &cu, &cv)?;
+            // (only near the corner: the exact searches' nearest stands, not the floats' one they're held against,
+            // which is off by more than they differ: the floats' surface 0.02 nearer the camera came out nearer)
+            let mut star: Option<Looked> = None;
             for g in 0..mesh.len() {
-                if g == from {
+                if g == from && (on_corner || at_base == (cu.clone(), cv.clone())) {
                     continue;
                 }
                 let Some((gi, gj)) = mesh.param_in(&key, n, g) else { continue };
@@ -839,9 +850,14 @@ pub fn below(
                 let found = nearest(chart, g, &gi, &gj, n, r)?;
                 let x = found.place;
                 let square = (x[0] - r[0]).powi(2) + (x[1] - r[1]).powi(2) + (x[2] - r[2]).powi(2);
-                if best.as_ref().is_none_or(|b| square < b.square) {
-                    best = Some(Looked { square, face: g, base: (gi, gj), d: found.d, base_offset: offset, place: x });
+                if star.as_ref().is_none_or(|b| square < b.square) {
+                    star = Some(Looked { square, face: g, base: (gi, gj), d: found.d, base_offset: offset, place: x });
                 }
+            }
+            if let Some(star) = star
+                && (!on_corner || best.as_ref().is_none_or(|b| star.square < b.square))
+            {
+                best = Some(star);
             }
         }
     }

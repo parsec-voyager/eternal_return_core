@@ -181,8 +181,9 @@ fn no_surface_is_drawn_inside_a_reach_the_surface_is_beyond() {
 
 
 /// The point below over a mesh vertex (the corner (0, 0) of faces round extraordinary vertices and ordinary ones) at
-/// each depth to 27: 3 units, as the camera is. (Deeper it drifts: 2.99 at 30, and at 33, past 2^40 cells where the
-/// chart's expansions take over, it's wrong over the extraordinary ones: TODO.md)
+/// each depth to 50, searched and walked from the corner: 3 units, as the camera is. (Before the deep search's corner
+/// starts and below()'s search from the corner past 2^32 cells, 10 December 2026: 2.98 at 31 and millions of units off
+/// from 32 over the extraordinary ones)
 #[test]
 fn the_point_below_over_a_vertex_at_each_depth() {
     let map = darb();
@@ -190,21 +191,26 @@ fn the_point_below_over_a_vertex_at_each_depth() {
     let mut off = Vec::new();
     for face in [1363usize, 1131, 319, 0] {
         let mut line = format!("face {face}:");
-        for levels in (0u32..=27).step_by(3) {
+        for levels in [0u32, 3, 6, 9, 12, 15, 18, 21, 24, 27, 29, 30, 31, 32, 33, 36, 40, 50] {
             let n = IBig::from(488) * IBig::from(2).pow(levels as usize);
             let world = World::new(n.clone(), map.rho, face, IBig::ZERO, IBig::ZERO);
             let normal = map.asked(|| chart.normal(face, 0.0, 0.0)).unwrap();
             let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
             let camera = [3.0 * normal[0] / length, 3.0 * normal[1] / length, 3.0 * normal[2] / length];
-            match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, None)) {
-                Ok(found) => {
-                    let height = found.height.abs() * map.rho;
-                    line += &format!(" {levels}:{height:.3}");
-                    if (height - 3.0).abs() > 0.01 {
-                        off.push(format!("face {face} depth {levels}: {height}"));
+            for start in [None, Some((face, IBig::ZERO, IBig::ZERO))] {
+                let how = if start.is_none() { "searched" } else { "walked" };
+                match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, start.clone())) {
+                    Ok(found) => {
+                        let height = found.height.abs() * map.rho;
+                        if start.is_none() {
+                            line += &format!(" {levels}:{height:.3}");
+                        }
+                        if (height - 3.0).abs() > 0.01 {
+                            off.push(format!("face {face} depth {levels} {how}: {height}"));
+                        }
                     }
+                    Err(e) => off.push(format!("face {face} depth {levels} {how}: {e:?}")),
                 }
-                Err(e) => off.push(format!("face {face} depth {levels}: {e:?}")),
             }
         }
         println!("{line}");

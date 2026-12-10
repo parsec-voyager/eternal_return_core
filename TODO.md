@@ -11,11 +11,6 @@ history has what was done).
 
 ## 1. Land what's in flight
 
-- [~] The point below over an extraordinary vertex deeper than 2^30 cells across a face (the smooth chart's deep
-  branch, past 2^40: the exact leaf's expansion from the base, three Newton passes): right to depth 27 over every
-  vertex tried, 2.99 for 3 at 30, and at 33 wrong over the extraordinary ones (`tests/darb_surface_deep.rs`'s vertex
-  test stops at 27). Flights don't meet it so far: the smooth Darb dive from its vertex reached depth 228 with the
-  surface where the height says.
 - [ ] The smooth knot from inside (the user's, 8 and 9 December, headset screenshots): the strapwork pattern missing or
   flickering on the floor, and a giant slab of a frame suspended in the sky (a guess: a giant window's cut edge; a test:
   Detail 100). Neither reproduced on the Mac or in the headset's battery; the stats line now prints placed / faint /
@@ -115,6 +110,11 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 6. The look
 
+- [ ] A pop detector that cancels the view's own motion: each frame drawn again from the last frame's camera (the drone's
+  place in map units, through loops and recenters), as the add-on's flight_sim does. `xr_loops` tells a lone jump from
+  one spread over frames, but a lone one is also the camera passing through a piece (10 December: every lone jump looked
+  at, on `monkey_triangles_smooth`, was the autopilot leaving an orange beam or a giant blue piece, the frame pieces and
+  giant windows unchanged across it). No pop-in found so far.
 - [ ] Outlines and materials against Blender's.
 - [ ] A late fine level fading in over a few frames, not appearing at once.
 - [ ] A coarse pillar filling the view at a map's start or low over a lattice.

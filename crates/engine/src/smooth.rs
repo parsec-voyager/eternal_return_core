@@ -344,6 +344,10 @@ pub struct Smooth {
     trees: RwLock<Trees>,
 }
 
+/// From this many bits of a level's cells across a face, a nearest point by an irregular face's corner is searched on
+/// the exact leaves (with vertex_fix; without, from 2^40 as everywhere)
+pub const CORNER_BITS: usize = 32;
+
 impl Smooth {
     pub fn new(
         order: usize, border: bool, kinds: Vec<Kind>, regular: Vec<bool>, patches: Vec<f64>, sides: Sides, quad: Option<Patch>,
@@ -2078,7 +2082,18 @@ impl Smooth {
         }
         // By a border, the float walks as deep as the level's steps need: half the level's bits and some
         let depth = BORDER_DEPTH.min(COARSE_DEPTH.max(n.bit_len() / 2 + 12));
-        let shallow = n.bit_len() <= 40;
+        // (vertex_fix: by a corner the floats' stand-in for the surface is only good to some 1e-3 of a height a few cells
+        // off from 2^34 cells across a face (2.98 for 3 at 2^40), where the exact leaves' answer is right: the exact
+        // search from CORNER_BITS)
+        let by_corner = self.vertex_fix && {
+            let (uf, vf) = (to_float(&u), to_float(&v));
+            let corners: &[(f64, f64)] = match kind {
+                Kind::Quad => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)],
+                Kind::Triangle => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            };
+            corners.iter().any(|c| (uf - c.0).abs() + (vf - c.1).abs() < 1e-2)
+        };
+        let shallow = n.bit_len() <= if by_corner { CORNER_BITS } else { 40 };
         let (uf, vf, count) = (to_float(&u), to_float(&v), int_float(n));
         let mut d = [0.0, 0.0];
         let mut uv = [uf, vf];
@@ -2199,10 +2214,60 @@ impl Smooth {
         };
         let had = known.len();
         if let Some(s0) = &s0 {
-            for _ in 0..3 {
+            // How far the surface d steps out is from the target (squared), on the leaf it's in
+            let far = |d: [f64; 2], known: &mut Expansions| -> Result<f64, Stop> {
+                let (e, c) = self.steps_expansion(face, &u, &v, &h, s0, d, known)?;
+                let at = patch::evaluate(&e, order, d, 0, 0).map_err(Self::newton_error)?;
+                Ok((c[0] + at[0] - r[0]).powi(2) + (c[1] + at[1] - r[1]).powi(2) + (c[2] + at[2] - r[2]).powi(2))
+            };
+            let mut passes = 3;
+            // By a corner (vertex_fix), as on the shallow side: from the nearest of the points a cell, then three, nine,
+            // ... cells off it into the face, each on its own leaf (the corner's own expansion is a stand-in where an
+            // extraordinary vertex is: Newton from it went millions of units off, the smooth Darb torus's point below
+            // over such a vertex from depth 32), with more passes, each step only taken if it brings the surface no
+            // further from the target
+            if self.vertex_fix {
+                let (uf, vf) = (to_float(&u), to_float(&v));
+                let corners: &[(f64, f64)] = match kind {
+                    Kind::Quad => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)],
+                    Kind::Triangle => &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+                };
+                let corner = corners.iter().copied().min_by(|a, b| ((uf - a.0).abs() + (vf - a.1).abs()).total_cmp(&((uf - b.0).abs() + (vf - b.1).abs()))).unwrap();
+                if (uf - corner.0).abs() + (vf - corner.1).abs() < 1e-2 {
+                    let at_corner = [(corner.0 - uf) * count, (corner.1 - vf) * count];
+                    let (du, dv) = (if corner.0 < 0.5 { 1.0 } else { -1.0 }, if corner.1 < 0.5 { 1.0 } else { -1.0 });
+                    let mut best = (far(d, &mut known)?, d);
+                    let mut cells = 1.0;
+                    while cells <= 1e-2 * count {
+                        for (a, b) in [(1.0, 1.0), (1.0, 0.0), (0.0, 1.0)] {
+                            let start = clip_steps(kind, [at_corner[0] + du * a * cells, at_corner[1] + dv * b * cells], limits);
+                            let square = far(start, &mut known)?;
+                            if square.is_finite() && square < best.0 {
+                                best = (square, start);
+                            }
+                        }
+                        cells *= 3.0;
+                    }
+                    d = best.1;
+                    passes = 12;
+                }
+            }
+            for _ in 0..passes {
                 let (e, c) = self.steps_expansion(face, &u, &v, &h, s0, d, &mut known)?;
                 free = patch::newton(&e, order, [r[0] - c[0], r[1] - c[1], r[2] - c[2]], d).map_err(Self::newton_error)?;
-                let moved = clip_steps(kind, free, limits);
+                let mut moved = clip_steps(kind, free, limits);
+                if self.vertex_fix {
+                    let here = far(d, &mut known)?;
+                    let mut share = 1.0;
+                    while !(far(moved, &mut known)? <= here * (1.0 + 1e-12)) {
+                        share *= 0.5;
+                        if share < 1e-9 {
+                            moved = d;
+                            break;
+                        }
+                        moved = clip_steps(kind, [d[0] + share * (free[0] - d[0]), d[1] + share * (free[1] - d[1])], limits);
+                    }
+                }
                 let room = 1e-12 * (1.0 + d[0].abs().max(d[1].abs()));
                 let same = (moved[0] - d[0]).abs() <= room && (moved[1] - d[1]).abs() <= room;
                 d = moved;
