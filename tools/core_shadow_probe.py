@@ -81,9 +81,19 @@ def pose(m):
 
 
 class Surroundings:
-    """The selection as the add-on measures it: its origin, and the nearest point of its mesh"""
+    """The selection as the add-on measures it: its origin, and the nearest point of its mesh; a sphere's or surface
+    map's crossing of a move (stop at surface: the map's own crossing(), the signed heights of its ends)"""
     def __init__(self, m):
         self.m = m
+
+    def crossing(self, a, b):
+        import mathutils
+        m = self.m
+        selected = m.selected_obj if m.selected_obj_bool else None
+        anchored = m.anchored_map(selected) if selected is not None else None
+        if anchored is None:
+            return None
+        return anchored.crossing(selected, mathutils.Vector(a), mathutils.Vector(b))
 
     def measure(self, p):
         import bpy
@@ -222,6 +232,15 @@ def setup(m):
                 (float(factor), None if move is None else tuple(move), tuple(obj.matrix_world.translation)))
             return move
         module.loop = wrapped
+
+        # Its recenters: the anchor moved under the drone, and the drone back by the map origin's move (a relabel of
+        # factor 1: flight.recenter_endless())
+        def recentered(obj, camera_world, real=module.recenter_move):
+            move = real(obj, camera_world)
+            if move is not None:
+                STATE.setdefault("loops", []).append((1.0, tuple(move), (0.0, 0.0, 0.0)))
+            return move
+        module.recenter_move = recentered
 
 
 def report(out):
