@@ -18,6 +18,7 @@ const SIZE := Vector2i(256, 144)
 const JUMP := 0.02
 const SPIKE := 3.0
 const KEEP := 4
+const STRIP := 6
 const LOOPED := 2.0
 
 var main
@@ -27,6 +28,10 @@ var view: SubViewport
 var eye: Camera3D
 var before: Image
 var frames := []
+## The last pictures (a jump's strip: with --out, the frames about it are saved whole, STRIP before and after)
+var strip := []
+var strip_after := 0
+var strip_event := 0
 var after := 0
 var loops := -1
 var recenters := -1
@@ -139,6 +144,13 @@ func _process(delta: float) -> void:
 	change /= samples * 3.0 * 255.0
 	light /= samples * 255.0
 	before = image
+	if out != "":
+		strip.append(image)
+		if strip.size() > STRIP + 1:
+			strip.pop_front()
+		if strip_after > 0:
+			image.save_png("%s/jump%02d_next%d.png" % [out, strip_event, STRIP - strip_after + 1])
+			strip_after -= 1
 	var stats: String = main.map.stats() if main.map.has_method("stats") else ""
 	var found := RegEx.create_from_string("(\\d+) loops, (\\d+) recenters").search(stats)
 	var l := int(found.get_string(1)) if found != null else 0
@@ -174,6 +186,10 @@ func _process(delta: float) -> void:
 			DirAccess.make_dir_recursive_absolute(out)
 			previous.save_png("%s/jump%02d_before.png" % [out, events])
 			image.save_png("%s/jump%02d_after.png" % [out, events])
+			for i in range(strip.size() - 1):
+				strip[i].save_png("%s/jump%02d_back%d.png" % [out, events, strip.size() - 1 - i])
+			strip_event = events
+			strip_after = STRIP
 	elif after > 0:
 		print("XR LOOPS   " + line)
 		after -= 1

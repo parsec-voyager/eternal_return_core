@@ -21,12 +21,14 @@ history has what was done).
   (Blender still sticks). The plug: every smooth and Darb map's flight tests on the Mac per change (not only the map being
   touched), and a check that the finest level is within a few of the depth after a dive.
 - [~] Two pictures that jump outside a loop or a recenter in the headset's 60 s autopilot dive (`xr_loops`): on
-  `darb_torus_smooth_frames` and `monkey_penrose_smooth`.
-  Attributed to the frames' pop-in (not the floor). Replay comparison (9 December night, one recorded `monkey_penrose_smooth`
-  dive replayed twice per setting with `--replay-state`): base 2,2 jumps; both (build 10 + ahead 32 variants) 2,2; margin 6 1,3;
-  lead 2 3,2; fine 64 1,3. The run-to-run spread inside one setting is as wide as the spread between settings, so no
-  frames knob helps measurably: the pop-ins follow when a build finishes, not the margins. Defaults unchanged. A fix needs
-  a different mechanism (a piece drawn when its build lands without a visible jump), and the no-fade rule rules out a fade: ask.
+  `darb_torus_smooth_frames` and `monkey_penrose_smooth`. Looked at whole (9 December night: `xr_loops --out` now saves the
+  six frames before and after a jump; one `monkey_penrose_smooth` dive recorded and replayed): the two jumps are NOT pieces
+  popping in. The frame-piece and giant-window counts don't change across them, and the strips show the camera sweeping
+  past a huge flat slab's edge (a teal face filling half the view leaves it in 3 to 5 frames): real motion the detector
+  reads as a jump. Replaying under five frames settings (build/ahead/margin/lead/fine) gave 1 to 3 such events each, no
+  setting better (the same setting varies as much between runs). So there's no pop-in on this map to fix without a fade;
+  open: tell the detector a slab sweeping by from a piece appearing (e.g. count only changes where the piece set
+  changed), then look at the other map for a real pop-in.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
