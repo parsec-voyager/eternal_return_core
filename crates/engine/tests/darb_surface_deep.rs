@@ -314,3 +314,41 @@ fn the_dives_stuck_moment_replayed() {
     assert!((walk.height * map.rho).abs() < 1e-3 + 2.0 * nearest, "the point below {} against the cells' {nearest}", walk.height * map.rho);
     assert!((fresh.height * map.rho).abs() < 1e-3 + 2.0 * nearest, "the point below from nothing {} against the cells' {nearest}", fresh.height * map.rho);
 }
+
+/// The point below from a start far from it (a host starts each call from its last foot, and a drone high over a map
+/// and fast moves its foot many faces a tick): 0.5, 20 and 200 units over the middles of faces all over the torus,
+/// each asked from face 0's middle. The walk from there crossed a side at a time, 12 at most, and ended on a face on
+/// the way: 11693 for 0.5 over a face 200 faces off, at 1 to 7 ms a call where the search of every face takes 0.05
+/// (below()'s FAR_START: from that search instead). Every answer right, and all of them quick.
+#[test]
+fn the_point_below_from_a_start_far_from_it() {
+    let map = darb();
+    let chart = map.chart();
+    let n = IBig::from(488);
+    let half = IBig::from(244);
+    let world = World::new(n.clone(), map.rho, 0, half.clone(), half.clone());
+    let faces = [1usize, 5, 20, 60, 200, 594, 900, 1363, 1700];
+    let mut off = Vec::new();
+    let began = std::time::Instant::now();
+    let mut asked = 0;
+    for up in [0.5f64, 20.0, 200.0] {
+        for &f in &faces {
+            let offset = map.asked(|| world.offset(&chart, f, &half, &half)).unwrap();
+            let normal = map.asked(|| chart.normal(f, 0.5, 0.5)).unwrap();
+            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            let p = [0, 1, 2].map(|i| offset[i] * map.rho + up * normal[i] / length);
+            let found = map.asked(|| below(&map.mesh, &chart, &map.search, &world, p, Some((0, half.clone(), half.clone()))));
+            asked += 1;
+            match found {
+                Ok(b) if (b.height.abs() * map.rho - up).abs() <= 1e-3 * up.max(1.0) => {}
+                Ok(b) => off.push(format!("{up} over face {f}: {} (face {})", b.height.abs() * map.rho, b.face)),
+                Err(e) => off.push(format!("{up} over face {f}: {e:?}")),
+            }
+        }
+    }
+    let took = began.elapsed().as_secs_f64();
+    println!("{asked} points below asked from a far start in {took:.3} s; off: {off:?}");
+    assert!(off.is_empty(), "{} of {asked} off", off.len());
+    // (the first call of each pays the chart's first asking of its face; 27 walks took 0.1 s, warm, where these take 2 ms)
+    assert!(took < 5.0, "{took} s for {asked} calls");
+}

@@ -30,6 +30,9 @@ pub const WALK_SHARE: f64 = 0.25;
 pub const GLOBAL_BITS: usize = 40;
 /// Gauss-Newton steps of the search for the face below (surface.Below.nearest_face())
 const SEARCH_STEPS: usize = 4;
+/// A walk told to start further from the point than this many of the start's face's ball's radii starts from the
+/// search of every face instead (below())
+const FAR_START: f64 = 1.0;
 /// With the vertex fix, past 2^CORNER_BITS cells: a point found from more than this many cells off, or this many units,
 /// is searched for again from the level's point nearest it (a float holds a place to 2e-10 this far out), at most
 /// REBASE_PASSES times (a foot told from so far that its cells weren't whole numbers any more is a step nearer each
@@ -756,7 +759,22 @@ pub fn below(
     let (mut f, mut ub, mut vb, mut base_offset) = match start {
         Some((f, i, j)) => {
             let offset = world.offset(chart, f, &i, &j)?;
-            (f, i, j, offset)
+            // A start far from the point (FAR_START of its face's ball's radius off, on a level the search of every
+            // face reaches): from that search instead. The walk crosses a side at a time, WALK_HOPS at most: from a
+            // face a dozen off it ended on a face on the way, thousands of units from the foot (the smooth Darb
+            // torus, a point 0.5 over a face 200 faces from the start: 11693), at 1 to 7 ms a call on an M1 where the
+            // search of every face takes 0.05. A host starts each call from its last foot, and a drone high over a map
+            // and fast moves its foot many faces a tick: three calls a frame (the tick's, the flight's two steps),
+            // 50 to 120 ms of a frame in the headset as a climb reached a map's top (the user's flight of 10
+            // December 2026).
+            let apart = norm([q[0] - offset[0], q[1] - offset[1], q[2] - offset[2]]);
+            if *n < (IBig::ONE << GLOBAL_BITS) && apart > FAR_START * search.radius[f] * n_float {
+                let (f, i, j) = global_face(mesh, chart, search, world, q)?;
+                let offset = world.offset(chart, f, &i, &j)?;
+                (f, i, j, offset)
+            } else {
+                (f, i, j, offset)
+            }
         }
         None => {
             let (f, i, j) = (world.face, world.u.clone(), world.v.clone());
