@@ -189,10 +189,12 @@ impl SmoothChart {
     /// float64, 8 a face; beyond and beyond_side: int64, 4 a face; beyond_map: float64, 24 a face; quad and triangle: each kind's
     /// regular patch as (M: float64, order x order x controls, D), or None. off_corners: where normals are taken
     /// near extraordinary corners (`smooth::OffCorners`), as (corners' (u, v): float64, 8 a face; middles: 2 a face;
-    /// nudges: 4 a face), or None.
+    /// nudges: 4 a face), or None. vertex_fix: nearest points near extraordinary corners searched the robust way
+    /// (`smooth::Smooth::vertex_fix`: the add-on flies with it); False, exactly as the add-on's Python reference does
+    /// (the parity tests).
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (order, border, sides, regular, patches, side_normal, side_point, beyond, beyond_map, beyond_side, quad=None, triangle=None, off_corners=None))]
+    #[pyo3(signature = (order, border, sides, regular, patches, side_normal, side_point, beyond, beyond_map, beyond_side, quad=None, triangle=None, off_corners=None, vertex_fix=true))]
     pub(crate) fn new(
         order: usize,
         border: bool,
@@ -207,6 +209,7 @@ impl SmoothChart {
         quad: Option<(Bound<'_, PyAny>, f64)>,
         triangle: Option<(Bound<'_, PyAny>, f64)>,
         off_corners: Option<(Bound<'_, PyAny>, Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+        vertex_fix: bool,
     ) -> PyResult<Self> {
         let kinds = numbers::<i64>(sides, "sides", "int64")?
             .into_iter()
@@ -260,6 +263,7 @@ impl SmoothChart {
         };
         let mut chart = smooth::Smooth::new(order, border, kinds, regular, patches, sides, scheme(quad)?, scheme(triangle)?).map_err(stop)?;
         chart.off_corners = off;
+        chart.vertex_fix = vertex_fix;
         Ok(SmoothChart { chart })
     }
 

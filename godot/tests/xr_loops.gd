@@ -10,7 +10,10 @@ extends Node
 ## ("XR LOOPS"); with --out=<folder>, a jump's frame and the one before are saved there. --light: no picture at all
 ## (reading one back each frame costs the headset frames), only each loop and recenter logged with the clip planes and
 ## fog, for the user's own flight beside their marks (X: "XR SHOT mark"). Runs SPAN s (--span=<s>), then
-## XR LOOPS DONE.
+## XR LOOPS DONE. A jump is told by its neighbours: a LONE one (the frames either side changed less than LONE of it) is
+## something appearing or vanishing at once, a piece popping in; one SPREAD over frames is the view's own change (the
+## camera sweeping past a slab's edge: every jump of a recorded monkey_penrose_smooth dive, 9 December 2026, rose and
+## fell over 3 to 5 frames). The first START s (the map's first levels coming) aren't counted. The DONE line counts both.
 
 const Args := preload("res://args.gd")
 const SPAN := 90.0
@@ -19,6 +22,8 @@ const JUMP := 0.02
 const SPIKE := 3.0
 const KEEP := 4
 const STRIP := 6
+const LONE := 0.5
+const START := 3.0
 const LOOPED := 2.0
 
 var main
@@ -32,6 +37,10 @@ var frames := []
 var strip := []
 var strip_after := 0
 var strip_event := 0
+## A jump waiting for the next frame's change to tell lone from spread: its event, its change and the frame before's
+var pending := {}
+var jumps_lone := 0
+var jumps_spread := 0
 var after := 0
 var loops := -1
 var recenters := -1
@@ -118,7 +127,7 @@ func _process(delta: float) -> void:
 		main.camera.autopilot = span + 60.0
 		main.camera.dive = 0.3
 	if Time.get_ticks_msec() - started > span * 1000.0:
-		print("XR LOOPS DONE: %d events" % events)
+		print("XR LOOPS DONE: %d events, %d picture jumps: %d lone (a piece popping in?), %d spread over frames (the view's own change)" % [events, jumps_lone + jumps_spread, jumps_lone, jumps_spread])
 		set_process(false)
 		if Args.user().has("--quit-after"):
 			get_tree().quit()
@@ -169,6 +178,14 @@ func _process(delta: float) -> void:
 		sorted.sort()
 		usual = sorted[sorted.size() / 2]
 	var jumped := changes.size() >= 4 and change > JUMP and change > SPIKE * usual
+	if not pending.is_empty():
+		var lone: bool = change < LONE * pending.change and pending.before < LONE * pending.change
+		print("XR LOOPS   jump %d: %s (changes %.3f, %.3f, %.3f)" % [pending.event, "lone" if lone else "spread", pending.before, pending.change, change])
+		if lone:
+			jumps_lone += 1
+		else:
+			jumps_spread += 1
+		pending = {}
 	changes.append(change)
 	if changes.size() > 8:
 		changes.pop_front()
@@ -182,6 +199,8 @@ func _process(delta: float) -> void:
 			print("XR LOOPS   " + kept)
 		print("XR LOOPS > " + line)
 		after = KEEP
+		if jumped and Time.get_ticks_msec() - started > START * 1000.0:
+			pending = {"event": events, "change": change, "before": changes[changes.size() - 2]}
 		if jumped and out != "" and previous != null:
 			DirAccess.make_dir_recursive_absolute(out)
 			previous.save_png("%s/jump%02d_before.png" % [out, events])

@@ -11,30 +11,15 @@ history has what was done).
 
 ## 1. Land what's in flight
 
-- [~] The floor keeps up with a dive on the smooth and Darb maps (the user's, 9 December; the headset battery,
-  `tools/quest_battery.sh`, found it on `darb_torus_smooth_frames`, and the Mac fails it too): the dive onto an
-  extraordinary vertex of the Loop chart stuck (the point below was the vertex, 7 units off, with the surface at the camera)
-  and is FIXED in the core (`Smooth.vertex_fix`, on in the Godot host: `surface_level` on the dive 0 of 1,800 frames off,
-  depth 87 reached; the point below over a vertex right to depth 27, both the walk and the search of every face, in
-  `tests/darb_surface_deep.rs`). Still open: the floor lags the dive (finest level about a third of the depth: the Darb
-  floor builds fast enough, or queued so the finest levels the drone needs come first), depth 30 and past over a vertex
-  (2.99 for 3 at 30; at 33 the expansions branch is wrong), and the add-on's Python has no such fix (Blender still
-  sticks; porting it lets `Smooth.vertex_fix` go, with the parity vectors recorded again). The plug: every smooth and Darb map's flight tests on the Mac per change (not only the map being
-  touched), and a check that the finest level is within a few of the depth after a dive.
-- [~] Two pictures that jump outside a loop or a recenter in the headset's 60 s autopilot dive (`xr_loops`): on
-  `darb_torus_smooth_frames` and `monkey_penrose_smooth`. Looked at whole (9 December night: `xr_loops --out` now saves the
-  six frames before and after a jump; one `monkey_penrose_smooth` dive recorded and replayed): the two jumps are NOT pieces
-  popping in. The frame-piece and giant-window counts don't change across them, and the strips show the camera sweeping
-  past a huge flat slab's edge (a teal face filling half the view leaves it in 3 to 5 frames): real motion the detector
-  reads as a jump. Replaying under five frames settings (build/ahead/margin/lead/fine) gave 1 to 3 such events each, no
-  setting better (the same setting varies as much between runs). So there's no pop-in on this map to fix without a fade;
-  open: tell the detector a slab sweeping by from a piece appearing (e.g. count only changes where the piece set
-  changed), then look at the other map for a real pop-in.
+- [~] The point below over an extraordinary vertex deeper than 2^30 cells across a face (the smooth chart's deep
+  branch, past 2^40: the exact leaf's expansion from the base, three Newton passes): right to depth 27 over every
+  vertex tried, 2.99 for 3 at 30, and at 33 wrong over the extraordinary ones (`tests/darb_surface_deep.rs`'s vertex
+  test stops at 27). Flights don't meet it so far: the smooth Darb dive from its vertex reached depth 228 with the
+  surface where the height says.
 - [ ] The smooth knot from inside (the user's, 8 and 9 December, headset screenshots): the strapwork pattern missing or
   flickering on the floor, and a giant slab of a frame suspended in the sky (a guess: a giant window's cut edge; a test:
   Detail 100). Neither reproduced on the Mac or in the headset's battery; the stats line now prints placed / faint /
   wants to catch it the next time it's seen.
-- [ ] `monkey_smooth` at 7 to 11 frames a second in a fast dive in the headset.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.

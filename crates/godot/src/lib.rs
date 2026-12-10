@@ -27,7 +27,7 @@ mod workers;
 use dashu::integer::IBig;
 use drone::{DRONE_HEIGHT, Drone, godot_axes, map_axes, overrides};
 use eternal_return_core::features::{Surroundings, Target};
-use eternal_return_engine::below::{Below, World, below, below_anywhere, cell_place, nearest_point_exact};
+use eternal_return_engine::below::{Below, World, below, below_anywhere, cell_place, faces_within, nearest_point_exact};
 use eternal_return_engine::cell_floor::{self, BuildAsk, Finished, Ticked};
 use eternal_return_engine::chart::{Chart, V3};
 use eternal_return_engine::levels::{Here, Levels};
@@ -1932,7 +1932,9 @@ fn world_text(levels: i64, key: &Key) -> String {
 fn surface_about(map: &Map, chart: &Chart, world: &World, base: V3, reach: f64) -> (Option<MeshData>, Vec<Vec<V3>>) {
     let mut mesh = mesh_data::MeshBuilder::chunked(SURFACE_CHUNK);
     let mut all = Vec::new();
-    for f in 0..map.corners.len() {
+    // (only the faces that may reach the cube: below::faces_within())
+    let faces = map.asked(|| faces_within(&map.search, world, chart, base, reach)).unwrap_or_else(|_| (0..map.corners.len()).collect());
+    for f in faces {
         let Ok(cells) = map.asked(|| world.face_about(chart, f, map.mesh.sides(f), base, reach, map.k as u32)) else { continue };
         for p in &cells {
             let normal = polygon_normal(p);

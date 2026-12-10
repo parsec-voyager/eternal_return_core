@@ -63,6 +63,13 @@ const SIDE_SHARE: f64 = 0.5;
 const CELL_LEAST: f64 = 1.0 / 32.0;
 /// How many cells a face's split looks at, at most (a guard: about the camera a few a level are split)
 const CELLS_MOST: usize = 100_000;
+/// A smooth chart's float cells are split no finer than 2^CELL_BITS across a face: a float's (u, v) tells no finer
+/// apart (its 52 bits less a few for the corner's own size), and a finer split gives the same points again. Where the
+/// float points jump (by an extraordinary vertex, their stand-in's last steps differ from one libm to another), a cell
+/// over the jump stayed as wide at every split, and the split went on depth first, its corners' whole numbers growing
+/// a bit a level, till memory ran out: the smooth Darb torus's face 594 by its vertex in the headset and on CI's Linux,
+/// 10 December 2026 (the headset rebooted; the Mac's floats happened to meet)
+const CELL_BITS: usize = 48;
 
 /// A smooth chart's points in floats, as near its exact ones as floats look (by a border between quads and triangles
 /// to the default depth, not the bulk points' shallow one: the design lies on the exact ones)
@@ -338,8 +345,9 @@ impl World {
             let e2 = (&cell[last].0 - &cell[0].0, &cell[last].1 - &cell[0].1);
             let finer = &m * &kb;
             let k = k as i64;
-            let mut split = across > CELL_SHARE * reach;
-            if !split && (floats.is_some() || (sides != 3 && chart.flat())) && looked < CELLS_MOST {
+            let splits = floats.is_none() || finer.bit_len() <= CELL_BITS;
+            let mut split = splits && across > CELL_SHARE * reach;
+            if splits && !split && (floats.is_some() || (sides != 3 && chart.flat())) && looked < CELLS_MOST {
                 // How far the face is off the cell's flat polygon. A flat chart's quad: its corners' own bend (its two
                 // triangles' fold is off the bilinear cell's middle by a quarter of the gap between its diagonals'
                 // middles). A smooth chart's cell: how far the next lattice's points are off it, at its middle (a
@@ -636,6 +644,26 @@ fn search_frame(chart: &Chart, search: &Search, f: usize, u: f64, v: f64) -> Res
         }
         (Chart::Smooth(_), None) => bad("a smooth chart's search without its polynomials"),
     }
+}
+
+/// The faces whose surface may come within the cube reach map units each way of base (map units from the anchor's
+/// point): those whose ball (Search: each face's control points' hull, or its sampled points and their gaps) comes that
+/// near, in the mesh's own units, give or take a float's rounding of the anchor's point there. Only these are worth a
+/// World::face_about(): the rest give no cells, and on a smooth chart deeper than its floats each one's first cell
+/// asked for exact points, and the supplier for its trees' nodes: some 2,000 faces of the smooth Darb torus once a
+/// dive passed 2^34 cells across a face, a 4.4 s surface build while the drone was held at the last one drawn
+/// (10 December 2026).
+pub fn faces_within(search: &Search, world: &World, chart: &Chart, base: V3, reach: f64) -> Result<Vec<usize>, Stop> {
+    let a = world.anchor_float(chart)?;
+    let to_mesh = 1.0 / (world.rho * int_float(&world.n));
+    let s = [a[0] + base[0] * to_mesh, a[1] + base[1] * to_mesh, a[2] + base[2] * to_mesh];
+    let room = reach * 3f64.sqrt() * to_mesh + 1e-12 * (1.0 + norm(a));
+    Ok((0..search.middle.len())
+        .filter(|&f| {
+            let m = search.middle[f];
+            !(norm([m[0] - s[0], m[1] - s[1], m[2] - s[2]]) - search.radius[f] > room)
+        })
+        .collect())
 }
 
 /// The face nearest q (units from the anchor's point) among them all, in the mesh's own coordinates in floats, and

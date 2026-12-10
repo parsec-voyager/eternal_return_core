@@ -63,7 +63,9 @@ jobs:
 
       - name: Rust tests
         # (every test file run whatever fails: one that fails first on a platform otherwise hides the rest, as the
-        # level's build tests hid cold_chart's behind them for two days)
+        # level's build tests hid cold_chart's behind them for two days. A time limit: a test that hangs fails the step
+        # with its log kept, where a run cancelled by hand lost its log, and it ran on for 40 minutes)
+        timeout-minutes: 45
         run: cargo test --release --no-fail-fast
 
       - name: Python reference tests

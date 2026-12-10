@@ -461,7 +461,8 @@ def test_smooth():
         scheme = lambda found: None if found is None else (floats(found[0]), floats([found[1]])[0])
         chart = _native.SmoothChart(case["order"], case["border"], whole(case["sides"]), bytes(case["regular"]), floats(case["patches"]),
                                     floats(case["side_normal"]), floats(case["side_point"]), whole(case["beyond"]), floats(case["beyond_map"]),
-                                    whole(case["beyond_side"]), scheme(case["quad"]), scheme(case["triangle"]))
+                                    whole(case["beyond_side"]), scheme(case["quad"]), scheme(case["triangle"]),
+                                    vertex_fix=False)  # (the reference's own searches, which the vectors recorded)
         for shape in case["shapes"]:
             chart.add_shape(shape["n"], shape["control"])
         weights = floats(case["weights"])

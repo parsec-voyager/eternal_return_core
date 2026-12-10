@@ -30,10 +30,11 @@ for map in $maps; do
     log=$dir/log.txt
     case $name in
       order) line=$(grep -E "ORDER [0-9]+ frames|ORDER (PASS|FAIL)" $log | tr '\n' ' ');;
-      level) line=$(grep -E "^LEVEL (the surface|[0-9]+ frames|PASS|FAIL)" $log | tr '\n' ' ');;
+      level) line=$(grep -E "^LEVEL (the surface|the floor|[0-9]+ frames|PASS|FAIL)" $log | tr '\n' ' ');;
       hover) line=$(grep -E "HOVER (the frames|[0-9]+ frames|PASS|FAIL)" $log | tr '\n' ' ');;
       loops) events=$(grep -c "XR LOOPS event" $log); jumps=$(grep -c "the picture jumped" $log)
-             line="$events loop/recenter events, $jumps picture jumps outside them";;
+             lone=$(grep -cE "XR LOOPS +jump [0-9]+: lone" $log)
+             line="$events loop/recenter events, $jumps picture jumps outside them, $lone lone (pop-ins?)";;
     esac
     [[ -z $line ]] && line="NO RESULT ($(grep -m1 -E 'SCRIPT ERROR|ERROR' $log | cut -c1-100))"
     say "$map $name: $line"

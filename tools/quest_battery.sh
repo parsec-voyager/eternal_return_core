@@ -40,10 +40,11 @@ for map in $maps; do
     log=$dir/all.txt
     case $name in
       order) line=$(grep -E "ORDER [0-9]+ frames|ORDER (PASS|FAIL)" $log | sed 's/^.*godot *: //' | tr '\n' ' ');;
-      level) line=$(grep -E "LEVEL [0-9]+ frames|LEVEL (PASS|FAIL)" $log | sed 's/^.*godot *: //' | tr '\n' ' ');;
+      level) line=$(grep -E "LEVEL [0-9]+ frames|LEVEL the floor|LEVEL (PASS|FAIL)" $log | sed 's/^.*godot *: //' | tr '\n' ' ');;
       hover) line=$(grep -E "HOVER (the frames|[0-9]+ frames|PASS|FAIL)" $log | sed 's/^.*godot *: //' | tr '\n' ' ');;
       loops) events=$(grep -c "XR LOOPS event" $log); jumps=$(grep -c "the picture jumped" $log)
-             line="$events loop/recenter events, $jumps picture jumps outside them";;
+             lone=$(grep -cE "XR LOOPS +jump [0-9]+: lone" $log)
+             line="$events loop/recenter events, $jumps picture jumps outside them, $lone lone (pop-ins?)";;
     esac
     [[ -z $line ]] && line="NO RESULT (timed out, or the app didn't start: $(grep -m1 -E 'SCRIPT ERROR|ERROR' $log | sed 's/^.*godot *: //' | cut -c1-100))"
     say "$map $name: $line | $(fps $dir)"

@@ -335,8 +335,11 @@ pub struct Smooth {
     /// Where normals are taken near extraordinary corners (none given: wherever they're asked for)
     pub off_corners: Option<OffCorners>,
     /// Whether a nearest point near an extraordinary corner is looked for the robust way (starts a few cells off the
-    /// corner, only steps that bring the surface no further from the target): a host that isn't held to the add-on's
-    /// Python question by question sets it (the Godot host); off, the searches are exactly Python's
+    /// corner, only steps that bring the surface no further from the target, and the point below looking at every face
+    /// round a corner it lands on): both hosts set it (Godot's map, the Python binding Blender's add-on uses). Off, the
+    /// searches are the add-on's Python reference's, question by question, as the parity vectors check them; on, they
+    /// differ from it only by a rounding (the reference's own point near such a corner is only good to some 1e-9) or
+    /// where the reference is wrong (the smooth Darb torus's dive onto a vertex, tests/darb_surface_deep.rs)
     pub vertex_fix: bool,
     trees: RwLock<Trees>,
 }
@@ -2131,9 +2134,9 @@ impl Smooth {
                     let (du, dv) = (-(g22 * c1 - g12 * c2) / det, -(g11 * c2 - g12 * c1) / det);
                     // A step is taken only if it brings the surface no further from the target, halved till it does (where
                     // the derivatives are a stand-in, by an extraordinary vertex, a whole step went far off the surface and
-                    // was kept: the smooth Darb torus's point below 5e5 units for 3, 9 December 2026). A step too small to
-                    // move the parameters ends the search as before, and a rounding's worth further is no further (at the
-                    // answer every step is one, and halving it 40 times was 40 evaluations a search for nothing)
+                    // was kept: the smooth Darb torus's point below 5e5 units for 3, 9 December 2026; checked only from the
+                    // start by the corner, the other starts' runs still ended there). A step too small to move the
+                    // parameters ends the search, and a rounding's worth further is no further
                     let mut moved = None;
                     if self.vertex_fix {
                         let here = dot3(e, e);
