@@ -11,10 +11,14 @@ history has what was done).
 
 ## 1. Land what's in flight
 
-- [ ] The smooth knot from inside (the user's, 8 and 9 December, headset screenshots): the strapwork pattern missing or
-  flickering on the floor, and a giant slab of a frame suspended in the sky (a guess: a giant window's cut edge; a test:
-  Detail 100). Neither reproduced on the Mac or in the headset's battery; the stats line now prints placed / faint /
-  wants to catch it the next time it's seen.
+- [ ] The smooth knot (the user's, 8 to 10 December, headset screenshots): the strapwork pattern missing or flickering
+  on the floor: not reproduced; `tests/surface_under_design.gd --glide` reads the design's share of the view along a
+  glide, and every flight is logged now (`tools/flights.sh`), to be followed again when it's seen. And the giant block
+  hanging in the sky: found (10 December, the user's flight followed again on the Mac to the screenshot's moment):
+  one of the map's biggest beams lying on the floor where the surface rises ahead like a hillside, some 20 km off in
+  drone meters; the fog has taken the far floor's fine design, and the huge dark beam still shows against it. Drawn
+  where it is. The user's to say whether it should look otherwise (far giant pieces taken by the fog sooner than their
+  distance says would not be as it would look in real air).
 - [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in (10 December, the Mac: 2 of 6
   runs, View Reach off; once with 14 to 24 frames a second for 5 s before it): one renderer call blocking, with the
   ticks themselves cheap. Possibly the user's 7 to 11 frames a second in a fast dive in the headset. `dive_cost.gd`
@@ -25,6 +29,12 @@ history has what was done).
   already behind. In the headset the same dive's loops test runs (the battery). Next time it stalls, the log says
   what was drawn; a capture (Metal's, Godot's visual profiler) if that doesn't.
   (8 more runs on 10 December, View Reach on and off in turn too: none stalled; 2 of 18 in all.)
+- [ ] The frames behind a fast dive in the headset (the user's flights of 10 December, from their logs: two to nine
+  levels a second down a smooth map): a level's build takes 1 to 4 s of the headset's CPU (the longest 3.9 s on the
+  smooth Darb torus), four under way at once, so the frames round the drone are those of some levels back. The hitches
+  of those flights are mended (the frames' lead found on the builder's thread, the chart asked ahead of the drone, a
+  far start searched not walked: 27 frames a second and 150 ms frames at a map's top, now 56 and 66); the builds' own
+  time is not. `tests/xr_yoyo.gd` flies it.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
@@ -90,14 +100,24 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   (levels 0.06% apart are told apart to some 600 drone meters there)? If the feet still show: frames drawn from
   their ground up from outside too, which is exact; a floor of one layer (the design painted in the surface's
   shader) is the experiment offered beyond that.
-- [ ] Whole levels of frames at no cost, and a third. Two of the coarsest levels stand all over the shape now
-  (Whole Frame Levels, 7 December; the second outside Most Pieces, or it starved the levels round the drone). In
-  the headset that is free on the strapwork torus (70.8 frames a second in its dive for 71.1) and costs the
-  smooth knot's dive 6 (58.1 for 64.5); a third level holds 72 at a map's start, 45,000 pieces, and isn't tried
-  in a dive outside the budget. To have them for nothing: far pieces drawn much cheaper (a box for a beam, a
-  square post: some 85 triangles a piece now).
-  Measured with tests/xr_whole.gd. The user's aim: "the scaling visuals to look no different than if these crazy
-  geometries existed in real life", without costing significant frames.
+- [ ] Only what's seen drawn (the user's plan, 10 December: "all frames load that are in view in front of the fog,
+  facing me, and I facing them", lower detail as they get further and go into the fog, at 72 frames a second in the
+  headset and 60 at 1080p for the spectator's picture; nothing seen may change, only what couldn't be seen stops being
+  drawn). Waits on the user's go. Where it stands: a level's pieces are in 3 x 3 chunks the view culls whole; a level
+  kept whole stands all over the shape, the far side of the body too, hidden only by depth; pieces a little way off
+  have half their triangles in the headset (Plainer Far Arches); the headset draws 20,000 to 22,700 pieces on the
+  smooth knot and monkey from 15 levels down and up, at 37 to 55 frames a second (the GPU: 31 to 41 ms a frame in the
+  flights' logs), under Detail 70% and Most Pieces 24. In order, each measured in the headset before the next:
+  1. What's behind the body not drawn: the map's own surface as the occluder, on any shape (the biggest saving:
+     about half of every level kept whole).
+  2. The view's culling finer: more chunks a level where that costs fewer draw calls than it saves pieces.
+  3. The farthest pieces as boxes (some 85 triangles a piece now, 12 then), held to the same picture by comparing
+     the two.
+  4. Then Whole Frame Levels past 2 and Detail toward 100% as far as 72 frames a second allows (a third whole level
+     is some 45,000 pieces, and in a dive it takes up Most Pieces: measured with tests/xr_whole.gd).
+  5. Antialiasing in the headset, a setting of its own: none on the 3D view now (each eye is drawn at 2064 x 2208,
+     some 25 pixels a degree; far thin lines stair-step and shimmer, which reads as grain); 2x or 4x, its cost
+     measured.
 - [ ] The headset's display going from 72 to 90 Hz by itself. Seen in tests on 7 December: lying on a table, its
   controllers asleep, the headset raises the rate some 35 seconds after a launch, as it changes how it tracks
   input; the app then runs at exactly 45 frames a second, and asked for 72 again the headset stays at 90. Not
