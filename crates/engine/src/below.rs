@@ -30,6 +30,10 @@ pub const WALK_SHARE: f64 = 0.25;
 pub const GLOBAL_BITS: usize = 40;
 /// Gauss-Newton steps of the search for the face below (surface.Below.nearest_face())
 const SEARCH_STEPS: usize = 4;
+/// Near a corner (vertex_fix), the exact searches from the corner take the place of the walk's answer while they're
+/// at most this many times its distance from the camera (the floats' stand-in by an extraordinary vertex is off by
+/// some 1e-3 of a height)
+const NEAR_CORNER_SLACK: f64 = 1.1;
 /// How many bases' offsets a world keeps before it lets them all go
 const OFFSETS_KEPT: usize = 4096;
 
@@ -860,8 +864,15 @@ pub fn below(
                     star = Some(Looked { square, face: g, base: (gi, gj), d: found.d, base_offset: offset, place: x });
                 }
             }
+            // Taking the place of the walk's own (own), the looks from the corner stand while they're no further than
+            // the floats' stand-in is off (some 1e-3 of a height; a tenth of the distance allowed): further, the exact
+            // search from the corner didn't reach the camera's foot (1e-2 of a face from the corner is some 4e7 cells
+            // at 2^32), and the walk's answer is the surface's (a review, 10 December 2026: 210 of 1242 places 5e-3
+            // from a corner walked to heights of 1e7 to 3e8 for 3)
             if let Some(star) = star
-                && (own || best.as_ref().is_none_or(|b| star.square < b.square))
+                && best.as_ref().is_none_or(|b| {
+                    star.square < b.square || (own && star.square <= b.square * NEAR_CORNER_SLACK * NEAR_CORNER_SLACK)
+                })
             {
                 best = Some(star);
             }

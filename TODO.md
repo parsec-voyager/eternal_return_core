@@ -212,6 +212,9 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 
 ## 10. Housekeeping
 
+- [ ] The point below 5e-3 from a corner on a face's side at depth 40 with vertex_fix (darb_corner_ticks.rs's many places:
+  faces 609, 928, 1508): 2.987 to 2.989 for a camera 3 over the surface, the corner's exact search a point 0.4 % nearer
+  than the walk's (vertex_fix off: 3). Which is the surface's? A brute-force distance over the exact leaves settles it.
 - [ ] The map files' loose ends (spec/maps-and-hosts.md's "Found while writing"): one home for the exporters (the
   core's tools/addon copy has the fractal's, the add-on's doesn't), fields written and never read (`kind`,
   `level_batch`, a scene object's `level`) or read and never written (`earth.scale_by`, a sphere's `resolution`).
