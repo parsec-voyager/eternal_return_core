@@ -493,7 +493,7 @@ impl World {
 
     /// Face f's point (I, J)'s offset from the anchor's point in units (the mesh's times N), each coordinate rounded
     /// once: kept
-    fn offset(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig) -> Result<V3, Stop> {
+    pub fn offset(&self, chart: &Chart, f: usize, i: &IBig, j: &IBig) -> Result<V3, Stop> {
         self.offset_at(chart, f, i, j, &self.n)
     }
 
@@ -752,6 +752,7 @@ pub fn below(
     let n = &world.n;
     let n_float = int_float(n);
     let q = [p[0] / world.rho, p[1] / world.rho, p[2] / world.rho];
+    let from_foot = start.is_some();
     let (mut f, mut ub, mut vb, mut base_offset) = match start {
         Some((f, i, j)) => {
             let offset = world.offset(chart, f, &i, &j)?;
@@ -773,6 +774,8 @@ pub fn below(
             }
         }
     };
+    // (where the walk starts, and whether from the last foot: what the vertex fix's looks round a vertex go by)
+    let first = (f, ub.clone(), vb.clone());
     let mut best: Option<Looked> = None;
     let mut visited = vec![false; mesh.len()];
     for _hop in 0..WALK_HOPS {
@@ -828,11 +831,15 @@ pub fn below(
     //   the walk crosses a side to (a face by a vertex alone is no neighbour): each other face is looked at from the
     //   vertex, and a nearer point of one taken (the smooth Darb torus, 9 December 2026: the dive's foot stuck on a
     //   vertex of face 1648 while the drone was on the surface of face 594 a few cells from it; the height 7 for 0).
-    // - Also for a point only near a corner (within 1e-2 of the face of it), between 2^CORNER_BITS and 2^GLOBAL_BITS
-    //   cells: there a walk not started from the last foot starts from the search of every face, whose floats by a
-    //   vertex of many faces can start it on another face round the vertex, which the walk doesn't leave when that
-    //   face's nearest point is inside it (the camera 3 over face 594, 60 cells from its vertex at 2^39: the walk
-    //   ended on face 1794, 72601 off). The face the point is on is looked at from the vertex too, unless it was.
+    // - Also for a point only near a corner (within 1e-2 of the face of it), past 2^CORNER_BITS cells. The exact search
+    //   goes a leaf at a time: from a base on one face round a vertex it ends short of a foot on another, and the
+    //   walk stays where its face's nearest point is inside the face; from the vertex itself the search's rungs reach
+    //   any distance. So a walk started on another face round the vertex is found again from the vertex: one started
+    //   from the search of every face, whose floats by a vertex of many faces can start it there (the camera 3 over
+    //   face 594, 60 cells from its vertex at 2^39: the walk ended on face 1794, 72601 off), and a flight across a
+    //   vertex, each tick started from the last foot (half a height a tick across face 1363's at 2^45 cells and
+    //   deeper: 3.3 to 8.9 for 3 on the far side, thousands off across face 594's, while this was only up to
+    //   2^GLOBAL_BITS: core 0.25.0). The face the point is on is looked at from the vertex too, unless it was.
     //   Each look is a point of the surface, taken only if it's nearer and measured from near enough to say so
     //   (settled first if it may be).
     if matches!(chart, Chart::Smooth(smooth) if smooth.vertex_fix) {
@@ -883,7 +890,15 @@ pub fn below(
                 && at.base.1.clone() + IBig::from(round_even(at.d[1]) as i64) == cv
                 && (at.d[0] - round_even(at.d[0])).abs() < 1e-6
                 && (at.d[1] - round_even(at.d[1])).abs() < 1e-6;
-            let near_corner = corner && deep && *n < (IBig::ONE << GLOBAL_BITS) && (fu - ru).abs() + (fv - rv).abs() < 1e-2;
+            // (not where the point is the last foot's face's, found from the last foot's base, which isn't a corner's:
+            // the walk went on from a point found right, and the looks are a search of each face round the vertex a
+            // tick; elsewhere the walk may be on another face than the foot: started afresh, or from a vertex, or
+            // across a side, or found again from by a foot far from the last)
+            let n_or_zero = |x: &IBig| *x == IBig::ZERO || x == n;
+            let carried = from_foot
+                && (at.face, &at.base.0, &at.base.1) == (first.0, &first.1, &first.2)
+                && !(n_or_zero(&first.1) && n_or_zero(&first.2));
+            let near_corner = corner && deep && !carried && (fu - ru).abs() + (fv - rv).abs() < 1e-2;
             if on_corner || near_corner {
                 let key: Key = mesh.key(at.face, &cu, &cv, n);
                 let from = at.face;

@@ -372,7 +372,7 @@ impl Mesh {
     }
 
     /// A key's (I, J) in a face it's on
-    pub(crate) fn param_in(&self, key: &Key, m: &IBig, face: usize) -> Option<(IBig, IBig)> {
+    pub fn param_in(&self, key: &Key, m: &IBig, face: usize) -> Option<(IBig, IBig)> {
         self.params(key, m).into_iter().find(|(f, _, _)| *f == face).map(|(_, i, j)| (i, j))
     }
 

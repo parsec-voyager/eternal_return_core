@@ -10,6 +10,7 @@ mod common;
 #[path = "common/sub_map.rs"]
 mod sub_map;
 
+use dashu::base::BitTest;
 use dashu::integer::IBig;
 use eternal_return_engine::below::{World, below};
 
@@ -172,5 +173,97 @@ fn a_fast_pass_into_a_corners_surroundings() {
     for line in &off {
         println!("{line}");
     }
+    assert!(off.is_empty(), "{} ticks off the height 3", off.len());
+}
+
+fn norm(a: [f64; 3]) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+/// The level's point of face g on its diagonal from its corner at the vertex, `away` units from the vertex (the cells
+/// along the diagonal bisected in log2; world: anchored at the vertex)
+fn at_distance(map: &sub_map::SubMap, world: &World, g: usize, n: &IBig, away: f64) -> (IBig, IBig) {
+    let chart = map.chart();
+    let point = |x: f64| -> (IBig, IBig) {
+        let cells = IBig::from(2).pow(x.floor() as usize) * IBig::from((2f64.powf(x - x.floor()) * 1048576.0) as i64) / IBig::from(1048576);
+        (cells.clone(), cells)
+    };
+    let (mut low, mut high) = (0.0f64, (n.bit_len() - 2) as f64);
+    for _ in 0..50 {
+        let mid = 0.5 * (low + high);
+        let (i, j) = point(mid);
+        if norm(map.asked(|| world.offset(&chart, g, &i, &j)).unwrap()) < away {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    point(0.5 * (low + high))
+}
+
+/// A flight across a vertex in units, as a drone flies (a fraction of its height a tick, each below() started from
+/// the last foot, the world anchored under the camera): in along a face's diagonal onto the vertex, out along
+/// another face's, the camera 3 over a point of the level each tick. By a vertex a cell is anything from 1e-30 units
+/// (three faces) to 1e9 (many) deep down, so the same flight is millions of cells a tick or a millionth of one. The
+/// faces flown out on are those with the vertex at their (0, 0): at the other corners a float can't hold a point's
+/// place in the face deep down (1 - 1e-33), and the camera's "3 over it" would be along the wrong normal.
+#[test]
+fn a_flight_across_a_vertex() {
+    let mut map = sub_map::sub_map("darb_torus_smooth");
+    map.smooth.as_mut().unwrap().chart.vertex_fix = true;
+    let chart = map.chart();
+    let (mut off, mut flown, mut worst) = (Vec::new(), 0, 0.0f64);
+    // (a vertex of three faces, one of thirteen, one of four)
+    for face in [1363usize, 594, 1131] {
+        for levels in [24usize, 36, 50, 100, 200] {
+            let n = IBig::from(488) * IBig::from(2).pow(levels);
+            let at_vertex = World::new(n.clone(), map.rho, face, IBig::ZERO, IBig::ZERO);
+            let key = map.mesh.key(face, &IBig::ZERO, &IBig::ZERO, &n);
+            let round: Vec<usize> = (0..map.mesh.len())
+                .filter(|g| *g != face && map.mesh.param_in(&key, &n, *g) == Some((IBig::ZERO, IBig::ZERO)))
+                .take(4)
+                .collect();
+            for &out in &round {
+                for step in [0.3f64, 1.5] {
+                    let count = 16;
+                    let mut path: Vec<(usize, IBig, IBig)> = Vec::new();
+                    for k in (1..=count).rev() {
+                        let (i, j) = at_distance(&map, &at_vertex, face, &n, step * k as f64);
+                        path.push((face, i, j));
+                    }
+                    path.push((face, IBig::ZERO, IBig::ZERO));
+                    for k in 1..=count {
+                        let (i, j) = at_distance(&map, &at_vertex, out, &n, step * k as f64);
+                        path.push((out, i, j));
+                    }
+                    flown += 1;
+                    let mut start: Option<(usize, IBig, IBig)> = None;
+                    for (tick, (g, i, j)) in path.iter().enumerate() {
+                        let world = World::new(n.clone(), map.rho, *g, i.clone(), j.clone());
+                        let (u, v) = (eternal_return_engine::numbers::quotient(i, &n), eternal_return_engine::numbers::quotient(j, &n));
+                        let Ok(normal) = map.asked(|| chart.normal(*g, u, v)) else { continue };
+                        let l = norm(normal);
+                        let camera = [3.0 * normal[0] / l, 3.0 * normal[1] / l, 3.0 * normal[2] / l];
+                        match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, start.clone())) {
+                            Ok(b) => {
+                                let h = b.height.abs() * map.rho;
+                                worst = worst.max((h - 3.0).abs());
+                                if (h - 3.0).abs() > 0.01 {
+                                    off.push(format!("face {face} to {out} depth {levels} step {step} tick {tick}: {h} (face {})", b.face));
+                                }
+                                start = Some((b.face, b.base.0.clone(), b.base.1.clone()));
+                            }
+                            Err(e) => off.push(format!("face {face} to {out} depth {levels} step {step} tick {tick}: {e:?}")),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for line in off.iter().take(30) {
+        println!("{line}");
+    }
+    println!("{flown} flights, the worst {worst:.2e} off the height 3");
+    assert!(flown >= 40, "only {flown} flights");
     assert!(off.is_empty(), "{} ticks off the height 3", off.len());
 }
