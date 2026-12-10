@@ -197,7 +197,7 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     features hold any finite limits, and now fit them with nothing selected too, as fit_scale_range()). Left: those
     two fallbacks, the add-on's held_limits() switched from its loop by 1 to `hold_limits=True` after a core release
     (keeping its own clamps: DEFAULT_MIN_SCALE and DEFAULT_MAX_SCALE, Maintain Ratio's raised min), the maps without
-    a loop, a Camera Tilt change mid-flight, the maps' loops in the frame-change handler in a windowed Blender, and the
+    a loop, the maps' loops in the frame-change handler in a windowed Blender, and the
     user's flight with the sticks (the Earth's tiles and a Mandelbrot floor among them).
   - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
     gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
