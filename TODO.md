@@ -15,6 +15,11 @@ history has what was done).
   flickering on the floor, and a giant slab of a frame suspended in the sky (a guess: a giant window's cut edge; a test:
   Detail 100). Neither reproduced on the Mac or in the headset's battery; the stats line now prints placed / faint /
   wants to catch it the next time it's seen.
+- [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in (10 December, the Mac: 2 of 6
+  runs, View Reach off; once with 14 to 24 frames a second for 5 s before it): one renderer call blocking, with the
+  ticks themselves cheap. Possibly the user's 7 to 11 frames a second in a fast dive in the headset. `dive_cost.gd`
+  now counts pipelines compiled while drawing (a stall of its own on Metal): 0 in two runs, which didn't stall;
+  catch one with the count, then a capture (Metal's or Godot's visual profiler) if it isn't that.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
@@ -94,7 +99,12 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   known to happen on a head, flying by radio: the log now says a change of rate (`xr: the display's refresh rate
   is ... now`), so the next flights' logs tell. If it does: find what holds 72 (the input mode, a hand tracking
   setting), or make 90 reachable.
-- [ ] View Reach on a smooth map: its ticks over 50 ms found and fixed.
+- [ ] View Reach on a smooth map: its slow ticks. Found (10 December, `tests/dive_cost.gd` on `monkey_smooth`, the
+  autopilot's dive, 1280x720 on the M1): with View Reach the frame rate falls to 22 a second and stays (61 to 121
+  without), the GPU drawing the bigger levels; 24 to 67 ticks a dive over 20 ms (worst 46), each a renderer call
+  waiting a frame for the saturated render thread, not the upload's size (126k corners take it 0.8 ms without View
+  Reach; capping uploads at two surfaces a tick changed nothing). So the fix is the GPU's cost: the item above
+  (cheaper far frames).
 - [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
   Sierpinski sphere from 67 to 72 frames a second.
 

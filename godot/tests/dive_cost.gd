@@ -105,7 +105,10 @@ func _process(delta: float) -> void:
 	if flown - printed >= 1.0:
 		printed = flown
 		var n: int = maxi(second["ticks"], 1)
-		print("DIVE t %.0f: %d frames, tick mean %.2f most %.2f ms (%s), %d levels written (%dk tris), %d retries, at most %dk corners left to upload" % [flown, second["ticks"], second["sum"] / n, second["worst"], parts(second["cost"]), second["written"], second["triangles"] / 1000, second["retries"], second["waiting"] / 1000])
+		# (the renderer's pipelines compiled so far: one compiled while drawing is a stall of its own, of tenths of a
+		# second on a Mac's Metal)
+		var pipelines := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)
+		print("DIVE t %.0f: %d frames, tick mean %.2f most %.2f ms (%s), %d levels written (%dk tris), %d retries, at most %dk corners left to upload, %d pipelines compiled while drawing" % [flown, second["ticks"], second["sum"] / n, second["worst"], parts(second["cost"]), second["written"], second["triangles"] / 1000, second["retries"], second["waiting"] / 1000, pipelines])
 		second = {"ticks": 0, "sum": 0.0, "worst": 0.0, "cost": {}, "written": 0, "triangles": 0, "retries": 0, "waiting": 0}
 
 
