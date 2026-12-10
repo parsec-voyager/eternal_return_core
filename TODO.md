@@ -160,15 +160,16 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
   within the core's tolerances; the Godot host's flight front end is its own crate, `eternal_return_flight` (the
   scene's settings made into a flight, scaling configs, the selection's rules, the drone flown by raw axes), and the
   binding has it as `_native.Scene` and `_native.Drone` (test_engine.py's test_drone). Then, each checked first:
-  - [~] b. The shadow run in the add-on: tools/core_shadow_probe.py (a flight_sim probe) flies a `Drone` beside the
-    add-on's own flight, each tick from the add-on's pose at its start (Drone.follow()), by the raw axes it read and a
-    `Scene` of the scene's settings as the exporter writes them (scene_settings(), rig()), the selection measured
-    through Blender (its origin, its mesh's nearest point), the flight sticks at rest but while orbiting (the add-on's
-    physics moves the drone between its ticks). On the features scene all 13 recorded scenarios agree on every tick
-    (10 December: place 2e-6, turn 1e-5 rad, scale and clip 2e-7 at worst): the scale and zoom controls, lens clip
-    (Bounded and not), the loop, orbit (yaw, pitch), auto scale (capped, from the start, Mesh), tidal lock (Mesh too).
-    Left: the maps' measures (a surface map's point below, a sphere's, an endless map's recenter, a fractal's), stop at
-    surface's crossing, wrap, gravity, a scaling config's click, all flown on the test maps.
+  - [~] b. The shadow run in the add-on: tools/core_shadow_probe.py (a flight_sim probe; tools/core_shadow_all.py flies
+    every recorded scenario) flies a `Drone` beside the add-on's own flight, each tick from the add-on's pose at its
+    start (Drone.follow()), by the raw axes it read and a `Scene` of the scene's settings as the exporter writes them,
+    the selection measured as the add-on measures it (an object's origin and mesh, a sphere's or surface map's center
+    and point below, an endless fractal's shapes), the host's own moves given to it as relabels (a map's loops and
+    recenters, an endless anchor's, Keep Drone at Origin's world moves), the flight sticks at rest but while orbiting
+    (the add-on's physics moves the drone between ticks). Agreeing tick by tick (10 December, to float32's rounding):
+    the 13 recorded scenarios, wrap, dives at the flat Darb torus's vertex (loops, recenters, full throttle: stop at
+    surface's crossing), the cube sphere (a loop), the gem galaxy (28 loops, recenters, the world moved). Left: gravity
+    (a pull the physics carries), a scaling config's click on a map that has them, the planet and Earth, Mandelbrot.
   - [ ] c. The switch: the drone, camera and clip written from the `Drone`'s pose; flight.py keeps picking (the click's
     ray), the selection and its configs (Scene.apply_config()), the HUD, the maps' hooks (a loop's anchored.loop(),
     endless recenters, the sphere's follow_base, mandelbrot), recording and the sound. Keep Drone at Origin stays the

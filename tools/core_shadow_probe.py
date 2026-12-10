@@ -173,7 +173,8 @@ def core_tick(m):
     # first: its step measures the map as it is now, after them (auto scale goes by ratios, so the order is the same)
     if STATE.get("loops") and os.environ.get("SHADOW_DEBUG"):
         print(f"SHADOWDEBUG tick {STATE['ticks'] + 1}: loops {STATE['loops']}")
-    for factor, offset in STATE.pop("loops", []):
+    STATE["applied"] = STATE.pop("loops", [])
+    for factor, offset in STATE["applied"]:
         drone.rescale(factor, offset)
     drone.frame(scene, axes, rest, 0.01, Surroundings(m))
     return True
@@ -191,12 +192,18 @@ def end_tick(m):
     core_position, core_turn, _frame, core_scale = STATE["drone"].pose
     core_clip = STATE["drone"].clip
     length = lambda a: math.sqrt(sum(x * x for x in a))
-    place = length([a - b for a, b in zip(core_position, position)]) / (1.0 + length(position))
+    # (to float32's rounding of the lengths the place was worked from: its distance from the origin, and how far this
+    # tick's relabels moved it, a recenter's thousands of units on an endless map)
+    moved = sum(length(offset) for _factor, offset in STATE.get("applied") or [])
+    place = length([a - b for a, b in zip(core_position, position)]) / (1.0 + length(position) + moved)
     turned = angle(multiply(core_turn, STATE["on_drone"]), turn)
     scaled = abs(core_scale / scale - 1.0)
     clipped = max(abs(core_clip[0] / clip[0] - 1.0), abs(core_clip[1] / clip[1] - 1.0))
     STATE["ticks"] += 1
     STATE["worst"] = [max(w, x) for w, x in zip(STATE["worst"], (place, turned, scaled, clipped))]
+    if (place > PLACE or turned > TURN or scaled > SCALE or clipped > CLIP) and os.environ.get("SHADOW_DEBUG"):
+        print(f"SHADOWDEBUG parted tick {STATE['ticks']}: relabels {STATE.get('applied')}, core {core_position} "
+              f"scale {core_scale}, add-on {position} scale {scale}")
     if place > PLACE or turned > TURN or scaled > SCALE or clipped > CLIP:
         STATE["parted"].append(f"tick {STATE['ticks']}: place {place:.2e}, turn {turned:.2e}, scale {scaled:.2e} "
                                f"(core {core_scale:.6g}, add-on {scale:.6g}), clip {clipped:.2e}")
@@ -254,14 +261,14 @@ def setup(m):
         move = (obj.matrix_world.to_3x3() @ endless.along_axes(obj, remainder)) if remainder else (0.0, 0.0, 0.0)
         STATE.setdefault("loops", []).append((f, tuple(o * (1.0 - f) + x for o, x in zip(origin, move))))
         return remainder
-    def recenter_steps(obj, camera_location, real=endless.recenter_steps):
-        steps = real(obj, camera_location)
-        if any(steps):
-            step = float(obj[endless.PROPERTY]["step"])
-            move = obj.matrix_world.to_3x3() @ endless.along_axes(obj, [-s * step for s in steps])
-            STATE.setdefault("loops", []).append((1.0, tuple(move)))
-        return steps
-    endless.scale_anchor, endless.recenter_steps = anchor_scaled, recenter_steps
+    # (the recenters that happen: endless.shift_anchor(), which flight.recenter_endless() follows with the drone's move
+    # back by the steps; endless.recenter_steps() is also only asked, by the harness among others)
+    def anchor_shifted(obj, steps, real=endless.shift_anchor):
+        step = float(obj[endless.PROPERTY]["step"])
+        move = obj.matrix_world.to_3x3() @ endless.along_axes(obj, [-s * step for s in steps])
+        real(obj, steps)
+        STATE.setdefault("loops", []).append((1.0, tuple(move)))
+    endless.scale_anchor, endless.shift_anchor = anchor_scaled, anchor_shifted
 
     # Keep Drone at Origin (flight.move_world_origin()): the world moved by minus the shift world_offset took (after its
     # float32 rounding), the drone with it: a relabel of factor 1
