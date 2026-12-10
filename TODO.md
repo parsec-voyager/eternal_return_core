@@ -22,6 +22,11 @@ history has what was done).
   touched), and a check that the finest level is within a few of the depth after a dive.
 - [~] Two pictures that jump outside a loop or a recenter in the headset's 60 s autopilot dive (`xr_loops`): on
   `darb_torus_smooth_frames` and `monkey_penrose_smooth`.
+  Attributed to the frames' pop-in (not the floor). Replay comparison (9 December night, one recorded `monkey_penrose_smooth`
+  dive replayed twice per setting with `--replay-state`): base 2,2 jumps; both (build 10 + ahead 32 variants) 2,2; margin 6 1,3;
+  lead 2 3,2; fine 64 1,3. The run-to-run spread inside one setting is as wide as the spread between settings, so no
+  frames knob helps measurably: the pop-ins follow when a build finishes, not the margins. Defaults unchanged. A fix needs
+  a different mechanism (a piece drawn when its build lands without a visible jump), and the no-fade rule rules out a fade: ask.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
