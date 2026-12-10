@@ -455,7 +455,18 @@ impl Map {
     /// supplier with what they'll ask for next (Supplier::give_ahead(): the question starts over at each need, and
     /// given one need at a time, a build started over thousands of times), and the question asked again (a flat map's
     /// chart never asks)
-    pub fn asked<T>(&self, mut ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
+    pub fn asked<T>(&self, ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
+        self.asked_by(true, ask)
+    }
+
+    /// asked(), a need at a time (Supplier::give(): no more than what was asked for each time the supplier is
+    /// locked): for a thread that asks ahead of the frame (the chart's warmer), which the frame's own questions then
+    /// wait behind for one node's making at most, where a give ahead held the supplier 20 to 45 ms in the headset
+    pub fn asked_apart<T>(&self, ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
+        self.asked_by(false, ask)
+    }
+
+    fn asked_by<T>(&self, ahead: bool, mut ask: impl FnMut() -> Result<T, Stop>) -> Result<T, Stop> {
         loop {
             match ask() {
                 Err(Stop::Need(need)) => {
@@ -463,7 +474,11 @@ impl Map {
                     let began = std::time::Instant::now();
                     let mut supplier = smooth.supplier.lock().unwrap_or_else(|e| e.into_inner());
                     let locked = began.elapsed().as_secs_f64();
-                    supplier.give_ahead(&smooth.chart, &need)?;
+                    if ahead {
+                        supplier.give_ahead(&smooth.chart, &need)?;
+                    } else {
+                        supplier.give(&smooth.chart, &need)?;
+                    }
                     ASKED.with(|a| {
                         let mut tally = a.get();
                         tally.retries += 1;

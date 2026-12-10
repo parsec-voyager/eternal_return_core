@@ -1756,13 +1756,18 @@ impl Frames {
             } else {
                 [0.0; 3]
             };
-            let led: Option<Below> = match &here.on {
-                Lattice::Surface(s) if ahead.iter().any(|&x| x != 0.0) => {
-                    let chart = s.map.chart();
-                    let start = Some((s.below.face, s.below.base.0.clone(), s.below.base.1.clone()));
-                    let p = [0, 1, 2].map(|i| here.camera[i] + ahead[i]);
-                    s.map.asked(|| below(&s.map.mesh, &chart, &s.map.search, s.world, p, start.clone())).ok()
-                }
+            // The point below there is found on the builder's thread, with the build (Lead): found here, in the frame,
+            // it was a walk over the chart from the last foot to a point as far off as the flight is fast, on faces
+            // the chart hadn't been asked about yet, each node it lacked given and the walk made again: 100 to 460 ms
+            // of a tick on an M1 as a fast climb reached a smooth Darb torus's top, 189 and 501 ms in the headset, the
+            // frame rate 27 to 54 for four seconds each time (the user's flight of 10 December 2026, followed again
+            // from its log). A substitution map's kept levels are told of the need round the foot moved that way
+            // meanwhile (want(): a cut's width)
+            let lead: Option<Lead> = match &here.on {
+                Lattice::Surface(s) if ahead.iter().any(|&x| x != 0.0) => Some(Lead {
+                    p: [0, 1, 2].map(|i| here.camera[i] + ahead[i]),
+                    start: (s.below.face, s.below.base.0.clone(), s.below.base.1.clone()),
+                }),
                 _ => None,
             };
             // A substitution map's level is built round the drone's foot (its cells the tiles' edge at the anchor's
@@ -1773,7 +1778,7 @@ impl Frames {
                     map: s.map.clone(),
                     world: s.world.clone(),
                     round: Round::Foot {
-                        foot: led.as_ref().unwrap_or(s.below).foot.map(|x| x * s.world.rho),
+                        foot: [0, 1, 2].map(|i| s.below.foot[i] * s.world.rho + ahead[i]),
                         cell: sub_pieces::cell_size(
                             rule,
                             s.world.rho,
@@ -1784,14 +1789,14 @@ impl Frames {
                         kept: s.kept.clone(),
                         clock: s.clock,
                     },
+                    lead,
                 },
                 (Lattice::Surface(s), None) => {
-                    let under = led.as_ref().unwrap_or(s.below);
-                    let Some(point) = mesh_pieces::lattice_point(s.mesh, under, here.levels, s.k, asked.level)
+                    let Some(point) = mesh_pieces::lattice_point(s.mesh, s.below, here.levels, s.k, asked.level)
                     else {
                         continue;
                     };
-                    On::Surface { map: s.map.clone(), world: s.world.clone(), round: Round::Point(point) }
+                    On::Surface { map: s.map.clone(), world: s.world.clone(), round: Round::Point(point), lead }
                 }
                 (Lattice::Sphere(s), _) => On::Sphere { frames: s.frames.clone(), rho: s.rho, q: here.camera, h },
             };
@@ -2373,11 +2378,19 @@ enum Round {
     Foot { foot: V3, cell: f64, kept: Arc<Levels>, clock: Instant },
 }
 
+/// Where a worker's build is to be round in place of the drone's own point below: the point below p (map units: where
+/// the drone will be when the build lands, and on along its flight), walked to from start (the drone's foot's face and
+/// base) on the builder's thread
+struct Lead {
+    p: V3,
+    start: (usize, dashu::integer::IBig, dashu::integer::IBig),
+}
+
 /// What a level's build stands on: a surface map (the map, the world asked in, and what it's built round), or a sphere
 /// of either layout (its frames, the map units a unit, the camera (map units) whose point below's nearest lattice point
 /// it's built round, and the drone's height, which the placer's digits are for)
 enum On {
-    Surface { map: Arc<Map>, world: Arc<World>, round: Round },
+    Surface { map: Arc<Map>, world: Arc<World>, round: Round, lead: Option<Lead> },
     Sphere { frames: Arc<FramesMap>, rho: f64, q: V3, h: f64 },
 }
 
@@ -2401,6 +2414,8 @@ struct Made {
     pieces: Pieces,
     corner: Option<(i64, [i64; 4])>,
     key: Option<Vec<String>>,
+    /// The foot a substitution map's level was built round (map units: the lead's point below, where there was one)
+    foot: Option<V3>,
 }
 
 impl LevelJob {
@@ -2409,18 +2424,24 @@ impl LevelJob {
     /// error beginning sub_pieces::NO_CORNERS), a sphere's (its layout's build(), in the thread's world of the job's
     /// text with its placer: round the lattice point nearest the camera's point below)
     fn build(&self, wholes: &mut BTreeMap<i64, Whole>, worlds: &mut SphereWorlds) -> Result<Made, String> {
-        let (map, world, round) = match &self.on {
+        let (map, world, round, lead) = match &self.on {
             On::Sphere { frames, rho, q, h } => {
                 let (world, placer) = worlds.get(&self.text, *rho, *h)?;
                 let (pieces, center) = world.build(placer, frames, *q, self.level, self.radius)?;
-                return Ok(Made { pieces, corner: None, key: Some(key_text(&center)) });
+                return Ok(Made { pieces, corner: None, key: Some(key_text(&center)), foot: None });
             }
-            On::Surface { map, world, round } => (map, world, round),
+            On::Surface { map, world, round, lead } => (map, world, round, lead),
         };
         let frames = map.frames.as_ref().ok_or("a map with no frames")?;
         let chart = map.chart();
+        // The point below where the drone will be (the tick's lead), found here, off the frame; without one (a chart
+        // that leaves the search to the host there), round the drone's own as the job has it
+        let led: Option<Below> = lead.as_ref().and_then(|lead| {
+            map.asked(|| below(&map.mesh, &chart, &map.search, world, lead.p, Some(lead.start.clone()))).ok()
+        });
         match round {
             Round::Foot { foot, cell, kept, clock } => {
+                let foot = &led.as_ref().map_or(*foot, |b| b.foot.map(|x| x * world.rho));
                 let floor = map.rule_floor.as_ref().ok_or("not a substitution map")?;
                 let lattice = floor.lattice.as_ref().ok_or("a substitution map's frames with no lattice")?;
                 let of = map.levels_map(&chart).ok_or("not a substitution map")?;
@@ -2429,13 +2450,15 @@ impl LevelJob {
                     let now = clock.elapsed().as_secs_f64();
                     sub_pieces::build(&of, lattice, kept, &here, &frames.solids, frames.posts, frames.beams, self.level, *foot, self.radius, *cell, now)
                 })
-                .map(|built| Made { pieces: built.pieces, corner: Some(built.corner), key: None })
+                .map(|built| Made { pieces: built.pieces, corner: Some(built.corner), key: None, foot: Some(*foot) })
                 .map_err(|e| match e {
                     Stop::Bad(why) => why,
                     other => format!("{other:?}"),
                 })
             }
             Round::Point(center) => {
+                let led = led.as_ref().and_then(|b| mesh_pieces::lattice_point(&map.mesh, b, self.levels, map.k, self.level));
+                let center = led.as_ref().unwrap_or(center);
                 if mesh_pieces::is_whole(&map.mesh, &center.3, frames.global_points) && !wholes.contains_key(&self.level) {
                     let whole = map
                         .asked(|| map.mesh.whole(&chart, &center.3))
@@ -2458,7 +2481,7 @@ impl LevelJob {
                         wholes.get(&self.level),
                     )
                 })
-                .map(|pieces| Made { pieces, corner: None, key: None })
+                .map(|pieces| Made { pieces, corner: None, key: None, foot: None })
                 .map_err(|e| format!("{e:?}"))
             }
         }
@@ -2541,7 +2564,8 @@ impl LevelBuilder {
                 });
                 let (world, foot, camera) = match &job.on {
                     On::Surface { world, round: Round::Foot { foot, .. }, .. } => {
-                        (Some(world.clone()), Some(*foot), None)
+                        // (the foot it was built round: the lead's, where the build found one)
+                        (Some(world.clone()), Some(built.as_ref().ok().and_then(|(made, _)| made.foot).unwrap_or(*foot)), None)
                     }
                     On::Surface { world, round: Round::Point(_), .. } => (Some(world.clone()), None, None),
                     On::Sphere { q, .. } => (None, None, Some(*q)),
