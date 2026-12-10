@@ -4,13 +4,25 @@ One list for the add-on (`eternal_return`) and the engine and Godot host (`etern
 the top is worked on first. Nothing is parked, only lower down. The order follows what would be noticed most when
 flying, and changes as interests do. Kept current as items move.
 
-Last updated: 2026-12-07.
+Last updated: 2026-12-09.
 
 Marks: `[~]` under way, `[ ]` not started. A finished item is deleted (the user's rule, 6 December 2026: git's
 history has what was done).
 
 ## 1. Land what's in flight
 
+- [~] The floor keeps up with a dive on the smooth and Darb maps (the user's, 9 December; the headset battery,
+  `tools/quest_battery.sh`, found it on `darb_torus_smooth_frames`, and the Mac fails it too): the finest floor level
+  was 3 at depth 6, 5 at depth 12 and 8 at depth 21 (the knot's: depth + 5), the builds 3 to 4 at a time and never
+  caught up, so at depth the floor is its coarse levels or none and the plain surface is at the camera. The fix: the
+  Darb floor builds fast enough, or queued so the finest levels the drone needs come first. The plug: every smooth
+  and Darb map's flight tests on the Mac per change (not only the map being touched), and a check that the finest
+  level is within a few of the depth after a dive.
+- [~] Two pictures that jump outside a loop or a recenter in the headset's 60 s autopilot dive (`xr_loops`): on
+  `darb_torus_smooth_frames` and `monkey_penrose_smooth`.
+- [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
+  (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
+  steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
 - [~] A fast drone no longer flies through what auto scale measures to (the user's, 5 December; the gamepad's 100
   newtons made it reachable): a step carries it at most half the way there (the core's `approach_share()`; an
   ordinary flight the same to the bit), and a surface map's world keeps up with a dive that fast.
@@ -51,9 +63,6 @@ can't drift apart (their math libraries, their builds' timing and the Earth's ti
   pilot's deep dive as well on the same Mac, it followed at 51 to 59). The panel's switches checked
   (`tests/spectator_switch.gd`). Left: the views tuned by the user's eye
   (how far behind, how fast the chase turns); tried in Resolume or VDMX; holding a view from the Quest button.
-- [ ] The Mac's view on a living-room screen over AirPlay to an Apple TV (the Mac takes it as a display): tried
-  once spectator mode runs, its delay noted. HDMI stays the way for anything timed to music; a PS5 can't take a
-  picture from a Mac or a headset.
 - [~] Syphon out to Resolume or VDMX, written in the extension. The spike works (4 December): Godot's own Metal
   texture handed to a Syphon server each frame with no copy through the CPU, 1920x1080, about 0.2 ms of a 10.6 ms
   frame on the M1; a Syphon client received the app's picture, the right way up and colours (`ErSyphon`,

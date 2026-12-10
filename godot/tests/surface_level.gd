@@ -46,7 +46,7 @@ func run() -> void:
 		map.fly(-up * speed * map.height() + ahead * glide * map.height(), 1.0 / 60.0)
 		await get_tree().process_frame
 		if f % 60 == 0:
-			print("LEVEL steady frame ", f, ": ", String(map.stats()).substr(0, 150))
+			print("LEVEL steady frame ", f, ": ", String(map.stats()).substr(0, 700))
 		var drawn: float = map.nearest_drawn()
 		var height: float = map.height()
 		if drawn < 0.0 or height <= 0.0:
@@ -60,6 +60,8 @@ func run() -> void:
 			if f - last_off > 20 or f % 10 == 0:
 				print("LEVEL frame ", f, ": the surface drawn ", drawn, ", the drone's height ", height, " (x", snappedf(ratio, 0.001), "): ", String(map.stats()).substr(0, 120))
 			last_off = f
+	var built: PackedFloat64Array = map.surface_builds()
+	print("LEVEL the surface was built %d times, %.0f ms in all, the longest %.0f ms" % [built[0], built[1], built[2]])
 	print("LEVEL %d frames read, %d off by more than %d%%, the worst x%.3f" % [counted, off, int(OFF * 100.0), worst])
 	print("LEVEL PASS" if off == 0 and counted > 100 else "LEVEL FAIL")
 	print("XR LEVEL DONE")
