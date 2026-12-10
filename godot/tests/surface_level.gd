@@ -57,9 +57,10 @@ func run() -> void:
 			print("LEVEL steady frame ", f, ": ", stats.substr(0, 700))
 			var finest := RegEx.create_from_string("finest Some\\((\\d+)\\)").search(stats)
 			var wants := RegEx.create_from_string("wants fine (\\d+)\\.\\.(\\d+)").search(stats)
-			if f > START and finest != null and wants != null:
+			# A second the floor wants fine levels counts; with none drawn yet (finest None) it's behind, the worst case
+			if f > START and wants != null:
 				seconds += 1
-				if int(finest.get_string(1)) <= int(wants.get_string(2)) - BEHIND:
+				if finest == null or int(finest.get_string(1)) <= int(wants.get_string(2)) - BEHIND:
 					behind += 1
 		if f in [560, 640, 700] and "--shots" in Args.user():
 			await RenderingServer.frame_post_draw
@@ -82,7 +83,8 @@ func run() -> void:
 	print("LEVEL the surface was built %d times, %.0f ms in all, the longest %.0f ms" % [built[0], built[1], built[2]])
 	print("LEVEL %d frames read, %d off by more than %d%%, the worst x%.3f" % [counted, off, int(OFF * 100.0), worst])
 	print("LEVEL the floor keeping up: %d of %d seconds %d or more levels short of the finest it wants" % [behind, seconds, BEHIND])
-	print("LEVEL PASS" if off == 0 and counted > 100 and behind * 4 <= seconds else "LEVEL FAIL")
+	# (No second read at all is a fail, not a pass: the stats line's format changed, or the floor never wanted a level)
+	print("LEVEL PASS" if off == 0 and counted > 100 and seconds > 0 and behind * 4 <= seconds else "LEVEL FAIL")
 	print("XR LEVEL DONE")
 	if Args.user().has("--quit-after") or main.xr == null:
 		get_tree().quit()

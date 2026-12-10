@@ -25,7 +25,13 @@ done
 (( $# )) && shift
 # (open adds to the files it is given: a folder used again kept the last flight's output above this one's)
 rm -f "$out/log.txt" "$out/errors.txt"
-open -g -n -W -a "$app" --stdout "$out/log.txt" --stderr "$out/errors.txt" --args --path "$project" "${own[@]}" -- "$@" --out="$out"
+# Stopped (a `timeout` around this script, Ctrl-C), the flight is stopped too: Godot is LaunchServices' child, not in
+# this script's process group, so a signal to the group reaches only open and this shell, and a test that never quit
+# (a script error, a hang) went on hidden, on the GPU, under every later test's numbers. Found by its --out= (the
+# last of its arguments, this flight's own folder). open runs in the background so the trap runs at once, not after it.
+trap 'pkill -f -- "--out=$out\$"; exit 143' TERM INT HUP
+open -g -n -W -a "$app" --stdout "$out/log.txt" --stderr "$out/errors.txt" --args --path "$project" "${own[@]}" -- "$@" --out="$out" &
+wait $!
 code=$?
 [[ -s $out/errors.txt ]] && cat "$out/errors.txt" >> "$out/log.txt"
 rm -f "$out/errors.txt"
