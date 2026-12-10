@@ -205,9 +205,6 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 
 ## 10. Housekeeping
 
-- [ ] The add-on's tools/checks/below.py can't run: it turns the core off for the Python reference, and the point below
-  (surface.Below.from_core()) now needs the core (since the fallbacks went, 2 December). Retire it or give it a reference
-  of its own; the engine's parity tests (levels.rs, supply.rs) hold the reference meanwhile.
 - [ ] Map format and host interface written up as a spec with vectors.
 - [ ] An aarch64 (Quest) CI job; a 72 to 90 Hz budget as a formal target.
 - [ ] PC VR confirmed.
