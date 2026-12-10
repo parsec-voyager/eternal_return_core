@@ -194,10 +194,10 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     scaling down took Blender's float32 drone to scale 0). Falls back only with Record (inputs) on or a parented
     Drone. The scale's limits without a loop, the core's side: the flight crate's Live::set_hold_limits(), the binding's
     `Scene(..., hold_limits=True)` (the scene's limits held where it doesn't loop, never on a surface map; the core's
-    features hold any finite limits, and now fit them with nothing selected too, as fit_scale_range()). Left: those
-    two fallbacks, the add-on's held_limits() switched from its loop by 1 to `hold_limits=True` after a core release
-    (keeping its own clamps: DEFAULT_MIN_SCALE and DEFAULT_MAX_SCALE, Maintain Ratio's raised min), the maps without
-    a loop, the maps' loops in the frame-change handler in a windowed Blender, and the
+    features hold any finite limits, and now fit them with nothing selected too, as fit_scale_range()). The add-on
+    flies by it since core 0.23.0 (add-on fb68596: its held_limits() keeps its own clamps, the loop by 1 retired).
+    Left: those two fallbacks, the maps without a loop (a map whose host can't loop holds nothing: a review's
+    finding, being fixed), the maps' loops in the frame-change handler in a windowed Blender, and the
     user's flight with the sticks (the Earth's tiles and a Mandelbrot floor among them).
   - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
     gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
