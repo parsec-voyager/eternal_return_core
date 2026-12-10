@@ -5,8 +5,9 @@ extends Node
 ## are kept by map, the app's own among them; a tab's Map Defaults
 ## puts its settings back to the map's own and forgets them; the Scaling tab's options are greyed while their switches
 ## are off, all the way up (an axis under Split Axes under Auto Scale); a setting a map was exported without is there at
-## its default; a map's card in Maps flies it, and Back to Start flies it again. Prints each step and PASS or FAIL, then
-## quits. Headless is fine.
+## its default; a map's card in Maps flies it, and Back to Start flies it again; each tab says where its settings are
+## saved as the map flown has them (the View tab's for every map, its Mandelbrot section's for the map). Prints each
+## step and PASS or FAIL, then quits. Headless is fine.
 
 var main
 var failures := 0
@@ -53,6 +54,17 @@ func page_named(ui, name: String) -> Control:
 		if ui.tab_buttons[k].text == name:
 			return ui.pages[k]
 	return null
+
+
+## A tab's line saying where its settings are saved, and whether its Map Defaults is shown (the line is the page's
+## first child: ui.gd build_page())
+func note_text(ui, tab: String) -> String:
+	return (page_named(ui, tab).get_child(0).get_child(0) as Label).text
+
+
+func note_back_shown(ui, tab: String) -> bool:
+	var line: Control = page_named(ui, tab).get_child(0)
+	return line.get_child_count() > 1 and (line.get_child(1) as Control).visible
 
 
 func row_of(ui, group: String, id: String) -> Control:
@@ -170,6 +182,24 @@ func run() -> void:
 	ui.map_chosen.emit(ui.map_path)
 	await get_tree().create_timer(0.3).timeout
 	check("Back to Start loads the map again", main.map != flown and main.map_path == other)
+
+	# Where each tab's settings are saved, as the map flown has them: the View tab's are yours for every map, but on a
+	# map with a section of its own (the Mandelbrot's: kept for the map), which is told apart
+	check("the View tab on a surface map: saved for every map, no Map Defaults",
+		note_text(ui, "View") == "Saved for every map" and not note_back_shown(ui, "View"))
+	check("the Scaling tab: saved for this map",
+		note_text(ui, "Scaling") == "Saved for this map" and note_back_shown(ui, "Scaling"))
+	var mandelbrot := "res://maps/mandelbrot.mandelbrot.json"
+	if FileAccess.file_exists(mandelbrot):
+		main.load_map(mandelbrot)
+		await get_tree().create_timer(0.5).timeout
+		check("the View tab on the Mandelbrot: its own section for this map (%s)" % note_text(ui, "View"),
+			note_text(ui, "View") == "Mandelbrot saved for this map, the rest for every map" and note_back_shown(ui, "View"))
+		main.load_map(other)
+		await get_tree().create_timer(0.3).timeout
+		check("and back on a surface map: for every map again", note_text(ui, "View") == "Saved for every map")
+	else:
+		check("the Mandelbrot map is there to fly (%s)" % mandelbrot, false)
 
 	# Nothing of this test left in its profile
 	ui.profile = {"settings": {}, "maps": {}, "devices": {}, "app": {}}

@@ -155,9 +155,16 @@ func _ready() -> void:
 	attribution.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	attribution.add_theme_constant_override("outline_size", 3)
 	attribution.add_theme_font_size_override("font_size", 12)
-	attribution.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	# Across the window's bottom, wrapped at its width (many providers, or the tiles' trouble, run past one line), the
+	# lines growing up from the bottom edge and kept at it as they come and go
+	attribution.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	attribution.offset_left = 10.0
+	attribution.offset_right = -10.0
+	attribution.offset_bottom = -8.0
+	attribution.offset_top = -8.0
 	attribution.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	attribution.position += Vector2(10, -8)
+	attribution.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	attribution.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	layer.add_child(attribution)
 	hud = Control.new()
 	hud.set_script(load("res://hud.gd"))
@@ -267,7 +274,8 @@ func load_map(path: String) -> void:
 	# (a new flight: the controllers' switches off, bindings.gd and gamepad.gd)
 	loads += 1
 	# The same map again (the panel's Back to Start) on a node that can start over as it is (the Earth: a new node
-	# asks Google for a new session, the one request it bills, and loads every tile again)
+	# loads every tile again; it stays in the run's session of Google's all the same, the earth crate's loader keeps
+	# the root, so cycling maps back onto the Earth asks for no new one)
 	if map != null and path == map_path and map.has_method("restart") and map.restart():
 		pass
 	else:
@@ -280,9 +288,6 @@ func load_map(path: String) -> void:
 				ClassDB.class_call_static("ErSurfaceMap", "set_frames_grid", int(argument.trim_prefix("--frames-grid=")))
 		map = ClassDB.instantiate("ErScene" if path.ends_with(".scene.json") else "ErEarth" if path.ends_with(".earth.json") else "ErMandelbrot" if path.ends_with(".mandelbrot.json") else "ErSphere" if path.ends_with(".sphere.json") else "ErFractal" if path.ends_with(".fractal.json") else "ErSurfaceMap")
 		map.map_path = path
-		# (a test's arguments for the Earth's node: in the headset they're a file's, not the command line's)
-		if "test_args" in map:
-			map.test_args = Args.user()
 		add_child(map)
 	# The scene's sky as Blender's Solid mode draws it (sky.gdshader), else its background or a plain one
 	var sky: Dictionary = map.sky() if map.has_method("sky") else {}
@@ -580,7 +585,11 @@ func _process(delta: float) -> void:
 		scale_view()
 	camera.view(render_scale)
 	# A map of Google's tiles says whose they are, always (their terms), text shown or not
-	attribution.text = map.attribution() if map.has_method("attribution") else ""
+	var credit: String = map.attribution() if map.has_method("attribution") else ""
+	if credit != attribution.text:
+		attribution.text = credit
+		# (its height fitted to its lines anew: a control grows to fit what it holds and never shrinks back)
+		attribution.offset_top = attribution.offset_bottom
 	if sky_material != null:
 		# (set only when it changes: a sky material's change has its radiance map made again)
 		var angle: float = map.pixel_angle() if map.has_method("pixel_angle") else 0.001

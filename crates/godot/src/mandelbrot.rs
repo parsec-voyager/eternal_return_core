@@ -75,7 +75,7 @@ use godot::classes::camera_3d::KeepAspect;
 use godot::classes::environment::BgMode;
 use godot::classes::sub_viewport::UpdateMode;
 use godot::classes::{
-    ArrayMesh, Camera3D, Environment, INode3D, Image, ImageTexture, MeshInstance3D, Node3D, Os, RenderingServer, Shader,
+    ArrayMesh, Camera3D, Environment, INode3D, Image, ImageTexture, MeshInstance3D, Node3D, RenderingServer, Shader,
     ShaderMaterial, SubViewport, XrServer,
 };
 use godot::prelude::*;
@@ -1035,14 +1035,14 @@ impl ErMandelbrot {
         if let Some(color) = data.get("fog_color").and_then(|c| Some([c.get(0)?.as_f64()?, c.get(1)?.as_f64()?, c.get(2)?.as_f64()?])) {
             self.fog_color = color;
         }
-        // A test's --over=<re>,<im> (decimals): the drone held over that c however it flies, so a dive stays on it
-        for argument in Os::singleton().get_cmdline_user_args().as_slice() {
-            if let Some((re, im)) = argument.to_string().strip_prefix("--over=").and_then(|pair| pair.split_once(',').map(|(a, b)| (a.to_string(), b.to_string()))) {
+        // A test's --over=<re>,<im> (decimals): the drone held over that c however it flies, so a dive stays on it. The
+        // run's arguments as main.gd has them (args.gd: in the headset they're a file's, not the command line's)
+        for argument in crate::user_args() {
+            if let Some((re, im)) = argument.strip_prefix("--over=").and_then(|pair| pair.split_once(',')) {
                 let bits = 4 * re.len().max(im.len()) as i64 + 512;
-                self.over = Some(Fixed { re: decimal(&re, bits)?, im: decimal(&im, bits)?, bits });
+                self.over = Some(Fixed { re: decimal(re, bits)?, im: decimal(im, bits)?, bits });
             }
             // A test's --resolution=<share> (as set, not adjusted) and --skip-ahead=<0 or 1>
-            let argument = argument.to_string();
             if let Some(share) = argument.strip_prefix("--resolution=").and_then(|x| x.parse::<f64>().ok()) {
                 (self.resolution, self.auto_resolution) = (share, false);
             }

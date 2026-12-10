@@ -98,6 +98,10 @@ var widgets: Array[Dictionary] = []
 var by_input: Array = []
 ## The settings groups a kind of map has of its own (its node's; a section "only" for one shows on such a map)
 const OWN_GROUPS := ["earth", "mandelbrot"]
+## Each tab's line saying where its settings are saved, told again as the map changes (scope_note()): {label, back
+## (its Map Defaults, or null), scopes (those of its sections every map shows), own ([group, section name, saved for
+## the map] of each section of a map's own)}
+var notes: Array[Dictionary] = []
 ## Each setting's layout item ("group.id"), for where it's saved, and the switch it's under ("group.id" -> "group.id")
 var items := {}
 var unders := {}
@@ -358,6 +362,38 @@ func change(group: String, id: String, value: Variant) -> void:
 	refresh()
 
 
+## A tab's line saying where its settings are saved, for the map flown (settings: its groups now): a section of a
+## map's own counts only where it's shown, so the View tab says "for every map" over the Air, Performance, Headset and
+## Spectators it shows elsewhere, and on the Earth that its Earth section is kept for the map
+func scope_note(note: Dictionary, settings: Dictionary) -> void:
+	var scopes: Dictionary = note["scopes"].duplicate()
+	var mapped: Array[String] = []
+	for o in note["own"]:
+		if settings.has(o[0]):
+			scopes["map" if o[2] else "user"] = true
+			if o[2]:
+				mapped.append(o[1])
+	var where: Label = note["label"]
+	# (a tab of the panel's own buttons, no settings, saves nothing)
+	where.get_parent().visible = not scopes.is_empty() and scopes.keys() != [""]
+	if note["scopes"].has("map") or (not mapped.is_empty() and not note["scopes"].has("user")):
+		where.text = "Saved for this map"
+		where.tooltip_text = "Your changes here are kept for the map you're flying, over its own settings"
+	elif not mapped.is_empty():
+		where.text = "%s saved for this map, the rest for every map" % " and ".join(mapped)
+		where.tooltip_text = ("Your changes to the %s settings are kept for the map you're flying, over its own; the "
+			+ "rest are kept, and used on every map") % " and ".join(mapped)
+	elif scopes.has("device"):
+		where.text = "Axes saved for this controller, the rest for every map"
+		where.tooltip_text = ("A controller's axes, inverts, deadzones and centered switches are kept for it, and used "
+			+ "whenever it's connected; the flight mode and rates are yours on every map")
+	else:
+		where.text = "Saved for every map"
+		where.tooltip_text = "Your changes here are kept, and used on every map"
+	if note["back"] != null:
+		note["back"].visible = scopes.has("map")
+
+
 ## A tab's settings saved for this map put back to the map's own (as it was exported), and forgotten
 func map_defaults(page: Control) -> void:
 	if map == null:
@@ -444,6 +480,8 @@ func refresh() -> void:
 		# (and one "only" for all but some ways of flying, "!gamepad,quest": hidden while one of those flies)
 		var only: String = pair[1]
 		pair[0].visible = settings.has(only) if OWN_GROUPS.has(only) else (not flying in only.substr(1).split(",") if only.begins_with("!") else only == flying)
+	for note in notes:
+		scope_note(note, settings)
 	for path in map_cards:
 		(map_cards[path] as Button).set_pressed_no_signal(path == map_path)
 	if device_label != null:
@@ -957,36 +995,36 @@ func build() -> void:
 func build_page(tab: Dictionary, accent: Color) -> Control:
 	var page := VBoxContainer.new()
 	page.add_theme_constant_override("separation", 14)
-	# Where its settings are saved: for this map (with the way back to the map's own), or for every map
+	# Where its settings are saved: for this map (with the way back to the map's own), or for every map. A section of
+	# a map's own (the Earth's, the Mandelbrot's) counts only on such a map (scope_note(), as refresh() shows it)
 	var scopes := {}
+	var own: Array = []
 	for section in tab.get("sections", []):
+		var only := String(section.get("only", ""))
+		var mapped := false
 		for item in section.get("items", []):
-			scopes[item.get("scope", "")] = true
+			if OWN_GROUPS.has(only):
+				mapped = mapped or item.get("scope", "") == "map"
+			else:
+				scopes[item.get("scope", "")] = true
+		if OWN_GROUPS.has(only):
+			own.append([only, String(section["name"]), mapped])
 	var note := HBoxContainer.new()
 	page.add_child(note)
-	# (A tab of the panel's own buttons, no settings, saves nothing)
-	note.visible = not scopes.is_empty() and scopes.keys() != [""]
 	var where := Label.new()
-	if scopes.has("map"):
-		where.text = "Saved for this map"
-		where.tooltip_text = "Your changes here are kept for the map you're flying, over its own settings"
-	elif scopes.has("device"):
-		where.text = "Axes saved for this controller, the rest for every map"
-		where.tooltip_text = ("A controller's axes, inverts, deadzones and centered switches are kept for it, and used "
-			+ "whenever it's connected; the flight mode and rates are yours on every map")
-	else:
-		where.text = "Saved for every map"
-		where.tooltip_text = "Your changes here are kept, and used on every map"
 	where.mouse_filter = Control.MOUSE_FILTER_PASS
 	where.add_theme_color_override("font_color", DIM)
 	where.add_theme_font_size_override("font_size", 12)
 	where.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	note.add_child(where)
-	if scopes.has("map"):
-		var back := pill("Map Defaults", accent)
+	var back: Button = null
+	if scopes.has("map") or own.any(func(o: Array) -> bool: return o[2]):
+		back = pill("Map Defaults", accent)
 		back.tooltip_text = "Put this tab's settings back to the map's own, as it was made, and forget your changes to them here"
 		back.pressed.connect(func() -> void: map_defaults(page))
 		note.add_child(back)
+	notes.append({"label": where, "back": back, "scopes": scopes, "own": own})
+	scope_note(notes[-1], {})
 	for section in tab.get("sections", []):
 		# A section for the headset only (the Quest controllers'): not on the screen
 		var only := String(section.get("only", ""))

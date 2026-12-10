@@ -4,7 +4,9 @@
 //! tileset is in: the view that needs a tileset needs its root's tile, to draw or to stand in for what's under it
 //! (Google's finest tiles are each a tileset of their own).
 //!
-//! Google: requests carry the key, which is never in a URL that's kept or in an error's text.
+//! Google: requests carry the key, which is never in a URL that's kept or in an error's text. The root's request
+//! starts a session, the one request Google bills: a web tileset's root is kept for the run (KEPT_ROOTS), so the
+//! tiles flown again after another map are in the session they began.
 
 use crate::content::{Content, decode_content};
 use crate::geo::M4;
@@ -13,7 +15,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A request's timeout (s)
 const TIMEOUT: u64 = 20;
@@ -21,6 +23,21 @@ const TIMEOUT: u64 = 20;
 /// once took 1 to 5 s for their first requests, the root's tilesets among them
 const RAMP_FIRST: usize = 4;
 const RAMP_STEP: f64 = 0.05;
+
+/// A web tileset's root as first fetched this run, by its URL and the key it went with, and when. Its links carry the
+/// session its request started (Google's: the one request Google bills, whose session the tiles under it are asked
+/// for in), so a loader made again for the same tiles (a map of them flown again after another: the host's node for
+/// it is a new one, its tileset and loader too) starts from it, in that session, rather than asking for the root
+/// again. Forgotten when the session runs out (forget_session()), so the next one is asked for. Not a file's: a
+/// synthetic tileset is written again for each map's place.
+static KEPT_ROOTS: Mutex<Vec<KeptRoot>> = Mutex::new(Vec::new());
+
+struct KeptRoot {
+    url: String,
+    key: Option<String>,
+    data: Vec<u8>,
+    at: Instant,
+}
 
 /// Whose a job is: the tree's generation, the node, and the node's row's epoch when it was asked for
 pub type Key = (u64, usize, u32);
@@ -32,6 +49,8 @@ pub struct Job {
     pub transform: Option<M4>,
     pub add: bool,
     pub error: f64,
+    /// The tree's root's tileset (a web one's kept for the run: KEPT_ROOTS)
+    pub root: bool,
     /// The tileset whose root's tile this is
     records: Option<Records>,
 }
@@ -134,6 +153,24 @@ impl Shared {
         }
         Err(last)
     }
+
+    /// The tree's root's tileset: as kept this run for its URL and this key, else fetched (and kept, if it's a web
+    /// one: KEPT_ROOTS)
+    fn root(&self, url: &str) -> Result<Vec<u8>, Failed> {
+        let mut kept = KEPT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(root) = kept.iter().find(|r| r.url == url && r.key == self.key) {
+            return Ok(root.data.clone());
+        }
+        // (not held while it's fetched: another loader's root, or this one's again, waits on no one's request)
+        drop(kept);
+        let data = self.get(url)?;
+        if is_web(url) {
+            kept = KEPT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+            kept.retain(|r| !(r.url == url && r.key == self.key));
+            kept.push(KeptRoot { url: url.to_string(), key: self.key.clone(), data: data.clone(), at: Instant::now() });
+        }
+        Ok(data)
+    }
 }
 
 /// A web API's error response's message (Google's JSON, sometimes in a list), else its first bytes
@@ -164,7 +201,8 @@ fn fetch(shared: Arc<Shared>, i: usize) {
                 queues = shared.jobs_ready.wait(queues).unwrap_or_else(|e| e.into_inner());
             }
         };
-        match shared.get(&job.url) {
+        let fetched = if job.root { shared.root(&job.url) } else { shared.get(&job.url) };
+        match fetched {
             Ok(data) => {
                 let mut queues = shared.queues.lock().unwrap_or_else(|e| e.into_inner());
                 // Tilesets first: what's under them isn't known, nor asked for, till they're in
@@ -220,6 +258,7 @@ fn decode(shared: Arc<Shared>) {
                         transform: records.transforms[0],
                         add: false,
                         error: 0.0,
+                        root: false,
                         records: Some(records),
                     };
                     let mut queues = shared.queues.lock().unwrap_or_else(|e| e.into_inner());
@@ -283,10 +322,25 @@ impl Loader {
         Loader { shared, threads }
     }
 
-    pub fn submit(&self, key: Key, url: String, kind: u8, transform: Option<M4>, add: bool, error: f64) {
+    /// A node's tileset or tile asked for; root: the tree's root's tileset (a web one's kept for the run, and taken
+    /// from there if it's been fetched: KEPT_ROOTS)
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit(&self, key: Key, url: String, kind: u8, transform: Option<M4>, add: bool, error: f64, root: bool) {
         let mut queues = self.shared.queues.lock().unwrap_or_else(|e| e.into_inner());
-        queues.jobs.push_back(Job { key, url, kind, transform, add, error, records: None });
+        queues.jobs.push_back(Job { key, url, kind, transform, add, error, root, records: None });
         self.shared.jobs_ready.notify_one();
+    }
+
+    /// How long ago (s) the root kept for url and this loader's key was fetched, if one is: its session's age
+    pub fn session_age(&self, url: &str) -> Option<f64> {
+        let kept = KEPT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        kept.iter().find(|r| r.url == url && r.key == self.shared.key).map(|r| r.at.elapsed().as_secs_f64())
+    }
+
+    /// The root kept for url and this loader's key forgotten (its session ran out): the next is asked for afresh
+    pub fn forget_session(&self, url: &str) {
+        let mut kept = KEPT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|r| !(r.url == url && r.key == self.shared.key));
     }
 
     /// The next result, if one's in

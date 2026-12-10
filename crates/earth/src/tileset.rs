@@ -19,7 +19,8 @@
 //! say.
 //!
 //! Google: the root's request starts a session, whose id its children's links carry; it's the only request Google
-//! bills, made once per tileset per run, or again if the session expires.
+//! bills, made once a run (the loader keeps the root: a tileset made again, for the map flown again after another,
+//! starts in the same session), or again if the session expires.
 //!
 //! All of it on the frame's thread but the loading: a selection walks a thousand or two of the tree's nodes, well
 //! under a millisecond here.
@@ -360,7 +361,8 @@ impl Tileset {
         self.around = None;
         self.ground_tile = None;
         self.failures_in_a_row = 0;
-        self.session_started = self.now();
+        // (the session's start: the kept root's, if the loader has one, so its expiry is told by its true age)
+        self.session_started = self.now() - self.loader.session_age(&self.root_url).unwrap_or(0.0);
         // The root: a link to the root's tileset, a block of its own
         let root = self.allocate(1);
         let node = &mut self.nodes[root];
@@ -614,7 +616,8 @@ impl Tileset {
             }
         }
         if self.google && self.failures_in_a_row >= SESSION_FAILURES && self.now() - self.session_started > SESSION_MIN {
-            // Google's session has expired: a new one, from the root
+            // Google's session has expired: a new one, from the root (asked for again, not the one kept for the run)
+            self.loader.forget_session(&self.root_url);
             self.drop_all();
             self.reset();
         }
@@ -661,7 +664,9 @@ impl Tileset {
                 self.in_flight += 1;
                 // A tileset is two requests: its own and its root's tile's
                 self.allowance -= if kind == JSON { 2.0 } else { 1.0 };
-                self.loader.submit((self.generation, index, epoch), url, kind, self.transforms.get(&index).copied(), add, error);
+                // (row 0 is the root's link, reset()'s: its tileset is the one a session starts with)
+                let (root, transform) = (index == 0, self.transforms.get(&index).copied());
+                self.loader.submit((self.generation, index, epoch), url, kind, transform, add, error, root);
             }
         }
         wanted.len()

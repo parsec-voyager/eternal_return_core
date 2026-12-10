@@ -4,8 +4,9 @@ extends Node
 ## starts, a plain around it (eternal_return_earth::synthetic). The drone put 2 km over the plain: the view settles,
 ## the ground is 2 km away; a coarser Tile Error set in the panel shows fewer tiles, and the finer one more
 ## again; then a dive at full throttle into the ground: the floor holds the drone off it (never under, never nearer
-## than most of the floor). Prints each step and EARTH PASS or FAIL, then quits. Windowed (a headless run draws no view
-## to select tiles for).
+## than most of the floor); then the next map flown and the Earth again: a new node, its tiles streamed again (over
+## the web they'd be in the run's first session: the earth crate's tests/stream.rs a_session_a_run). Prints each step
+## and EARTH PASS or FAIL, then quits. Windowed (a headless run draws no view to select tiles for).
 
 var main
 var failures := 0
@@ -89,5 +90,26 @@ func run() -> void:
 	check("the drone never went under the ground", least > 0.0, "nearest %.3f m" % least)
 	check("it came down to the floor", final_distance < 30.0 * clip, "%.3f m from the ground, clip start %.3f" % [final_distance, clip])
 	check("and no nearer than the clip start", least > clip, "nearest %.3f m, clip start %.3f" % [least, clip])
+	# Maps cycled on (N) and back onto the Earth (its card in the Maps tab): a new node, which takes the run's
+	# --tiles= as the first did (args.gd's, as the headset's file gives them) and streams its tiles again
+	main.camera.sticks = []
+	main.camera.drone = false
+	var earth: String = main.map_path
+	var first_node: int = map.get_instance_id()
+	var next: String = main.maps[(main.maps.find(earth) + 1) % main.maps.size()]
+	main.load_map(next)
+	await wait(1.0)
+	check("another map flown", main.map_path == next and not main.map.has_method("look_from"), next)
+	main.load_map(earth)
+	await wait(1.0)
+	map = main.map
+	check("back on the Earth, a new node", map.has_method("look_from") and map.get_instance_id() != first_node,
+		main.map_path)
+	map.look_from(latitude + 0.3, longitude, 2500.0, 180.0, -30.0)
+	check("its view settles", await settle(20.0), String(map.stats()))
+	check("over the made-up tiles again", String(map.attribution()).begins_with("3D Tiles"), String(map.attribution()))
+	check("its tiles shown", shown() > 4, "%d" % shown())
+	ground = map.ground_distance()
+	check("the ground 2 km under the drone again", absf(ground - 2000.0) < 40.0, "%.1f m" % ground)
 	print("EARTH PASS" if failures == 0 else "EARTH FAIL (%d)" % failures)
 	get_tree().quit(0 if failures == 0 else 1)

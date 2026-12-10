@@ -1,10 +1,17 @@
 //! A synthetic tileset streamed from a folder: selected for a view until it's complete, its ground measured, the
-//! valley level followed and the floor kept.
+//! valley level followed and the floor kept. And served over the web as Google's are, its root starting a session:
+//! asked for once a run, however many times a map of it is flown.
 
 use eternal_return_earth::flight::{Ground, Settings};
 use eternal_return_earth::geo::{V3, across, add, ecef, length, sub, times, up_and_height};
+use eternal_return_earth::loader::Loader;
 use eternal_return_earth::synthetic::{height, write};
 use eternal_return_earth::tileset::{Limits, Tileset, View};
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const FOCUS: (f64, f64) = (46.5, 10.0);
@@ -88,5 +95,114 @@ fn streamed_and_measured() {
         "the valley level {base} m, the ground below at {below}");
     assert!(ground.base_height(slope) > 500.0);
     assert_eq!(tiles.attribution(), "Synthetic; Test");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// What the test's server was asked for: each file's requests, and the sessions the tiles' requests carried
+#[derive(Default)]
+struct Asked {
+    files: BTreeMap<String, usize>,
+    sessions: BTreeMap<String, usize>,
+}
+
+/// A folder served over HTTP on this machine as Google's tiles are: each request for its root (tileset.json) starts a
+/// session, whose id (its count) the root's links carry, and the links under them after them. The port, and what was
+/// asked for.
+fn serve(folder: PathBuf) -> (u16, Arc<Mutex<Asked>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(Asked::default()));
+    let kept = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (folder, asked) = (folder.clone(), kept.clone());
+            std::thread::spawn(move || answer(stream, &folder, &asked));
+        }
+    });
+    (port, asked)
+}
+
+/// A connection's requests answered, one after another (kept alive, as the loader's are)
+fn answer(mut stream: TcpStream, folder: &Path, asked: &Mutex<Asked>) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return;
+        }
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).unwrap_or(0) == 0 {
+                return;
+            }
+            if header.trim().is_empty() {
+                break;
+            }
+        }
+        let target = line.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/').to_string();
+        let (file, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+        let mut body = std::fs::read(folder.join(file)).ok();
+        {
+            let mut asked = asked.lock().unwrap();
+            *asked.files.entry(file.to_string()).or_default() += 1;
+            if file == "tileset.json" {
+                // A new session, carried by the root's links (the root's tile's and its children's)
+                let session = asked.files["tileset.json"];
+                body = body.map(|b| {
+                    let text = String::from_utf8(b).unwrap();
+                    let text = text.replace(".glb\"", &format!(".glb?session={session}\""));
+                    text.replace(".json\"", &format!(".json?session={session}\"")).into_bytes()
+                });
+            } else {
+                let session = query.split('&').find_map(|p| p.strip_prefix("session=")).unwrap_or("none");
+                *asked.sessions.entry(session.to_string()).or_default() += 1;
+            }
+        }
+        let (status, body) = match body {
+            Some(body) => ("200 OK", body),
+            None => ("404 Not Found", Vec::new()),
+        };
+        let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n", body.len());
+        if stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&body)).is_err() {
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_session_a_run() {
+    let folder = std::env::temp_dir().join(format!("eternal_return_earth_session_{}", std::process::id()));
+    write(&folder, FOCUS, 2.0, 7).unwrap();
+    let (port, asked) = serve(folder.clone());
+    let root = format!("http://127.0.0.1:{port}/tileset.json");
+    let limits = Limits { workers: 4, decoders: 2, in_flight: 8, memory: 100_000_000 };
+    let high = ecef(FOCUS.0.to_radians(), FOCUS.1.to_radians(), 300_000.0);
+    let down = times(up_and_height(high).0, -1.0);
+    // The map flown, then another and this one again: its tiles made anew (a new node's), the root not asked for again
+    let mut first = Tileset::new(&root, None, limits);
+    settle(&mut first, &view(high, down, 16.0), 0.0);
+    let shown = first.latest().unwrap().draw.len();
+    drop(first);
+    let tiles_once: usize = asked.lock().unwrap().sessions.values().sum();
+    let mut again = Tileset::new(&root, None, limits);
+    settle(&mut again, &view(high, down, 16.0), 0.0);
+    assert_eq!(again.latest().unwrap().draw.len(), shown, "flown again, a different view: {}", again.info());
+    drop(again);
+    {
+        let asked = asked.lock().unwrap();
+        let roots = asked.files.get("tileset.json");
+        assert_eq!(roots, Some(&1), "the root asked for again (a new session): {:?}", asked.files);
+        let tiles: usize = asked.sessions.values().sum();
+        assert!(tiles > tiles_once && tiles_once > 0, "the tiles not loaded again: {tiles_once}, then {tiles} in all");
+        assert_eq!(asked.sessions.keys().collect::<Vec<_>>(), ["1"], "the tiles asked for outside the first session");
+    }
+    // The session run out (as a tileset tells it: its tiles refused for a while): forgotten, and the next tileset
+    // starts a new one
+    Loader::new(None, 0, 0).forget_session(&root);
+    let mut renewed = Tileset::new(&root, None, limits);
+    settle(&mut renewed, &view(high, down, 16.0), 0.0);
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.files.get("tileset.json"), Some(&2), "no new session once forgotten: {:?}", asked.files);
+    assert!(asked.sessions.get("2").is_some_and(|n| *n > 0), "the tiles not in the new session: {:?}", asked.sessions);
     std::fs::remove_dir_all(&folder).ok();
 }

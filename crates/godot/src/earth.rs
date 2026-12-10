@@ -118,11 +118,9 @@ pub struct ErEarth {
     /// The exported map (its .earth.json)
     #[export]
     map_path: GString,
-    /// A test's arguments (the run's own, as main.gd has them: in the headset they come from a file, which the
-    /// command line here doesn't have): "--tiles=<source>" in place of the map's tiles; "--air-in-tick", the air set
-    /// in the map's tick alone, as it was (tests/xr_air.gd shows what it did)
-    #[export]
-    test_args: PackedStringArray,
+    /// A test's "--air-in-tick" (the run's arguments, crate::user_args()): the air set in the map's tick alone, as it
+    /// was (tests/xr_air.gd shows what it did)
+    air_in_tick: bool,
     /// The air's numbers as last given to the shaders (er_air: the eyes' height and distance from the center at the
     /// scale drawn, the far end's error): a test's (a running game can't read a shader's globals back)
     air_set: Vector4,
@@ -250,7 +248,7 @@ impl INode3D for ErEarth {
     fn init(base: Base<Node3D>) -> Self {
         ErEarth {
             map_path: GString::new(),
-            test_args: PackedStringArray::new(),
+            air_in_tick: false,
             air_set: Vector4::ZERO,
             air_up: Vector3::ZERO,
             air_at: Vector3::ZERO,
@@ -391,9 +389,12 @@ impl ErEarth {
             source = ProjectSettings::singleton().globalize_path(&source).to_string();
         }
         // A test's --tiles=<source> in place of the map's; "synthetic": a small made-up tileset about where the drone
-        // starts, written into the user's folder (eternal_return_earth::synthetic: no network, no Google)
-        for argument in Os::singleton().get_cmdline_user_args().as_slice().iter().chain(self.test_args.as_slice()) {
-            if let Some(other) = argument.to_string().strip_prefix("--tiles=") {
+        // starts, written into the user's folder (eternal_return_earth::synthetic: no network, no Google). The run's
+        // arguments as main.gd has them (args.gd: in the headset they're a file's, which the command line doesn't have)
+        let arguments = crate::user_args();
+        self.air_in_tick = arguments.iter().any(|a| a == "--air-in-tick");
+        for argument in &arguments {
+            if let Some(other) = argument.strip_prefix("--tiles=") {
                 source = other.to_string();
             }
         }
@@ -1015,7 +1016,7 @@ impl ErEarth {
         // the same; with the drone's size changing (a fast flight under auto scale: some percent a frame) the sky's
         // planet was that much bigger or smaller than the tiles' globe and a share of the head's offset beside it
         // (the user's blue orb beside the Earth, 6 December 2026: a disc 8% wider, 15% of its radius off)
-        if !self.test_args.as_slice().iter().any(|a| a.to_string() == "--air-in-tick") {
+        if !self.air_in_tick {
             self.set_air();
         }
     }
@@ -1175,8 +1176,8 @@ impl ErEarth {
     }
 
     /// The map flown again from its start, as it was loaded (the panel's Back to Start), on the tiles it has: a new
-    /// node's tileset is a new session of Google's, the one request it bills, and every tile loaded again. Whether
-    /// it could (its file read again).
+    /// node's tileset loads every tile again (in the run's session of Google's all the same: the loader keeps the
+    /// root, the one request Google bills). Whether it could (its file read again).
     #[func]
     fn restart(&mut self) -> bool {
         if self.tiles.is_none() {
