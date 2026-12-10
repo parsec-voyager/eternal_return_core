@@ -155,21 +155,26 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 
 - [ ] Blender's tick as one call into the engine (the scheduler and worker threads in Rust).
 - [~] The add-on's flight features as a thin caller over the core (R6's Blender half: flight.py's FlightFeatures, 2,000
-  lines that read and write the drone directly, becomes a caller of the core's features.rs, as Godot's drone.rs is).
-  The binding is in (10 December): `_native.Features` (frame(), shown(), rescale(), hold(), the clip planes, the
-  readouts), the settings and controls as dicts, the selection through a Python object's measure() / crossing() /
-  floor(); it flies the ten recorded add-on flights (vectors/features) within the core's own tolerances
-  (test_engine.py). Then, each checked before the next:
-  - [ ] b. A shadow run in the add-on: the tick asks the core too, with the scene's settings, the converted controls and
-    a Blender Surroundings (the selected object's origin and nearest point: get_selected_object_diff_vector()'s BVH,
-    surface maps' point below, the stop-at-surface crossing), and logs where the two poses part; flown by
-    tools/flight_sim.py plans over the test maps (plain objects, a loop, a surface map, a sphere) till they agree.
-  - [ ] c. The switch: the core's pose written to the drone, camera and clip; flight.py keeps picking (the click's ray),
-    the selection and its configs, the HUD, the maps' hooks (a loop's anchored.loop(), endless recenters, the sphere's
-    follow_base, mandelbrot), recording and the sound. Keep Drone at Origin stays the host's (the core's pose is f64;
-    Blender draws in float32, so the world is still moved round a drone kept near the origin).
-  - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(), gravity_pull(),
-    stop_at_surface(), the odometer), and the add-on's features vectors recorded by the core's side from then on.
+  lines that read and write the drone directly, becomes a caller of the same flight Godot's host flies). In so far
+  (10 December): `_native.Features` (the core's features.rs) flies the 13 recorded add-on flights (vectors/features)
+  within the core's tolerances; the Godot host's flight front end is its own crate, `eternal_return_flight` (the
+  scene's settings made into a flight, scaling configs, the selection's rules, the drone flown by raw axes), and the
+  binding has it as `_native.Scene` and `_native.Drone` (test_engine.py's test_drone). Then, each checked first:
+  - [ ] b. A shadow run in the add-on: each tick the add-on's own flight and a `Drone` given the same raw axes (the
+    operator's SDL read), keys and a `Scene` of the scene's settings (tools/export_common.py's scene_settings() and
+    rig(), the configs' frame), measuring through a Blender Surroundings (the selected object's origin and nearest
+    point: flight.get_closest_point_on_mesh(), a surface map's point below, the stop-at-surface crossing); where the
+    two poses part logged, flown by tools/flight_sim.py plans over the test maps (plain objects, a loop, a surface
+    map, a sphere) till they agree. The physics: the add-on's steps a frame at a time, the core's a tick at a time,
+    so compared tick by tick from the add-on's pose (as vectors/features does).
+  - [ ] c. The switch: the drone, camera and clip written from the `Drone`'s pose; flight.py keeps picking (the click's
+    ray), the selection and its configs (Scene.apply_config()), the HUD, the maps' hooks (a loop's anchored.loop(),
+    endless recenters, the sphere's follow_base, mandelbrot), recording and the sound. Keep Drone at Origin stays the
+    host's (the pose is f64; Blender draws in float32, so the world is still moved round a drone kept near the
+    origin).
+  - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
+    gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
+    core's side from then on.
 - [ ] The giant functions redesigned (`parts.settle`, `surface_substitution.settle`, `level_bars`, `Tileset.walked`,
   `build_level`).
 - [ ] Each Python module deleted once its Rust version has flown in Blender; `build_process.py` and

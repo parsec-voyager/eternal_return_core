@@ -150,7 +150,9 @@ dependencies = [
  "dashu",
  "eternal_return_core",
  "eternal_return_engine",
+ "eternal_return_flight",
  "pyo3",
+ "serde_json",
 ]
 
 [[package]]

@@ -29,9 +29,9 @@ fn pose_of(value: &Bound<'_, PyAny>) -> PyResult<Pose> {
     })
 }
 
-type PoseOut = ((f64, f64, f64), (f64, f64, f64, f64), (f64, f64, f64, f64), f64);
+pub(crate) type PoseOut = ((f64, f64, f64), (f64, f64, f64, f64), (f64, f64, f64, f64), f64);
 
-fn pose_out(pose: &Pose) -> PoseOut {
+pub(crate) fn pose_out(pose: &Pose) -> PoseOut {
     let ([x, y, z], [a, b, c, d], [e, f, g, h]) = (pose.position, pose.orientation, pose.frame);
     ((x, y, z), (a, b, c, d), (e, f, g, h), pose.scale)
 }
@@ -149,12 +149,22 @@ fn controls_of(d: &Bound<'_, PyDict>) -> PyResult<Controls> {
 }
 
 /// The host's surroundings, a Python object (see the module's notes); the first exception raised in it is kept
-struct PySurroundings<'py> {
+pub(crate) struct PySurroundings<'py> {
     object: Option<Bound<'py, PyAny>>,
     error: Option<PyErr>,
 }
 
 impl<'py> PySurroundings<'py> {
+    /// The surroundings a frame measures through (None: nothing selected, ever)
+    pub(crate) fn new(object: Option<&Bound<'py, PyAny>>) -> Self {
+        Self { object: object.filter(|s| !s.is_none()).cloned(), error: None }
+    }
+
+    /// The exception raised in them, if one was
+    pub(crate) fn raise(self) -> PyResult<()> {
+        self.error.map_or(Ok(()), Err)
+    }
+
     /// A method's answer to points (each 3 floats), None if it hasn't the method, it answered None, or an exception was
     /// raised (kept)
     fn ask<T>(&mut self, method: &str, points: &[[f64; 3]], read: impl FnOnce(&Bound<'py, PyAny>) -> PyResult<T>) -> Option<T> {
@@ -264,11 +274,9 @@ impl PyFeatures {
         if !dt.is_finite() || dt < 0.0 {
             return Err(PyValueError::new_err("dt must be a number of seconds, 0 or more"));
         }
-        let mut around = PySurroundings { object: surroundings.filter(|s| !s.is_none()).cloned(), error: None };
+        let mut around = PySurroundings::new(surroundings);
         let flown = self.0.frame(&mut pose, &mut state, &controls, &settings, dt, &mut around);
-        if let Some(error) = around.error {
-            return Err(error);
-        }
+        around.raise()?;
         Ok((pose_out(&pose), PyDroneState(state), flown.steps, flown.distance))
     }
 

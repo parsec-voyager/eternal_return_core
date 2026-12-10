@@ -1021,6 +1021,41 @@ def test_features_vectors():
             raise AssertionError(f"{wanted.__name__} not raised")
 
 
+def test_drone():
+    """The flight as Godot's host flies it (Scene, Drone: eternal_return_flight), from a map's export: its scene's
+    settings make a flight, the throttle stick (its axis as the scene maps it) flies the drone off from rest, a frame's
+    readouts follow the scene's own, two drones given the same frames end the same, and bad input is refused"""
+    data = json.loads((ROOT / "godot/maps/monkey_smooth.json").read_text())
+    scene = _native.Scene(json.dumps(data["scene"]), json.dumps(data["rig"]), json.dumps(data["configs"]), True)
+    assert scene.error is None, scene.error
+    throttle = int(data["scene"]["control_axes"]["throttle"])
+    axes = [0.0] * 8
+    # (3D mode, the throttle inverted: the stick pushed down flies forward)
+    axes[throttle] = -1.0
+    drones = [_native.Drone(scene, (0.0, 0.0, 10.0), 1.0) for _ in range(2)]
+    start = drones[0].pose
+    for _ in range(60):
+        flown = [d.frame(scene, axes, {}, 1.0 / 60.0) for d in drones]
+    assert flown[0][0] >= 1, flown
+    poses = [d.pose for d in drones]
+    assert poses[0] == poses[1], "the same frames flew two drones apart"
+    moved = sum((a - b) ** 2 for a, b in zip(poses[0][0], start[0])) ** 0.5
+    assert moved > 0.01, f"the throttle didn't fly the drone ({moved})"
+    readouts = drones[0].readouts(scene, "2026-12-10 Thu 07:00:00")
+    assert isinstance(readouts, str)
+    # A setting changed live makes the flight again; a bad one is refused, as is a frame of no time's worth
+    scene.set("control_settings", "auto_scale", "false")
+    assert scene.error is None and json.loads(scene.settings)["control_settings"]["auto_scale"] is False
+    for bad in (lambda: _native.Scene("{", "{}"), lambda: drones[0].frame(scene, axes, {}, -1.0),
+                lambda: _native.Drone(scene, (0.0, 0.0, 0.0), 0.0)):
+        try:
+            bad()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("bad input taken")
+
+
 if __name__ == "__main__":
     test_bar_at()
     print("engine: which of a level's bars a point is in, as the add-on answered on recorded asks")
@@ -1068,3 +1103,5 @@ if __name__ == "__main__":
     print("engine: a level's giant pieces match their vectors, and split at the cubes lose nothing")
     test_features_vectors()
     print("engine: the flight features (Features.frame()) fly the golden vectors")
+    test_drone()
+    print("engine: the drone flies a map's scene as Godot's host flies it (Scene, Drone)")
