@@ -37,6 +37,11 @@ var changes := []
 var out := ""
 var light_only := false
 var last_size := 0.0
+## The frame's time (s), printed with each frame's line: a picture that jumps on a frame as long as three is a hitch, not a pop
+var last_dt := 0.0
+## How far the camera turned this frame (degrees): a picture that jumps on a frame that turned it far is the autopilot's aim snapping, not a pop
+var last_basis := Basis.IDENTITY
+var turned := 0.0
 
 
 func _ready() -> void:
@@ -79,7 +84,11 @@ func follow() -> void:
 	eye.far = main.map.clip_end() * scale
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	last_dt = delta
+	var basis: Basis = main.camera.global_transform.basis.orthonormalized()
+	turned = rad_to_deg((last_basis.inverse() * basis).get_rotation_quaternion().get_angle())
+	last_basis = basis
 	# --dive in the headset: fly.gd's autopilot dive (free flight) instead of the controllers, through loops on its own
 	# (kept so each frame: the headset's start, after this one's, hands the drone to the controllers)
 	if diving and main.xr != null:
@@ -120,8 +129,9 @@ func _process(_delta: float) -> void:
 	var size: float = main.map.drone_scale()
 	var looped := last_size > 0.0 and size > 0.0 and maxf(size / last_size, last_size / size) >= LOOPED
 	last_size = size
-	var line := "frame %d: change %.3f, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
-		Engine.get_frames_drawn(), change, light, l, r, String.num_scientific(size), main.map.clip_start() / size,
+	var giants := RegEx.create_from_string("\\((\\d+) windows").search(stats)
+	var line := "frame %d (%.1f ms, turned %.2f deg, giant windows %s): change %.3f, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
+		Engine.get_frames_drawn(), 1000.0 * last_dt, turned, giants.get_string(1) if giants != null else "-", change, light, l, r, String.num_scientific(size), main.map.clip_start() / size,
 		main.map.clip_end() / size, main.map.fog_distance() / size]
 	var usual := 0.0
 	if changes.size() >= 4:
