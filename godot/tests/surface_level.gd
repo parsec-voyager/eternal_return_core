@@ -47,6 +47,10 @@ func run() -> void:
 		await get_tree().process_frame
 		if f % 60 == 0:
 			print("LEVEL steady frame ", f, ": ", String(map.stats()).substr(0, 700))
+		if f in [560, 640, 700] and "--shots" in Args.user():
+			await RenderingServer.frame_post_draw
+			main.hud.visible = false
+			get_viewport().get_texture().get_image().save_png("/tmp/er_level_%d.png" % f)
 		var drawn: float = map.nearest_drawn()
 		var height: float = map.height()
 		if drawn < 0.0 or height <= 0.0:
