@@ -24,6 +24,7 @@ history has what was done).
   56 to 61), where the stalled runs fell to 14 to 24: most likely the renderer's staging buffer waiting on a GPU
   already behind. In the headset the same dive's loops test runs (the battery). Next time it stalls, the log says
   what was drawn; a capture (Metal's, Godot's visual profiler) if that doesn't.
+  (8 more runs on 10 December, View Reach on and off in turn too: none stalled; 2 of 18 in all.)
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
@@ -144,7 +145,6 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 - [ ] Exact places past a float's range for a sphere map's instanced frames levels (very deep dives).
 - [ ] The frames' fade (no exported map uses it).
-- [ ] A waiting frames build asked again round a newer point.
 - [ ] The Mandelbrot's own auto resolution folded into the shared one.
 - [ ] Panel leftovers: "Saved for this map" note on the View tab, long attribution wrapping, `--tiles=` and
   `--over=` read through `Args.user()`, cycling maps onto the Earth starting a new Google session.

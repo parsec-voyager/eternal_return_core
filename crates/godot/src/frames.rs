@@ -38,7 +38,10 @@
 //! add-on's view reach, there always on: its aim() shows of them what the camera sees, here the view culls the
 //! level's chunks).
 //!
-//! Not yet: a fade's sinking; a waiting build asked again round a newer point (the add-on's replace).
+//! A level's build still waiting for the builder's thread is asked again round the newer point once the drone has gone a
+//! share of its reach (map::FRESH) from where it was asked, in place in the queue (the add-on's replace).
+//!
+//! Not yet: a fade's sinking.
 
 use crate::map::Map;
 use crate::map::{field, number};
@@ -71,7 +74,7 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Instant;
 
 /// A level's instances in grid() x grid() chunks of each kind across the surface (write()): the more of them, the
@@ -1724,9 +1727,20 @@ impl Frames {
             if slot.failed.as_deref() == Some(here.text) {
                 continue;
             }
-            // (one ask a level at a time of the level builder's thread)
-            if threaded && self.builder.as_ref().is_some_and(|b| b.asked.contains(&asked.level)) {
-                continue;
+            // (one ask a level at a time of the level builder's thread; one still waiting, not yet taken, asked again round
+            // the newer point once the drone has gone FRESH of its reach from where it was asked, or the world's
+            // another: after a fast stretch a queued level was built round where the drone had been, and shown late)
+            let mut replace = false;
+            if threaded && let Some(b) = self.builder.as_ref() && b.asked.contains(&asked.level) {
+                let reach = asked.radius * size(asked.level);
+                let gone = b.asked_at.get(&asked.level).is_none_or(|(text, at)| {
+                    let d = (0..3).map(|i| (here.camera[i] - at[i]).powi(2)).sum::<f64>().sqrt();
+                    text != here.text || !(d <= crate::map::FRESH * reach)
+                });
+                if !(gone && b.waiting(asked.level)) {
+                    continue;
+                }
+                replace = true;
             }
             // (what its pieces' levels of detail are chosen by, wherever it's built)
             let choice = choice(&self.meshes, self.bins, map, asked.level, limit, roam(&tick, worker, asked.level));
@@ -1785,6 +1799,26 @@ impl Frames {
                 // On a smooth map, a substitution map or a sphere, asked of the level builder's thread (one ask a level
                 // at a time)
                 let builder = self.builder.get_or_insert_with(LevelBuilder::new);
+                if replace {
+                    if let (Lattice::Surface(s), On::Surface { round: Round::Foot { foot, cell, kept, clock }, .. }) =
+                        (&here.on, &on)
+                    {
+                        let now = clock.elapsed().as_secs_f64();
+                        sub_pieces::want(kept, &here.levels_here(s), asked.level, *foot, asked.radius, *cell, now);
+                    }
+                    let job = LevelJob {
+                        on,
+                        levels: here.levels,
+                        text: here.text.to_string(),
+                        level: asked.level,
+                        radius: asked.radius,
+                        choice,
+                    };
+                    if builder.replace(job) {
+                        builder.asked_at.insert(asked.level, (here.text.to_string(), here.camera));
+                    }
+                    continue;
+                }
                 if builder.asked.insert(asked.level) {
                     // (a substitution map's need of the level's tiles told the kept levels before the build is queued,
                     // as the add-on's pieces_job() does: a cut of the level is as wide as the builds lately asking want)
@@ -1802,11 +1836,9 @@ impl Frames {
                         radius: asked.radius,
                         choice,
                     };
-                    if builder.jobs.send(job).is_err() {
-                        builder.asked.remove(&asked.level);
-                    } else {
-                        builder.since.insert(asked.level, Instant::now());
-                    }
+                    builder.send(job);
+                    builder.since.insert(asked.level, Instant::now());
+                    builder.asked_at.insert(asked.level, (here.text.to_string(), here.camera));
                 }
                 continue;
             }
@@ -2449,24 +2481,56 @@ struct LevelDone {
     ran: f64,
 }
 
-/// The level builder: its thread's jobs and answers, and the levels asked and not yet back
+/// The level builder's jobs waiting, oldest first, and whether the builder's gone (its thread then ends)
+#[derive(Default)]
+struct Queue {
+    jobs: std::collections::VecDeque<LevelJob>,
+    closed: bool,
+}
+
+/// The level builder: its thread's jobs waiting (a queue the main thread can still change a job in: replace()) and
+/// answers, and the levels asked and not yet back
 struct LevelBuilder {
-    jobs: std::sync::mpsc::Sender<LevelJob>,
+    queue: std::sync::Arc<(Mutex<Queue>, std::sync::Condvar)>,
     done: std::sync::mpsc::Receiver<LevelDone>,
     asked: std::collections::BTreeSet<i64>,
     /// When each level asked was (its wait, asked to taken, is what the next builds are led by: Motion::took())
     since: BTreeMap<i64, Instant>,
+    /// Where the camera was (map units) and in which world when each level was last asked
+    asked_at: BTreeMap<i64, (String, V3)>,
+}
+
+impl Drop for LevelBuilder {
+    fn drop(&mut self) {
+        let (lock, ready) = &*self.queue;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        ready.notify_all();
+    }
 }
 
 impl LevelBuilder {
     fn new() -> LevelBuilder {
-        let (jobs, taken) = std::sync::mpsc::channel::<LevelJob>();
+        let queue = std::sync::Arc::new((Mutex::new(Queue::default()), std::sync::Condvar::new()));
+        let taken = queue.clone();
         let (answers, done) = std::sync::mpsc::channel::<LevelDone>();
         std::thread::spawn(move || {
             // The levels kept whole: their whole lattices, made once; a sphere's world and placers, kept by text
             let mut wholes: std::collections::BTreeMap<i64, Whole> = std::collections::BTreeMap::new();
             let mut worlds = SphereWorlds::default();
-            while let Ok(job) = taken.recv() {
+            loop {
+                let job = {
+                    let (lock, ready) = &*taken;
+                    let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if queue.closed {
+                            return;
+                        }
+                        if let Some(job) = queue.jobs.pop_front() {
+                            break job;
+                        }
+                        queue = ready.wait(queue).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
                 let began = Instant::now();
                 let built = job.build(&mut wholes, &mut worlds);
                 // (the build's own time, what the frames' scheduling rates builds by; the instances made after it)
@@ -2499,7 +2563,39 @@ impl LevelBuilder {
                 }
             }
         });
-        LevelBuilder { jobs, done, asked: std::collections::BTreeSet::new(), since: BTreeMap::new() }
+        LevelBuilder {
+            queue,
+            done,
+            asked: std::collections::BTreeSet::new(),
+            since: BTreeMap::new(),
+            asked_at: BTreeMap::new(),
+        }
+    }
+
+    /// A job queued for the thread
+    fn send(&self, job: LevelJob) {
+        let (lock, ready) = &*self.queue;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).jobs.push_back(job);
+        ready.notify_one();
+    }
+
+    /// Whether a level's job is still waiting (not yet taken by the thread)
+    fn waiting(&self, level: i64) -> bool {
+        let (lock, _) = &*self.queue;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).jobs.iter().any(|j| j.level == level)
+    }
+
+    /// A waiting job of the same level replaced in its place in the queue: false if the thread has taken it since
+    fn replace(&self, job: LevelJob) -> bool {
+        let (lock, _) = &*self.queue;
+        let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+        match queue.jobs.iter_mut().find(|j| j.level == job.level) {
+            Some(waiting) => {
+                *waiting = job;
+                true
+            }
+            None => false,
+        }
     }
 }
 
