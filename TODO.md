@@ -196,8 +196,11 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     `Scene(..., hold_limits=True)` (the scene's limits held where it doesn't loop, never on a surface map; the core's
     features hold any finite limits, and now fit them with nothing selected too, as fit_scale_range()). The add-on
     flies by it since core 0.23.0 (add-on fb68596: its held_limits() keeps its own clamps, the loop by 1 retired).
-    Left: those two fallbacks, the maps without a loop (a map whose host can't loop holds nothing: a review's
-    finding, being fixed), the maps' loops in the frame-change handler in a windowed Blender, and the
+    A review's four
+    findings fixed (add-on 6765045..23470b5: the tilt at rest, the HUD's readouts in the add-on's meters, the scale
+    held where a map's host can't loop, Reset Scale and Reset Locations mid-flight). Left: those two fallbacks, a world
+    moved off its first coordinates before a flight (the core's drone drifts toward the target, the add-on's flies
+    straight: the same on main before the fixes, tools/probes/reset_mid_flight.py shows it), the maps' loops in the frame-change handler in a windowed Blender, and the
     user's flight with the sticks (the Earth's tiles and a Mandelbrot floor among them).
   - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
     gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
