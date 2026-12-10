@@ -39,6 +39,9 @@ var light_only := false
 var last_size := 0.0
 ## The frame's time (s), printed with each frame's line: a picture that jumps on a frame as long as three is a hitch, not a pop
 var last_dt := 0.0
+## --only=floor|frames: only the floor's levels and plain surface (the materials with a floor_color) or only the rest
+## drawn (the frames), by their render layers: which of the two a picture's jump is in
+var only := ""
 ## How far the camera turned this frame (degrees): a picture that jumps on a frame that turned it far is the autopilot's aim snapping, not a pop
 var last_basis := Basis.IDENTITY
 var turned := 0.0
@@ -71,7 +74,19 @@ func _ready() -> void:
 			span = float(argument.trim_prefix("--span="))
 		elif argument.begins_with("--out="):
 			out = argument.trim_prefix("--out=")
+		elif argument.begins_with("--only="):
+			only = argument.trim_prefix("--only=")
 	diving = Args.user().has("--dive")
+
+
+## Each of the map's drawn nodes on layer 1 if it's of the part kept (see only), else on none
+func only_layers(node: Node) -> void:
+	for child in node.get_children():
+		if child is GeometryInstance3D:
+			var material = child.material_override
+			var floor_part: bool = material is ShaderMaterial and material.get_shader_parameter("floor_color") != null
+			child.layers = 1 if floor_part == (only == "floor") else 0
+		only_layers(child)
 
 
 ## The offscreen camera where the view is this frame (after the headset's place())
@@ -86,6 +101,8 @@ func follow() -> void:
 
 func _process(delta: float) -> void:
 	last_dt = delta
+	if only != "":
+		only_layers(main.map)
 	var basis: Basis = main.camera.global_transform.basis.orthonormalized()
 	turned = rad_to_deg((last_basis.inverse() * basis).get_rotation_quaternion().get_angle())
 	last_basis = basis
@@ -130,8 +147,9 @@ func _process(delta: float) -> void:
 	var looped := last_size > 0.0 and size > 0.0 and maxf(size / last_size, last_size / size) >= LOOPED
 	last_size = size
 	var giants := RegEx.create_from_string("\\((\\d+) windows").search(stats)
-	var line := "frame %d (%.1f ms, turned %.2f deg, giant windows %s): change %.3f, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
-		Engine.get_frames_drawn(), 1000.0 * last_dt, turned, giants.get_string(1) if giants != null else "-", change, light, l, r, String.num_scientific(size), main.map.clip_start() / size,
+	var pieces := RegEx.create_from_string("frames (\\d+) levels (\\d+) pieces").search(stats)
+	var line := "frame %d (%.1f ms, turned %.2f deg, giant windows %s, %s frame pieces): change %.3f, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
+		Engine.get_frames_drawn(), 1000.0 * last_dt, turned, giants.get_string(1) if giants != null else "-", pieces.get_string(2) if pieces != null else "-", change, light, l, r, String.num_scientific(size), main.map.clip_start() / size,
 		main.map.clip_end() / size, main.map.fog_distance() / size]
 	var usual := 0.0
 	if changes.size() >= 4:
