@@ -1,7 +1,7 @@
 extends Node
 ## The map's own plain surface lies under its design at every depth (main.gd --map=<a surface map>
 ## --test=res://tests/surface_under_design.gd --profile=<a test's own> [--inside: from under the surface, gone through
-## it let go and selected again, the user's inside test] [--no-cut: with --inside, the frames drawn whole as from outside: what the check is for, FAIL expected] [--levels=<n>, default 16] [--settle=<frames at each depth>, default 45] [--shots=<folder>: the failing depths' two pictures, with --all every depth's],
+## it let go and selected again, the user's inside test] [--no-cut: with --inside, the frames drawn whole as from outside: what the check is for, FAIL expected] [--levels=<n>, default 16] [--settle=<frames at each depth>, default 45] [--shots=<folder>: the failing depths' two pictures, with --all every depth's] [--glide: see below],
 ## in a window). The levels draw the design's bars alone; the plain between them is the map's surface, built about
 ## the camera from the faces' lattice cells. Where that surface is off the face the design lies on (a bent quad's
 ## two flat triangles, a smooth chart's flat faces) it stands over the design and hides it, or the drone flies
@@ -21,6 +21,12 @@ extends Node
 ## moved with the distance). The view is drawn once more with every frame's fragment in one of two plain colors, by
 ## which side of its piece's ground it is: none over the ground may be drawn (OVER pixels at most), and on a map
 ## with frames their feet must be (FEET pixels at least, at most of the depths).
+## With --glide[=<share of the height a frame, default 0.03>] the drone then glides along the surface at the depth it
+## reached (--glide-frames=<n>, default 600), the frames out of the picture, and every SAMPLE frames the design's
+## share of the view's lower part is read as it's drawn, in motion: the pixels bright and saturated (a strapwork's
+## bars on a dark plain: the measure means nothing on a map colored otherwise). A sample under DIP of the median of
+## the 15 before it is the design gone from the floor for a moment (the user's smooth knot, 8 December 2026: the
+## pattern missing or flickering, not reproduced since): counted, its picture saved with --shots, and a FAIL.
 
 const Args := preload("res://args.gd")
 ## The share of the bare design's pixels still seen with the surface drawn, at least; a depth with fewer than FEW of
@@ -38,6 +44,10 @@ const FEET := 200
 const FEET_DEPTHS := 0.75
 ## How many of the drone's heights out the pictures are drawn
 const REACH := 12.0
+## A glide: how often the design's share of the view is read (frames), and the share of the last 15 reads' median
+## under which a read is a dip
+const SAMPLE := 4
+const DIP := 0.6
 
 var main: Node
 var folder := ""
@@ -50,6 +60,10 @@ var feet := 0
 var inside := false
 ## Whether the map has 3D frames (its file's "frames")
 var framed := false
+## A glide after the depths: the share of the drone's height flown along the surface a frame (0: none), and for how
+## many frames
+var glide := 0.0
+var glide_frames := 600
 
 
 func _ready() -> void:
@@ -61,6 +75,12 @@ func _ready() -> void:
 			settle = int(argument.trim_prefix("--settle="))
 		elif argument.begins_with("--levels="):
 			levels = int(argument.trim_prefix("--levels="))
+		elif argument == "--glide":
+			glide = 0.03
+		elif argument.begins_with("--glide="):
+			glide = float(argument.trim_prefix("--glide="))
+		elif argument.begins_with("--glide-frames="):
+			glide_frames = int(argument.trim_prefix("--glide-frames="))
 	run.call_deferred()
 
 
@@ -218,6 +238,56 @@ func differ(a: Image, b: Image) -> int:
 	return found
 
 
+## The share of a picture's lower 60% that is bright and saturated: a strapwork's bars, not its dark plain
+func colorful(image: Image) -> float:
+	image.resize(160, 90, Image.INTERPOLATE_NEAREST)
+	var count := 0
+	for y in range(36, 90):
+		for x in range(160):
+			var c := image.get_pixel(x, y)
+			if c.s > 0.45 and c.v > 0.55:
+				count += 1
+	return float(count) / float(54 * 160)
+
+
+## The glide (--glide): along the surface at the height auto scale holds, the view 25 degrees under the horizon, the
+## design's share of it read every SAMPLE frames. How many reads dipped.
+func glided() -> int:
+	var map = main.map
+	hide_frames(map, true)
+	var shares: Array = []
+	var dips: Array = []
+	for f in range(1, glide_frames + 1):
+		var up: Vector3 = map.up()
+		var ahead: Vector3 = up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.UP).normalized()
+		map.fly(ahead * glide * map.height(), 1.0 / 60.0)
+		main.camera.global_transform.basis = Basis.looking_at(ahead.rotated(ahead.cross(up).normalized(), deg_to_rad(-25.0)), up)
+		await get_tree().process_frame
+		if f % SAMPLE != 0:
+			continue
+		await RenderingServer.frame_post_draw
+		var image: Image = get_viewport().get_texture().get_image()
+		var share := colorful(image.duplicate())
+		# (against the reads just before: what's in view changes along the way)
+		if shares.size() >= 15:
+			var recent: Array = shares.slice(shares.size() - 15)
+			recent.sort()
+			if share < DIP * recent[7]:
+				dips.append(f)
+				print("UNDER glide frame %d: the design in %.1f%% of the view's lower part, %.1f%% the median before: %s" % [
+					f, 100.0 * share, 100.0 * recent[7], String(map.stats()).substr(0, 120)])
+				if folder != "":
+					image.save_png(folder.path_join("glide_%04d.png" % f))
+		shares.append(share)
+	hide_frames(map, false)
+	var sorted := shares.duplicate()
+	sorted.sort()
+	print("UNDER glide: %d reads over %d frames, the design in %.1f%% of the view's lower part (median; %.1f%% to %.1f%%), %d dips%s" % [
+		shares.size(), glide_frames, 100.0 * sorted[sorted.size() / 2], 100.0 * sorted[0], 100.0 * sorted[sorted.size() - 1],
+		dips.size(), "" if dips.is_empty() else " at frames %s" % [dips]])
+	return dips.size()
+
+
 func run() -> void:
 	main.camera.set_process(false)
 	main.gamepad.set_process(false)
@@ -306,5 +376,7 @@ func run() -> void:
 	if inside and framed and feet < FEET_DEPTHS * levels:
 		failures += 1
 		print("UNDER: the frames' feet were seen at %d of %d depths only" % [feet, levels])
-	print("UNDER %s" % ("PASS" if failures == 0 else "FAIL (%d depths)" % failures))
+	if glide > 0.0 and await glided() > 0:
+		failures += 1
+	print("UNDER %s" % ("PASS" if failures == 0 else "FAIL (%d depths or the glide)" % failures))
 	get_tree().quit()
