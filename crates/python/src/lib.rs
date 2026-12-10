@@ -33,6 +33,7 @@ mod py_smooth;
 mod py_pieces;
 mod py_surface;
 mod py_floor;
+mod py_features;
 
 use py_convert::*;
 use py_flight::*;
@@ -42,13 +43,14 @@ use py_smooth::*;
 use py_pieces::*;
 use py_surface::*;
 use py_floor::*;
+use py_features::*;
 
 /// The Eternal Return Core's compiled engine: drone physics and stick rates in f64.
 #[pymodule]
 mod _native {
     #[pymodule_export]
     use super::{
-        PyCommands, PyDroneParams, PyDroneState, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
+        PyCommands, PyDroneParams, PyDroneState, PyFeatures, PyStickSettings, PySticks, actual_rate, euler_xyz, flight_mode_params,
         Lattice, SmoothChart, Surface, level_children, level_lattice_given, level_from_point, level_keep_near, level_lattice_near, level_place_roots, level_side_offsets, patch_derivatives, patch_evaluate, patch_newton, patch_side_newton, patch_taylor_steps, patch_values,
         quat_from_euler_xyz, split_near, split_near_flat, face_topology, clip_half_planes, surface_cells, giant_level, surface_floor, ring_giant_level, floor_decide, frames_due, bar_at, bar_at_tiles, cells_floor, level_bars, PiecesShape, giant_pieces, split_shells, step, sticks_to_commands,
         MeshTopology, mesh_lattice_near, lay_out_pieces, SurfaceWorld, surface_below, view_shown, LevelTiles, PyMotion, FloorRecords, floor_measure, CellMotif, cell_inside, CellGiants, CellFloor,

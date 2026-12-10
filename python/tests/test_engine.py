@@ -928,6 +928,92 @@ def test_floor_decide():
         raise AssertionError("a tick short of its levels' sizes was taken")
 
 
+def test_features_vectors():
+    """The flight features (Features.frame()) on the golden vectors the core's own test replays
+    (vectors/features: the add-on's flight.py recorded tick by tick, crates/core/tests/features_vectors.rs): the same
+    controls and selection each tick, and the camera's place, turn, scale and clip planes within that test's
+    tolerances of what the add-on left. Through the binding: the settings and controls as dicts, the selection from a
+    Python object's measure()."""
+    import math
+
+    def multiply(a, b):
+        return (a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+                a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+                a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+                a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0])
+
+    def angle(a, b):
+        unit = lambda q: tuple(x / math.sqrt(sum(c * c for c in q)) for x in q)
+        a, b = unit(a), unit(b)
+        sign = -1.0 if sum(x * y for x, y in zip(a, b)) < 0.0 else 1.0
+        minus = math.sqrt(sum((x - sign * y) ** 2 for x, y in zip(a, b)))
+        plus = math.sqrt(sum((x + sign * y) ** 2 for x, y in zip(a, b)))
+        return 4.0 * math.atan2(minus, plus)
+
+    class Selected:
+        def __init__(self):
+            self.origin = None
+
+        def measure(self, p):
+            return None if self.origin is None else (self.origin, None, False, (1.0, 0.0, 0.0, 0.0), 1)
+
+    files = sorted((ROOT / "vectors/features").glob("*.json"))
+    assert files, "no feature vectors"
+    for path in files:
+        v = json.loads(path.read_text())
+        initial, s = v["initial"], v["settings"]
+        on_drone = tuple(initial["camera_on_drone"]) if initial.get("camera_on_drone") else (1.0, 0.0, 0.0, 0.0)
+        back = (on_drone[0], -on_drone[1], -on_drone[2], -on_drone[3])
+        min_scale = max(s["min_scale"], 1e-6)
+        settings = dict(
+            auto_scale=s["auto_scale"], auto_scale_mesh=s["auto_scale_mesh"],
+            auto_scale_max_distance=s.get("auto_scale_max_distance", 0.0),
+            auto_scale_max_at_start=s.get("auto_scale_max_at_start", False), bounded=s["bounded"],
+            default_clip_start=s["default_clip_start"], scale_lens_clip=s["scale_lens_clip"],
+            scale_lens_clip_zoom=s["scale_lens_clip_zoom"], auto_brake=s["auto_brake"], brake_factor=s["brake_factor"],
+            min_scale=min_scale, max_scale=s["max_scale"],
+            loop_factor=min(s["loop_factor"], s["max_scale"] / min_scale) if s["loop"] else None,
+            tidal_lock=s["tidal_lock"], tidal_lock_mesh=False, gravity_mesh=False,
+            orbit_axes={"selected_obj_axes": "selected", "world_axes": "world"}.get(s["orbit_axes"], "drone"),
+            camera=on_drone, camera_tilt=s["camera_tilt"], physics=_native.DroneParams(gravity=(0.0, 0.0, 0.0)),
+            gravity=s["gravity"])
+        features = _native.Features(*initial["clip"])
+        pose = (tuple(initial["position"]), multiply(initial["orientation"], back), (1.0, 0.0, 0.0, 0.0), initial["scale"])
+        drone = _native.DroneState((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+        moved = v.get("moved", False)
+        selected = Selected()
+        worst = [0.0] * 4
+        for i, step in enumerate(v["steps"]):
+            c = step["controls"]
+            controls = dict(commands=_native.Commands(0.0 if moved else c["throttle"], c["pitch"], c["roll"], c["yaw"]),
+                            scale=c["scale"], zoom=c["zoom"], lens_clip=c["lens_clip"], brake=c["brake"], orbit=c["orbit"])
+            selected.origin = tuple(step["selected"]) if step["selected"] is not None else None
+            pose, drone, _, _ = features.frame(pose, drone, controls, settings, v["dt"], selected)
+            if moved:
+                pose = (tuple(step["position"]), pose[1], pose[2], pose[3])
+            want = step["position"]
+            length = lambda a: math.sqrt(sum(x * x for x in a))
+            lever = 0.0 if selected.origin is None else length([w - o for w, o in zip(want, selected.origin)])
+            place = length([p - w for p, w in zip(pose[0], want)]) / (1.0 + length(want) + lever)
+            turn = angle(multiply(pose[1], on_drone), step["orientation"])
+            scale = abs(pose[3] / step["scale"] - 1.0)
+            clip = max(abs(features.clip_start / step["clip"][0] - 1.0), abs(features.clip_end / step["clip"][1] - 1.0))
+            worst = [max(w, x) for w, x in zip(worst, (place, turn, scale, clip))]
+            assert place <= 1e-4 and turn <= 5e-4 and scale <= 1e-4 and clip <= 1e-4, \
+                f"{v['name']}, tick {i}: place {place:.2e}, turn {turn:.2e}, scale {scale:.2e}, clip {clip:.2e}"
+    # A setting misspelled, and an exception in measure(), are raised, not flown past
+    for bad, wanted in ((dict(settings, auto_scael=True), ValueError), (settings, ZeroDivisionError)):
+        class Broken:
+            def measure(self, p):
+                return 1 / 0
+        try:
+            features.frame(pose, drone, controls, bad, 0.02, Broken())
+        except wanted:
+            pass
+        else:
+            raise AssertionError(f"{wanted.__name__} not raised")
+
+
 if __name__ == "__main__":
     test_bar_at()
     print("engine: which of a level's bars a point is in, as the add-on answered on recorded asks")
@@ -973,3 +1059,5 @@ if __name__ == "__main__":
     print("engine: the patch kernels match their vectors")
     test_giant_pieces()
     print("engine: a level's giant pieces match their vectors, and split at the cubes lose nothing")
+    test_features_vectors()
+    print("engine: the flight features (Features.frame()) fly the golden vectors")
