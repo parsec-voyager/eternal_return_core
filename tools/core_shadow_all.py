@@ -7,7 +7,8 @@ python/eternal_return_core/_native.abi3.so (its Scene and Drone; or SHADOW_NATIV
     python3 tools/core_shadow_all.py [scenario ...]
 
 Prints each scenario's SHADOW lines: its ticks, how many parted, the worst of each measure (and its tick), how many
-times the settings changed in flight (a click's config, a let go's default_config), and the first that parted. The maps
+times the settings changed in flight, the scaling configs applied (a click's, a let go's default_config) and how many
+the core's Scene.apply_config() made other settings of, and the first that parted. The maps
 are the test maps in ~/blender_tests; a scenario whose map edits the scene (gravity on, a control's axis) flies a copy
 of it in a temporary folder, never the map itself.
 """

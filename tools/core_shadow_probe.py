@@ -13,7 +13,9 @@ place, its turn, the drone's scale and the clip planes, to the features test's t
 the core's physics took from its last step against the one the add-on's last tick set (core_tick()). The physics' frame
 is the Drone object's turn, as the add-on's physics flies in its space (with nothing selected, gravity pulls down its
 Z). A click's scaling config, or a let go's default_config, changes the settings the core's Scene is made from
-(scene_now()), the scale's limits a tick later, as the add-on reads them.
+(scene_now()), the scale's limits a tick later, as the add-on reads them; and each config the add-on applies is
+applied by the core too (Scene.apply_config(), as the thin caller will), its settings then against the add-on's
+(config_applied()).
 
 It reads the add-on from outside and contains none of its code. The binding is the core repo's own build
 (python/eternal_return_core/_native.abi3.so, or SHADOW_NATIVE), loaded beside the add-on's installed wheel. Writes
@@ -36,7 +38,8 @@ PLACE, TURN, SCALE, CLIP, PULL = 1e-4, 5e-4, 1e-4, 1e-4, 1e-4
 STEP = 0.01
 
 STATE = {"native": None, "drone": None, "scene": None, "axes": None, "start": None, "ticks": 0, "parted": [],
-         "worst": [(0.0, 0)] * 5, "on_drone": None, "error": None, "settings_changed": 0}
+         "worst": [(0.0, 0)] * 5, "on_drone": None, "error": None, "settings_changed": 0, "configs": [],
+         "config_parted": []}
 
 
 def native():
@@ -258,6 +261,47 @@ def end_tick(m):
                                f"(core {core_scale:.6g}, add-on {scale:.6g}), clip {clipped:.2e}, pull {pulled:.2e}")
 
 
+def same(a, b):
+    """Two settings' values alike, but for float32's rounding (Blender keeps a float setting in float32: a config's
+    0.245 reads back 0.24500000476837158)"""
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    if not (number(a) and number(b)):
+        return a == b
+    return abs(a - b) <= 1e-6 * max(abs(a), abs(b))
+
+
+def config_applied(before, config, after, source):
+    """A scaling config the add-on applied (a click's, a let go's default_config, Select Nearest's), as the thin caller
+    will apply it: the core's Scene of the settings before it, Scene.apply_config(); its settings then against the
+    add-on's (set_scaling_config())"""
+    import mathutils
+    export = STATE["export"]
+    scene = native().Scene(json.dumps(before), json.dumps(export.rig(mathutils.Matrix.Identity(4))), None, False)
+    scene.apply_config(json.dumps(config))
+    core = json.loads(scene.settings)["control_settings"]
+    differ = [f"{prop} core {core.get(prop)!r}, add-on {value!r}"
+              for prop, value in after["control_settings"].items() if not same(core.get(prop), value)]
+    STATE["configs"].append(f"{source} (tick {STATE['ticks'] + 1})")
+    if differ:
+        STATE["config_parted"].append(f"tick {STATE['ticks'] + 1}: {source}'s config: " + "; ".join(differ))
+
+
+def wrap_configs(fly):
+    """Each scaling config the Fly operator (class fly) applies, applied by the core too (config_applied())"""
+    real = fly.set_scaling_config
+
+    def set_config(self, config, source_name):
+        export = STATE.setdefault("export", exporter())
+        before = export.scene_settings()
+        real(self, config, source_name)
+        found = export.config_json(config)
+        if found is not None:
+            config_applied(before, found, export.scene_settings(), source_name)
+    fly.set_scaling_config = set_config
+
+
 def setup(m):
     """Wraps the add-on's controls.read_axes() (the raw axes), controls.convert() (each tick's first call) and
     velocity.set_shown() (called by the tick once its moves are done)"""
@@ -274,6 +318,11 @@ def setup(m):
     def converted(raw, scene):
         out = convert(raw, scene)
         start_tick(m, out.get("orbit", 0.0) > 0.5)
+        if not STATE.get("configs_wrapped"):
+            # The harness copies the operator's methods into a class of its own before the probes' setup: the wrap goes
+            # on that class, the tick's own (fly_tick()'s self, which calls this)
+            STATE["configs_wrapped"] = True
+            wrap_configs(type(sys._getframe(1).f_locals["self"]))
         return out
 
     def shown(on):
@@ -334,10 +383,12 @@ def report(out):
     worst = ", ".join(f"{name} {value:.1e}" + (f" (tick {tick})" if value > 0.0 else "")
                       for name, (value, tick) in zip(("place", "turn", "scale", "clip", "pull"), STATE["worst"]))
     lines = [f"SHADOW {STATE['ticks']} ticks, {len(STATE['parted'])} parted; worst {worst}; the settings changed "
-             f"{STATE['settings_changed']} times in flight"]
+             f"{STATE['settings_changed']} times in flight; {len(STATE['configs'])} configs applied"
+             + (f" ({', '.join(STATE['configs'])})" if STATE["configs"] else "")
+             + f", {len(STATE['config_parted'])} by the core otherwise"]
     if STATE["error"]:
         lines.append(f"SHADOW the scene's settings made no flight: {STATE['error']}")
-    lines += [f"SHADOW {line}" for line in STATE["parted"][:20]]
+    lines += [f"SHADOW {line}" for line in (STATE["config_parted"] + STATE["parted"])[:20]]
     print("\n".join(lines))
     with open(os.path.join(out, "core_shadow.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
