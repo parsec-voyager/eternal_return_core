@@ -33,7 +33,10 @@ jobs:
       matrix:
         include:
           - platform: macos-arm64
-            runner: macos-15
+            # (the current image's pool: pinned to macos-15, the job waited 15 minutes for a runner and was
+            # cancelled, four times on 10 December 2026: "capacity constraints"; the wheel's floor is
+            # MACOSX_DEPLOYMENT_TARGET below, whatever the image)
+            runner: macos-latest
             target: aarch64-apple-darwin
           - platform: windows-x64
             runner: windows-latest
