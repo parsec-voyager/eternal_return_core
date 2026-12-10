@@ -546,13 +546,12 @@ WHAT THE GODOT HOST CALLS (`crates/godot/src/frames.rs`, not touched; its cells 
 
 GODOT SIDE, as built (`frames.rs`, `map.rs`, `lib.rs`, `workers.rs`: about 300 lines; the engine unchanged, nothing in it
 made public):
-- Exporter: `tools/addon/export_map.py` in this repo, the add-on's `tools/export_map.py` with the additions, for its owner
-  to take in (with `export_common.py` beside it, unchanged; `$ETERNAL_RETURN` names the add-on's package folder when the
-  copy isn't in the add-on's repo): a rule's map's `"frames"` as a cells map's (`frames_of()`: settings, pieces,
+- Exporter: the add-on's `tools/export_map.py` (written as a copy in this repo, `tools/addon/`, and taken into the
+  add-on on 10 December 2026; `$ETERNAL_RETURN` names another add-on package folder to import from): a rule's map's `"frames"` as a cells map's (`frames_of()`: settings, pieces,
   constants), and in `"faces"` for faces the tiles are cut to `"turn"` (ints) and `"first"` (ring points as decimal text).
   The floor maps of piece 9 have no frames in their .blend; the frames maps are the add-on's `parts/` copies:
-  `ETERNAL_RETURN=~/workspaces/eternal_return/eternal_return Blender -b <map.blend> --python-expr "import sys;
-  sys.dont_write_bytecode = True" --python tools/addon/export_map.py -- godot/maps/<name>.json` for
+  `Blender -b <map.blend> --python-expr "import sys; sys.dont_write_bytecode = True" --python
+  ~/workspaces/eternal_return/tools/export_map.py -- godot/maps/<name>.json` for
   `~/blender_tests/penrose_surface/parts/sphere_penrose_frames.blend` (336 kB), `torus_penrose_frames.blend` (736 kB),
   `~/blender_tests/darb_surface/parts/darb_torus_frames.blend` (666 kB), `darb_sphere_frames.blend` (682 kB),
   `~/blender_tests/substitution_plane/plane_penrose_frames.blend` (11 kB) and `plane_darb_imam_frames.blend` (16 kB).
@@ -746,7 +745,7 @@ Not covered on a smooth chart:
   tree runs once.
 
 To fly a smooth rule map in the Godot host:
-- The exporter (`tools/addon/export_map.py`, the refusal "a substitution map on a smooth chart ... isn't flown by the host
+- The exporter (the add-on's `tools/export_map.py`, the refusal "a substitution map on a smooth chart ... isn't flown by the host
   yet", `if not chart.flat_cells: raise SystemExit`): take it out. The file already has what a smooth map needs (`mesh.chart`, `mesh.sigma_lo` / `sigma_hi` /
   `bend` / `middle` / `radius`, `search`) and what a rule's map needs (`faces`, `motif`, `rule.name`); the host builds the
   chart from the mesh. Then export `tile_monkey_penrose.blend` and fly it.

@@ -15,9 +15,9 @@ One JSON file a map. The host picks its reader by the file name's suffix (`godot
 
 | Suffix | Kind | Godot node, reader | Writer |
 |---|---|---|---|
-| `.json` (none of the below) | surface map | `ErSurfaceMap`, `crates/godot/src/map.rs:Map::load` | add-on `tools/export_map.py` (also the core's copy `tools/addon/export_map.py`) |
+| `.json` (none of the below) | surface map | `ErSurfaceMap`, `crates/godot/src/map.rs:Map::load` | add-on `tools/export_map.py` |
 | `.sphere.json` | sphere map | `ErSphere`, `crates/godot/src/sphere.rs:ErSphere::load` | core `tools/sphere_map.py` (by hand, flight from an exported surface map) |
-| `.fractal.json` | endless fractal | `ErFractal`, `crates/godot/src/fractal.rs:ErFractal::load` | core `tools/addon/export_map.py:fractal_of` |
+| `.fractal.json` | endless fractal | `ErFractal`, `crates/godot/src/fractal.rs:ErFractal::load` | add-on `tools/export_map.py:fractal_of` |
 | `.mandelbrot.json` | Mandelbrot floor | `ErMandelbrot`, `crates/godot/src/mandelbrot.rs:ErMandelbrot::load` | core `tools/mandelbrot_map.py` (by hand) |
 | `.earth.json` | Earth of 3D tiles | `ErEarth`, `crates/godot/src/earth.rs:ErEarth::load` | add-on `tools/export_earth.py` |
 | `.scene.json` | scene of objects | `ErScene`, `crates/godot/src/scene.rs` (`load`) | add-on `tools/export_scene.py` |
@@ -153,8 +153,8 @@ The drone starts at `camera`, sized `DRONE_HEIGHT` (10) of its meters under its 
 
 ### Endless fractal (`<name>.fractal.json`)
 
-`fractal.rs:ErFractal::load`, `crates/engine/src/fractal.rs:Fractal::from_settings`; written by the core's
-`tools/addon/export_map.py:fractal_of`.
+`fractal.rs:ErFractal::load`, `crates/engine/src/fractal.rs:Fractal::from_settings`; written by the add-on's
+`tools/export_map.py:fractal_of`.
 
 | Field | Type | Meaning | Required |
 |---|---|---|---|
@@ -395,11 +395,10 @@ readers (they need Godot's file access).
 7. **The Mandelbrot map in `godot/maps/` predates its writer's fields**: it has no `skip_ahead`, `resolution`,
    `auto_resolution`, `palette`, `color_density`, `color_speed`, `filament_glow`, `smooth_filaments`; the reader's
    defaults equal what `tools/mandelbrot_map.py` writes now, so it flies the same. Mandelbrot maps carry no `sky`.
-8. **Three writers live outside the add-on**, and the add-on's exporter has two copies: the core's
-   `tools/addon/export_map.py` has `fractal_of()` (the only `.fractal.json` writer), which the add-on's
-   `tools/export_map.py` lacks; the core's `tools/addon/export_common.py` inlines `scene_settings()` and `rig()` where
-   the add-on's imports them from `flight_settings.py`. Sphere and Mandelbrot maps are written by hand (`tools/
-   sphere_map.py`, `tools/mandelbrot_map.py`) from an exported surface map's flight block.
+8. **Two writers live outside the add-on**: sphere and Mandelbrot maps are written by hand (`tools/sphere_map.py`,
+   `tools/mandelbrot_map.py`, in this repo) from an exported surface map's flight block. (The add-on's exporter had a
+   second copy here, `tools/addon/`, with the rule maps' and the fractals' writers the add-on's lacked: taken into
+   the add-on's `tools/export_map.py` on 10 December 2026, the copy removed.)
 9. **`default_config.json` lacks two keys the configs accept**: `auto_scale_config.auto_scale_max_distance` and
    `auto_scale_max_at_start` are in `CONFIG_PATHS` and `SCALING_CONFIG_PATHS` but not in the reference config.
 10. **`search` is missing in older surface maps** (`godot/maps/plane_2x2_strapwork.json`); the writer always writes it

@@ -215,8 +215,7 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 - [ ] The point below inside one cell that is more than 2^20 units across: untested (by a vertex of many faces a cell
   is a great many units deep down: by face 594's of the smooth Darb torus some 1e13 at 2^150 cells), and no level
   point is nearer to measure it from. Only a dive aimed at such a vertex to within 2^-depth gets there.
-- [ ] The map files' loose ends (spec/maps-and-hosts.md's "Found while writing"): one home for the exporters (the
-  core's tools/addon copy has the fractal's, the add-on's doesn't), fields written and never read (`kind`,
+- [ ] The map files' loose ends (spec/maps-and-hosts.md's "Found while writing"): fields written and never read (`kind`,
   `level_batch`, a scene object's `level`) or read and never written (`earth.scale_by`, a sphere's `resolution`).
 - [ ] A 72 to 90 Hz budget as a formal target.
 - [ ] PC VR confirmed.
