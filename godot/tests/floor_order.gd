@@ -61,4 +61,6 @@ func run() -> void:
 				print("ORDER frame %d: (level, push, ln size) by push: %s" % [f, str(levels.map(func(l): return [int(l[0]), snappedf(l[1], 0.00001), snappedf(l[2], 0.01)]))])
 	print("ORDER %d frames read (%d levels shown in all), %d with a finer level pushed behind a coarser" % [read, shown, bad])
 	print("ORDER PASS" if bad == 0 and read > 100 else "ORDER FAIL")
-	get_tree().quit()
+	print("XR ORDER DONE")
+	if Args.user().has("--quit-after") or main.xr == null:
+		get_tree().quit()

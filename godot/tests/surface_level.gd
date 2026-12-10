@@ -45,6 +45,8 @@ func run() -> void:
 	for f in range(1, frames_total + 1):
 		map.fly(-up * speed * map.height() + ahead * glide * map.height(), 1.0 / 60.0)
 		await get_tree().process_frame
+		if f % 60 == 0:
+			print("LEVEL steady frame ", f, ": ", String(map.stats()).substr(0, 150))
 		var drawn: float = map.nearest_drawn()
 		var height: float = map.height()
 		if drawn < 0.0 or height <= 0.0:
@@ -55,9 +57,11 @@ func run() -> void:
 			worst = ratio
 		if absf(ratio - 1.0) > OFF:
 			off += 1
-			if f - last_off > 20:
-				print("LEVEL frame %d: the surface drawn %.4g, the drone's height %.4g (x%.3f): %s" % [f, drawn, height, ratio, String(map.stats()).substr(0, 90)])
+			if f - last_off > 20 or f % 10 == 0:
+				print("LEVEL frame ", f, ": the surface drawn ", drawn, ", the drone's height ", height, " (x", snappedf(ratio, 0.001), "): ", String(map.stats()).substr(0, 120))
 			last_off = f
 	print("LEVEL %d frames read, %d off by more than %d%%, the worst x%.3f" % [counted, off, int(OFF * 100.0), worst])
-	print("LEVEL DONE")
-	get_tree().quit()
+	print("LEVEL PASS" if off == 0 and counted > 100 else "LEVEL FAIL")
+	print("XR LEVEL DONE")
+	if Args.user().has("--quit-after") or main.xr == null:
+		get_tree().quit()
