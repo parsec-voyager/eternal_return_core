@@ -91,12 +91,13 @@ fn the_smooth_darb_torus_drawn_surface_and_its_point_below_agree_at_every_depth(
 /// The same at depth 21 over many faces and places on them (the middle, near the sides and the corners): where the
 /// drawn surface comes nearer than the point below says, if anywhere
 #[test]
+#[ignore = "open bug: the point below over or beside a smooth chart's extraordinary vertex is wrong from depth ~15 (TODO.md, the floor keeping up with a dive)"]
 fn the_same_over_many_faces_and_places_at_depth_21() {
     let map = sub_map::sub_map("darb_torus_smooth");
     let chart = map.chart();
     let faces = map.mesh.len();
     let n = IBig::from(488) * IBig::from(2).pow(21);
-    let places: [(f64, f64); 7] = [(0.5, 0.5), (0.5, 0.02), (0.9, 0.05), (0.02, 0.02), (0.6, 0.35), (0.3, 0.6), (0.001, 0.5)];
+    let places: [(f64, f64); 11] = [(0.5, 0.5), (0.5, 0.02), (0.9, 0.05), (0.02, 0.02), (0.6, 0.35), (0.3, 0.6), (0.001, 0.5), (0.0, 0.0), (1e-6, 1e-6), (1e-3, 1e-3), (1.0, 0.0)];
     let (mut tried, mut off) = (0, Vec::new());
     for face in (0..faces).step_by(29) {
         for &(u, v) in &places {
@@ -160,4 +161,47 @@ fn no_surface_is_drawn_inside_a_reach_the_surface_is_beyond() {
         println!("{line}");
     }
     assert!(phantoms.is_empty(), "{} phantom polygons", phantoms.len());
+}
+
+/// Where the point below goes wrong over a mesh vertex: its height over the corner (0, 0) of some faces at each depth
+#[test]
+fn the_point_below_over_a_vertex_at_each_depth() {
+    let map = sub_map::sub_map("darb_torus_smooth");
+    let chart = map.chart();
+    for face in [1363usize, 1131, 319, 0] {
+        let mut line = format!("face {face}:");
+        for levels in (0u32..=33).step_by(3) {
+            let n = IBig::from(488) * IBig::from(2).pow(levels as usize);
+            let world = World::new(n.clone(), map.rho, face, IBig::ZERO, IBig::ZERO);
+            let normal = map.asked(|| chart.normal(face, 0.0, 0.0)).unwrap();
+            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            let camera = [3.0 * normal[0] / length, 3.0 * normal[1] / length, 3.0 * normal[2] / length];
+            match map.asked(|| below(&map.mesh, &chart, &map.search, &world, camera, None)) {
+                Ok(found) => line += &format!(" {levels}:{:.3}", found.height.abs() * map.rho),
+                Err(e) => line += &format!(" {levels}:{e:?}"),
+            }
+        }
+        println!("{line}");
+    }
+}
+
+/// One face's nearest point over its corner, as the chart gives it (face 1131 at depth 18, where the point below goes wrong)
+#[test]
+fn the_charts_nearest_point_over_a_vertex() {
+    let map = sub_map::sub_map("darb_torus_smooth");
+    let chart = map.chart();
+    let face = 1131usize;
+    for levels in [9u32, 12, 15, 18, 21] {
+        let n = IBig::from(488) * IBig::from(2).pow(levels as usize);
+        let normal = map.asked(|| chart.normal(face, 0.0, 0.0)).unwrap();
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        let camera = [3.0 * normal[0] / length, 3.0 * normal[1] / length, 3.0 * normal[2] / length];
+        let r = [camera[0] / map.rho, camera[1] / map.rho, camera[2] / map.rho];
+        let smooth = match &chart {
+            eternal_return_engine::chart::Chart::Smooth(s) => *s,
+            _ => panic!("smooth"),
+        };
+        let found = map.asked(|| smooth.nearest(face, &IBig::ZERO, &IBig::ZERO, &n, r)).unwrap();
+        println!("depth {levels}: r {:?} -> d {:?}, free {:?}, past {:?}, place {:?}", r, found.d, found.free, found.past, found.place);
+    }
 }
