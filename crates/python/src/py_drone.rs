@@ -114,6 +114,12 @@ impl PyDrone {
         pose_out(&self.0.shown())
     }
 
+    /// The clip planes as the core has them after its last step (world units)
+    #[getter]
+    pub(crate) fn clip(&self) -> (f64, f64) {
+        (self.0.features.clip_start, self.0.features.clip_end)
+    }
+
     /// The clip planes to draw now (world units)
     pub(crate) fn shown_clip(&self) -> (f64, f64) {
         self.0.shown_clip()
@@ -134,6 +140,12 @@ impl PyDrone {
     /// The drone as drawn, as the spectator view's state (JSON)
     pub(crate) fn state(&self) -> String {
         self.0.state().to_string()
+    }
+
+    /// The drone set to a state (state()'s JSON: a pilot's, or the host's own drone where it flies it itself) and held
+    /// there: nothing shown between steps till the next is flown
+    pub(crate) fn follow(&mut self, state: &str) -> PyResult<()> {
+        self.0.follow(&json(state, "the state")?).map_err(PyValueError::new_err)
     }
 
     /// Moved by the host (not flown: a jump), d world units

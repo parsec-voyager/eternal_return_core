@@ -160,13 +160,15 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
   within the core's tolerances; the Godot host's flight front end is its own crate, `eternal_return_flight` (the
   scene's settings made into a flight, scaling configs, the selection's rules, the drone flown by raw axes), and the
   binding has it as `_native.Scene` and `_native.Drone` (test_engine.py's test_drone). Then, each checked first:
-  - [ ] b. A shadow run in the add-on: each tick the add-on's own flight and a `Drone` given the same raw axes (the
-    operator's SDL read), keys and a `Scene` of the scene's settings (tools/export_common.py's scene_settings() and
-    rig(), the configs' frame), measuring through a Blender Surroundings (the selected object's origin and nearest
-    point: flight.get_closest_point_on_mesh(), a surface map's point below, the stop-at-surface crossing); where the
-    two poses part logged, flown by tools/flight_sim.py plans over the test maps (plain objects, a loop, a surface
-    map, a sphere) till they agree. The physics: the add-on's steps a frame at a time, the core's a tick at a time,
-    so compared tick by tick from the add-on's pose (as vectors/features does).
+  - [~] b. The shadow run in the add-on: tools/core_shadow_probe.py (a flight_sim probe) flies a `Drone` beside the
+    add-on's own flight, each tick from the add-on's pose at its start (Drone.follow()), by the raw axes it read and a
+    `Scene` of the scene's settings as the exporter writes them (scene_settings(), rig()), the selection measured
+    through Blender (its origin, its mesh's nearest point), the flight sticks at rest but while orbiting (the add-on's
+    physics moves the drone between its ticks). On the features scene all 13 recorded scenarios agree on every tick
+    (10 December: place 2e-6, turn 1e-5 rad, scale and clip 2e-7 at worst): the scale and zoom controls, lens clip
+    (Bounded and not), the loop, orbit (yaw, pitch), auto scale (capped, from the start, Mesh), tidal lock (Mesh too).
+    Left: the maps' measures (a surface map's point below, a sphere's, an endless map's recenter, a fractal's), stop at
+    surface's crossing, wrap, gravity, a scaling config's click, all flown on the test maps.
   - [ ] c. The switch: the drone, camera and clip written from the `Drone`'s pose; flight.py keeps picking (the click's
     ray), the selection and its configs (Scene.apply_config()), the HUD, the maps' hooks (a loop's anchored.loop(),
     endless recenters, the sphere's follow_base, mandelbrot), recording and the sound. Keep Drone at Origin stays the
