@@ -4,8 +4,8 @@
 # Each matrix entry is one target: the runner it builds and tests on, its Rust target triple and the platform name
 # Blender's extension manifest uses for it. Every target builds on a native runner, so its wheel is tested on the
 # machine type it was built for rather than only cross-compiled. Blender 5 dropped Intel Macs, so there's no
-# macos-x64. A later target that isn't a Python wheel (a Godot extension for the Quest: aarch64-linux-android via
-# cargo-ndk) gets its own job beside this one, reusing the cargo test step.
+# macos-x64. The Quest's target isn't a Python wheel but the Godot extension (aarch64-linux-android via cargo-ndk):
+# the quest job below cross-builds it and the tests, which no runner can run.
 
 name: wheels
 
@@ -92,6 +92,66 @@ jobs:
           name: wheel-${{ matrix.platform }}
           path: target/wheels/*.whl
           if-no-files-found: error
+
+  quest:
+    # The Godot extension for the Quest (Android, arm64) built as the Mac builds it, by cargo-ndk with the same NDK and
+    # API level, and the tests compiled for Android without running them (no runner has an arm64 Android to run
+    # them on): an Android-only break, in the host or in a test, shows here rather than first in the headset.
+    # The release doesn't wait on it: a release is the add-on's Python wheels, which an Android break leaves as good
+    # as they were, and the Quest app is built and installed from the Mac, not from a release.
+    name: android-arm64 (Quest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # r28, the NDK the Mac's Quest builds use; the runner's image carries r27, r29 and r30, so it's installed
+      NDK_VERSION: "28.1.13356709"
+      CARGO_NDK_VERSION: "4.1.2"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      # ANDROID_NDK_HOME, which cargo-ndk reads first, is the image's default NDK (r27) until it's set here
+      - name: Android NDK
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -f "$ndk/source.properties" ]; then
+            echo y | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" | tail -n 3
+          fi
+          grep Pkg.Revision "$ndk/source.properties"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+
+      # Unlike the wheel jobs, cached: the cross-build's dependencies (gdext, rustls and ring among them) are most of
+      # its time. Saved from main only, so a pull request or tag reads main's cache and adds none of its own. Before
+      # cargo-ndk's install, so the cache keeps that too.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      - name: Build the Godot extension
+        run: cargo ndk -t arm64-v8a -P 29 build --release -p eternal_return_godot
+
+      # Uploaded before the tests' build, so a test that doesn't compile for Android still leaves the extension
+      - uses: actions/upload-artifact@v7
+        with:
+          name: godot-android-arm64
+          path: target/aarch64-linux-android/release/libeternal_return_godot.so
+          if-no-files-found: error
+          retention-days: 7
+
+      # Every host-free crate's tests (the Python and Godot bindings have none to run on Android), in the debug
+      # profile: a compile break is the same in either, and debug skips the release profile's LTO for each of some
+      # 60 test binaries
+      - name: Build the tests
+        run: >-
+          cargo ndk -t arm64-v8a -P 29 test --no-run
+          -p eternal_return_core -p eternal_return_engine -p eternal_return_flight -p eternal_return_earth
 
   release:
     # A v* tag publishes every platform's wheel as one release, the add-on's download source

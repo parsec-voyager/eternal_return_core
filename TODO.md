@@ -212,7 +212,7 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 - [ ] The map files' loose ends (spec/maps-and-hosts.md's "Found while writing"): one home for the exporters (the
   core's tools/addon copy has the fractal's, the add-on's doesn't), fields written and never read (`kind`,
   `level_batch`, a scene object's `level`) or read and never written (`earth.scale_by`, a sphere's `resolution`).
-- [ ] An aarch64 (Quest) CI job; a 72 to 90 Hz budget as a formal target.
+- [ ] A 72 to 90 Hz budget as a formal target.
 - [ ] PC VR confirmed.
 - [ ] Old agent worktrees cleared out.
 
