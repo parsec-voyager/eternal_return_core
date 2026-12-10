@@ -83,6 +83,27 @@ var pilot_view := 0
 var testing := false
 var recorded := 0.0
 var record_flushed := 0.0
+## The flight log: every flight flown (not a test's, nor a spectator's) written to user://flights/<when>_<map>.jsonl,
+## the last FLIGHTS_KEPT of them kept, so what the user sees in a flight can be looked at afterwards and flown again
+## (tools/flights.sh pulls a headset's and reports each second; fly.gd's --replay-state follows one). A test's
+## --flight-log writes one too. Lines: {"h":...} once (the map, the app's settings as flown, the device);
+## {"t":<s>,"state":<the map's flight_state()>} every FLIGHT_STATE s, as --record-state's (the replay reads these);
+## {"o":<s>,"own":<own_line(): the view, the head's turn>} beside each; and every second
+## {"s":<s>,"wall":<unix time>,"fps":<frames drawn that second>,"worst_ms":<its longest frame>,"worst":<where that
+## frame's time went: log_flight()>,"stats":<the map's stats()>}. Until 10 December 2026 nothing of a flight was kept: the user's reports of a frame rate or of frames
+## not keeping up on one map had nothing to be held against, and the tests' own dives flew clean.
+const FLIGHTS_KEPT := 12
+const FLIGHT_STATE := 0.1
+var flight_log: FileAccess
+var flight_flown := 0.0
+var flight_state_at := -1.0
+var flight_second := 0.0
+var flight_frames := 0
+var flight_worst := 0.0
+var flight_header := ""
+var flight_worst_cost := {}
+var flight_wanted := false
+var flight_rest := ""
 
 
 func _ready() -> void:
@@ -402,6 +423,86 @@ func load_map(path: String) -> void:
 		for argument in Args.user():
 			if argument.begins_with("--frames-lod="):
 				map.set_frames_lod(float(argument.trim_prefix("--frames-lod=")))
+	start_flight_log()
+
+
+## A new flight's log (see flight_log) made ready: the file itself is made when the drone first moves (begin_flight_log()),
+## so an app left idle (a test's plain restart of it, the headset on a table) logs no flight and pushes none out
+func start_flight_log() -> void:
+	flight_log = null
+	flight_wanted = Args.user().has("--flight-log") or (not testing and spectating == null and camera != null and not camera.spectator)
+	flight_wanted = flight_wanted and map != null and map.has_method("flight_state")
+	flight_rest = ""
+	flight_flown = 0.0
+	flight_state_at = -1.0
+	flight_second = 0.0
+	flight_frames = 0
+	flight_worst = 0.0
+
+
+## The drone's place as its state has it (the text from "position" to "readings", the next of its sorted keys)
+func flight_pose(state: String) -> String:
+	var from := state.find("\"position\"")
+	var to := state.find("\"readings\"")
+	return state.substr(from, to - from) if from >= 0 and to > from else state
+
+
+## The flight's file made, the oldest let go past FLIGHTS_KEPT
+func begin_flight_log() -> void:
+	DirAccess.make_dir_recursive_absolute("user://flights")
+	var kept: Array = Array(DirAccess.get_files_at("user://flights")).filter(func(f): return f.ends_with(".jsonl"))
+	kept.sort()
+	while kept.size() >= FLIGHTS_KEPT:
+		DirAccess.remove_absolute("user://flights".path_join(kept.pop_front()))
+	var when := Time.get_datetime_string_from_system().replace("-", "").replace(":", "").replace("T", "-")
+	flight_log = FileAccess.open("user://flights/%s_%s.jsonl" % [when, map_path.get_file().get_basename()], FileAccess.WRITE)
+	flight_header = when
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+
+
+## The frame written to the flight's log: its state every FLIGHT_STATE s, its numbers every second
+func log_flight(delta: float) -> void:
+	# (the header with the first frame: the headset's side is up by then, and says its display's rate)
+	if flight_header != "":
+		var settings := {}
+		for id in ["detail", "pieces_most", "far_arches", "view_reach", "whole_levels", "quest_foveation", "fog"]:
+			settings[id] = ui.app(id)
+		flight_log.store_string(JSON.stringify({"h": {"map": map_path.get_file(), "when": flight_header, "headset": xr != null,
+			"device": OS.get_model_name(), "app": settings,
+			"refresh": xr.refresh if xr != null else DisplayServer.screen_get_refresh_rate()}}) + "\n")
+		flight_header = ""
+	flight_flown += delta
+	flight_frames += 1
+	# The second's longest frame, with where its time went: the map's own tick by its parts (a surface map's
+	# tick_cost(): the tick that ran in the frame just drawn), all the frame's work before drawing (Godot's process
+	# time), and the drawing (the renderer's CPU time and the GPU's, measured for the log)
+	if delta > flight_worst:
+		flight_worst = delta
+		var view := get_viewport().get_viewport_rid()
+		flight_worst_cost = {"process_ms": 1000.0 * Performance.get_monitor(Performance.TIME_PROCESS),
+			"render_ms": RenderingServer.viewport_get_measured_render_time_cpu(view) + RenderingServer.get_frame_setup_time_cpu(),
+			"gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(view)}
+		if map.has_method("tick_cost"):
+			var cost: Dictionary = map.tick_cost()
+			var parts := {}
+			for part in cost:
+				if cost[part] is float and cost[part] >= 1.0:
+					parts[part] = snappedf(cost[part], 0.1)
+			flight_worst_cost["tick"] = parts
+	if flight_flown - flight_state_at >= FLIGHT_STATE:
+		flight_state_at = flight_flown
+		flight_log.store_string("{\"t\":%s,\"state\":%s}\n" % [flight_flown, map.flight_state()])
+		flight_log.store_string("{\"o\":%s,\"own\":%s}\n" % [flight_flown, own_line()])
+	if flight_flown - flight_second >= 1.0:
+		flight_log.store_string(JSON.stringify({"s": flight_flown, "wall": Time.get_unix_time_from_system(),
+			"fps": flight_frames / (flight_flown - flight_second), "worst_ms": 1000.0 * flight_worst,
+			"worst": flight_worst_cost,
+			"stats": String(map.stats()) if map.has_method("stats") else ""}) + "\n")
+		flight_log.flush()
+		flight_second = flight_flown
+		flight_frames = 0
+		flight_worst = 0.0
+		flight_worst_cost = {}
 
 
 ## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn
@@ -550,6 +651,16 @@ func _process(delta: float) -> void:
 	# (Loading a big scene's glTF lets frames go by before _ready has made the map and the text)
 	if map == null or hud == null:
 		return
+	if flight_wanted and map.has_method("flight_state"):
+		if flight_log == null:
+			# (nothing logged till the drone moves from where the map put it)
+			var pose := flight_pose(map.flight_state())
+			if flight_rest == "":
+				flight_rest = pose
+			elif pose != flight_rest:
+				begin_flight_log()
+		if flight_log != null:
+			log_flight(delta)
 	var sends: bool = link != null and link.pilot
 	if (record != null or sends) and map.has_method("flight_state"):
 		# (the state's text as the map wrote it: its floats exact)

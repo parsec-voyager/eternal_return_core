@@ -53,11 +53,26 @@ else
 fi
 start=$(date +%s)
 seen=0
+tries=1
 : > $out/log.txt
 while (( $(date +%s) - start < limit )); do
   sleep 1
   PID=$($A shell pidof $P | tr -d '\r')
-  [[ -z $PID ]] && continue
+  if [[ -z $PID ]]; then
+    # The app gone again as it started: launched too soon after an install or a stop, the headset has no surface for
+    # it yet ("Couldn't create Android Surface", "Unable to create DisplayServer") and the engine gives up. Launched
+    # again after a moment, three times at most (10 December 2026: five tests of a day ended with no result so)
+    if (( ! follow && tries < 3 && $(date +%s) - start > 3 )) && $A logcat -d -t 600 2>/dev/null | grep -q "Unable to create DisplayServer"; then
+      tries=$((tries + 1))
+      echo "headset: the app didn't start (no surface yet): launched again ($tries)"
+      $A shell am force-stop $P
+      sleep 3
+      $A logcat -c
+      $A shell am start -n $P/com.godot.game.GodotAppLauncher > /dev/null
+      start=$(date +%s)
+    fi
+    continue
+  fi
   $A logcat -d --pid=$PID 2>/dev/null > $out/all.txt
   grep -E "godot\s*:" $out/all.txt | grep -E "XR |ERROR|SCRIPT|launch args|ErScene|ErSurfaceMap|ErEarth|xr:" | sed 's/^.*godot *: //' > $out/log.txt
   grep "VrApi" $out/all.txt | grep "FPS=" > $out/vrapi.txt
