@@ -1025,7 +1025,7 @@ def test_drone():
     """The flight as Godot's host flies it (Scene, Drone: eternal_return_flight), from a map's export: its scene's
     settings make a flight, the throttle stick (its axis as the scene maps it) flies the drone off from rest, a frame's
     readouts follow the scene's own, two drones given the same frames end the same, and bad input is refused"""
-    data = json.loads((ROOT / "godot/maps/monkey_smooth.json").read_text())
+    data = json.loads((ROOT / "vectors/flight/scene_monkey_smooth.json").read_text())
     scene = _native.Scene(json.dumps(data["scene"]), json.dumps(data["rig"]), json.dumps(data["configs"]), True)
     assert scene.error is None, scene.error
     throttle = int(data["scene"]["control_axes"]["throttle"])
