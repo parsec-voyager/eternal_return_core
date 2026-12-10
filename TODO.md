@@ -187,10 +187,14 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     loops, as Godot's). Checked (tools/core_flight_check.py, against the add-on's own flight): the 13 recorded
     scenarios 0.3 to 1% apart (the per-frame against per-tick physics); the Darb torus, the cube sphere, the Blue
     Marble Earth and the gem galaxy dives the same loops and recenters, heights 0.2 to 3.5% apart, no jumps; off, frame
-    for frame the same as before. Falls back (and says why) on an Earth of 3D tiles (sphere.floor_move: the core's
-    floor()), a Mandelbrot floor (mandelbrot.loop), with Record (inputs) on, or a parented Drone. Left: those, the
-    scale's limits without a loop (Blender draws in float32), a Camera Tilt change mid-flight, the maps' loops run in
-    the frame-change handler in a windowed Blender, and the user's flight with the sticks.
+    for frame the same as before. Then (add-on 3b53b84) a Mandelbrot floor (the add-on's loops and mandelbrot.loop(), the
+    core's drone relabeled about the point below: the dive 82/84 loops, no jump) and an Earth of 3D tiles
+    (sphere.floor_move() as the core's floor(), follow_base() a tick at a time; untested with tiles, which don't stream
+    headless), and the add-on's scale limits kept on a scene without a loop (the core keeps none there: a minute of
+    scaling down took Blender's float32 drone to scale 0). Falls back only with Record (inputs) on or a parented
+    Drone. Left: those, a core-side Scene option for a float32 host's limits (in place of the add-on's held_limits()),
+    the maps without a loop, a Camera Tilt change mid-flight, the maps' loops in the frame-change handler in a windowed
+    Blender, and the user's flight with the sticks (the Earth's tiles and a Mandelbrot floor among them).
   - [ ] d. flight.py's own pose math deleted (scale(), _loop_scale(), auto_scale(), tidal_lock(), orbit(),
     gravity_pull(), stop_at_surface(), the odometer, controls.convert()), and the features vectors recorded from the
     core's side from then on.
