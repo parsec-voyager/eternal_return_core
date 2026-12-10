@@ -166,10 +166,18 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
     the selection measured as the add-on measures it (an object's origin and mesh, a sphere's or surface map's center
     and point below, an endless fractal's shapes), the host's own moves given to it as relabels (a map's loops and
     recenters, an endless anchor's, Keep Drone at Origin's world moves), the flight sticks at rest but while orbiting
-    (the add-on's physics moves the drone between ticks). Agreeing tick by tick (10 December, to float32's rounding):
-    the 13 recorded scenarios, wrap, dives at the flat Darb torus's vertex (loops, recenters, full throttle: stop at
-    surface's crossing), the cube sphere (a loop), the gem galaxy (28 loops, recenters, the world moved). Left: gravity
-    (a pull the physics carries), a scaling config's click on a map that has them, the planet and Earth, Mandelbrot.
+    (the add-on's physics moves the drone between ticks), gravity's pull compared by starting each tick with the
+    velocity the add-on's pull takes away in a step (what's left is how far apart the pulls are), the physics' frame
+    the Drone object's turn, and a click's config in the settings the Scene is made from (the scale's limits a tick
+    later, as the add-on reads them before its click). Agreeing tick by tick (10 December, to float32's rounding), all
+    in tools/core_shadow_all.py: the 13 recorded scenarios, wrap, dives at the flat Darb torus's vertex (loops,
+    recenters, full throttle: stop at surface's crossing), the cube sphere (a loop), the gem galaxy (28 loops,
+    recenters, the world moved), gravity (toward the selection, to its mesh with auto scale and tidal lock, let go down
+    the drone's own Z; on the Habitat along its turned Split Axes; on the Earth to the ground below), scaling configs
+    (the Gyre's and the Habitat's clicked, one whose scale range loops the drone into it, a let go's default_config),
+    Mandelbrot (a dive of 82 loops, a climb of 29) and the Earth planet (loops by 8, recenters). Left: the Earth of 3D
+    tiles streams no tiles headless (no window draws), so its flight there measures to the valley level it starts
+    with, not the ground: its valley levels (sphere.follow_base()) want a flight with tiles, in a window.
   - [ ] c. The switch: the drone, camera and clip written from the `Drone`'s pose; flight.py keeps picking (the click's
     ray), the selection and its configs (Scene.apply_config()), the HUD, the maps' hooks (a loop's anchored.loop(),
     endless recenters, the sphere's follow_base, mandelbrot), recording and the sound. Keep Drone at Origin stays the

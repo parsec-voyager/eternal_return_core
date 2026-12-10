@@ -9,11 +9,17 @@ exporter writes them (tools/export_common.py's scene_settings() and rig()), meas
 are held at rest for the core: the add-on's physics moves the drone between its ticks, a frame at a time, and the
 core's a tick at a time, so what's compared is what the tick's features do (the scale and zoom controls, auto scale,
 lens clip, the brake, orbit, tidal lock, loop), as vectors/features compares them: at the end of the tick, the camera's
-place, its turn, the drone's scale and the clip planes, to the features test's tolerances.
+place, its turn, the drone's scale and the clip planes, to the features test's tolerances; and gravity's pull, the one
+the core's physics took from its last step against the one the add-on's last tick set (core_tick()). The physics' frame
+is the Drone object's turn, as the add-on's physics flies in its space (with nothing selected, gravity pulls down its
+Z). A click's scaling config, or a let go's default_config, changes the settings the core's Scene is made from
+(scene_now()), the scale's limits a tick later, as the add-on reads them.
 
 It reads the add-on from outside and contains none of its code. The binding is the core repo's own build
 (python/eternal_return_core/_native.abi3.so, or SHADOW_NATIVE), loaded beside the add-on's installed wheel. Writes
-<out>/core_shadow.txt and prints SHADOW lines: each tick that parted, and the worst of each measure.
+<out>/core_shadow.txt and prints SHADOW lines: each tick that parted, the worst of each measure (and its tick), and how
+many times the settings changed in flight. SHADOW_DEBUG=1 prints each parted tick's details, SHADOW_TICKS=n,m,... those
+ticks' (from where, the relabels, both ends, the core's distance, the pulls).
 """
 import importlib.machinery
 import importlib.util
@@ -25,10 +31,12 @@ import types
 
 CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADDON = os.path.expanduser("~/workspaces/eternal_return")
-PLACE, TURN, SCALE, CLIP = 1e-4, 5e-4, 1e-4, 1e-4
+PLACE, TURN, SCALE, CLIP, PULL = 1e-4, 5e-4, 1e-4, 1e-4, 1e-4
+# The add-on's flight tick, and the core's step
+STEP = 0.01
 
 STATE = {"native": None, "drone": None, "scene": None, "axes": None, "start": None, "ticks": 0, "parted": [],
-         "worst": [0.0, 0.0, 0.0, 0.0], "on_drone": None, "error": None}
+         "worst": [(0.0, 0)] * 5, "on_drone": None, "error": None, "settings_changed": 0}
 
 
 def native():
@@ -124,16 +132,27 @@ class Surroundings:
 
 
 def scene_now(m):
-    """The scene's flight from its settings as they are now (a click's config changes them); on a sphere or surface
-    map (selected), the scene's own loop off: the map's world loops (as Godot's host builds its maps' flight)"""
+    """The scene's flight from its settings as they are now (a click's config changes them, and a let go's
+    default_config), but for the scale's limits: as they were at the tick's start. The add-on reads min_scale and
+    max_scale first thing in its tick (fly_tick()), before the tick's click, so a config that changes them takes hold
+    a tick later (its fit_scale_range() then, by looping or in place), where the core's step, given the new limits,
+    fits the drone into them at once: flown so, the core looped a tick early, and the add-on's pose it followed the
+    next tick undid the loop but not what its features had carried through it (auto scale's reference, Max Distance
+    From the Start's), a loop's factor off from then on: the two parted for the rest of the flight. On a sphere or
+    surface map (selected), the scene's own loop off: the map's world loops (as Godot's host builds its maps'
+    flight)"""
     import bpy
     export = STATE.setdefault("export", exporter())
-    settings = json.dumps(export.scene_settings())
+    settings = export.scene_settings()
+    settings["control_settings"]["min_scale"], settings["control_settings"]["max_scale"] = STATE["limits"]
+    settings = json.dumps(settings)
     import mathutils
     rig = export.rig(mathutils.Matrix.Identity(4))
     selected = m.selected_obj if m.selected_obj_bool else None
     surface = selected is not None and (m.anchored_map(selected) is not None or m.endless.is_endless(selected))
     if STATE.get("settings") != (settings, surface) or STATE["scene"] is None:
+        # (a click's config, or a deselect's default_config: counted, so a flight shows it flew through some)
+        STATE["settings_changed"] += STATE["scene"] is not None and STATE["settings"][0] != settings
         STATE["settings"] = (settings, surface)
         STATE["scene"] = native().Scene(settings, json.dumps(rig), None, surface)
         STATE["on_drone"] = tuple(rig.get("camera", (1.0, 0.0, 0.0, 0.0)))
@@ -142,20 +161,36 @@ def scene_now(m):
 
 def start_tick(m, orbiting):
     """The tick's start: the add-on's pose and the axes read, for the core's tick (flown at the tick's end, when the
-    tick's own click has made its selection, as the add-on's moves see it)"""
-    STATE["start"] = (pose(m), list(STATE["axes"] or []), orbiting)
+    tick's own click has made its selection, as the add-on's moves see it); the physics' frame (the Drone object's
+    turn); and gravity's pull as the add-on's physics has had it since its last tick (gravity.pull(), set at that tick's
+    end in the Drone object's space: here in world axes); and the scale's limits as the add-on reads them, before the
+    tick's click (scene_now())"""
+    import bpy
+    import mathutils
+    frame = m.drone_obj.matrix_world.to_3x3().normalized()
+    pull = frame @ mathutils.Vector(STATE["gravity"].pull())
+    STATE["start"] = (pose(m), list(STATE["axes"] or []), orbiting, quat(frame.to_quaternion()), tuple(pull))
     STATE["loops"] = []
+    settings = bpy.context.scene.control_settings
+    STATE["limits"] = (float(settings.min_scale), float(settings.max_scale))
 
 
 def core_tick(m):
     """The core's drone set to the add-on's pose at the tick's start, then flown one tick by the axes read (the flight
-    sticks at rest but while orbiting, when they turn the drone about the selection, not in place)"""
+    sticks at rest but while orbiting, when they turn the drone about the selection, not in place).
+
+    Gravity: the core's step starts with its physics, pulled by the pull its last step left (toward what it measured
+    then, or with nothing selected down its frame's Z), where the add-on's physics pulls the drone between its ticks,
+    a frame at a time, by the pull its last tick set (flight.gravity_pull()). So the core's drone starts the tick with
+    the velocity that pull, as the add-on worked it out, takes away in a step: where the two pulls agree, its physics
+    leaves it at rest, and what's left of its velocity after the step is how far apart they are (end_tick())."""
     import bpy
     scene = scene_now(m)
     if scene.error is not None:
         STATE["error"] = scene.error
         return False
-    (position, turn, scale, clip), axes, orbiting = STATE["start"]
+    (position, turn, scale, clip), axes, orbiting, frame, pull = STATE["start"]
+    STATE["pull"], STATE["from"] = pull, (position, scale)
     on = STATE["on_drone"]
     back = (on[0], -on[1], -on[2], -on[3])
     if STATE["drone"] is None:
@@ -164,9 +199,9 @@ def core_tick(m):
     # (each number as the state's own exact text: Python's repr of a float reads back to the same bits)
     exact = lambda x: [repr(float(v)) for v in x] if isinstance(x, (tuple, list)) else repr(float(x))
     drone.follow(json.dumps({k: exact(v) for k, v in {
-        "position": position, "orientation": multiply(turn, back), "frame": (1.0, 0.0, 0.0, 0.0), "scale": scale,
+        "position": position, "orientation": multiply(turn, back), "frame": frame, "scale": scale,
         "clip": clip, "clip_rest": bpy.context.scene.control_settings.default_clip_start,
-        "velocity": (0.0, 0.0, 0.0)}.items()}))
+        "velocity": tuple(-STEP * g for g in pull)}.items()}))
     rest = {"throttle": 0.0} if orbiting else {"throttle": 0.0, "yaw": 0.0, "pitch": 0.0, "roll": 0.0}
     # The map's loops this tick (a sphere's or a surface map's world relabeled: flight._loop_scale() moves the drone
     # back by the map's move, then scales it by the factor about the map's origin), the core's drone relabeled alike,
@@ -176,7 +211,7 @@ def core_tick(m):
     STATE["applied"] = STATE.pop("loops", [])
     for factor, offset in STATE["applied"]:
         drone.rescale(factor, offset)
-    drone.frame(scene, axes, rest, 0.01, Surroundings(m))
+    STATE["flown"] = drone.frame(scene, axes, rest, STEP, Surroundings(m))
     return True
 
 
@@ -199,14 +234,28 @@ def end_tick(m):
     turned = angle(multiply(core_turn, STATE["on_drone"]), turn)
     scaled = abs(core_scale / scale - 1.0)
     clipped = max(abs(core_clip[0] / clip[0] - 1.0), abs(core_clip[1] / clip[1] - 1.0))
+    # Gravity: the velocity the core's step left (core_tick(): none where its pull and the add-on's agree), as a share
+    # of the pull's strength (the core's pull less the add-on's, in a step)
+    import bpy
+    strength = abs(bpy.context.scene.drone_physics.gravity)
+    # (the state's numbers are exact text: exact())
+    velocity = [float(v) for v in json.loads(STATE["drone"].state())["velocity"]]
+    pulled = length(velocity) / STEP / (strength if strength > 0.0 else 1.0)
     STATE["ticks"] += 1
-    STATE["worst"] = [max(w, x) for w, x in zip(STATE["worst"], (place, turned, scaled, clipped))]
-    if (place > PLACE or turned > TURN or scaled > SCALE or clipped > CLIP) and os.environ.get("SHADOW_DEBUG"):
-        print(f"SHADOWDEBUG parted tick {STATE['ticks']}: relabels {STATE.get('applied')}, core {core_position} "
-              f"scale {core_scale}, add-on {position} scale {scale}")
-    if place > PLACE or turned > TURN or scaled > SCALE or clipped > CLIP:
+    # (each measure's worst, and the tick it was at)
+    STATE["worst"] = [max(w, (x, STATE["ticks"]))
+                      for w, x in zip(STATE["worst"], (place, turned, scaled, clipped, pulled))]
+    parted = place > PLACE or turned > TURN or scaled > SCALE or clipped > CLIP or pulled > PULL
+    # (SHADOW_DEBUG: each parted tick's details; SHADOW_TICKS, ticks by number, e.g. a worst one's: "1234,1240")
+    asked = str(STATE["ticks"]) in os.environ.get("SHADOW_TICKS", "").split(",")
+    if (parted and os.environ.get("SHADOW_DEBUG")) or asked:
+        print(f"SHADOWDEBUG {'parted ' if parted else ''}tick {STATE['ticks']}: from {STATE['from']}, relabels "
+              f"{STATE.get('applied')}, core {core_position} scale {core_scale} clip {core_clip}, distance "
+              f"{STATE['flown'][1]}; add-on {position} scale {scale} clip {clip}; the core's pull less the add-on's "
+              f"{[v / STEP for v in velocity]}, the add-on's {STATE['pull']}")
+    if parted:
         STATE["parted"].append(f"tick {STATE['ticks']}: place {place:.2e}, turn {turned:.2e}, scale {scaled:.2e} "
-                               f"(core {core_scale:.6g}, add-on {scale:.6g}), clip {clipped:.2e}")
+                               f"(core {core_scale:.6g}, add-on {scale:.6g}), clip {clipped:.2e}, pull {pulled:.2e}")
 
 
 def setup(m):
@@ -214,6 +263,7 @@ def setup(m):
     velocity.set_shown() (called by the tick once its moves are done)"""
     controls = importlib.import_module(m.__package__ + ".controls")
     velocity = importlib.import_module(m.__package__ + ".velocity")
+    STATE["gravity"] = importlib.import_module(m.__package__ + ".gravity")
     read_axes, convert, set_shown = controls.read_axes, controls.convert, velocity.set_shown
 
     def read(controller):
@@ -281,8 +331,10 @@ def setup(m):
 
 
 def report(out):
-    lines = [f"SHADOW {STATE['ticks']} ticks, {len(STATE['parted'])} parted; worst place {STATE['worst'][0]:.1e}, "
-             f"turn {STATE['worst'][1]:.1e}, scale {STATE['worst'][2]:.1e}, clip {STATE['worst'][3]:.1e}"]
+    worst = ", ".join(f"{name} {value:.1e}" + (f" (tick {tick})" if value > 0.0 else "")
+                      for name, (value, tick) in zip(("place", "turn", "scale", "clip", "pull"), STATE["worst"]))
+    lines = [f"SHADOW {STATE['ticks']} ticks, {len(STATE['parted'])} parted; worst {worst}; the settings changed "
+             f"{STATE['settings_changed']} times in flight"]
     if STATE["error"]:
         lines.append(f"SHADOW the scene's settings made no flight: {STATE['error']}")
     lines += [f"SHADOW {line}" for line in STATE["parted"][:20]]
