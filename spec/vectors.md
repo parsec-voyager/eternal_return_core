@@ -140,3 +140,10 @@ selection's origin as the target with Mesh off) and compare: a place to 1e-4 of 
 was worked from (its distance from the origin plus its distance from the selected object), a turn to 5e-4 rad, the
 scale and clip planes to 1e-4 of themselves. Measured (2026-12-02): the worst is the yaw orbit's place at 9e-6 and
 turn at 1.6e-5 rad (the add-on's float32 camera drifts round the 60-unit lever), everything else under 3.4e-6.
+
+## Map files: `vectors/maps/*.json`
+
+One small map file of each kind (a surface map of cells and one of a substitution rule, a sphere, an endless fractal,
+a Mandelbrot floor, the Earth, a scene's JSON without its `.glb` and `.triangles`), copied from maps the exporters wrote
+into `godot/maps/`. `crates/flight/tests/maps.rs` holds each to the fields [maps-and-hosts.md](maps-and-hosts.md) lists
+as required for its kind and flies its flight block's settings through `scene::Live`.

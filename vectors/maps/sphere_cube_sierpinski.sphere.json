@@ -1,0 +1,683 @@
+{
+ "format": 1,
+ "name": "sphere_cube_sierpinski",
+ "world": "0 0 0 1",
+ "motif": "sierpinski",
+ "rho": 1.0,
+ "camera": [
+  0.7916390948403764,
+  -1.1874586422605649,
+  1.6387969828012552
+ ],
+ "sky": {
+  "color": [
+   0.11443537382697373,
+   0.35153259950043936,
+   0.9130986517934192
+  ],
+  "sun": {
+   "direction": [
+    0.7025874257087708,
+    0.30527862906455994,
+    0.6427876353263855
+   ],
+   "color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "whole": 0.9997843233890994,
+   "starts": 0.9997386344090743,
+   "brightness": 12.0,
+   "glow": [
+    [
+     0.55,
+     0.003
+    ],
+    [
+     0.3,
+     0.03
+    ],
+    [
+     0.12,
+     0.25
+    ]
+   ]
+  },
+  "fog": {
+   "distance": 23000.0,
+   "extinction": [
+    0.349,
+    0.256,
+    0.179
+   ],
+   "airlight": [
+    0.349,
+    0.256,
+    0.179
+   ]
+  }
+ },
+ "config": {
+  "loop": true,
+  "loop_factor": 8.0,
+  "auto_scale": true,
+  "auto_scale_config": {
+   "auto_scale_mesh": true,
+   "auto_scale_split_axes": false
+  },
+  "tidal_lock": true,
+  "tidal_lock_config": {
+   "tidal_lock_mesh": true,
+   "tidal_lock_split_axes": false
+  },
+  "horizon": true,
+  "horizon_config": {
+   "horizon_mesh": true
+  },
+  "wrap": false,
+  "min_scale": 0.125,
+  "max_scale": 1.0
+ },
+ "configs": {
+  "default": {
+   "loop": false,
+   "loop_factor": 10.0,
+   "wrap": false,
+   "wrap_config": {
+    "wrap_split_axes": false,
+    "wrap_range": [
+     -10.0,
+     10.0
+    ],
+    "wrap_split_axes_x": true,
+    "wrap_range_x": [
+     -10.0,
+     10.0
+    ],
+    "wrap_split_axes_y": true,
+    "wrap_range_y": [
+     -10.0,
+     10.0
+    ],
+    "wrap_split_axes_z": true,
+    "wrap_range_z": [
+     -10.0,
+     10.0
+    ],
+    "wrap_rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wrap_pivot": null
+   },
+   "auto_scale": false,
+   "auto_scale_config": {
+    "auto_scale_mesh": false,
+    "auto_scale_split_axes": false,
+    "auto_scale_x": true,
+    "auto_scale_y": true,
+    "auto_scale_z": true,
+    "auto_scale_rotation": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "tidal_lock": false,
+   "tidal_lock_config": {
+    "tidal_lock_mesh": false,
+    "tidal_lock_split_axes": false,
+    "tidal_lock_x": true,
+    "tidal_lock_y": true,
+    "tidal_lock_z": true,
+    "tidal_lock_rotation": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "horizon": false,
+   "horizon_config": {
+    "horizon_mesh": false
+   },
+   "gravity_config": {
+    "gravity_mesh": false
+   },
+   "min_scale": 1e-06,
+   "max_scale": 33000000.0
+  },
+  "frame_inverse": [
+   [
+    1.0,
+    -0.0,
+    0.0,
+    7.373813982103263e-15
+   ],
+   [
+    -0.0,
+    1.0,
+    -0.0,
+    40.14117431640625
+   ],
+   [
+    0.0,
+    -0.0,
+    1.0,
+    -11.930164337158203
+   ],
+   [
+    -0.0,
+    0.0,
+    -0.0,
+    1.0
+   ]
+  ],
+  "frame_rotation": [
+   1.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "world_offset": [
+   0.0,
+   0.0,
+   0.0
+  ]
+ },
+ "scene": {
+  "control_settings": {
+   "min_scale": 0.125,
+   "max_scale": 1.0,
+   "loop": true,
+   "loop_factor": 8.0,
+   "wrap": false,
+   "wrap_range": [
+    -10.0,
+    10.0
+   ],
+   "wrap_split_axes": false,
+   "wrap_split_axes_x": true,
+   "wrap_split_axes_y": false,
+   "wrap_split_axes_z": false,
+   "wrap_range_x": [
+    -1.8886380195617676,
+    2.1113619804382324
+   ],
+   "wrap_range_y": [
+    -10.0,
+    10.0
+   ],
+   "wrap_range_z": [
+    -10.0,
+    10.0
+   ],
+   "wrap_rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "wrap_custom_pivot": false,
+   "wrap_pivot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "keep_drone_at_origin": true,
+   "auto_scale": true,
+   "auto_scale_mesh": true,
+   "auto_scale_split_axes": false,
+   "auto_scale_x": true,
+   "auto_scale_y": true,
+   "auto_scale_z": true,
+   "auto_scale_rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "tidal_lock": true,
+   "tidal_lock_mesh": true,
+   "tidal_lock_split_axes": false,
+   "tidal_lock_x": true,
+   "tidal_lock_y": true,
+   "tidal_lock_z": true,
+   "tidal_lock_rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "horizon": true,
+   "horizon_mesh": true,
+   "velocity": true,
+   "solid_fog": true,
+   "gravity_mesh": false,
+   "selected_obj": "",
+   "auto_deselect": true,
+   "scale_lens_clip_with_camera": true,
+   "default_clip_start": 0.5,
+   "maintain_ratio": true,
+   "orbit_axes": "drone_axes",
+   "bounded": true,
+   "scale_lens_clip": true,
+   "scale_camera": true,
+   "scale_lens_clip_zoom": true,
+   "scale_camera_zoom": true,
+   "auto_brake": true,
+   "flight_mode": "3D",
+   "level_strength": 20.0,
+   "angle_limit": 1.0471975803375244,
+   "max_thrust": 30.0,
+   "throttle_invert": true,
+   "throttle_deadzone": 10.0,
+   "throttle_centered": false,
+   "yaw_invert": false,
+   "yaw_deadzone": 10.0,
+   "pitch_invert": true,
+   "pitch_deadzone": 10.0,
+   "roll_invert": false,
+   "roll_deadzone": 10.0,
+   "scale_invert": false,
+   "scale_deadzone": 10.0,
+   "scale_factor": 6.0,
+   "zoom_invert": false,
+   "zoom_deadzone": 10.0,
+   "zoom_factor": 2.0,
+   "orbit_invert": false,
+   "orbit_deadzone": 10.0,
+   "orbit_centered": false,
+   "click_invert": false,
+   "click_deadzone": 10.0,
+   "click_centered": false,
+   "camera_invert": false,
+   "camera_deadzone": 10.0,
+   "camera_factor": 2.0,
+   "lens_clip_invert": true,
+   "lens_clip_deadzone": 10.0,
+   "lens_clip_factor": 8.0,
+   "brake_invert": false,
+   "brake_deadzone": 10.0,
+   "brake_centered": false,
+   "brake_factor": 10.0
+  },
+  "control_axes": {
+   "throttle": "5",
+   "yaw": "0",
+   "pitch": "1",
+   "roll": "3",
+   "scale": "2",
+   "zoom": "none",
+   "orbit": "4",
+   "click": "7",
+   "camera": "none",
+   "lens_clip": "6",
+   "brake": "none"
+  },
+  "stick_rates": {
+   "yaw_center_sensitivity": 2.5307273864746094,
+   "yaw_max_rate": 9.302604675292969,
+   "yaw_expo": 0.5,
+   "pitch_center_sensitivity": 2.5307273864746094,
+   "pitch_max_rate": 9.302604675292969,
+   "pitch_expo": 0.5,
+   "roll_center_sensitivity": 2.5307273864746094,
+   "roll_max_rate": 9.302604675292969,
+   "roll_expo": 0.5
+  },
+  "drone_physics": {
+   "mass": 0.5,
+   "gravity": 0.0,
+   "ground": false,
+   "ground_height": 0.0,
+   "drag_coefficient": 0.800000011920929,
+   "reference_area": 0.03999999910593033,
+   "air_density": 1.225000023841858,
+   "camera_tilt": 1.5707963705062866
+  },
+  "drone_hud": {
+   "crosshairs": false,
+   "ring": true,
+   "gimbals": true,
+   "gimbal_values": false,
+   "deadzones": false,
+   "altitude": false,
+   "speed": false,
+   "scale": true,
+   "scale_speed": true,
+   "in_renders": false
+  },
+  "unit_scale": 1.0
+ },
+ "rig": {
+  "drone_scale": 1.0,
+  "clip": [
+   0.5,
+   50000.0
+  ],
+  "lens": {
+   "lens": 10.0,
+   "sensor": 36.0,
+   "fit": "AUTO",
+   "aspect": 1.7777777777777777
+  },
+  "camera_rotation": [
+   0.9238795325112867,
+   0.3826834323650898,
+   0.0,
+   0.0
+  ],
+  "camera": [
+   4.479079507291317e-08,
+   -1.0,
+   1.1102230246251565e-16,
+   2.7755575615628914e-17
+  ]
+ },
+ "frames": {
+  "settings": {
+   "first_level": 1.0,
+   "build": 14.0,
+   "ahead": 32.0,
+   "margin": 3.0,
+   "fine": 32.0,
+   "exact_from": 8192.0,
+   "window": 1.25,
+   "count": 28.0,
+   "fade": null
+  },
+  "pieces": [
+   {
+    "on": "vertex",
+    "polygon": [
+     [
+      0.04619397662556434,
+      0.01913417161825449
+     ],
+     [
+      0.019134171618254495,
+      0.04619397662556434
+     ],
+     [
+      -0.019134171618254488,
+      0.04619397662556434
+     ],
+     [
+      -0.04619397662556434,
+      0.019134171618254495
+     ],
+     [
+      -0.04619397662556435,
+      -0.019134171618254484
+     ],
+     [
+      -0.019134171618254477,
+      -0.04619397662556435
+     ],
+     [
+      0.0191341716182545,
+      -0.046193976625564334
+     ],
+     [
+      0.04619397662556435,
+      -0.01913417161825448
+     ]
+    ],
+    "axes": "xy",
+    "low": -0.025,
+    "high": 0.38,
+    "open": [
+     "-z"
+    ],
+    "colors": [
+     [
+      0.8879231178819663,
+      0.7912979403326302,
+      0.5840784178911641,
+      1.0
+     ],
+     [
+      0.8069522576692516,
+      0.7156935005064807,
+      0.5271151257058131,
+      1.0
+     ],
+     [
+      0.8879231178819663,
+      0.7912979403326302,
+      0.5840784178911641,
+      1.0
+     ],
+     [
+      0.8069522576692516,
+      0.7156935005064807,
+      0.5271151257058131,
+      1.0
+     ]
+    ]
+   },
+   {
+    "on": "edge",
+    "polygon": [
+     [
+      -0.02,
+      0.31
+     ],
+     [
+      1.02,
+      0.31
+     ],
+     [
+      1.02,
+      0.35
+     ],
+     [
+      -0.02,
+      0.35
+     ]
+    ],
+    "axes": "xz",
+    "low": -0.025,
+    "high": 0.025,
+    "open": [],
+    "colors": [
+     [
+      0.0202885630566524,
+      0.06301001765316767,
+      0.39157247774972326,
+      1.0
+     ],
+     [
+      0.010960094006488246,
+      0.3419144249086609,
+      0.29177064981753587,
+      1.0
+     ],
+     [
+      0.7454042095403874,
+      0.3762621229909065,
+      0.019382360956935723,
+      1.0
+     ],
+     [
+      0.5520114015120001,
+      0.06124605423161761,
+      0.14702726649759498,
+      1.0
+     ]
+    ]
+   },
+   {
+    "on": "edge",
+    "polygon": [
+     [
+      0.6159956895750872,
+      -0.024999999999999994
+     ],
+     [
+      0.6678826743858601,
+      0.03483666149685673
+     ],
+     [
+      0.6912031668013392,
+      0.11052576167212885
+     ],
+     [
+      0.6819890106572373,
+      0.18918823416311342
+     ],
+     [
+      0.6418080635206462,
+      0.25743907107409403
+     ],
+     [
+      0.5774974140012876,
+      0.30366488215665943
+     ],
+     [
+      0.5,
+      0.32
+     ],
+     [
+      0.4225025859987124,
+      0.30366488215665943
+     ],
+     [
+      0.3581919364793538,
+      0.2574390710740941
+     ],
+     [
+      0.3180109893427628,
+      0.18918823416311342
+     ],
+     [
+      0.30879683319866075,
+      0.11052576167212885
+     ],
+     [
+      0.33211732561413987,
+      0.03483666149685667
+     ],
+     [
+      0.3840043104249128,
+      -0.025000000000000022
+     ],
+     [
+      0.49999999999999994,
+      -0.023999999999999994
+     ],
+     [
+      0.42399999999999993,
+      -0.003635861375234639
+     ],
+     [
+      0.36836413862476536,
+      0.05199999999999999
+     ],
+     [
+      0.348,
+      0.12800000000000003
+     ],
+     [
+      0.36836413862476536,
+      0.20400000000000007
+     ],
+     [
+      0.42400000000000004,
+      0.25963586137523464
+     ],
+     [
+      0.5,
+      0.28
+     ],
+     [
+      0.576,
+      0.25963586137523464
+     ],
+     [
+      0.6316358613752346,
+      0.20399999999999996
+     ],
+     [
+      0.652,
+      0.128
+     ],
+     [
+      0.6316358613752346,
+      0.052000000000000005
+     ],
+     [
+      0.576,
+      -0.003635861375234667
+     ],
+     [
+      0.5,
+      -0.023999999999999994
+     ]
+    ],
+    "axes": "xz",
+    "low": -0.025,
+    "high": 0.025,
+    "open": [],
+    "colors": [
+     [
+      0.0202885630566524,
+      0.06301001765316767,
+      0.39157247774972326,
+      1.0
+     ],
+     [
+      0.010960094006488246,
+      0.3419144249086609,
+      0.29177064981753587,
+      1.0
+     ],
+     [
+      0.7454042095403874,
+      0.3762621229909065,
+      0.019382360956935723,
+      1.0
+     ],
+     [
+      0.5520114015120001,
+      0.06124605423161761,
+      0.14702726649759498,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "constants": {
+   "build_budget": 0.004,
+   "loops_stale": 9,
+   "ink": 1.0,
+   "lead_most": 1.0,
+   "cost_first": 0.0001,
+   "level_batch": 8,
+   "rising_late": 4.0,
+   "global_points": 20000,
+   "first_reach": 32,
+   "level_cells": 2.0,
+   "climb_lead": 0.5,
+   "views_least": 4.0,
+   "views_most": 262144.0,
+   "shell_step": 4.0,
+   "overbuilt": 4.0
+  }
+ },
+ "constants": {
+  "tunables": [
+   8,
+   32,
+   0.25,
+   1.0,
+   0.1,
+   0.001,
+   1.5,
+   0.25,
+   1.4,
+   4.0,
+   0.7,
+   20000
+  ]
+ }
+}

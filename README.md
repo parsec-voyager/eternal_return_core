@@ -8,6 +8,8 @@ GDExtension (`crates/godot`, the project in `godot/`), where the maps the add-on
 - **Rates:** raw stick positions to thrust and rotation rates ([spec/rates.md](spec/rates.md)).
 - **Flight features:** the add-on's per-tick features on one float64 pose: scale, zoom, auto scale, lens clip, brake,
   orbit, tidal lock, gravity, loop and wrap ([spec/features.md](spec/features.md)).
+- **Maps and hosts:** the map files a host loads, and what a host gives the core and gets back
+  ([spec/maps-and-hosts.md](spec/maps-and-hosts.md)).
 
 The endless-map engine is moving here too, a build at a time (`crates/engine`): what a map shows at the drone's
 scale (its floors and frames at every level), worked out as flat arrays for the host to draw. In it now:
