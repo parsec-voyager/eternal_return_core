@@ -12,18 +12,14 @@ history has what was done).
 ## 1. Land what's in flight
 
 - [~] The floor keeps up with a dive on the smooth and Darb maps (the user's, 9 December; the headset battery,
-  `tools/quest_battery.sh`, found it on `darb_torus_smooth_frames`, and the Mac fails it too): the finest floor level
-  was 3 at depth 6, 5 at depth 12 and 8 at depth 21 (the knot's: depth + 5), the builds 3 to 4 at a time and never
-  caught up, so at depth the floor is its coarse levels or none and the plain surface is at the camera. The fix: the
-  Darb floor builds fast enough, or queued so the finest levels the drone needs come first. Found (9 December night):
-  the dive goes straight down onto an extraordinary vertex of the Loop chart (the map starts anchored at a corner), and
-  there the point below is wrong from about depth 15 (the engine test `darb_surface_deep`, ignored while open: 47, 6307,
-  202056 units where 3 is right, over the corners of some faces; the walk and a search of every face agree on the
-  vertex), so auto scale, the floor's level choice and the drone's stop all follow a height that's wrong while the drawn
-  surface is at the camera. The chart's own nearest point over the vertex is right; a third Newton start did not help;
-  next: `smooth.rs` nearest() for an irregular face's corner (stand-in derivatives, a power-law surface). The plug: every smooth
-  and Darb map's flight tests on the Mac per change (not only the map being touched), and a check that the finest
-  level is within a few of the depth after a dive.
+  `tools/quest_battery.sh`, found it on `darb_torus_smooth_frames`, and the Mac fails it too): the dive onto an
+  extraordinary vertex of the Loop chart stuck (the point below was the vertex, 7 units off, with the surface at the camera)
+  and is FIXED in the core (`Smooth.vertex_fix`, on in the Godot host: `surface_level` on the dive 0 of 1,800 frames off,
+  depth 87 reached). Still open: the floor lags the dive (finest level about a third of the depth: the Darb floor builds
+  fast enough, or queued so the finest levels the drone needs come first), depth 31 and past over a vertex (the expansions
+  branch), the search of every face for a far camera near a vertex (`below(None)`), and the add-on's Python has no such fix
+  (Blender still sticks). The plug: every smooth and Darb map's flight tests on the Mac per change (not only the map being
+  touched), and a check that the finest level is within a few of the depth after a dive.
 - [~] Two pictures that jump outside a loop or a recenter in the headset's 60 s autopilot dive (`xr_loops`): on
   `darb_torus_smooth_frames` and `monkey_penrose_smooth`.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
