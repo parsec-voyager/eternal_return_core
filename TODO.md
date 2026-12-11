@@ -164,12 +164,6 @@ through a 30 s dive: the longest frame 15 to 19 ms.)
 - [ ] Outlines and materials against Blender's: the frames' pieces and the floors lit as Blender's Rendered look lights
   them (`look.gdshaderinc`: the color times the MatCap and the sun's term, which the fractal maps have since 10
   December, within 1% of Blender's own picture of the same view); then the outlines.
-- [ ] The plane of triangles starts inside a giant piece (10 December: every map's start pictured; it's the one
-  whose view is filled, three flat colors). Its anchor is 2/5, 2/5 of its triangle, and the camera 6 units back
-  from it lands in a coarse level's piece. With the anchor at the triangle's middle (1/3, 1/3: the middle of a
-  triangle at every level) the start is open (tried on a copy of the map file). Waits on the user's go: the test
-  map's .blend is rebuilt with it and exported again. (Low over a lattice a coarse piece can fill the view too:
-  pieces flown into stay drawn, by design.)
 - [ ] Should the frames count as ground for auto scale?
 
 ## 7. New combinations
