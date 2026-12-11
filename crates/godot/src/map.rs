@@ -369,7 +369,13 @@ pub fn tunables(constants: &Value) -> Result<Tunables, String> {
         build_slack: t[8],
         overbuilt: t[9],
         split_follow: t[10],
-        write_faces: t[11] as i64,
+        // (the host's own: no budget. The add-on writes a level's mesh, or its colors anew for a step of its fade, in
+        // the tick, and holds a tick to so many faces; here a build's mesh is uploaded before the floor is handed it
+        // (take_builds(), a few surfaces a tick) and a fade's step is a number of its shader's, so a write costs
+        // nothing, and under the add-on's budget one level's fade step used up a tick's faces: on the triangles'
+        // strapwork, whose levels are 30,000 faces and more, 28 finished builds stood waiting to be written in a
+        // dive, coarse levels landing seconds late over the tint, 13% of the picture in a frame; 11 December 2026)
+        write_faces: i64::MAX,
         // (the host's own: the add-on's maps were exported before the dive led a rebuild)
         dive_lead: 1.0,
     })

@@ -25,21 +25,22 @@ history has what was done).
   the lattice is the same at every level: one tile's mesh instanced over the lattice, or the pattern drawn by the
   surface's own shader from the motif (every level at once, outlines and all, no triangles but the surface's). A
   design of its own; the user's to weigh against A1.
-- [ ] The floor's small changes left in a fast dive (`--autopilot=50 --dive=3 --only=floor`, 20 s, since the far
-  bars' paints were put right on 11 December: the smooth knot 0 and 1, the strapwork torus 2, the smooth monkey 5):
-  the strapwork plane 15, 9 of them at a loop or recenter (it was 50 to 58), and `ico_triangles` 11, the most 6.8%.
-  The plane's not looked at yet. The triangles' (three looked at): an area all one color in one frame (purple, gold)
-  and dark with thin bars in the next from the same camera: the surface's tint, a giant level's bar the drone is
-  taken to be in, against the level itself once it's drawn, which has gaps there. The tint's question, or a bar
-  taken to hold the view, wrong for the triangles' design.
-  (What the 12 to 29 on the knot were, and the user's "strapwork pattern missing or flickering" in part: a level's
-  far cells are drawn with the design's cores alone and its near ones with the outlined pieces, and the cores'
-  paints were numbered apart from the table's, so the strapwork's diamonds were the palette's color far off and
-  their own near, changing color as a level was built again. Taken for the outlines landing late: with the map's
-  outlines off there is one motif, so they went. Tried on that reading and taken out, each with the count
-  unchanged: outline faces faded by distance in the shader, a level keeping its window when built again, a stepless
-  fade, a fading level blended over what's under it, and the write budget, the shrinking rebuilds, the re-cut's
-  margin and the quality builds' priority by the map's tunables. Kept: `settle::Tunables::dive_lead`.)
+- [ ] The Penrose plane's changes in a fast dive (`plane_penrose_frames`, `--autopilot=50 --dive=3 --only=floor`,
+  20 s: 3 of over 1% of the picture, the most 9%): not looked at. The cells maps have none since 11 December (the
+  smooth knot and monkey, the strapwork torus and plane, `ico_triangles`: 0 each), two things mended that day:
+  - The far bars' paints. A level's far cells are drawn with the design's cores alone and its near ones with the
+    outlined pieces, and the cores' paints were numbered apart from the colors' table: the strapwork's diamonds were
+    the palette's color far off and their own near, changing color as a level was built again (the knot: 12 to 29
+    changes in 20 s; the user's "strapwork pattern missing or flickering" in part). Taken for the outlines landing
+    late: with the map's outlines off there is one motif, so they went. Tried on that reading and taken out, each
+    with the count unchanged: outline faces faded by distance in the shader, a level keeping its window when built
+    again, a stepless fade, a fading level blended over what's under it, and the re-cut's margin, the shrinking
+    rebuilds and the quality builds' priority by the map's tunables. Kept: `settle::Tunables::dive_lead`.
+  - The write budget. The add-on's tick writes so many faces at most, a fade's step counted as its level's; in the
+    Godot host a write costs nothing (the mesh is uploaded before the floor has it, a fade's step is a shader's
+    number), and under the budget a level's fade step used up the tick: on the triangles' strapwork 28 finished
+    builds stood waiting, coarse levels seconds late over the tint (5 to 12 changes, the most 13%), and the
+    strapwork plane's at its loops were the same (6 to 15). The host has no budget now.
 - [ ] Outlines by the bars' shader, no faces of their own: asked for by the user on 11 December to end the
   outlines' late landing, which turned out to be the paints above. What it would still give: no builds that follow
   the camera (a level's near cells are cut again each time it has moved half the outlines' reach) and fewer
