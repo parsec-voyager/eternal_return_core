@@ -81,7 +81,7 @@ def report(out):
     if PENDING and FLIGHT:
         record(FLIGHT[0])
     vector = {"name": os.environ.get("FEATURES_NAME", "features"), "description": os.environ.get("FEATURES_DESCRIPTION", ""),
-              "source": "Eternal Return add-on's flight.py through tools/flight_sim.py, recorded by tools/features_probe.py",
+              "source": "Eternal Tide add-on's flight.py through tools/flight_sim.py, recorded by tools/features_probe.py",
               "dt": 0.01, "settings": START.pop("settings", {}), "initial": START, "steps": STEPS}
     path = os.environ.get("FEATURES_VECTOR", os.path.join(out, "features_vector.json"))
     with open(path, "w") as f:

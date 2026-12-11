@@ -1,4 +1,4 @@
-//! Eternal Return's endless-map engine: what a map shows at the drone's scale, worked out as plain arrays for a host
+//! Eternal Tide's endless-map engine: what a map shows at the drone's scale, worked out as plain arrays for a host
 //! (Blender, Godot) to draw.
 //!
 //! - [`bars`]: a floor level's bars, each tile's share of its motif as polygons of map points.

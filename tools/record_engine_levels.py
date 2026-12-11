@@ -186,7 +186,7 @@ for name, folder, pairs in RUNS:
         runs.append({"map": name, "from": folder, "worlds": run.texts, "ops": run.ops})
         print(name, "n", n, "then", then, "d", worlds[n][4], [(op["op"], len(op["store"]["changed"]), len(op["store"]["gone"])) for op in run.ops], flush=True)
 import json
-json.dump({"about": "levels::Levels against Eternal Return's Python (surface_substitution's State, tiles(), kept(), kept_levels(), "
+json.dump({"about": "levels::Levels against Eternal Tide's Python (surface_substitution's State, tiles(), kept(), kept_levels(), "
                     "want_tiles(), keep_copy(), let_go()) on the worlds of calls recorded in flight: tools/record_engine_levels.py. "
                     "Floats as their 64 bits, whole numbers in decimal.", "runs": runs}, open(out, "w"), separators=(",", ":"))
 print(len(runs), "runs,", sum(len(run["ops"]) for run in runs), "asks,", os.path.getsize(out) // 1024, "KB")

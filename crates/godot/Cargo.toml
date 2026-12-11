@@ -1,6 +1,6 @@
 [package]
 name = "eternal_return_godot"
-description = "Godot host for the Eternal Return engine (gdext): a surface map's floor flown in Godot"
+description = "Godot host for the Eternal Tide engine (gdext): a surface map's floor flown in Godot"
 version.workspace = true
 license.workspace = true
 edition.workspace = true

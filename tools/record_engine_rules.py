@@ -121,7 +121,7 @@ for name in SUB.RULES:
           {k: len(v) for k, v in made.items() if isinstance(v, list) and k in ("power", "corners_float", "children_near", "cut")})
 with open(os.path.join(ROOT, "vectors/engine/rules.json"), "w") as f:
     json.dump({"about": "The engine's rule module (crates/engine/src/rule.rs, built from crates/engine/rules/*.json) "
-                        "against Eternal Return's Python (substitution.Rule over penrose.py and darb_imam.py): the "
+                        "against Eternal Tide's Python (substitution.Rule over penrose.py and darb_imam.py): the "
                         "tables a Rule makes of its data, and calls of its functions. Floats as their 64 bits, whole "
                         "numbers in decimal, fractions as [numerator, denominator]. To the bit.", "rules": vectors},
               f, separators=(",", ":"))

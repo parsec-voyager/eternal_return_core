@@ -1,4 +1,4 @@
-"""Pure-Python reference implementation of the Eternal Return drone flight core.
+"""Pure-Python reference implementation of the Eternal Tide drone flight core.
 
 Two modules in one file, both written from the specs in ``spec/``:
 

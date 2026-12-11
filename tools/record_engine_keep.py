@@ -132,7 +132,7 @@ for folder in folders:
                 kept[case["world"]["n"] < SS.FLOAT_N] += 1
                 print(case["from"], case["rule"], "n", case["world"]["n"], "tiles", len(case["level"]["face"]), "->", len(case["out"]["rows"]),
                       "faces", len(case["surface"]["faces"]), "placed", len(case["out"]["placed"]), "centers", len(case["centers"]), "none", case["out"]["none"])
-json.dump({"about": "keep::keep_near against Eternal Return's Python (surface_substitution.Level.keep_near()) on calls "
+json.dump({"about": "keep::keep_near against Eternal Tide's Python (surface_substitution.Level.keep_near()) on calls "
                     "recorded in flight: the surface the level is on (its faces renumbered), the level, its roots, "
                     "the world, the point below, and what the Python kept. Floats as their 64 bits, whole numbers in "
                     "decimal, fractions as [numerator, denominator]. To the bit.", "cases": cases}, open(out, "w"), separators=(",", ":"))

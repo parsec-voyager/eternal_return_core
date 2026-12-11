@@ -21,7 +21,7 @@ const BEHIND := 1.4
 const ABOVE := 0.35
 const TURN_RATE := 6.0
 const BODY := 0.35
-const SYPHON_NAME := "Eternal Return"
+const SYPHON_NAME := "Eternal Tide"
 
 var main: Node
 var view := "drone"

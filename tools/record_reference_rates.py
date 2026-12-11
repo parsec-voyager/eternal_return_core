@@ -1,4 +1,4 @@
-"""Record reference stick conversions (raw stick position to thrust and rotation rates) from the Eternal Return
+"""Record reference stick conversions (raw stick position to thrust and rotation rates) from the Eternal Tide
 add-on, as golden test vectors for the core's rates module.
 
 This calls the installed add-on's conversion from the outside, with chosen settings and stick positions, and writes
@@ -91,7 +91,7 @@ vector = dict(
     description="Raw stick positions (-1..1, the same position on every axis) to commands: thrust in newtons, yaw, "
                 "pitch and roll rates in radians per second. Settings: deadzones as fractions, rates in radians "
                 "per second.",
-    source="Eternal Return add-on (installed), Blender %s" % bpy.app.version_string,
+    source="Eternal Tide add-on (installed), Blender %s" % bpy.app.version_string,
     cases=[record(settings) for settings in CASES],
 )
 with open(os.path.join(OUT_DIR, "rates.json"), "w") as f:

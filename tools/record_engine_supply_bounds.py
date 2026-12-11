@@ -51,7 +51,7 @@ for name, make, kind in MESHES:
                   "bend": B(chart.bend_norms()), "middle": B(top.middle), "radius": B(top.radius)})
     print(name, kind, len(chart.sides), "faces,", int((~chart.regular).sum()), "irregular,", "borders," if chart.border else "",
           "sigma", float(top.sigma_lo.min()), "to", float(top.sigma_hi.max()), "bend to", float(chart.bend_norms().max()))
-json.dump({"about": "supply_bounds (Supplier::search_patches(), sigma_bounds(), bend_norms(), balls()) against Eternal Return's "
+json.dump({"about": "supply_bounds (Supplier::search_patches(), sigma_bounds(), bend_norms(), balls()) against Eternal Tide's "
                     "Python (subdivision.SubdivisionChart: _search_patches(), sigma_lo, sigma_hi, bend_norms(), middle, radius) on "
                     "small meshes of every kind, as an export writes them. Floats as their 64 bits.",
            "cases": cases}, open(out, "w"), separators=(",", ":"))

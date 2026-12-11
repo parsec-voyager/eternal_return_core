@@ -18,7 +18,7 @@ A=~/Library/Android/sdk/platform-tools/adb
 P=org.eternalreturn.flight
 here=${0:A:h}
 root=${here:h}
-mac="$HOME/Library/Application Support/Godot/app_userdata/Eternal Return/flights"
+mac="$HOME/Library/Application Support/Godot/app_userdata/Eternal Tide Drone Sim/flights"
 what=${1:-list}
 (( $# )) && shift
 newest() { ls -t $root/flights/*/*.jsonl 2>/dev/null | head -1 }

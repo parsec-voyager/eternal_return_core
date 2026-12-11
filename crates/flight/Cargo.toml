@@ -1,6 +1,6 @@
 [package]
 name = "eternal_return_flight"
-description = "Eternal Return's flight for any host: a scene's settings made into the core's flight, and the drone flown by raw axes."
+description = "Eternal Tide's flight for any host: a scene's settings made into the core's flight, and the drone flown by raw axes."
 version.workspace = true
 license.workspace = true
 edition.workspace = true

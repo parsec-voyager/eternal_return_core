@@ -104,7 +104,7 @@ c = shape.core[0]
 giant = {"plan": B(shape.plan), "floor": B(shape.floor), "past": bits(shape.past),
          "core": None if c is None else B(c), "heights": B(shape.heights), "meet": bits(shape.meet)}
 vector = {"name": f"{os.path.basename(bpy.data.filepath)} {name}",
-          "source": "Eternal Return add-on's surface.add_levels(), recorded by tools/record_engine_mesh_giants.py",
+          "source": "Eternal Tide add-on's surface.add_levels(), recorded by tools/record_engine_mesh_giants.py",
           "mesh": {"corners": [[int(c) for c in f] for f in top.corners], "positions": B(top.positions),
                    "sigma_lo": B(top.sigma_lo), "sigma_hi": B(top.sigma_hi), "bend": B(top.chart.bend_norms())},
           "world": {"text": world.text(), "rho": bits(world.rho), "k": int(world.k)},

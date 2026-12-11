@@ -1,4 +1,4 @@
-//! The Python binding of the Eternal Return Core, imported as `eternal_return_core._native`.
+//! The Python binding of the Eternal Tide Core, imported as `eternal_return_core._native`.
 //!
 //! The pure-Python package `eternal_return_core` re-exports these names, so they mirror its API exactly: the same
 //! classes, constructor arguments and attribute names, with vectors as tuples of floats and quaternions as
@@ -47,7 +47,7 @@ use py_floor::*;
 use py_features::*;
 use py_drone::*;
 
-/// The Eternal Return Core's compiled engine: drone physics and stick rates in f64.
+/// The Eternal Tide Core's compiled engine: drone physics and stick rates in f64.
 #[pymodule]
 mod _native {
     #[pymodule_export]

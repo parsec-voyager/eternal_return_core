@@ -205,7 +205,7 @@ for name, folder, pairs in RUNS:
         found = [call[1] for op in run.ops for call in op.get("calls", []) + op.get("edge_calls", []) + op.get("tint_calls", [])]
         print(name, "n", n, "then", then, "d", worlds[n][4], len(run.ops), "ops;", len(found), "answers worked out:", {k: found.count(k) for k in (0, 1, 2)},
               "tints", [op["tint_out"] for op in run.ops if op["op"] == "tick"], flush=True)
-json.dump({"about": "rule_giants and giants::Giants' walk with it against Eternal Return's Python (surface_substitution's inside_bar(), giant_answer(), "
+json.dump({"about": "rule_giants and giants::Giants' walk with it against Eternal Tide's Python (surface_substitution's inside_bar(), giant_answer(), "
                     "the edge loop of FloorTick._take(), giant_tint()) on the worlds of calls recorded in flight: tools/record_engine_giants.py. "
                     "Floats as their 64 bits, whole numbers in decimal.", "hankin": {"style": "hankin54", "half_width": bits(0.007), "outline": bits(0.25)},
            "runs": runs}, open(out, "w"), separators=(",", ":"))

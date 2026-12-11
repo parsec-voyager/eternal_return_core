@@ -98,7 +98,7 @@ for folder in folders:
         index = {v: k for k, v in enumerate(used)}
         cases.append(record(f"faces of {os.path.basename(folder)}", positions[used], [[index[v] for v in corners[f]] for f in picked]))
         break
-json.dump({"about": "chart::Bilinear against Eternal Return's Python (surface.BilinearChart): a mesh (positions, "
+json.dump({"about": "chart::Bilinear against Eternal Tide's Python (surface.BilinearChart): a mesh (positions, "
                     "faces), what the chart makes of it, and calls of its methods. Floats as their 64 bits, whole "
                     "numbers in decimal, fractions as [numerator, denominator]. Everything is to the bit except "
                     "'nearest' (the Python solves its least squares with LAPACK): d, free and place to within 1e-9 "

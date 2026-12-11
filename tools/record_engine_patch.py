@@ -64,7 +64,7 @@ for n in (4, 5):
             t = SD.side_newton_here(E, r, origin, direction, low, high, 0.1)
             cases["side_newton"].append({"n": n, "e": B(E), "r": B(r), "origin": B(origin), "direction": B(direction),
                                          "low": bits(low), "high": bits(high), "t": bits(0.1), "out": bits(t)})
-json.dump({"about": "The engine's patch module against Eternal Return's Python (subdivision.py's numpy versions) on "
+json.dump({"about": "The engine's patch module against Eternal Tide's Python (subdivision.py's numpy versions) on "
                     "random patches of orders 4 and 5. Floats as their 64 bits. To a share of the result's size "
                     "(1e-12; the nearest points to 1e-9), not to the bit: numpy's matrix products round in another "
                     "order.", "cases": cases}, open(out, "w"), separators=(",", ":"))

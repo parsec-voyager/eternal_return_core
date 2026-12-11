@@ -98,7 +98,7 @@ girih.append([(int(darb.kinds[0]), 0, False, (0, 0, 0, 0)), (int(darb.kinds[0]),
 short = ["below", ("reroot", 3), ("take", 41, 9), "below", ("reroot", 5), ("take", 2, 400)]
 cases.append(walk("darb_imam", girih, [len(girih) - 1, 1, 0], 40, 2.5, True, short))
 cases.append(walk("darb_imam", girih, [2, 3, 0], 26, 1.0, False, short))
-json.dump({"about": "kept::Kept against Eternal Return's Python (surface_substitution.level_zero(), level_below(), "
+json.dump({"about": "kept::Kept against Eternal Tide's Python (surface_substitution.level_zero(), level_below(), "
                     "Level.take(), Level.reroot()): a level's roots and tiles after each step of a walk down from "
                     "labeled faces; floats as bits, ring coefficients in decimal.", "cases": cases},
           open(out, "w"), separators=(",", ":"))

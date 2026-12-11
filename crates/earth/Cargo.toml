@@ -1,6 +1,6 @@
 [package]
 name = "eternal_return_earth"
-description = "Eternal Return's Earth: OGC 3D Tiles (Google's Photorealistic 3D Tiles) streamed, selected and measured, as plain arrays."
+description = "Eternal Tide's Earth: OGC 3D Tiles (Google's Photorealistic 3D Tiles) streamed, selected and measured, as plain arrays."
 version.workspace = true
 license.workspace = true
 edition.workspace = true

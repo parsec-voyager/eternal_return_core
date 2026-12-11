@@ -274,7 +274,7 @@ for name, make, kind in MESHES:
           len(given.children), "children,", len(given.limits), "limit masks,", len(given.roots), "roots,", len(weights), "weights,", len(asks), "asks of",
           sum(len(a["faces"]) for a in asks), "points; exactly:", len(given.patches), "patches,", len(given.nodes), "nodes,", len(given.corners),
           "corners,", len(exact), "asks,", sum(a["out"] is None for a in exact), "with no answer")
-json.dump({"about": "smooth::Smooth::evaluate against Eternal Return's Python (subdivision.SubdivisionChart._evaluate()) on "
+json.dump({"about": "smooth::Smooth::evaluate against Eternal Tide's Python (subdivision.SubdivisionChart._evaluate()) on "
                     "small meshes of every kind: the chart as it's given, what its trees were given as the asks went (shapes, "
                     "children as sparse matrices of the case's weights, limit masks, roots), and the asks with the Python's "
                     "answers and each point's slack. Floats as their 64 bits. Within 1e-9 of a value's size, or its slack.",

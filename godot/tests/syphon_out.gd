@@ -1,7 +1,7 @@
 extends Node
 ## Syphon out (main.gd --test=res://tests/syphon_out.gd): the window's picture drawn at 1920x1080 whatever the window's
 ## size (its content scale in viewport mode, as the spectator view will draw) and published as a Syphon server
-## (ErSyphon, --syphon=<name>, default "Eternal Return") for other apps to read: target/syphon/syphon_check receive
+## (ErSyphon, --syphon=<name>, default "Eternal Tide") for other apps to read: target/syphon/syphon_check receive
 ## <name> <png> lists and receives it. --no-syphon draws the same without publishing: the cost's baseline, with
 ## tests/dive_cost.gd beside it (--test= twice). Prints what Godot hands out for the viewport (ErSyphon.probe()), then
 ## a line a second: frames published, the publishing's CPU and GPU ms a frame, whether a client is there.
@@ -15,7 +15,7 @@ extends Node
 const Args := preload("res://args.gd")
 
 var syphon = null
-var server_name := "Eternal Return"
+var server_name := "Eternal Tide"
 var toggle := 0.0
 var publishing := false
 ## --toggle's halves: frames and their summed times (ms), publishing and not; frames after a switch left out

@@ -189,7 +189,7 @@ for name, folder, number, text, levels, in_cells, camera_cells, share in SYNTH:
     print(f"{name:15s} {case['from']:45s} n {case['levels']:5d} levels {[a['level'] for a in case['answers']]} reaching {[a['reaching'] for a in case['answers']]} "
           f"floats {[a['floats'] for a in case['answers']]} faces {[a.get('faces', {}).get('count', 0) for a in case['answers']]}", flush=True)
 
-json.dump({"about": "sub_giants::build against Eternal Return's Python (parts_substitution's add_levels_job(), levels_pieces() and parts.exact_build()) "
+json.dump({"about": "sub_giants::build against Eternal Tide's Python (parts_substitution's add_levels_job(), levels_pieces() and parts.exact_build()) "
                     "on the arguments of window builds recorded in flight: tools/record_engine_sub_giants.py. Floats as their 64 bits, whole "
                     "numbers in decimal.",
            "overbuilt": bits(schedule.OVERBUILT), "exact_share": bits(EXACT_SHARE), "worlds": texts, "maps": maps, "cases": cases}, open(out, "w"), separators=(",", ":"))

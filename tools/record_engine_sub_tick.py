@@ -280,7 +280,7 @@ for name, folder, pairs in RUNS:
               "drawable", [(t["measured"]["drawable"], t["drawable_after"]) for t in run.ticks], flush=True)
         print("   actions", [{k: sum(1 for a in t["actions"] if a[0] == k) for k in ("write", "drop", "recolor", "ask", "free", "cancel")} for t in flight],
               "kept", [t["kept"]["count"] for t in run.ticks], "tints", [t["finish"]["tint"] for t in flight], flush=True)
-json.dump({"about": "sub_tick (SubFloor) against Eternal Return's Python (surface_substitution's FloorTick._take(), given(), carry_out() and "
+json.dump({"about": "sub_tick (SubFloor) against Eternal Tide's Python (surface_substitution's FloorTick._take(), given(), carry_out() and "
                     "finish()'s tint) on the worlds of calls recorded in flight: tools/record_engine_sub_tick.py. Floats as their 64 bits, whole "
                     "numbers in decimal.",
            "hankin": {"style": "hankin54", "half_width": bits(0.007), "outline": bits(0.25)},

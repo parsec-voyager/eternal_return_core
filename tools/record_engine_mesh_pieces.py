@@ -84,7 +84,7 @@ for camera in points:
 solids = {"vertex_top": bits(shape.heights[0]), "vertex_low": bits(shape.floor[0]), "vertex_plan": bits(shape.plan[0]),
           "edge_top": bits(shape.heights[1]), "meet": bits(shape.meet)}
 vector = {"name": f"{os.path.basename(bpy.data.filepath)} {name}",
-          "source": "Eternal Return add-on's surface.MeshPieces, recorded by tools/record_engine_mesh_pieces.py",
+          "source": "Eternal Tide add-on's surface.MeshPieces, recorded by tools/record_engine_mesh_pieces.py",
           "mesh": {"corners": [[int(c) for c in f] for f in top.corners], "positions": B(top.positions),
                    "sigma_lo": B(top.sigma_lo), "sigma_hi": B(top.sigma_hi), "bend": B(top.chart.bend_norms())},
           "world": {"text": world.text(), "rho": bits(world.rho), "k": int(world.k)},

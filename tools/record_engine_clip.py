@@ -44,7 +44,7 @@ for number in range(48):
                   "out_width": int(p.shape[1]), "out_points": bits(p), "out_counts": [int(x) for x in c]})
 json.dump({"about": "tiling::clip_half_planes: polygons (points, counts, width, d), each one's normal (d numbers) and "
                     "offset -> what's left of each (out_*). Every float64 is written as its 64 bits, an integer. "
-                    "From Eternal Return's Python engine (numpy) on polygons made by tools/record_engine_clip.py.",
+                    "From Eternal Tide's Python engine (numpy) on polygons made by tools/record_engine_clip.py.",
            "cases": cases}, open(out, "w"))
 print(len(cases), "cases,", os.path.getsize(out) // 1024, "KB;", sum(len(c["counts"]) for c in cases), "polygons,",
       sum(sum(c["out_counts"]) for c in cases), "corners left")

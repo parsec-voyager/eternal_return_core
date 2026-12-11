@@ -1,4 +1,4 @@
-"""Eternal Return drone flight core: drone physics and stick rates.
+"""Eternal Tide drone flight core: drone physics and stick rates.
 
 The public names come from the compiled ``_native`` module when it's built, and from the pure-Python
 ``reference`` module otherwise. Both expose the same API, so callers never need to know which one they got;

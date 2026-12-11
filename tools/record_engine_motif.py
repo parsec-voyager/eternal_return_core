@@ -147,7 +147,7 @@ for pieces, segments, h, share in (
     print("outlined", len(polygons), sum(flags))
 
 json.dump({"about": "motif (Motif, hankin(), edges(), cells(), lines(), tile_pieces(), outlined() and the cutting) "
-                    "against Eternal Return's Python (motif.py; penrose.py's and darb_imam.py's lines() and pieces(); "
+                    "against Eternal Tide's Python (motif.py; penrose.py's and darb_imam.py's lines() and pieces(); "
                     "surface_substitution.motif_bars(), bar_span(), outermost()); floats as bits.",
            "lines": lines, "motifs": motifs, "cells": cells,
            "direct": {"clip": clips, "subtract": subtracts, "across": acrosses, "outlined": outlines}},

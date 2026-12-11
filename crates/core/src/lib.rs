@@ -1,4 +1,4 @@
-//! Eternal Return Core: the math behind Eternal Return that doesn't depend on Blender or any game engine.
+//! Eternal Tide Core: the math behind Eternal Tide that doesn't depend on Blender or any game engine.
 //!
 //! - [`physics`]: the drone's flight model as one pure [`physics::step`], in f64 (`spec/physics.md`).
 //! - [`rates`]: raw stick positions to thrust and rotation rates (`spec/rates.md`).

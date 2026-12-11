@@ -134,7 +134,7 @@ for folder in folders:
                       "extra", max(float(found) for found in [struct.unpack("<d", struct.pack("<Q", row[3]))[0] for row in case["out"]]))
                 if len(case["out"]) == 1 and len(top.corners) == 1:
                     break
-json.dump({"about": "faces::Faces::near and centers::centers against Eternal Return's Python (surface_substitution.near_faces() "
+json.dump({"about": "faces::Faces::near and centers::centers against Eternal Tide's Python (surface_substitution.near_faces() "
                     "and Centers) on the worlds of calls recorded in flight. Floats as their 64 bits, whole numbers in decimal, "
                     "fractions as [numerator, denominator].", "near": near_cases, "cases": centers_cases}, open(out, "w"), separators=(",", ":"))
 print(len(near_cases), "near cases,", len(centers_cases), "centers cases,", os.path.getsize(out) // 1024, "KB")

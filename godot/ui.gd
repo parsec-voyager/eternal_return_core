@@ -941,7 +941,7 @@ func build() -> void:
 	shut.pressed.connect(func() -> void: shut_wanted.emit())
 	head_buttons.add_child(shut)
 	var title := Label.new()
-	title.text = "Eternal Return"
+	title.text = "Eternal Tide Drone Sim"
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", TEXT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL

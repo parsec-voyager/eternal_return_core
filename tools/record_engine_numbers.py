@@ -189,7 +189,7 @@ for (d, shift), r in sample(seen.get("phi_power_float", []), lambda row: abs(row
     add("phi_power_float", d=d, shift=shift, out=bits(r), recorded=True)
 print("recorded calls seen:", {k: len(v) for k, v in seen.items()},
       "biggest", {k: max((max(abs(x) for x in (row[0][:2] if k == "float_sqrt_int" else [0])).bit_length() for row in v), default=0) for k, v in seen.items()})
-json.dump({"about": "The engine's numbers module (crates/engine/src/numbers.rs) against Eternal Return's Python "
+json.dump({"about": "The engine's numbers module (crates/engine/src/numbers.rs) against Eternal Tide's Python "
                     "(cyclotomic.py and surface.py's exact points). Whole numbers in decimal, floats as their 64 "
                     "bits, fractions as [numerator, denominator]. 'recorded' cases are calls builds recorded in "
                     "flight made.", "cases": cases}, open(out, "w"), separators=(",", ":"))

@@ -1,5 +1,5 @@
 {
- "source": "the Eternal Return add-on's PropertyGroups, written by tools/export_settings_schema.py",
+ "source": "the Eternal Tide add-on's PropertyGroups, written by tools/export_settings_schema.py",
  "groups": {
   "control_settings": [
    {

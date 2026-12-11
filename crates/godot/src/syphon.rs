@@ -32,7 +32,7 @@ use elsewhere::{Server, describe};
 use mac::{Server, describe};
 use std::time::Instant;
 
-/// For a scene: `var syphon := ErSyphon.new(); add_child(syphon); syphon.start("Eternal Return", get_viewport())`
+/// For a scene: `var syphon := ErSyphon.new(); add_child(syphon); syphon.start("Eternal Tide", get_viewport())`
 #[derive(GodotClass)]
 #[class(base = Node, init)]
 pub struct ErSyphon {

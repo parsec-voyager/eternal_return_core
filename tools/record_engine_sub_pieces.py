@@ -222,7 +222,7 @@ for name, folder, number in ((("darb_torus_smooth", "near_darb_torus_smooth_fram
     radii[name] = {"faces": len(faces.kind), "edge": bits(float(world.topology.chart.edge_sizes()[world.face])), "rho": bits(world.rho),
                    "levels": int(world.n), "face": int(world.face), "first_reach": bits(surface.FIRST_REACH), "asks": asks}
 
-json.dump({"about": "sub_pieces::build against Eternal Return's Python (parts_substitution's SubstitutionPieces on surface_substitution's "
+json.dump({"about": "sub_pieces::build against Eternal Tide's Python (parts_substitution's SubstitutionPieces on surface_substitution's "
                     "tiles()) on the arguments of builds recorded in flight: tools/record_engine_sub_pieces.py. Floats as their 64 bits, "
                     "whole numbers in decimal.",
            "reroot": PS.REROOT, "overbuilt": bits(schedule.OVERBUILT), "frame_spacing": bits(PS.FRAME_SPACING), "whole_points": PS.WHOLE_POINTS, "worlds": texts, "maps": maps,

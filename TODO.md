@@ -103,7 +103,7 @@ history has what was done).
   behind 1 s for 3 to 5. Left: the same flight followed in the headset (25 s behind of 72 at first, 15 with the
   early builds; not measured since), whose cores are a third as fast.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
-  (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
+  (`ErSyphon`, only while an app reads): pick Eternal Tide as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
 - [~] A fast drone no longer flies through what auto scale measures to (the user's, 5 December; the gamepad's 100
   newtons made it reachable): a step carries it at most half the way there (the core's `approach_share()`; an
@@ -305,8 +305,6 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 
 ## 10. Housekeeping
 
-- [ ] The name Eternal Tide on what people see: the Quest and desktop app's name, the Blender sidebar tab and manifest
-  name, the READMEs ("Eternal Tide Drone Sim by Parsec Voyager"). The repos were renamed on 11 December.
 - [ ] Once section 9 is done: the add-on moved into this repo as `blender/`, its history kept and its own GPL-3
   license beside the MIT of the rest; `eternal_tide_blender` archived. With it, the internal names: the extension
   id `eternal_return` (a new id is a new extension: its preferences start fresh), the operator prefix `er`, the

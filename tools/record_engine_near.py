@@ -146,7 +146,7 @@ for folder in folders:
                       "corners", [len(a["home"]) for a in case["answers"]], "edges", [len(a["edges"]) // 2 for a in case["answers"]],
                       "widths", [a["width"] for a in case["answers"]],
                       "slow the same:", [None if a["slow"] is None else a["slow"] == {k: a[k] for k in a["slow"]} for a in case["answers"]])
-json.dump({"about": "near::lattice_near against Eternal Return's Python (parts_substitution.lattice_near()) on calls recorded "
+json.dump({"about": "near::lattice_near against Eternal Tide's Python (parts_substitution.lattice_near()) on calls recorded "
                     "in flight, each level cut down to the tiles round its point, on the part of the mesh they're on (faces, "
                     "edges and vertices renumbered in order): the corners, edges and neighbors of every tile given (reach "
                     "null) and of those within a smaller reach. Floats as their 64 bits, whole numbers in decimal, fractions "

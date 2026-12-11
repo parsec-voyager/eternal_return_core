@@ -1,7 +1,10 @@
-# Eternal Return Core
+# Eternal Tide
 
-The shared engine behind Eternal Return: the math that doesn't depend on Blender or any game engine, written
-once and used by both. Blender loads it as a Python wheel (from the Eternal Return add-on); Godot loads it as a
+*Eternal Tide Drone Sim*, by Parsec Voyager: an FPV drone flown through endless scale, on the desktop and on a
+Meta Quest 3. This repo holds its engine and its Godot game (it was Eternal Return Core until December 2026).
+
+The shared engine behind Eternal Tide: the math that doesn't depend on Blender or any game engine, written
+once and used by both. Blender loads it as a Python wheel (from the Eternal Tide add-on); Godot loads it as a
 GDExtension (`crates/godot`, the project in `godot/`), where the maps the add-on exports are flown.
 
 - **Physics:** the drone's flight model as one pure `step(state, commands, params, dt)`, in float64 ([spec/physics.md](spec/physics.md)).
@@ -85,7 +88,7 @@ The physics and rates are a clean-room rewrite. The behavior was measured from t
 in `spec/`; the implementations were written from `spec/` and `vectors/` alone, without access to the original
 add-on's code.
 
-The flight features and the engine are ports of the Eternal Return add-on's own Python (its author's code, none of
+The flight features and the engine are ports of the Eternal Tide add-on's own Python (its author's code, none of
 it from the DroneCam add-on it was forked from), MIT licensed here: the features held to flights recorded through the
 add-on (`vectors/features/`), each engine build to what the Python gave for inputs recorded in flight
 (`vectors/engine/`). The Godot extension and project are written for Godot, their flight held to the add-on's.

@@ -1,8 +1,8 @@
-; The Eternal Return engine's Godot host, a first prototype: a surface map's floor flown flat on the screen.
+; The Eternal Tide engine's Godot host, a first prototype: a surface map's floor flown flat on the screen.
 config_version=5
 
 [application]
-config/name="Eternal Return"
+config/name="Eternal Tide Drone Sim"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.7")
 config/icon="res://icons/icon_512.png"

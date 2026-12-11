@@ -1,6 +1,6 @@
 # Golden test vectors
 
-Recorded from the Eternal Return add-on's current behavior by `tools/record_reference_flights.py` and
+Recorded from the Eternal Tide add-on's current behavior by `tools/record_reference_flights.py` and
 `tools/record_reference_rates.py` (they drive the add-on from outside; they contain none of its code). Both the Rust
 core and the Python reference must pass all of them.
 
@@ -50,7 +50,7 @@ Each sample puts the same raw position `stick` on all four axes and lists the fo
 
 ## Engine: `vectors/engine/*.json`
 
-The endless-map engine's vectors hold it to what Eternal Return's Python engine gave, exactly: these are whole numbers
+The endless-map engine's vectors hold it to what Eternal Tide's Python engine gave, exactly: these are whole numbers
 and correctly rounded floats, not measurements, so there are no tolerances. Recorded by `tools/record_engine_*.py`,
 which run the add-on's own Python (the port's oracle, for as long as it exists) outside Blender, on random and edge
 cases and on the calls that builds recorded in flight make (the add-on's `tools/probes/record_builds.py`).

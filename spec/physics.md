@@ -7,7 +7,7 @@ step(state, commands, params, dt) -> state
 ```
 
 It must reproduce the reference flights in `vectors/physics/` (see [vectors.md](vectors.md)), which were measured
-from the Eternal Return add-on's current physics. Everything here is in float64.
+from the Eternal Tide add-on's current physics. Everything here is in float64.
 
 ## Frame and units
 

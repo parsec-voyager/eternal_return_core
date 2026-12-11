@@ -44,7 +44,7 @@ for folder in folders:
         child = SS.level_below(World(), parent, np.zeros(3))
         cases.append({"rule": call["rule"], "from": os.path.basename(os.path.dirname(folder)), "parent": tiles(parent), "child": tiles(child)})
         print(cases[-1]["from"], call["rule"], len(parent.face), "->", len(child.face))
-json.dump({"about": "level::children against Eternal Return's Python (surface_substitution.level_below()): a level's "
+json.dump({"about": "level::children against Eternal Tide's Python (surface_substitution.level_below()): a level's "
                     "tiles (face, kind, rot, mirror, coef: four whole numbers a tile) and the next level's made from "
                     "them, in the same order.", "cases": cases}, open(out, "w"), separators=(",", ":"))
 print(len(cases), "cases,", os.path.getsize(out) // 1024, "KB")

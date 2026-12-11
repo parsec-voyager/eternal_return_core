@@ -1,6 +1,6 @@
 [package]
 name = "eternal_return_core_python"
-description = "Python binding of the Eternal Return Core, imported as eternal_return_core._native (for Blender)."
+description = "Python binding of the Eternal Tide Core, imported as eternal_return_core._native (for Blender)."
 version.workspace = true
 license.workspace = true
 edition.workspace = true

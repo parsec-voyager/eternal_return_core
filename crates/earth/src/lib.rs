@@ -1,4 +1,4 @@
-//! Eternal Return's Earth: OGC 3D Tiles (for Earth, Google's Photorealistic 3D Tiles) streamed, selected for a view
+//! Eternal Tide's Earth: OGC 3D Tiles (for Earth, Google's Photorealistic 3D Tiles) streamed, selected for a view
 //! and measured for the flight, the add-on's tiles3d.py and its sphere maps' flight over tiles, for a host in float64:
 //! tiles stay where they are (ECEF meters), up is the ellipsoid's normal and heights are over the ellipsoid.
 //!

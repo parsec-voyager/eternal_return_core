@@ -142,7 +142,7 @@ constants = {"coarse_coef": int(SS.COARSE_COEF), "box_corner": bits(SS.BOX_CORNE
              "measures": B([SS.BAR_FLATNESS, surface.PUSH_SHARE, SS.PUSH_STEP, surface.PUSH_LEAST_HEIGHT, math.sin(surface.PUSH_LEAST_ANGLE), SS.SPLIT_AHEAD]),
              "split_ahead": bits(SS.SPLIT_AHEAD), "split_tile": bits(SS.SPLIT_TILE), "split_ratio": bits(tiling.SPLIT_RATIO),
              "stale_height": bits(SS.STALE_HEIGHT), "overbuilt": bits(schedule.OVERBUILT), "trim_min": SS.TRIM_MIN, "slack": bits(SS.SLACK)}
-json.dump({"about": "sub_floor::build against Eternal Return's Python (surface_substitution's tiles() and built_level()) on the arguments of builds "
+json.dump({"about": "sub_floor::build against Eternal Tide's Python (surface_substitution's tiles() and built_level()) on the arguments of builds "
                     "recorded in flight: tools/record_engine_built.py. Floats as their 64 bits (the corners' as float32's 32), whole numbers in decimal.",
            "constants": constants, "worlds": texts, "builds": builds}, open(out, "w"), separators=(",", ":"))
 print(len(builds), "builds,", os.path.getsize(out) // 1024, "KB")

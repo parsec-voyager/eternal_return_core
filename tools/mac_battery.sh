@@ -47,5 +47,5 @@ for map in $maps; do
     say "$map $name: $line"
   done
 done
-rm -f "$HOME/Library/Application Support/Godot/app_userdata/Eternal Return/test_profile_macbattery.json"
+rm -f "$HOME/Library/Application Support/Godot/app_userdata/Eternal Tide Drone Sim/test_profile_macbattery.json"
 say "battery done"

@@ -138,7 +138,7 @@ json.dump({"about": "bars::level_bars: a floor level's bars (view.boxed: a coars
                     "(outlined, and cores unless they're the same), the view, the host's measures (bar flatness, push "
                     "share, push step, push least height, the least angle's sine, split ahead), and out: the "
                     "polygons the Python drew (corners in a row, sizes, codes), whether a bar was cut, the lift. "
-                    "Floats as their 64 bits. From Eternal Return's Python engine on builds recorded in flight "
+                    "Floats as their 64 bits. From Eternal Tide's Python engine on builds recorded in flight "
                     "(the map named in 'from'), cut down to the tiles nearest the camera.", "cases": cases},
           open(out, "w"))
 print(len(cases), "cases,", os.path.getsize(out) // 1024, "KB")

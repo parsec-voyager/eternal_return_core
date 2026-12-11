@@ -42,6 +42,6 @@ for folder in folders:
                       "out_rows": [int(x) for x in r]})
         print(os.path.basename(folder), "polygons", len(points), "->", len(p), "pieces, width", points.shape[1], "->", p.shape[1], "d", points.shape[2])
 json.dump({"about": "tiling::split_near: polygons (points, counts, width, d), middle, tile, ratio -> pieces (out_*). "
-                    "Every float64 is written as its 64 bits, an integer. From Eternal Return's Python engine on "
+                    "Every float64 is written as its 64 bits, an integer. From Eternal Tide's Python engine on "
                     "builds recorded in flight (the map named in 'from').", "cases": cases}, open(out, "w"))
 print(len(cases), "cases,", os.path.getsize(out) // 1024, "KB")

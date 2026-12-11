@@ -1,5 +1,5 @@
 # Build and test the core on the platforms Blender 5.2 ships for, and keep each platform's Python wheel as a
-# workflow artifact (and, for a v* tag, as a release asset) for the Eternal Return add-on to bundle.
+# workflow artifact (and, for a v* tag, as a release asset) for the Eternal Tide add-on to bundle.
 #
 # Each matrix entry is one target: the runner it builds and tests on, its Rust target triple and the platform name
 # Blender's extension manifest uses for it. Every target builds on a native runner, so its wheel is tested on the
