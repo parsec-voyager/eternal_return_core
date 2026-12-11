@@ -84,6 +84,10 @@ func stop() -> void:
 		window.mode = before["window"]
 	main.show_text(before["text"])
 	main.camera.position = Vector3.ZERO
+	# (the Earth's tiles chosen from the drone's own camera again: left as the chase view had them, they were chosen
+	# from a point behind the drone for as long as the map stayed loaded)
+	if main.map != null and main.map.has_method("set_eyes"):
+		main.map.set_eyes(Vector3.ZERO)
 	body.queue_free()
 	if syphon != null:
 		syphon.stop()
