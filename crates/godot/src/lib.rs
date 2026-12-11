@@ -2034,6 +2034,8 @@ fn set_push(node: &mut Gd<MeshInstance3D>, push: f64) {
 /// rounded to all of it, came out NaN: black specks on the arches the fog had all but hidden against the sky
 /// (tests/xr_specks.gd: 625 specks, 0 without specular, 2026-12-02). The pieces are rough: their specular is a faint sheen.
 pub(crate) fn material_code(code: &str) -> String {
+    let looked = look_code(code);
+    let code = looked.as_deref().unwrap_or(code);
     let headset = XrServer::singleton().find_interface("OpenXR").is_some_and(|openxr| openxr.is_initialized());
     if !headset {
         code.to_string()
@@ -2042,6 +2044,24 @@ pub(crate) fn material_code(code: &str) -> String {
     } else {
         code.replacen("render_mode ", "render_mode specular_disabled, ", 1)
     }
+}
+
+/// A lit material's code lit instead as Blender's Rendered look lights it (the project's look.gdshaderinc: unshaded,
+/// its color times the MatCap and the sun's term), for a run with --look-all among its arguments: the frames' pieces
+/// and the floors beside Blender's own picture, before the look is theirs (the fractal maps' cells have it in their
+/// own code). None for a run without the argument, or code that isn't lit so (no "ALBEDO = ... * fog.tint;").
+fn look_code(code: &str) -> Option<String> {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ASKED.get_or_init(|| user_args().iter().any(|a| a == "--look-all")) || code.contains("look.gdshaderinc") {
+        return None;
+    }
+    let from = code.find("    ALBEDO = ")?;
+    let to = from + code[from..].find(" * fog.tint;")?;
+    let color = &code[from + "    ALBEDO = ".len()..to];
+    let lit = format!("    ALBEDO = er_look({color}, FRONT_FACING ? NORMAL : -NORMAL, INV_VIEW_MATRIX)");
+    let code = format!("{}{lit}{}", &code[..from], &code[to..]);
+    let code = code.replacen("#include \"res://fog.gdshaderinc\"", "#include \"res://fog.gdshaderinc\"\n#include \"res://look.gdshaderinc\"", 1);
+    Some(code.replacen("render_mode ", "render_mode unshaded, ", 1))
 }
 
 /// A file's bytes as Godot reads it (FileAccess: res:// in the project or the APK, user://, or a path on disk), so a
