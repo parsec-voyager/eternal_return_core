@@ -145,11 +145,12 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 6. The look
 
-- [ ] A pop detector that cancels the view's own motion: each frame drawn again from the last frame's camera (the drone's
-  place in map units, through loops and recenters), as the add-on's flight_sim does. `xr_loops` tells a lone jump from
-  one spread over frames, but a lone one is also the camera passing through a piece (10 December: every lone jump looked
-  at, on `monkey_triangles_smooth`, was the autopilot leaving an orange beam or a giant blue piece, the frame pieces and
-  giant windows unchanged across it). No pop-in found so far.
+- [ ] A fine level of frames seen changing as its build lands (10 December, `xr_loops`' still view: each frame drawn
+  again from the frame before's camera, so only what the map changed shows): one pop in a 60 s dive on
+  `monkey_triangles_smooth`, 1.1% of the picture, the finest lattice in view thinner after a build; none on
+  `monkey_smooth` or the smooth Darb torus, and loops and recenters change under 0.5% of the picture. The lone jumps
+  `xr_loops` counted before were the camera passing through a piece (the still view's change there: 0). Goes with
+  section 3's plan (what's drawn at a level's rim).
 - [ ] Outlines and materials against Blender's.
 - [ ] A coarse pillar filling the view at a map's start or low over a lattice.
 - [ ] The fractal maps' colors as Blender's (its emission, MatCap and sun term; Godot lights them with its own sun).
@@ -162,7 +163,8 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 8. Smaller port pieces
 
-- [ ] Exact places past a float's range for a sphere map's instanced frames levels (very deep dives).
+Nothing open. (Exact places for a sphere map's instanced levels: none needed. Both layouts flown 1200 halvings deep at
+twice the usual rate, 10 December: no built level ever without a place, which `sphere_frames_flight.gd` now fails on.)
 
 ## 9. Blender on the Rust engine
 

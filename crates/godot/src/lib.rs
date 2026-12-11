@@ -356,6 +356,11 @@ pub struct ErSurfaceMap {
     cost: TickCost,
     /// The drone's last frame (fly_frame()) (s): its points below are asked on the frame's thread too
     fly_spent: f64,
+    /// Where the view was as the last tick left it, and as the tick before did (the drone's shown place and size, in
+    /// the units of the world now: carried through loops and recenters as the drawn surface is, enter_world()):
+    /// view_before()
+    view_last: Option<(V3, f64)>,
+    view_before: Option<(V3, f64)>,
     base: Base<Node3D>,
 }
 
@@ -414,6 +419,8 @@ impl INode3D for ErSurfaceMap {
             ticks: 0,
             cost: TickCost::default(),
             fly_spent: 0.0,
+            view_last: None,
+            view_before: None,
             base,
         }
     }
@@ -760,6 +767,21 @@ impl ErSurfaceMap {
     fn readouts(&self) -> GString {
         let text = self.live.flight.as_ref().ok().map(|f| self.drone.readouts(f));
         GString::from(text.unwrap_or_default().as_str())
+    }
+
+    /// Where the view was a tick ago, seen from where it is now: [x, y, z, size], the camera's place then from its
+    /// place now (Godot's axes, map units) and the drone's size then (map units of the world now a drone meter), both
+    /// carried through any loop or recenter since (exactly: the world's own placing). Empty before a second tick, and
+    /// across a world that couldn't be placed. A test draws the frame again from there (tests/xr_loops.gd): what
+    /// differs from the frame before is what the map changed, the view's own motion taken out.
+    #[func]
+    fn view_before(&self) -> PackedFloat64Array {
+        let (Some((before, size)), Some((now, _))) = (self.view_before, self.view_last) else {
+            return PackedFloat64Array::new();
+        };
+        // (Godot's axes from the map's, as drone::godot_axes(), in doubles)
+        let d = [0, 1, 2].map(|a| before[a] - now[a]);
+        PackedFloat64Array::from(&[d[0], d[2], -d[1], size][..])
     }
 
     /// The camera's rotation (Godot's axes): the drone's, then the camera's own on it
@@ -1262,9 +1284,12 @@ impl ErSurfaceMap {
         let now = self.clock.elapsed().as_secs_f64();
         let chart = map.chart();
         let part = std::time::Instant::now();
+        self.view_before = self.view_last;
         self.keep_world(&map, &chart);
         self.part(4, part);
-        let camera = self.drone.shown().position;
+        let shown = self.drone.shown();
+        self.view_last = Some((shown.position, shown.scale));
+        let camera = shown.position;
         let Some(world) = self.world.clone() else { return };
         let text = self.text.clone();
         let start = self.below.as_ref().map(|b| (b.face, b.base.0.clone(), b.base.1.clone()));
@@ -1927,6 +1952,9 @@ impl ErSurfaceMap {
                 if carry_drone {
                     self.drone.rescale(scale, offset);
                 }
+                for view in [&mut self.view_last, &mut self.view_before].into_iter().flatten() {
+                    *view = ([0, 1, 2].map(|a| offset[a] + scale * view.0[a]), scale * view.1);
+                }
                 if let Some(shown) = self.surface_rays.as_mut() {
                     shown.base = [0, 1, 2].map(|a| offset[a] + scale * shown.base[a]);
                     shown.scale *= scale;
@@ -1941,7 +1969,10 @@ impl ErSurfaceMap {
                 }
             }
             Err(error) if carry_drone => return Err(error),
-            _ => (self.surface_base, self.surface_rays) = (None, None),
+            _ => {
+                (self.surface_base, self.surface_rays) = (None, None);
+                (self.view_last, self.view_before) = (None, None);
+            }
         }
         if levels == self.levels {
             self.recenters += 1;

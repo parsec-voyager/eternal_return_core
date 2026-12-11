@@ -26,6 +26,11 @@ const Args := preload("res://args.gd")
 ## the horizon (fly.gd's own); the climb back to the globe at CLIMB heights a second, looking CLIMB_LOOK under it
 const LOOPS := 40
 const DIVE := 3.0
+## --loops=<n> and --rate=<heights a second> fly another dive and climb than LOOPS deep at DIVE and CLIMB (a deeper and
+## faster one: 400 loops at 12 heights a second outruns the levels' builds, where a level built many levels back might
+## have no place in today's map)
+var loops_deep := LOOPS
+var rate := 0.0
 const DIVE_LOOK := 51.3
 const CLIMB := 3.0
 const CLIMB_LOOK := 20.0
@@ -69,10 +74,12 @@ const JUMP := 0.05
 class Errors extends Logger:
 	var lock := Mutex.new()
 	var found := PackedStringArray()
+	## Where the flight is (the drone's zoom, decades under the globe's radius, set each frame): said with each error
+	var zoom := 0.0
 
 	func _log_error(function: String, file: String, line: int, code: String, rationale: String, _editor_notify: bool,
 			error_type: int, _script_backtraces: Array) -> void:
-		var text := "%s %s:%d %s %s" % [function, file, line, code, rationale]
+		var text := "%s %s:%d %s %s (at zoom 1e%.1f)" % [function, file, line, code, rationale, zoom]
 		if error_type != Logger.ERROR_TYPE_WARNING or text.contains("ErSphere"):
 			lock.lock()
 			found.append(text)
@@ -107,6 +114,10 @@ func _ready() -> void:
 	for argument in Args.user():
 		if argument.begins_with("--out="):
 			out = argument.trim_prefix("--out=")
+		elif argument.begins_with("--loops="):
+			loops_deep = int(argument.trim_prefix("--loops="))
+		elif argument.begins_with("--rate="):
+			rate = float(argument.trim_prefix("--rate="))
 	OS.add_logger(errors)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
@@ -167,16 +178,16 @@ func run() -> void:
 	print("SPHERE FRAMES start: %s, %s layout, %s motif: %s" % [name_, map.layout(), map.motif(), map.stats()])
 	await shoot("globe", GLOBE_LOOK)
 	# Down through LOOPS loops
-	camera.dive = DIVE
+	camera.dive = rate if rate > 0.0 else DIVE
 	camera.look = DIVE_LOOK
-	var dive := await fly_until(func(): return map.loops() >= LOOPS, DOWN_SHOTS.duplicate(), true)
+	var dive := await fly_until(func(): return map.loops() >= loops_deep, DOWN_SHOTS.duplicate(), true)
 	if dive.is_empty():
 		finish()
 		return
 	var deepest: int = map.depth()
 	await shoot("bottom", SHOT_LOOK)
 	# Back up to the globe, and as high over it as the flight started
-	camera.dive = -CLIMB
+	camera.dive = -(rate if rate > 0.0 else CLIMB)
 	camera.look = CLIMB_LOOK
 	var climb := await fly_until(func(): return map.depth() == 0 and map.height() >= start_height, UP_SHOTS.duplicate(), false)
 	if climb.is_empty():
@@ -184,9 +195,9 @@ func run() -> void:
 		return
 	await shoot("top", GLOBE_LOOK)
 	print("SPHERE FRAMES dive: %d loops, to N = 2^%d units, in %.1f s, %d frames, %.0f fps" % [
-			LOOPS, deepest, dive[1], dive[0], dive[0] / dive[1]])
+			loops_deep, deepest, dive[1], dive[0], dive[0] / dive[1]])
 	print("SPHERE FRAMES climb: back to the globe in %.1f s, %d frames, %.0f fps" % [climb[1], climb[0], climb[0] / climb[1]])
-	check(deepest >= LOOPS, "the dive went %d of the unit's halvings deep" % deepest)
+	check(deepest >= loops_deep, "the dive went %d of the unit's halvings deep" % deepest)
 	check(map.loops() == 0 and map.depth() == 0, "back at the globe: %d loops, depth %d" % [map.loops(), map.depth()])
 	finish()
 
@@ -195,6 +206,7 @@ func run() -> void:
 ## printed and the stats checked
 func watch(step: float) -> void:
 	flown += step
+	errors.zoom = main.map.zoom()
 	var tick: float = main.map.frames_tick()
 	if flown > 1.0:
 		if tick > worst:
@@ -237,7 +249,7 @@ func fly_until(done: Callable, shots: Array, down: bool) -> Array:
 			check(false, "the height is %s: %s" % [h, main.map.stats()])
 			return []
 		var zoomed: float = main.map.zoom()
-		if absf(zoomed - zoom) > ZOOM_RATE * step + JUMP:
+		if absf(zoomed - zoom) > maxf(ZOOM_RATE, 2.0 * rate / log(10.0)) * step + JUMP:
 			check(false, "the drone jumped %.3f decades in a frame of %.1f ms: %s" % [zoomed - zoom, 1000.0 * step, main.map.stats()])
 			return []
 		zoom = zoomed
@@ -375,6 +387,10 @@ func finish() -> void:
 	check(over == 0, "%d frames ticks over %.0f ms after the first second (worst %.2f ms at %.1f s)" % [over, TICK_MOST, worst, worst_at])
 	check(bare == 0, "%d seconds after %.0f s with no level of frames shown" % [bare, FRAMES_GRACE])
 	check(nans == 0, "%d seconds with a number that isn't one in the stats" % nans)
+	# (a built level whose place about the camera isn't a number in Godot's floats is hidden: frames.rs's unplaced,
+	# counted over every tick of the flight)
+	var unplaced := int(frames_now().get("unplaced", 0))
+	check(unplaced == 0, "%d level-ticks with a built level hidden for a place that isn't a number" % unplaced)
 	print("SPHERE FRAMES %s" % ("FAIL" if failed else "PASS"))
 	OS.remove_logger(errors)
 	get_tree().quit(1 if failed else 0)

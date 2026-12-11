@@ -7,6 +7,7 @@
 #   level  tests/surface_level.gd   the map's own surface drawn where the drone's height says (LEVEL PASS/FAIL)
 #   hover  tests/hover_flicker.gd   a still drone's picture holds still, and how long the frames' pieces take to come
 #   loops  tests/xr_loops.gd        a 60 s autopilot dive: pictures that jump outside a loop or recenter
+#                                   and pops (the map changing over 1% of the picture in a frame, its still view)
 # <out>/summary.txt is the table; a map's own lines in <out>/<map>/<test>/log.txt. About two minutes a map.
 #   tools/mac_battery.sh /tmp/mac_battery knot_smooth darb_torus_smooth_frames
 here=${0:A:h}
@@ -34,7 +35,9 @@ for map in $maps; do
       hover) line=$(grep -E "HOVER (the frames|[0-9]+ frames|PASS|FAIL)" $log | tr '\n' ' ');;
       loops) events=$(grep -c "XR LOOPS event" $log); jumps=$(grep -c "the picture jumped" $log)
              lone=$(grep -cE "XR LOOPS +jump [0-9]+: lone" $log)
-             line="$events loop/recenter events, $jumps picture jumps outside them, $lone lone (pop-ins?)";;
+             still=$(grep -oE "XR LOOPS STILL: [0-9]+ pops in [0-9]+ frames" $log | sed 's/XR LOOPS STILL: //')
+             most=$(grep -oE "the most in a frame [0-9.]+" $log | grep -oE "[0-9.]+$")
+             line="$events loop/recenter events, $jumps picture jumps outside them, $lone lone; the view's motion taken out: ${still:-no still view}, the most ${most:--} of the picture";;
     esac
     [[ -z $line ]] && line="NO RESULT ($(grep -m1 -E 'SCRIPT ERROR|ERROR' $log | cut -c1-100))"
     say "$map $name: $line"

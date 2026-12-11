@@ -966,6 +966,10 @@ pub struct Frames {
     pub built: usize,
     /// A substitution map's builds that found no corner near the drone (asked again, as the add-on's are)
     pub again: u64,
+    /// Built levels hidden for a tick because their place about the camera isn't a number in Godot's floats (one built
+    /// so many levels away that today's map can't say where it is), summed over the ticks: drawn()'s "unplaced". None
+    /// met in any flight so far (sphere_frames_flight.gd fails on one): exact places would be owed if one were.
+    pub unplaced: u64,
     /// The ticks' time (ms): all of them, the most a tick took, the most a build took and the last tick's
     pub ticks: u64,
     pub total_ms: f64,
@@ -1183,7 +1187,7 @@ impl Frames {
             .collect();
         serde_json::json!({
             "shown": shown, "pieces": self.pieces, "reach_share": self.reach_share(), "unbudgeted": self.unbudgeted,
-            "giants": giants, "boundary": self.boundary,
+            "giants": giants, "boundary": self.boundary, "unplaced": self.unplaced + self.giants.unplaced,
             "windows": self.giants.built, "window_most_ms": self.giants.most_ms, "again": self.again,
             "build_most_ms": self.most_build_ms, "tick_most_ms": self.most_ms,
             "asked": self.builder.as_ref().map_or(0, |b| b.asked.len()), "window_asked": self.giants.pending,
@@ -1269,6 +1273,7 @@ impl Frames {
             numbers: 0,
             built: 0,
             most_ms: 0.0,
+            unplaced: 0,
             landed: BTreeMap::new(),
             write_ms: 0.0,
         };
@@ -1289,6 +1294,7 @@ impl Frames {
             pieces: 0,
             built: 0,
             again: 0,
+            unplaced: 0,
             ticks: 0,
             total_ms: 0.0,
             most_ms: 0.0,
@@ -1945,6 +1951,8 @@ impl Frames {
                         slot.node.set_scale(Vector3::splat(size));
                         shown += 1;
                         pieces += p.kinds.len();
+                    } else {
+                        self.unplaced += 1;
                     }
                     finite
                 }
@@ -2230,6 +2238,8 @@ struct Giants {
     numbers: u64,
     built: u64,
     most_ms: f64,
+    /// Giant levels hidden for a tick because their place isn't a number in Godot's floats (Frames::unplaced's)
+    unplaced: u64,
     /// The levels taken in and not yet written: their meshes' surfaces, laid out on the thread
     landed: BTreeMap<i64, MeshData>,
     /// The last tick's writes of their meshes (ms)
@@ -2812,6 +2822,9 @@ impl Giants {
                 let at = [0, 1, 2].map(|i| (offset[i] + scale * build.center[i] - here.camera[i]) as f32);
                 (Vector3::new(at[0], at[1], at[2]), scale as f32)
             });
+            // (a build with no placing at all is one whose world today's can't be read from; one placed at no number is
+            // the count's)
+            let unplaced = placed.is_some_and(|(at, scale)| !(at.is_finite() && scale.is_finite()));
             match placed.filter(|(at, scale)| at.is_finite() && scale.is_finite()) {
                 Some((at, scale)) => {
                     node.set_position(at);
@@ -2820,6 +2833,7 @@ impl Giants {
                 }
                 None => node.set_visible(false),
             }
+            self.unplaced += unplaced as u64;
         }
         self.places.retain(|number, _| self.exact.values().any(|b| b.number == *number));
     }

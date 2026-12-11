@@ -14,6 +14,14 @@ extends Node
 ## something appearing or vanishing at once, a piece popping in; one SPREAD over frames is the view's own change (the
 ## camera sweeping past a slab's edge: every jump of a recorded monkey_penrose_smooth dive, 9 December 2026, rose and
 ## fell over 3 to 5 frames). The first START s (the map's first levels coming) aren't counted. The DONE line counts both.
+## And the view's own motion taken out (a map with view_before(), the surface maps): a second view drawn each frame from
+## where the camera was the frame before (its place, turn and clip planes then, carried through any loop or recenter
+## since), held against the frame before's own picture: what differs is what the map changed between the two frames, a
+## level landing, a piece appearing or going, a loop that isn't seamless ("still" in each frame's line). A frame whose
+## still change is over STILL is a pop ("XR LOOPS pop", its pictures saved with --out: popNN_before.png the frame
+## before, popNN_after.png the same view a frame on), counted in the DONE line with the most and whether a loop or
+## recenter was in that frame. The fog and the far clip follow the drone's size, so a frame that scales the drone
+## changes the far end of the still view a little: under STILL at any rate flown.
 
 const Args := preload("res://args.gd")
 const SPAN := 90.0
@@ -25,12 +33,32 @@ const STRIP := 6
 const LONE := 0.5
 const START := 3.0
 const LOOPED := 2.0
+const STILL := 0.01
 
 var main
 ## --dive: the autopilot flies
 var diving := false
 var view: SubViewport
 var eye: Camera3D
+## The still view: the frame again from where the camera was the frame before (see the header), null on a map without
+## view_before(); the camera's transform, clip planes (map units) and the drone's size as they were then
+var still_view: SubViewport
+var held: Camera3D
+var held_ready := false
+var eye_before := Transform3D.IDENTITY
+var clip_before := Vector2.ZERO
+var size_before := 0.0
+var pops := 0
+var pops_at_loops := 0
+var pop_most := 0.0
+var world_changed_before := false
+## The most the still view changed in a frame of the first START s (the map's first levels landing: the detector's own
+## check, well over STILL on any map) and after, and the frames it was read on
+var still_start := 0.0
+var still_most := 0.0
+var still_frames := 0
+## Whether the still view drawn last frame (the picture read this frame) was placed
+var held_was_ready := false
 var before: Image
 var frames := []
 ## The last pictures (a jump's strip: with --out, the frames about it are saved whole, STRIP before and after)
@@ -80,6 +108,15 @@ func _ready() -> void:
 	view.add_child(eye)
 	add_child(view)
 	eye.make_current()
+	if main.map.has_method("view_before") and not Args.user().has("--no-still"):
+		still_view = SubViewport.new()
+		still_view.size = SIZE
+		still_view.world_3d = get_viewport().world_3d
+		still_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		held = Camera3D.new()
+		still_view.add_child(held)
+		add_child(still_view)
+		held.make_current()
 	# After the headset's place() (1000), before the frame's transforms go to the renderer
 	process_priority = 1001
 	started = Time.get_ticks_msec()
@@ -111,6 +148,22 @@ func follow() -> void:
 	eye.fov = main.camera.fov
 	eye.near = main.map.clip_start() * scale
 	eye.far = main.map.clip_end() * scale
+	if held == null:
+		return
+	# The still view: where the camera was a frame ago, in this frame's world and at this frame's drawn scale
+	var was: PackedFloat64Array = main.map.view_before()
+	held_ready = was.size() == 4 and size_before > 0.0
+	if held_ready:
+		# (how many times bigger the world's units before are now: a loop's factor, else 1)
+		var carried: float = was[3] / size_before
+		held.global_transform = Transform3D(eye_before.basis, eye.global_transform.origin + Vector3(was[0], was[1], was[2]) * scale)
+		held.keep_aspect = eye.keep_aspect
+		held.fov = eye.fov
+		held.near = clip_before.x * carried * scale
+		held.far = clip_before.y * carried * scale
+	eye_before = eye.global_transform
+	clip_before = Vector2(main.map.clip_start(), main.map.clip_end())
+	size_before = main.map.drone_scale()
 
 
 func _process(delta: float) -> void:
@@ -128,6 +181,8 @@ func _process(delta: float) -> void:
 		main.camera.dive = 0.3
 	if Time.get_ticks_msec() - started > span * 1000.0:
 		print("XR LOOPS DONE: %d events, %d picture jumps: %d lone (a piece popping in?), %d spread over frames (the view's own change)" % [events, jumps_lone + jumps_spread, jumps_lone, jumps_spread])
+		if held != null:
+			print("XR LOOPS STILL: %d pops in %d frames (the map changing over %.3f of the picture in a frame, the view's motion taken out), %d of them at a loop or recenter; the most in a frame %.4f (%.4f in the first %d s, the map's first levels landing)" % [pops, still_frames, STILL, pops_at_loops, still_most, still_start, int(START)])
 		set_process(false)
 		if Args.user().has("--quit-after"):
 			get_tree().quit()
@@ -152,6 +207,19 @@ func _process(delta: float) -> void:
 	var samples := data.size() / 12.0
 	change /= samples * 3.0 * 255.0
 	light /= samples * 255.0
+	# The still view's picture (this frame from the last frame's camera) against the last frame's own
+	var still := -1.0
+	var still_image: Image = null
+	if held != null and held_was_ready and not old.is_empty():
+		still_image = still_view.get_texture().get_image()
+		if still_image != null and not still_image.is_empty():
+			still_image.convert(Image.FORMAT_RGB8)
+			var held_data := still_image.get_data()
+			still = 0.0
+			for i in range(0, held_data.size(), 12):
+				still += absi(held_data[i] - old[i]) + absi(held_data[i + 1] - old[i + 1]) + absi(held_data[i + 2] - old[i + 2])
+			still /= samples * 3.0 * 255.0
+	held_was_ready = held_ready
 	before = image
 	if out != "":
 		strip.append(image)
@@ -169,8 +237,8 @@ func _process(delta: float) -> void:
 	last_size = size
 	var giants := RegEx.create_from_string("\\((\\d+) windows").search(stats)
 	var pieces := RegEx.create_from_string("frames (\\d+) levels (\\d+) pieces").search(stats)
-	var line := "frame %d (%.1f ms, turned %.2f deg, giant windows %s, %s frame pieces): change %.3f, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
-		Engine.get_frames_drawn(), 1000.0 * last_dt, turned, giants.get_string(1) if giants != null else "-", pieces.get_string(2) if pieces != null else "-", change, light, l, r, String.num_scientific(size), main.map.clip_start() / size,
+	var line := "frame %d (%.1f ms, turned %.2f deg, giant windows %s, %s frame pieces): change %.3f, still %s, light %.3f, loops %d, recenters %d, scale %s, clip %.3f..%.0f drone m, fog %.0f drone m" % [
+		Engine.get_frames_drawn(), 1000.0 * last_dt, turned, giants.get_string(1) if giants != null else "-", pieces.get_string(2) if pieces != null else "-", change, ("%.4f" % still) if still >= 0.0 else "-", light, l, r, String.num_scientific(size), main.map.clip_start() / size,
 		main.map.clip_end() / size, main.map.fog_distance() / size]
 	var usual := 0.0
 	if changes.size() >= 4:
@@ -189,7 +257,27 @@ func _process(delta: float) -> void:
 	changes.append(change)
 	if changes.size() > 8:
 		changes.pop_front()
-	var event := (loops >= 0 and (l != loops or r != recenters)) or looped or jumped
+	var world_changed := (loops >= 0 and (l != loops or r != recenters)) or looped
+	var event := world_changed or jumped
+	# A pop: the map itself changed this much of the picture in one frame, the view's motion taken out. (The pictures
+	# read are of the frame before this process: the loop counted now was in the frame after the pop's, so a pop at a
+	# loop is told by this frame's or the last's world change.)
+	if Time.get_ticks_msec() - started <= START * 1000.0:
+		still_start = maxf(still_start, still)
+	else:
+		still_most = maxf(still_most, still)
+		still_frames += int(still >= 0.0)
+	if still > STILL and Time.get_ticks_msec() - started > START * 1000.0:
+		pops += 1
+		pop_most = maxf(pop_most, still)
+		if world_changed or world_changed_before:
+			pops_at_loops += 1
+		print("XR LOOPS pop %d: the map changed %.4f of the picture in a frame%s: %s" % [pops, still, " (a loop or recenter)" if world_changed or world_changed_before else "", line])
+		if out != "" and previous != null and still_image != null and pops <= 40:
+			DirAccess.make_dir_recursive_absolute(out)
+			previous.save_png("%s/pop%02d_before.png" % [out, pops])
+			still_image.save_png("%s/pop%02d_after.png" % [out, pops])
+	world_changed_before = world_changed
 	loops = l
 	recenters = r
 	if event:

@@ -302,4 +302,8 @@ func _process(delta: float) -> void:
 		rotate_object_local(Vector3.RIGHT, -Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y) * 2.0 * delta)
 	# (and the host's own move of the drone, the headset's Head Moves Drone, as the flown drone takes it)
 	var shift := Vector3(extra.get("shift_x", 0.0), extra.get("shift_y", 0.0), extra.get("shift_z", 0.0))
-	map.fly(global_transform.basis * move * h * speed * delta + shift, delta)
+	# (the autopilot's dive on a long frame: no more than a third of a second's dive at once. A step is so much of the
+	# height as the frame began, and a frame of 137 ms at 6 heights a second, the glide's own descent with it, was more
+	# than the whole height: through the surface, the height 40 times less in a frame)
+	var step := minf(delta, 0.35 / absf(dive)) if autopilot > 0.0 and dive != 0.0 else delta
+	map.fly(global_transform.basis * move * h * speed * step + shift, delta)
