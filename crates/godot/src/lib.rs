@@ -1070,14 +1070,17 @@ impl ErSurfaceMap {
         let faint: Vec<String> = drawn.iter().filter(|l| l.1 && l.3 < 0.995).take(8).map(|l| format!("{}:{:.2}", l.0, l.3)).collect();
         let faint = if faint.is_empty() { String::new() } else { format!(" faint {}", faint.join(" ")) };
         let wanted_note = &self.wanted_note;
+        // (the levels in the picture: the built ones and those drawn with no builds, or under a bar that holds the
+        // view: a flight's report takes the floor for behind where the finest is short of what's wanted)
+        let levels: std::collections::BTreeSet<i64> = drawn.iter().map(|d| d.0).chain(self.patched.iter().copied()).collect();
         GString::from(format!(
             "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}, {wanted_note}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}, ground {:.2}){frames}",
             self.levels,
             self.loops,
             self.recenters,
             self.height,
-            drawn.len(),
-            drawn.last().map(|d| d.0),
+            levels.len(),
+            levels.last(),
             self.placed,
             ready.len(),
             waiting,

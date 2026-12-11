@@ -38,6 +38,10 @@ const STILL := 0.01
 var main
 ## --dive: the autopilot flies
 var diving := false
+## How fast the headset's dive goes (heights a second: --dive=<rate>; --dive alone the slow one the battery flies)
+var dive_rate := 0.3
+## Seconds at which the headset's picture is taken (--shots=<s>,<s>: "XR SHOT loops_<s>", tools/quest_test.sh's)
+var shots: Array = []
 var view: SubViewport
 var eye: Camera3D
 ## The still view: the frame again from where the camera was the frame before (see the header), null on a map without
@@ -102,7 +106,7 @@ func _ready() -> void:
 		for argument in Args.user():
 			if argument.begins_with("--span="):
 				span = float(argument.trim_prefix("--span="))
-		diving = Args.user().has("--dive")
+		read_dive()
 		return
 	view = SubViewport.new()
 	view.size = SIZE
@@ -131,7 +135,17 @@ func _ready() -> void:
 			out = argument.trim_prefix("--out=")
 		elif argument.begins_with("--only="):
 			only = argument.trim_prefix("--only=")
-	diving = Args.user().has("--dive")
+	read_dive()
+
+
+func read_dive() -> void:
+	for argument in Args.user():
+		if argument == "--dive" or argument.begins_with("--dive="):
+			diving = true
+			if "=" in argument:
+				dive_rate = float(argument.trim_prefix("--dive="))
+		elif argument.begins_with("--shots="):
+			shots = Array(argument.trim_prefix("--shots=").split(",")).map(func(x): return float(x))
 
 
 ## Each of the map's drawn nodes on layer 1 if it's of the part kept (see only), else on none
@@ -177,12 +191,14 @@ func _process(delta: float) -> void:
 	var basis: Basis = main.camera.global_transform.basis.orthonormalized()
 	turned = rad_to_deg((last_basis.inverse() * basis).get_rotation_quaternion().get_angle())
 	last_basis = basis
+	if not shots.is_empty() and Time.get_ticks_msec() - started > shots[0] * 1000.0:
+		print("XR SHOT loops_%d" % int(shots.pop_front()))
 	# --dive in the headset: fly.gd's autopilot dive (free flight) instead of the controllers, through loops on its own
 	# (kept so each frame: the headset's start, after this one's, hands the drone to the controllers)
 	if diving and main.xr != null:
 		main.camera.drone = false
 		main.camera.autopilot = span + 60.0
-		main.camera.dive = 0.3
+		main.camera.dive = dive_rate
 	if Time.get_ticks_msec() - started > span * 1000.0:
 		print("XR LOOPS DONE: %d events, %d picture jumps: %d lone (a piece popping in?), %d spread over frames (the view's own change)" % [events, jumps_lone + jumps_spread, jumps_lone, jumps_spread])
 		if not details.is_empty():

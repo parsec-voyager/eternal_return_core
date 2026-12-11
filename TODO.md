@@ -26,9 +26,12 @@ history has what was done).
   pattern and 0.079. Fewer triangles a frame than the builds (the plane 2.0 and 3.0 million with every pass
   counted). `--built-floor` flies the old way.
   Left:
-  - The headset: not measured yet (fill and draw calls: some 40 patches and cut levels where the builds were as
-    many nodes, twice that over an edge; the patches cut at a face's sides throw fragments away, which a
-    headset's GPU may not like).
+  - The headset, measured 11 December (30 s autopilot dives, the frames drawn too, built and now): at some 15
+    levels a second the strapwork torus 65.5 and 67.5 frames a second (8 and 2 of 26 s under 65), `ico_triangles`
+    63.3 and 67.2 (20 and 4 under 65); the knot at 8 levels a second 67.9 and 68.4; the user's knot flight followed
+    again 70.4 as before. Fewer triangles a frame (the torus 0.92 and 1.01 million). At 35 levels a second, over
+    twice the user's fastest, the torus is 42 to 45 either way: the tick is 11 ms there (decide 4.5, the frames 5).
+    The patches cut at a face's sides cost nothing seen. Left for the eye: the user's own fast dives.
   - Where it's still built: a level whose cells are too big for its face's bend (the top dozen levels of a torus
     of flat trapezoids, any smooth map's first few), and where two corners or opposite sides of a face are in
     reach at once (the top of every map).
