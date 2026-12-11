@@ -1382,7 +1382,7 @@ mod giant_pieces {
     }
 
     fn shape(value: &Value) -> Shape {
-        let mut shape = Shape { meet: float(&value["meet"]), top: float(&value["top"]), kinds: [Kind::default(), Kind::default()] };
+        let mut shape = Shape { meet: float(&value["meet"]), top: float(&value["top"]), kinds: [Kind::default(), Kind::default()], bend: false };
         for face in value["faces"].as_array().unwrap() {
             let kind = &mut shape.kinds[face[0].as_u64().unwrap() as usize];
             kind.index.push(face[1].as_i64().unwrap());

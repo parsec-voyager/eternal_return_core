@@ -635,6 +635,14 @@ impl Map {
             floor.lattice = Some(made);
             frames.step = sub_pieces::level_step(floor.rule);
         }
+        // A giant level's beams bend with the floor as the instanced levels' do (a smooth chart's: a flat one's bends
+        // are 0): drawn straight, a coarse beam stood off the floor by its bend, some 8% of its length on the smooth
+        // knot, wherever its level was drawn as a giant one, and jumped to the floor and back as a loop made the
+        // level instanced and giant in turn (the user's flight of 10 December 2026: "it changed positions in real
+        // time, back and forth")
+        if let Some(frames) = frames.as_mut() {
+            frames.giant.shape.bend = smooth.is_some();
+        }
         Ok(Map {
             name: field(&data, "name")?.as_str().unwrap_or("map").to_string(),
             corners,

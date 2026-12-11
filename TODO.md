@@ -13,12 +13,11 @@ history has what was done).
 
 - [ ] The smooth knot (the user's, 8 to 10 December, headset screenshots): the strapwork pattern missing or flickering
   on the floor: not reproduced; `tests/surface_under_design.gd --glide` reads the design's share of the view along a
-  glide, and every flight is logged now (`tools/flights.sh`), to be followed again when it's seen. And the giant block
-  hanging in the sky: found (10 December, the user's flight followed again on the Mac to the screenshot's moment):
-  one of the map's biggest beams lying on the floor where the surface rises ahead like a hillside, some 20 km off in
-  drone meters; the fog has taken the far floor's fine design, and the huge dark beam still shows against it. Drawn
-  where it is. The user's to say whether it should look otherwise (far giant pieces taken by the fog sooner than their
-  distance says would not be as it would look in real air).
+  glide, and every flight is logged now (`tools/flights.sh`), to be followed again when it's seen.
+- [ ] Blender's beams don't bend with the floor: the Godot host's do (the instanced levels' since 8 December, the
+  giant levels' since 10 December, `pieces::Shape::bend`: the user's "giant frame in the sky", which jumped to the
+  floor and back as a loop made its level instanced and giant in turn). In the add-on every beam is straight, so
+  nothing jumps there, but a coarse beam stands off a floor that bows.
 - [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in (10 December, the Mac: 2 of 6
   runs, View Reach off; once with 14 to 24 frames a second for 5 s before it): one renderer call blocking, with the
   ticks themselves cheap. Possibly the user's 7 to 11 frames a second in a fast dive in the headset. `dive_cost.gd`

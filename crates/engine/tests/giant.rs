@@ -30,7 +30,7 @@ fn shape() -> Shape {
     let value = &whole["cases"][0]["shape"];
     let float = |v: &Value| f64::from_bits(v.as_u64().unwrap());
     let floats = |v: &Value| v.as_array().unwrap().iter().map(float).collect::<Vec<f64>>();
-    let mut shape = Shape { meet: float(&value["meet"]), top: float(&value["top"]), kinds: [Kind::default(), Kind::default()] };
+    let mut shape = Shape { meet: float(&value["meet"]), top: float(&value["top"]), kinds: [Kind::default(), Kind::default()], bend: false };
     for face in value["faces"].as_array().unwrap() {
         let kind = &mut shape.kinds[face[0].as_u64().unwrap() as usize];
         kind.index.push(face[1].as_i64().unwrap());

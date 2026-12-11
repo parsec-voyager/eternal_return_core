@@ -1054,6 +1054,8 @@ impl ErSphere {
             // (level 0, the cube's corners alone or the icosahedron's 12, isn't a lattice the chart's domain allows: the
             // coarsest is 1)
             frames_map.first = frames_map.first.max(1);
+            // (a giant level's beams bent as the instanced levels' are: map.rs's)
+            frames_map.giant.shape.bend = true;
             let tunables = crate::map::tunables(field(&data, "constants")?)?;
             let mut root = Node3D::new_alloc();
             root.set_name("frames");

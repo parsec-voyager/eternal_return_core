@@ -284,9 +284,27 @@ pub(crate) fn exact_faces(
         row[0].times(&relative[0]).plus(&row[1].times(&relative[1])).plus(&row[2].times(&relative[2])).over(&size)
     });
     let half = Dec(Decimal::of_float(window)).over(&size);
-    let found = window_faces::<Dec>(&shape.kinds[kind], &u, &half, &size).map_err(bad)?;
     // Each face from the piece's axes (as floats) to the map's (or the placer's frame, then turned back)
     let frame = [0, 1, 2].map(|i| [axes[0][i].float(), axes[1][i].float(), axes[2][i].float()]);
+    // An edge piece bent as the instanced ones are (pieces::Shape::bend): its bend from its ends' gap and normals in
+    // floats (0 where they aren't numbers: past a float's range the piece is straight)
+    let bend = if shape.bend && kind == 1 && points.len() >= 2 {
+        let gap = [0, 1, 2].map(|c| k.sub(&points[1][c], &points[0][c]).float());
+        let ups = [0, 1].map(|e| [0, 1, 2].map(|c| normals[e][c].float()));
+        let stands = Stands { kind, points: &[[0.0; 3], gap], normals: &ups, stretch: None, scales: None };
+        let bend = pieces::piece_bend(shape, &stands, &frame, size.0.float());
+        if gap.iter().chain(ups.iter().flatten()).all(|x| x.is_finite()) { bend } else { 0.0 }
+    } else {
+        0.0
+    };
+    let bent_kind;
+    let piece_kind = if bend != 0.0 {
+        bent_kind = pieces::bent(&shape.kinds[kind], bend);
+        &bent_kind
+    } else {
+        &shape.kinds[kind]
+    };
+    let found = window_faces::<Dec>(piece_kind, &u, &half, &size).map_err(bad)?;
     let faces = found
         .into_iter()
         .map(|(corners, index)| {
