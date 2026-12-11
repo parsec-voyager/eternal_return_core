@@ -103,7 +103,6 @@ var flight_worst := 0.0
 var flight_header := ""
 var flight_worst_cost := {}
 var flight_wanted := false
-var flight_rest := ""
 
 
 func _ready() -> void:
@@ -366,6 +365,11 @@ func load_map(path: String) -> void:
 		fog.material_override = ShaderMaterial.new()
 		fog.material_override.shader = load("res://fog.gdshader")
 		camera.add_child(fog)
+	# The sun that lights the materials (look.gdshaderinc): the sky's, none on a map without one; how much, the scene's
+	var lighting: Color = sky.get("sun_color", Color.WHITE)
+	RenderingServer.global_shader_parameter_set("er_sun_direction", sky.get("sun_direction", Vector3.ZERO))
+	RenderingServer.global_shader_parameter_set("er_sun_color", Vector3(lighting.r, lighting.g, lighting.b))
+	RenderingServer.global_shader_parameter_set("er_sun_light", sky.get("sun_light", 0.5))
 	map_fog = sky.has("fog_extinction")
 	if map_fog:
 		# The fog's global uniforms (fog.gdshaderinc's: the screen's fog and the headset's materials read them), the sky's
@@ -426,25 +430,18 @@ func load_map(path: String) -> void:
 	start_flight_log()
 
 
-## A new flight's log (see flight_log) made ready: the file itself is made when the drone first moves (begin_flight_log()),
-## so an app left idle (a test's plain restart of it, the headset on a table) logs no flight and pushes none out
+## A new flight's log (see flight_log) made ready: the file itself is made when the pilot first touches a control
+## (begin_flight_log()), so an app left idle (a test's plain restart of it, the headset on a table) logs no flight and
+## pushes none out. (Not when the drone first moves: auto scale sizes it at once on its own.)
 func start_flight_log() -> void:
 	flight_log = null
 	flight_wanted = Args.user().has("--flight-log") or (not testing and spectating == null and camera != null and not camera.spectator)
 	flight_wanted = flight_wanted and map != null and map.has_method("flight_state")
-	flight_rest = ""
 	flight_flown = 0.0
 	flight_state_at = -1.0
 	flight_second = 0.0
 	flight_frames = 0
 	flight_worst = 0.0
-
-
-## The drone's place as its state has it (the text from "position" to "readings", the next of its sorted keys)
-func flight_pose(state: String) -> String:
-	var from := state.find("\"position\"")
-	var to := state.find("\"readings\"")
-	return state.substr(from, to - from) if from >= 0 and to > from else state
 
 
 ## The flight's file made, the oldest let go past FLIGHTS_KEPT
@@ -652,13 +649,9 @@ func _process(delta: float) -> void:
 	if map == null or hud == null:
 		return
 	if flight_wanted and map.has_method("flight_state"):
-		if flight_log == null:
-			# (nothing logged till the drone moves from where the map put it)
-			var pose := flight_pose(map.flight_state())
-			if flight_rest == "":
-				flight_rest = pose
-			elif pose != flight_rest:
-				begin_flight_log()
+		# (nothing logged till the pilot touches a control, fly.gd's handled; a test's --flight-log logs from the start)
+		if flight_log == null and (camera.handled or Args.user().has("--flight-log")):
+			begin_flight_log()
 		if flight_log != null:
 			log_flight(delta)
 	var sends: bool = link != null and link.pilot
@@ -695,6 +688,11 @@ func _process(delta: float) -> void:
 	if xr == null:
 		scale_view()
 	camera.view(render_scale)
+	# The camera the materials' MatCap is looked up from (look.gdshaderinc): the one the picture is drawn from, in the
+	# headset the drone's (the light turns with the drone, as in Blender, never with the head)
+	var looking: Camera3D = camera if xr != null else get_viewport().get_camera_3d()
+	if looking != null:
+		RenderingServer.global_shader_parameter_set("er_look_view", looking.global_transform.basis.orthonormalized().inverse())
 	# A map of Google's tiles says whose they are, always (their terms), text shown or not
 	var credit: String = map.attribution() if map.has_method("attribution") else ""
 	if credit != attribution.text:

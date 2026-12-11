@@ -16,6 +16,7 @@ global uniform vec3 er_fog_extinction;
 global uniform vec3 er_fog_airlight;
 // The sky's sun (sky.gdshader's, set with it): its direction (none: no sun), color, the disc's edge (the cosines where it
 // starts and where it's whole), its brightness, and its glow's three terms, each strength exp((cos angle - 1) / width)
+#define ER_SUN_DECLARED
 global uniform vec3 er_sun_direction;
 global uniform vec3 er_sun_color;
 global uniform float er_sun_whole;

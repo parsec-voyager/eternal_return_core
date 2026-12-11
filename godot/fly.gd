@@ -40,6 +40,10 @@ var held := {}
 const KEYS := {"throttle": [KEY_W, KEY_S], "yaw": [KEY_D, KEY_A], "pitch": [KEY_UP, KEY_DOWN], "roll": [KEY_RIGHT, KEY_LEFT],
 	"scale": [KEY_X, KEY_Z], "zoom": [KEY_V, KEY_C], "lens_clip": [KEY_BRACKETRIGHT, KEY_BRACKETLEFT], "brake": [KEY_B, KEY_NONE], "orbit": [KEY_O, KEY_NONE]}
 var drone := false
+## Whether the pilot has touched a control since the app started (touched()): main.gd's flight log begins then, so an
+## app left idle logs no flight; the controller's axes as they first read
+var handled := false
+var rest_axes := PackedFloat64Array()
 ## Controls' effects from elsewhere (xr.gd: the headset's controllers), on top of the keyboard's
 var extra := {}
 ## Whether a radio connected flies the drone by its axes (and clicks): while the panel's Fly With says a radio
@@ -183,6 +187,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 
 
+## Whether these controls say the pilot has touched one: a controller's axis moved from where it first read (a radio's
+## throttle rests at an end, not at 0), or a key's or the headset's control in effect (not the head's own small moves)
+func touched(axes: PackedFloat64Array, effects: Dictionary) -> bool:
+	if rest_axes.size() != axes.size():
+		rest_axes = axes.duplicate()
+	for a in range(axes.size()):
+		if absf(axes[a] - rest_axes[a]) > 0.2:
+			return true
+	for control in effects:
+		if not str(control).begins_with("shift_") and absf(float(effects[control])) > 0.2:
+			return true
+	return false
+
+
 ## The keyboard's controls, as effects (-1 to 1: the scene's inverts don't apply), those pressed; --sticks and
 ## --controls (a test flight's) held instead
 func keys() -> Dictionary:
@@ -259,7 +277,10 @@ func _process(delta: float) -> void:
 				# (not the sticks held in the panel's stick command: as they were before it)
 				if not commanding:
 					kept_axes = axes
-		map.fly_controls(axes, keys(), delta)
+		var effects := keys()
+		if not handled:
+			handled = touched(axes, effects)
+		map.fly_controls(axes, effects, delta)
 		global_transform.basis = map.camera_basis()
 		if autopilot > 0.0:
 			flown += delta
@@ -306,4 +327,5 @@ func _process(delta: float) -> void:
 	# height as the frame began, and a frame of 137 ms at 6 heights a second, the glide's own descent with it, was more
 	# than the whole height: through the surface, the height 40 times less in a frame)
 	var step := minf(delta, 0.35 / absf(dive)) if autopilot > 0.0 and dive != 0.0 else delta
+	handled = handled or move != Vector3.ZERO
 	map.fly(global_transform.basis * move * h * speed * step + shift, delta)

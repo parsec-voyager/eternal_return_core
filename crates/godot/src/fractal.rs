@@ -43,9 +43,8 @@
 //! nothing further than Reach of the drone's sizes (the fog's reach), colored by the cell's color times the face's
 //! tint (an accent face's cell color turned Accent round the color wheel).
 //!
-//! Where it differs from Blender: the light (Blender's Rendered look is each face's color as emission times the
-//! basic_bright MatCap and its sun term, tools/fog_look.py; here Godot's sun and ambient light the colors as the
-//! frames' pieces are lit), and the timing of builds (Blender builds a level within the tick that wants it; here a
+//! Its light is Blender's Rendered look (each face's color times the basic_bright MatCap and the sun's term: the
+//! project's look.gdshaderinc, the add-on's tools/fog_look.py). Where it differs from Blender: the timing of builds (Blender builds a level within the tick that wants it; here a
 //! worker does and it lands a frame or two later, the level held as it was meanwhile, as far as margin cells of flight
 //! allow).
 //!
@@ -98,13 +97,14 @@ const JUMP_STEPS: f64 = 0.5;
 /// third of the cells, on the gem galaxy (whose middle is three slabs, 72 corners to its closed cube's 24) a tenth.
 const MIDDLE_SLACK: f64 = 2.0;
 
-/// The cells' material: a cell's shapes as the map's geometry nodes draw them (see the module's docs), lit as the
-/// frames' pieces are, both sides; the headset's fog in it (the Godot project's fog.gdshaderinc). A vertex's UV is its
+/// The cells' material: a cell's shapes as the map's geometry nodes draw them (see the module's docs), lit as Blender's
+/// Rendered look lights them (look.gdshaderinc), both sides; the headset's fog in it (the Godot project's fog.gdshaderinc). A vertex's UV is its
 /// face's accent ("part") and which shape it's of (0 the closed shape, 1 the middle); its color the face's tint. An
 /// instance's custom data: its parent's center from its own (cells) and its palette colors, digit + 64 x the parent's.
 const SHADER: &str = "shader_type spatial;
-render_mode cull_disabled;
+render_mode cull_disabled, unshaded;
 #include \"res://fog.gdshaderinc\"
+#include \"res://look.gdshaderinc\"
 // The drone's camera (world), and how far from it anything's drawn (Reach of the drone's sizes, world units)
 uniform vec3 eye_world;
 uniform float reach_world;
@@ -169,8 +169,8 @@ void vertex() {
 
 void fragment() {
     ErMaterialFog fog = er_material_fog(VERTEX, INV_VIEW_MATRIX);
-    ALBEDO = COLOR.rgb * fog.tint;
-    if (!FRONT_FACING) { NORMAL = -NORMAL; }
+    vec3 normal = FRONT_FACING ? NORMAL : -NORMAL;
+    ALBEDO = er_look(COLOR.rgb, normal, INV_VIEW_MATRIX) * fog.tint;
     FOG = fog.fog;
 }
 ";

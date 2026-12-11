@@ -111,7 +111,13 @@ pub struct Sun {
     pub starts: f64,
     pub brightness: f64,
     pub glow: Vec<(f64, f64)>,
+    /// How much the sun lights the surfaces (the scene's sun_light, 0 to 1: the look's k, look.gdshaderinc); a map
+    /// written before it was said has the add-on's default
+    pub light: f64,
 }
+
+/// The add-on's sun_light where a scene doesn't say (tools/fog_look.py's SUN_LIGHT)
+const SUN_LIGHT: f64 = 0.5;
 
 pub fn sky(value: &Value) -> Option<Sky> {
     let three =
@@ -129,6 +135,7 @@ pub fn sky(value: &Value) -> Option<Sky> {
                 .iter()
                 .filter_map(|g| Some((g.get(0)?.as_f64()?, g.get(1)?.as_f64()?)))
                 .collect(),
+            light: s.get("light").and_then(|l| l.as_f64()).unwrap_or(SUN_LIGHT),
         })
     });
     let fog = value.get("fog").filter(|f| !f.is_null()).and_then(|f| {

@@ -2073,8 +2073,8 @@ pub(crate) fn user_args() -> Vec<String> {
 }
 
 /// A scene's sky for main.gd's sky and fog (sky.gdshader, fog.gdshader): color (linear), and with a sun its direction
-/// (Godot's axes), color, whole and starts (the cosines where its disc is whole and starts), brightness, and glow
-/// strengths and widths; with fog, its extinction and airlight distances (fog distances)
+/// (Godot's axes), color, whole and starts (the cosines where its disc is whole and starts), brightness, how much it
+/// lights the surfaces (sun_light), and glow strengths and widths; with fog, its extinction and airlight distances (fog distances)
 pub(crate) fn sky_dictionary(sky: &map::Sky) -> VarDictionary {
     let mut out = VarDictionary::new();
     let rgb = |c: [f64; 3]| Color::from_rgba(c[0] as f32, c[1] as f32, c[2] as f32, 1.0);
@@ -2086,6 +2086,7 @@ pub(crate) fn sky_dictionary(sky: &map::Sky) -> VarDictionary {
         out.set("whole", sun.whole);
         out.set("starts", sun.starts);
         out.set("brightness", sun.brightness);
+        out.set("sun_light", sun.light);
         let glow = |k: usize| -> Vector3 {
             let pick = |i: usize| sun.glow.get(i).map_or(0.0, |g| if k == 0 { g.0 } else { g.1 }) as f32;
             Vector3::new(pick(0), pick(1), pick(2))

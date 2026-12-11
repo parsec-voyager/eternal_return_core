@@ -151,9 +151,10 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   `monkey_smooth` or the smooth Darb torus, and loops and recenters change under 0.5% of the picture. The lone jumps
   `xr_loops` counted before were the camera passing through a piece (the still view's change there: 0). Goes with
   section 3's plan (what's drawn at a level's rim).
-- [ ] Outlines and materials against Blender's.
+- [ ] Outlines and materials against Blender's: the frames' pieces and the floors lit as Blender's Rendered look lights
+  them (`look.gdshaderinc`: the color times the MatCap and the sun's term, which the fractal maps have since 10
+  December, within 1% of Blender's own picture of the same view); then the outlines.
 - [ ] A coarse pillar filling the view at a map's start or low over a lattice.
-- [ ] The fractal maps' colors as Blender's (its emission, MatCap and sun term; Godot lights them with its own sun).
 - [ ] Should the frames count as ground for auto scale?
 
 ## 7. New combinations

@@ -72,6 +72,21 @@ er_glow_width={
 "value": Vector3(1, 1, 1)
 }
 
+; The add-on's Rendered look (look.gdshaderinc): Blender's MatCap, the camera it's looked up from and the scene's
+; sun_light, the last two set by main.gd
+er_matcap={
+"type": "sampler2D",
+"value": "res://look/basic_bright.exr"
+}
+er_look_view={
+"type": "mat3",
+"value": Basis(1, 0, 0, 0, 1, 0, 0, 0, 1)
+}
+er_sun_light={
+"type": "float",
+"value": 0.5
+}
+
 ; The Earth's air (air.gdshaderinc), set by ErEarth every frame; er_air.w 0: no air (any other map)
 er_air={
 "type": "vec4",
