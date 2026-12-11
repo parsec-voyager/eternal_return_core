@@ -22,6 +22,16 @@ history has what was done).
   morning, none in the 12 since that evening's fixes (the longest frame after the start 19 to 33 ms; each run's
   flight log kept by second). Most likely the frames' lead, a walk of 100 to 460 ms in the tick on a far start,
   which went to the builder's thread that day. Seen again, the flight's log says where the frame's time went.
+- [ ] 72 frames a second in the headset on every map (the user's goal, 10 December: "60 on Mac, 72 on Quest for
+  everything"). Their two long flights of that evening, from their logs: `torus_strapwork` 11 minutes, a third of
+  its seconds under 65 frames a second (the least 44); `ico_triangles` 18 minutes, over half under 65 (the least 21).
+  No hitches (the longest frames 28 and 138 ms): the GPU. A second holds 72 where its frames' GPU time is 11 to 12
+  ms, 60 to 68 at 14, 45 to 60 at 17 to 19, and the pieces drawn are the same in every band (10,000 to 10,900): it
+  is what fills the view, not how many pieces. (The "app's work" of 40 to 55 ms in the headset's logs is the wait
+  for the compositor's next frame, not the CPU.) To measure in the headset, cheapest first, before section 3's
+  plan: the draw order (the floor's levels lie over one another, and Godot's opaque order is by material and 16
+  depth buckets, not front to back: a material's render priority orders them), the unshaded look's cost against
+  the lit one (`--look-all`, `tests/xr_gpu.gd`), foveation, and the eyes' resolution following the GPU's time.
 - [ ] The frames behind a fast dive in the headset (the user's flights of 10 December, from their logs: two to nine
   levels a second down a smooth map): a level's build takes 1 to 4 s of the headset's CPU (the longest 3.9 s on the
   smooth Darb torus), four under way at once, so the frames round the drone are those of some levels back. The hitches
