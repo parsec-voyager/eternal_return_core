@@ -58,6 +58,8 @@ def row(second):
         "reach": number(r"reach x([0-9.]+)", stats),
         "unbuilt": number(r"(\d+) unbuilt", stats, int) or 0,
         "behind": number(r"unbuilt (\d+) behind", stats, int) or 0,
+        "behind_time": number(r"behind for ([0-9.]+) s", stats) or 0.0,
+        "behind_sum": number(r"behind for [0-9.]+ s \(([0-9.]+) level s\)", stats) or 0.0,
         "waiting": number(r"builds waiting (\d+)", stats, int), "under_way": number(r"under way (\d+)", stats, int),
         "tick": number(r"tick ([0-9.]+) ms", stats), "frames_tick_most": number(r"frames tick [0-9.]+ ms \(most ([0-9.]+)\)", stats),
         "build_most": number(r"build most ([0-9.]+) ms", stats), "giant": number(r"giant levels (\d+)", stats, int),
@@ -112,9 +114,12 @@ def main():
     rates = [r["fps"] for r in flown]
     short = [r for r in flown if r["fps"] < floor]
     behind = [r for r in flown if r["floor_behind"]]
+    rates_seen = sorted({round(s.get("hz", 0)) for s in seconds if s.get("hz")})
+    if len(rates_seen) > 1:
+        print(f"  THE DISPLAY'S RATE CHANGED in the flight: {rates_seen} Hz")
     print(f"  {rows[-1]['t']:.0f} s, {states} states; frames a second: mean {sum(rates) / len(rates):.1f}, least {min(rates):.1f}, "
           f"{len(short)} of {len(flown)} s under {floor:.0f}; longest frame {max(r['worst'] for r in flown):.0f} ms; the floor behind "
-          f"{len(behind)} s, the frames {sum(1 for r in flown if r['behind'])} s (their finest level {sum(r['behind'] for r in flown) / len(flown):.2f} levels behind on average, {max(r['behind'] for r in flown)} at most; {sum(r['unbuilt'] for r in flown)} levels unbuilt in all); deepest n {max((r['n'] for r in flown if r['n'] is not None), default='-')}; most pieces "
+          f"{len(behind)} s, the frames {rows[-1]['behind_time']:.1f} s (their finest level {rows[-1]['behind_sum'] / max(rows[-1]['t'], 1e-9):.2f} levels behind on average, {max(r['behind'] for r in flown)} at most by the seconds' samples); deepest n {max((r['n'] for r in flown if r['n'] is not None), default='-')}; most pieces "
           f"{max((r['pieces'] for r in flown if r['pieces'] is not None), default='-')}, least reach "
           f"x{min((r['reach'] for r in flown if r['reach'] is not None), default='-')}; most builds waiting "
           f"{max((r['waiting'] for r in flown if r['waiting'] is not None), default='-')}")

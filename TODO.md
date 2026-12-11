@@ -54,9 +54,13 @@ history has what was done).
   add-on does (its early levels, which the host had never had), led by how long a build takes to land, and its
   builder takes the level the drone will be at first where it took the coarsest: the user's Darb flight followed
   again on the Mac, the frames' finest level behind the drone 6 to 11 of 72 s where it was 19 to 20
-  (`flight_report.py`'s "the frames ... behind"). Not yet measured in the headset. Left: a third of the builder's
-  time is spent waiting for a cut the floor's builds are making of the same level (`Levels::tiles()`'s wait, sampled),
-  the builder is one thread, and the chart's own work (`Smooth::point()`, `evaluate()`) is most of the rest.
+  (`flight_report.py`'s "the frames ... behind"). In the headset, the same flight followed: behind 15 of 72 s
+  where it was 25. Then (11 December) a frames build no longer waits for the floor's cut of its level
+  (`Levels::tiles_apart()`: it had stood idle a third of its time): flown six times in turn on the Mac, the frames'
+  finest level behind 14 to 19 of 75 s waiting and 7 to 8 cutting their own, the floor no further behind. A second
+  builder thread changed nothing (`--builders=2`). Left: the chart's own work in a build (`Smooth::point()`,
+  `evaluate()`: most of the rest), and the first pass through new levels on the knot and the monkey (22,000 pieces:
+  the headset's lowest seconds, 36 to 48 frames a second, are all there; second and third passes hold 72).
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
@@ -140,12 +144,12 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   5. Antialiasing in the headset, a setting of its own: none on the 3D view now (each eye is drawn at 2064 x 2208,
      some 25 pixels a degree; far thin lines stair-step and shimmer, which reads as grain); 2x or 4x, its cost
      measured.
-- [ ] The headset's display going from 72 to 90 Hz by itself. Seen in tests on 7 December: lying on a table, its
-  controllers asleep, the headset raises the rate some 35 seconds after a launch, as it changes how it tracks
-  input; the app then runs at exactly 45 frames a second, and asked for 72 again the headset stays at 90. Not
-  known to happen on a head, flying by radio: the log now says a change of rate (`xr: the display's refresh rate
-  is ... now`), so the next flights' logs tell. If it does: find what holds 72 (the input mode, a hand tracking
-  setting), or make 90 reachable.
+- [ ] The headset's display going from 72 to 90 Hz by itself: seen only lying on a table (7 December: some 35 s
+  after a launch, the controllers asleep; the app then runs at 45 frames a second, and asked for 72 again the
+  headset stays at 90). Not in the user's four flights of 10 December, 34 minutes on a head with the radio (no
+  second over 74 frames a second). Each second of a flight's log says the display's rate now, and
+  `flight_report.py` says a change: if one shows, find what holds 72 (the input mode, a hand tracking setting), or
+  make 90 reachable.
 - [ ] View Reach on a smooth map: its slow ticks. Found (10 December, `tests/dive_cost.gd` on `monkey_smooth`, the
   autopilot's dive, 1280x720 on the M1): with View Reach the frame rate falls to 22 a second and stays (61 to 121
   without), the GPU drawing the bigger levels; 24 to 67 ticks a dive over 20 ms (worst 46), each a renderer call

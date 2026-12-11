@@ -493,6 +493,8 @@ func log_flight(delta: float) -> void:
 	if flight_flown - flight_second >= 1.0:
 		flight_log.store_string(JSON.stringify({"s": flight_flown, "wall": Time.get_unix_time_from_system(),
 			"fps": flight_frames / (flight_flown - flight_second), "worst_ms": 1000.0 * flight_worst,
+			# (the headset's display's rate this second: it has gone from 72 to 90 Hz by itself on a table)
+			"hz": xr.refresh if xr != null else DisplayServer.screen_get_refresh_rate(),
 			"worst": flight_worst_cost,
 			"stats": String(map.stats()) if map.has_method("stats") else ""}) + "\n")
 		flight_log.flush()

@@ -555,6 +555,20 @@ const EARLY_MOST: usize = 2;
 const EARLY_HORIZON: f64 = 4.0;
 const LANDING_BUILDS: f64 = 1.5;
 
+/// The level builder's threads (LevelBuilder::new())
+const BUILDERS: usize = 1;
+
+fn builders() -> usize {
+    static ASKED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| {
+        crate::user_args()
+            .iter()
+            .find_map(|a| a.strip_prefix("--builders=").and_then(|n| n.parse().ok()))
+            .filter(|&n: &usize| (1..=8).contains(&n))
+            .unwrap_or(BUILDERS)
+    })
+}
+
 /// How far ahead of a dive the levels are built early at least (s): the add-on's EARLY_TIME
 fn early_time() -> f64 {
     // (a test's: --no-early among the run's arguments builds none early, for a flight flown both ways)
@@ -990,6 +1004,11 @@ pub struct Frames {
     pub behind: i64,
     /// A level's build's time lately (s, the builder's thread's own: smoothed), what a dive's early levels are led by
     ran_mean: f64,
+    /// How long the frames have been behind the drone since the map began (s: the ticks with behind over 0), and
+    /// the sum of behind over that time (levels times s): pieces_text()'s, for a flight's log
+    pub behind_time: f64,
+    pub behind_sum: f64,
+    behind_at: Option<Instant>,
     pub again: u64,
     /// Built levels hidden for a tick because their place about the camera isn't a number in Godot's floats (one built
     /// so many levels away that today's map can't say where it is), summed over the ticks: drawn()'s "unplaced". None
@@ -1037,7 +1056,13 @@ impl Frames {
             )
         };
         // (the levels wanted now with nothing built to show yet: the frames behind the drone, a flight's log's count)
-        if self.unbuilt > 0 { format!("{pieces}, {} unbuilt {} behind", self.unbuilt, self.behind) } else { pieces }
+        let pieces = if self.unbuilt > 0 { format!("{pieces}, {} unbuilt {} behind", self.unbuilt, self.behind) } else { pieces };
+        // (and since the map began: how long behind, and levels times seconds)
+        if self.behind_time > 0.0 {
+            format!("{pieces}, behind for {:.1} s ({:.1} level s)", self.behind_time, self.behind_sum)
+        } else {
+            pieces
+        }
     }
 }
 
@@ -1323,6 +1348,9 @@ impl Frames {
             unbuilt: 0,
             behind: 0,
             ran_mean: 0.05,
+            behind_time: 0.0,
+            behind_sum: 0.0,
+            behind_at: None,
             again: 0,
             unplaced: 0,
             ticks: 0,
@@ -1551,6 +1579,11 @@ impl Frames {
             (Some(&finest), None) => finest - shown.iter().min().copied().unwrap_or(finest) + 1,
             _ => 0,
         };
+        let since = self.behind_at.replace(Instant::now()).map_or(0.0, |at| at.elapsed().as_secs_f64().min(0.25));
+        if self.behind > 0 {
+            self.behind_time += since;
+            self.behind_sum += since * self.behind as f64;
+        }
         // Level objects let go of the levels no longer instanced or early; each instanced level its object, then the
         // early ones, soonest wanted first, should the objects run out
         for slot in &mut self.slots {
@@ -2648,8 +2681,16 @@ impl Drop for LevelBuilder {
 impl LevelBuilder {
     fn new() -> LevelBuilder {
         let queue = std::sync::Arc::new((Mutex::new(Queue::default()), std::sync::Condvar::new()));
-        let taken = queue.clone();
         let (answers, done) = std::sync::mpsc::channel::<LevelDone>();
+        // BUILDERS threads take the jobs (a run's --builders=<n> another number: a test's): one built a level at a
+        // time, and in a dive of several levels a second each waited behind the last, its own build 0.3 to 2 s
+        // (a test's --cut-wait: the frames' builds wait for the floor's cuts of their levels, as they did)
+        if crate::user_args().iter().any(|a| a == "--cut-wait") {
+            sub_pieces::CUT_APART.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        for _ in 0..builders() {
+        let taken = queue.clone();
+        let answers = answers.clone();
         std::thread::spawn(move || {
             // The levels kept whole: their whole lattices, made once; a sphere's world and placers, kept by text
             let mut wholes: std::collections::BTreeMap<i64, Whole> = std::collections::BTreeMap::new();
@@ -2712,6 +2753,7 @@ impl LevelBuilder {
                 }
             }
         });
+        }
         LevelBuilder {
             queue,
             done,
