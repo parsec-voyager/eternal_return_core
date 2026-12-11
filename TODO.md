@@ -11,38 +11,40 @@ history has what was done).
 
 ## 1. Land what's in flight
 
-- [ ] The floor's changes in a frame, in a fast dive and in the user's own flights. Two things, found apart on 11
-  December:
-  - **In an autopilot dive** (`xr_loops.gd --only=floor --autopilot=50 --dive=3`, the smooth knot: 17 to 29
-    changes of 1.0 to 1.4% of the picture in 20 s; one with the map's outline width 0): the builds that give a
-    level's near tiles their outlines, cut for where the camera is and made again each time it has moved half their
-    reach. Each is a whole build of its level round the drone's new place, so its far end moves with every one, and
-    in fast flight a level is being built again without end. Led by the dive since 0.29.0
-    (`settle::Tunables::dive_lead`): 12 to 16. **With no outlines built while the drone dives faster than a height a
-    second** (one line in the host's tick, `outline: 0` then; tried, not shipped): 0 to 2. The trade: in such a dive
-    the near bars have no dark edge until it slows, then several levels' outlines come in within half a second.
-    The user's to say.
-  - Tried the same day and taken out, the count unchanged: the outline faces faded by their distance from the
-    camera in the floor's shader (a core and its strips shown in their mean color past half their reach: but a far
-    tile's bar is its core alone, narrower, so the two never matched); a level built again keeping its middle and
-    reach where it still reaches (the world changes at every loop, a level every 12 frames in such a dive, so it
-    never applied); a stepless fade of a level's colors; a fading level blended over what's under it; the write
-    budget, the shrinking rebuilds, the re-cut's margin and the quality builds' priority by the map's tunables.
-  - What would end the outline builds: outlines drawn by the bars' shader, with no faces of their own. Bigger than
-    it looked: a cells map's motif (every mesh map: the knot, the monkey, the tori, the planes) is exported from
-    Blender as polygons, cores and strips, with nothing that says which bar a face is of or where its middle line
-    runs; the shader needs each corner's place across its bar, so the exporter and `motif.rs` would have to say it,
-    `bars::level_bars()` carry it to every corner (two places emit them), the mesh a number more a corner, and bars
-    that cross need an order (today their cores are cut out of each other's strips). Days, not hours.
-  - **In the user's own flight** (the knot flight of 10 December followed again on the Mac with the same detector,
-    only the floor drawn): 126 changes over 1% in 110 s, 83 of them in a loop's or recenter's frame, a dozen over
-    3% and the most 12%; with no outlines in fast dives 101. One looked at (not at a loop): a wide bar teal in one
-    frame and purple the next from the same camera, a level's bars gone or two levels' order changed. Not yet
-    known: whether the replay loops as the pilot's flight did (its states are ten a second), so whether these are
-    what the headset showed. Next: make the detector sure on a replay (a flight logged with its loops), then find
-    which level changes in those frames (`floor_pushes()` by frame, as the pop lines print).
-  (The user's "strapwork pattern missing or flickering on the floor" of 9 December was, for one, the floor's levels
-  ranked in depth by a wrong measure: the engine's order again, by number.)
+- [ ] The floor in the user's fastest dives. Their knot flight of 10 December has dives of 16 levels a second (the
+  scale's speed 4.8 decades a second) while the drone goes 40 of its own heights a second over the floor (the
+  flight's log, 18 to 22 s in). Followed again on the Mac, only the floor drawn (`xr_loops.gd --only=floor` on a
+  replay): 120 changes of over 1% of the picture in 110 s, 27 over 3%, the most 13%: the floor black, or all one
+  color, for a frame or a few. A level's window is 12 of its tiles round where its build expects the drone, a
+  third of a height across for the finest and a few heights for the next five; a build lands 0.2 to 0.3 s after
+  it's asked, 8 to 12 heights of flight on, so the fine levels are never where the drone is and what's drawn is the
+  coarse levels' bars, each wider than the view: flat color, changing as they pass. The live autopilot at 8 and 14
+  heights a second shows the same (184 to 281 changes in 14 s, a quarter of them over 20%), with every level the
+  floor wants drawn and none behind by its own count. No setting helps (no outlines, no rebuilds of any kind, no
+  write budget: the same). What would: the fine levels of a cells map drawn without builds, deep in a face where
+  the lattice is the same at every level: one tile's mesh instanced over the lattice, or the pattern drawn by the
+  surface's own shader from the motif (every level at once, outlines and all, no triangles but the surface's). A
+  design of its own; the user's to weigh against A1.
+- [ ] The floor's small changes left in a fast dive (`--autopilot=50 --dive=3 --only=floor`, 20 s, since the far
+  bars' paints were put right on 11 December: the smooth knot 0 and 1, the strapwork torus 2, the smooth monkey 5):
+  the strapwork plane 15, 9 of them at a loop or recenter (it was 50 to 58), and `ico_triangles` 11, the most 6.8%.
+  Not looked at yet.
+  (What the 12 to 29 on the knot were, and the user's "strapwork pattern missing or flickering" in part: a level's
+  far cells are drawn with the design's cores alone and its near ones with the outlined pieces, and the cores'
+  paints were numbered apart from the table's, so the strapwork's diamonds were the palette's color far off and
+  their own near, changing color as a level was built again. Taken for the outlines landing late: with the map's
+  outlines off there is one motif, so they went. Tried on that reading and taken out, each with the count
+  unchanged: outline faces faded by distance in the shader, a level keeping its window when built again, a stepless
+  fade, a fading level blended over what's under it, and the write budget, the shrinking rebuilds, the re-cut's
+  margin and the quality builds' priority by the map's tunables. Kept: `settle::Tunables::dive_lead`.)
+- [ ] Outlines by the bars' shader, no faces of their own: asked for by the user on 11 December to end the
+  outlines' late landing, which turned out to be the paints above. What it would still give: no builds that follow
+  the camera (a level's near cells are cut again each time it has moved half the outlines' reach) and fewer
+  triangles near the drone. What it takes: a cells map's motif is exported from Blender as polygons, cores and
+  strips, with nothing that says where a bar's middle runs; the exporter and `motif.rs` would say each corner's
+  place across its bar, `bars::level_bars()` carry it to every corner (two places emit them, the cut ones from
+  their level units), the mesh a number more a corner, and bars that cross need an order. Days. The user's to say
+  whether it's still wanted.
 - [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in: 2 of 18 runs on 10 December
   morning, none in the 12 since that evening's fixes (the longest frame after the start 19 to 33 ms; each run's
   flight log kept by second). Most likely the frames' lead, a walk of 100 to 460 ms in the tick on a far start,

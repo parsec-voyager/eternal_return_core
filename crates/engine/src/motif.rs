@@ -773,13 +773,15 @@ impl Motif {
     /// strips as they are (left out with `cores`), and no quad is outlined again.
     pub fn cells(pieces: &[Piece], outline: f64, cores: bool, strips: &[&str]) -> Motif {
         let is_strip = |paint: &str| strips.contains(&paint);
-        let pieces: Vec<&Piece> = pieces.iter().filter(|piece| !(cores && is_strip(&piece.paint))).collect();
+        // (the paints as the whole design has them, its strips' too: the cores alone are drawn in one build with the
+        // outlined pieces, colored by paint from the one table)
         let mut paint_names: Vec<String> = Vec::new();
-        for piece in &pieces {
+        for piece in pieces {
             if !paint_names.contains(&piece.paint) {
                 paint_names.push(piece.paint.clone());
             }
         }
+        let pieces: Vec<&Piece> = pieces.iter().filter(|piece| !(cores && is_strip(&piece.paint))).collect();
         // (A motif with strips of its own isn't outlined again)
         let outline = if strips.is_empty() { outline } else { 0.0 };
         let mut kinds = Vec::new();
