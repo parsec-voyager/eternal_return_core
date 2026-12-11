@@ -11,16 +11,22 @@ history has what was done).
 
 ## 1. Land what's in flight
 
-- [ ] The floor's pops left in a fast dive (11 December, `xr_loops.gd --only=floor`, 3 heights a second: the knot 45
-  in 30 s, the most 4% of the picture, a level landing late; the 2 x 2 strapwork plane 50 to 58, 20 of them at a
-  loop or recenter, each 1.0 to 2.6% of the picture, at the detector's own threshold: most likely the far end of
-  the view, which a loop moves a little on a plane that fills it to the horizon; the smooth Darb torus none). The user's "strapwork pattern missing or flickering on the
-  floor" itself was the floor's levels ranked in depth by a wrong measure since 9 December (a level kept from before
-  a loop ranked coarser than it is, coarser levels' bars over its design): the engine's order again, by number.
-- [ ] Blender's beams don't bend with the floor: the Godot host's do (the instanced levels' since 8 December, the
-  giant levels' since 10 December, `pieces::Shape::bend`: the user's "giant frame in the sky", which jumped to the
-  floor and back as a loop made its level instanced and giant in turn). In the add-on every beam is straight, so
-  nothing jumps there, but a coarse beam stands off a floor that bows.
+- [ ] The floor's outlines coming in late in a fast dive. What the still view's pops in a fast dive are (11 December,
+  `xr_loops.gd --only=floor`, the smooth knot at three heights a second: 17 to 29 changes of 1.0 to 1.4% of the
+  picture in a frame in 20 s; with the map's outline width 0, one): a level's bars get their outlines, cut into
+  their mesh, once the drone is near enough to see them, and the build that adds them lands a wait after the drone
+  is that near, so a level's outlines appear all at once, already a pixel or two wide. Not the fade's steps (a
+  stepless fade changed nothing), not what a fading level fades from, not the write budget, the shrinking rebuilds,
+  the re-cut's margin or the quality builds' priority (each tried, the count the same). Since: a level is due
+  again, and built, by the drone's height when the build lands (`settle::Tunables::dive_lead`, both hosts): 12 to
+  16 in the same dive, seven runs each way in turn; all layers drawn, the knot 4 in 30 s (7 before), the smooth
+  Darb torus and the strapwork plane none, the monkey one. What would end it: the outlines drawn by the bars'
+  shader from how far a point is from its bar's edge, not cut into the mesh: no build for them at all (they are
+  most of a level's 11 builds on its way up a dive's levels, and a share of its triangles), every level outlined
+  at any distance. A change to what a floor build makes (`cells::floor()`, the add-on's too) and to the look's
+  antialiasing: the user's go first.
+  (The user's "strapwork pattern missing or flickering on the floor" itself was the floor's levels ranked in depth
+  by a wrong measure since 9 December: the engine's order again, by number.)
 - [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in: 2 of 18 runs on 10 December
   morning, none in the 12 since that evening's fixes (the longest frame after the start 19 to 33 ms; each run's
   flight log kept by second). Most likely the frames' lead, a walk of 100 to 460 ms in the tick on a far start,
@@ -67,8 +73,14 @@ history has what was done).
   where it was 25. Then (11 December) a frames build no longer waits for the floor's cut of its level
   (`Levels::tiles_apart()`: it had stood idle a third of its time): flown six times in turn on the Mac, the frames'
   finest level behind 14 to 19 of 75 s waiting and 7 to 8 cutting their own, the floor no further behind. A second
-  builder thread changed nothing (`--builders=2`). Left: the chart's own work in a build (`Smooth::point()`,
-  `evaluate()`: most of the rest).
+  builder thread changed nothing (`--builders=2`). Then the chart's own work in a build (`Smooth::point()`,
+  `evaluate()`: most of what was left): a point of an irregular face walked down its face's tree to the first
+  regular piece, taking the trees' lock some ten times, six threads at it; each thread now keeps the last leaves its
+  walks ended on, and a point inside one is on it with no walk (the same leaf, the same numbers). The user's Darb
+  flight followed again on the Mac: builds over 0.3 s, 35 to 45 in 75 s and up to 2 s before, 12 to 14 and up to
+  0.8 s; the frames' finest level behind 1.6 and 2.4 of 75 s (7 to 8 before, 19 to 20 on 9 December), the floor
+  behind 1 s for 3 to 5. Left: the same flight followed in the headset (25 s behind of 72 at first, 15 with the
+  early builds; not measured since), whose cores are a third as fast.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.

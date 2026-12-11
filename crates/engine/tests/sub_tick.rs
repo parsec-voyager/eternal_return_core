@@ -66,6 +66,7 @@ fn tunables(c: &Value) -> Tunables {
         overbuilt: float(&c["overbuilt"]),
         split_follow: float(&c["split_follow"]),
         write_faces: c["write_faces"].as_i64().unwrap(),
+        dive_lead: 0.0,
     }
 }
 

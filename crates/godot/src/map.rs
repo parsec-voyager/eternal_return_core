@@ -370,6 +370,8 @@ pub fn tunables(constants: &Value) -> Result<Tunables, String> {
         overbuilt: t[9],
         split_follow: t[10],
         write_faces: t[11] as i64,
+        // (the host's own: the add-on's maps were exported before the dive led a rebuild)
+        dive_lead: 1.0,
     })
 }
 

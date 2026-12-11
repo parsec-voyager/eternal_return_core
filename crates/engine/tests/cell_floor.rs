@@ -74,6 +74,7 @@ fn a_start_is_the_hosts_and_a_finished_build_is_taken_in() {
         overbuilt: 4.0,
         split_follow: 0.7,
         write_faces: 20000,
+        dive_lead: 0.0,
     };
     let (mut floor, mut motion) = (CellFloor::default(), Motion::default());
     // Nothing drawn at a start: the host builds here and now

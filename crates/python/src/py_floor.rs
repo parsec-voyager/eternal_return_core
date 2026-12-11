@@ -112,7 +112,7 @@ pub(crate) fn settle_record(value: &Bound<'_, PyAny>) -> PyResult<settle::Record
 /// speed, flown, descent, floor_wait, sight, sight_ahead, radius, tile0, px0, finest, plain, drawable, shrink and
 /// outline_within (lists, a level each from drawable to finest), fade (a list), min_bar_px, cost_coarse, cost_plain);
 /// tunables: (fade_steps, fade_grain, fade_hold, ink, urgent_share, refresh, view_reach, urgency_time, build_slack,
-/// overbuilt, split_follow, write_faces); drawn: [(d, has_object, record)]; ready: [(d, record)]; jobs: the levels with builds
+/// overbuilt, split_follow, write_faces and, if given, dive_lead: none is 0); drawn: [(d, has_object, record)]; ready: [(d, record)]; jobs: the levels with builds
 /// under way. Returns (actions: ("write", d, shown), ("drop", d), ("recolor", d, shown), ("ask", d, shown, coarse,
 /// priority, urgent, center, reach), ("free", d), ("cancel", d); wanted: [(d, shown, coarse)] finest first; covered).
 /// The tick as floor_decide() takes it (its docstring has the order)
@@ -168,6 +168,8 @@ pub(crate) fn settle_tunables(tunables: &Bound<'_, PyAny>) -> PyResult<settle::T
         overbuilt: u(9)?,
         split_follow: u(10)?,
         write_faces: tunables.get_item(11)?.extract()?,
+        // (a thirteenth, if the host gives one: none leads no rebuild by the dive, as the hosts did before it)
+        dive_lead: if tunables.len()? > 12 { tunables.get_item(12)?.extract()? } else { 0.0 },
     })
 }
 

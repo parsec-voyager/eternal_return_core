@@ -120,6 +120,8 @@ pub struct CellFloor {
     pub(crate) last: Option<(V3, f64, i64)>,
     /// The last tick's measures (a host's builds are asked from them: build_ask())
     pub(crate) measured: Option<Measured<'static>>,
+    /// How far down the drone dives in a build's wait, as the last tick had it (settle::Levels::sinking(): build_ask())
+    pub(crate) sinking: f64,
 }
 
 /// What a tick hands settle::decide(): the tick measured, the drone's velocity and how far it flies in a build's wait,
@@ -193,6 +195,7 @@ impl CellFloor {
         let floor_wait = motion.wait("floor");
         self.last = Some((m.foot, m.sight, drawable));
         self.measured = Some(m.clone());
+        self.sinking = settle::sinking(motion.descent, floor_wait) * tunables.dive_lead;
         if first || !workers {
             return Ok(Ticked::Start);
         }
@@ -245,7 +248,9 @@ impl CellFloor {
     /// outline reach. None for another action, or before a tick.
     pub fn build_ask(&self, action: &Action) -> Option<BuildAsk> {
         let (Action::Ask { d, coarse, center, reach, .. }, Some(m)) = (action, self.measured.as_ref()) else { return None };
-        Some(BuildAsk { d: *d, coarse: *coarse, center: *center, reach: *reach, height: m.height, foot: m.foot, camera: m.camera_soon, outline_within: m.outline_within(*d) })
+        // (for the drone's height when the build lands, as its middle and camera are where the drone is then)
+        let height = m.height * (-self.sinking).exp();
+        Some(BuildAsk { d: *d, coarse: *coarse, center: *center, reach: *reach, height, foot: m.foot, camera: m.camera_soon, outline_within: m.outline_within(*d) })
     }
 
     /// A build asked of the host's workers (what an Ask became when the host handed it in): in its place if one of

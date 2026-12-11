@@ -27,6 +27,9 @@ pub struct Tunables {
     pub overbuilt: f64,
     pub split_follow: f64,
     pub write_faces: i64,
+    /// How much of a floor build's wait a level's rebuilds are led by in a dive ([`Levels::sinking`]): 1 the hosts',
+    /// 0 none (the add-on's before 0.29.0, and the ticks recorded from it: vectors/engine/settle.json)
+    pub dive_lead: f64,
 }
 
 /// A level's build as drawn or finished: its middle, the camera its outlines were cut for (if any) and how much
@@ -313,18 +316,31 @@ impl Levels<'_> {
         if !(record.scale * record.window <= self.tunables.overbuilt * wanted) {
             return true;
         }
-        let below = |mark: Option<f64>, k: f64| mark.is_some_and(|m| t.height < k * record.scale * m);
+        // (by the drone's height when a build asked for now lands, as a build is made for: sinking())
+        let height = t.height * (-self.sinking()).exp();
+        let below = |mark: Option<f64>, k: f64| mark.is_some_and(|m| height < k * record.scale * m);
         if below(record.split_height, self.tunables.split_follow) || below(record.holds, 1.0) || below(record.urgent, 1.0) {
             return true;
         }
         let outline = self.outline_within(d);
-        if t.height >= outline {
+        if height >= outline {
             return false;
         }
         match record.camera {
             None => true,
             Some(camera) => !(py_dist(camera, t.camera_soon) <= 0.5 * outline),
         }
+    }
+
+    /// How far down the drone dives while a build asked for now is made and lands (e-folds of its height: the
+    /// floor's wait at the map's descent rate; 0 level or climbing). A level is due again by the drone's height
+    /// then, and its build is made for it (CellFloor::build_ask()): a level's bars get their outlines once the drone
+    /// is near enough to see them, and are cut finer as it comes lower, and asked for only once the drone was that
+    /// low, each build landed a wait late for as long as a dive went on. The smooth knot dived at three heights a
+    /// second, only its floor drawn (11 December 2026, tests/xr_loops.gd --only=floor): a level's outlines came in
+    /// all at once, 1 to 2% of the picture, 17 to 29 times in 20 s (with no outlines, once); led, 12 to 16.
+    fn sinking(&self) -> f64 {
+        sinking(self.tick.descent, self.tick.floor_wait) * self.tunables.dive_lead
     }
 
     fn short(&self, d: i64) -> bool {
@@ -338,7 +354,7 @@ impl Levels<'_> {
     fn worth(&self, d: i64, shown: f64, quality: bool) -> (f64, f64) {
         let (t, u) = (self.tick, self.tunables);
         let window = self.window(d);
-        let sinking = py_max(0.0, -t.descent) * t.floor_wait;
+        let sinking = sinking(t.descent, t.floor_wait);
         let height_then = t.height * (-sinking).exp();
         let shown = if d >= t.plain { py_max(shown, fade(&t.fade, t.px0 * self.shrink(d) * sinking.exp(), u.fade_grain)) } else { shown };
         let stake = u.ink * view_share(window, height_then, u.view_reach) * shown;
@@ -398,6 +414,11 @@ impl Levels<'_> {
         }
         written - wrote
     }
+}
+
+/// How many e-folds of its height the drone comes down, at the map's descent rate, in a floor build's wait
+pub fn sinking(descent: f64, floor_wait: f64) -> f64 {
+    py_max(0.0, -descent) * floor_wait
 }
 
 /// The tick's decisions in flight (FloorTick.act(), the worker threads building): drawn and ready by level, jobs the

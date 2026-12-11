@@ -21,6 +21,7 @@ fn tunables() -> Tunables {
         overbuilt: 4.0,
         split_follow: 0.5,
         write_faces: 1000,
+        dive_lead: 0.0,
     }
 }
 
@@ -220,6 +221,7 @@ fn recorded_tunables(v: &Value) -> Tunables {
         overbuilt: float(&v[9]),
         split_follow: float(&v[10]),
         write_faces: int(&v[11]),
+        dive_lead: 0.0,
     }
 }
 

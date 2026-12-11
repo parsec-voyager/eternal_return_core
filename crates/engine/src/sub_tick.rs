@@ -142,6 +142,7 @@ impl SubFloor {
         let floor_wait = motion.wait("floor");
         f.last = Some((m.foot, m.sight, drawable));
         f.measured = Some(m.clone());
+        f.sinking = crate::settle::sinking(motion.descent, floor_wait) * tunables.dive_lead;
         if first || !workers {
             return Ok(Ticked::Start);
         }
