@@ -1226,7 +1226,7 @@ impl Frames {
     pub fn new(map: &FramesMap, parent: &mut Gd<Node3D>, host: &'static str) -> Frames {
         let shaders = [SHADER.to_string(), under_shader()].map(|code| {
             let mut shader = Shader::new_gd();
-            shader.set_code(&crate::material_code(&code));
+            shader.set_code(&crate::material_code(&crate::looked(&code)));
             shader
         });
         let mut material = ShaderMaterial::new_gd();

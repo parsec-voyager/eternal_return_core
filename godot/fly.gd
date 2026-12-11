@@ -79,6 +79,9 @@ var replay_states := PackedStringArray()
 var replay_at := 0
 var replay_loop := false
 var replayed := 0.0
+## --replay-from=<s>: the replay begins that far into the flight (its state there followed from a standing start);
+## --replay-hold=<s>: and stops there, the state then held (a test's: one moment of a flight looked at for a while)
+var replay_hold := 0.0
 
 
 func _ready() -> void:
@@ -100,6 +103,10 @@ func _ready() -> void:
 			spectator = true
 		elif argument == "--replay-loop":
 			replay_loop = true
+		elif argument.begins_with("--replay-from="):
+			replayed = float(argument.trim_prefix("--replay-from="))
+		elif argument.begins_with("--replay-hold="):
+			replay_hold = float(argument.trim_prefix("--replay-hold="))
 		elif argument.begins_with("--replay-state="):
 			spectator = true
 			load_replay(argument.trim_prefix("--replay-state="))
@@ -130,7 +137,8 @@ func replay_end() -> float:
 ## the camera turned as the drone it gives
 func follow_frame(delta: float) -> void:
 	if not replay_states.is_empty():
-		replayed += delta
+		if replay_hold <= 0.0 or replayed < replay_hold:
+			replayed += delta
 		while replay_at + 1 < replay_states.size() and replay_times[replay_at + 1] <= replayed:
 			replay_at += 1
 		# (--replay-loop: from the start again, for a long run of a short flight)

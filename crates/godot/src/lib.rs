@@ -443,7 +443,7 @@ impl INode3D for ErSurfaceMap {
         // The map's axes are Blender's (z up): turned to Godot's (y up)
         self.base_mut().set_rotation_degrees(Vector3::new(-90.0, 0.0, 0.0));
         let mut shader = Shader::new_gd();
-        shader.set_code(&material_code(SHADER));
+        shader.set_code(&material_code(&looked(SHADER)));
         self.shader = Some(shader);
         self.drone = Drone::new(self.live.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
         self.drone.set_host_clip_start(self.host_clip_start);
@@ -2034,8 +2034,6 @@ fn set_push(node: &mut Gd<MeshInstance3D>, push: f64) {
 /// rounded to all of it, came out NaN: black specks on the arches the fog had all but hidden against the sky
 /// (tests/xr_specks.gd: 625 specks, 0 without specular, 2026-12-02). The pieces are rough: their specular is a faint sheen.
 pub(crate) fn material_code(code: &str) -> String {
-    let looked = look_code(code);
-    let code = looked.as_deref().unwrap_or(code);
     let headset = XrServer::singleton().find_interface("OpenXR").is_some_and(|openxr| openxr.is_initialized());
     if !headset {
         code.to_string()
@@ -2046,13 +2044,21 @@ pub(crate) fn material_code(code: &str) -> String {
     }
 }
 
-/// A lit material's code lit instead as Blender's Rendered look lights it (the project's look.gdshaderinc: unshaded,
-/// its color times the MatCap and the sun's term), for a run with --look-all among its arguments: the frames' pieces
-/// and the floors beside Blender's own picture, before the look is theirs (the fractal maps' cells have it in their
-/// own code). None for a run without the argument, or code that isn't lit so (no "ALBEDO = ... * fog.tint;").
+/// A material's code lit as Blender's Rendered look lights it (the project's look.gdshaderinc: unshaded, its color
+/// times the MatCap and the sun's term), where the code says its color as "ALBEDO = <color> * fog.tint;": the frames'
+/// pieces' and the floors' (the user's, 10 December 2026, Blender's picture beside the host's own: "apply the blender
+/// look"; the fractal maps' cells have it in their own code; a scene map's objects are lit as before, as their glTF's
+/// materials). Godot's sun and ambient light lit them before: brighter, paler. The code as it was where it isn't
+/// written so, and for a run with --lit among its arguments (a test's: the old light, for what the look costs the
+/// headset's GPU beside it).
+pub(crate) fn looked(code: &str) -> String {
+    look_code(code).unwrap_or_else(|| code.to_string())
+}
+
 fn look_code(code: &str) -> Option<String> {
-    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ASKED.get_or_init(|| user_args().iter().any(|a| a == "--look-all")) || code.contains("look.gdshaderinc") {
+    static LIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    const FOG: &str = "#include \"res://fog.gdshaderinc\"";
+    if *LIT.get_or_init(|| user_args().iter().any(|a| a == "--lit")) || code.contains("look.gdshaderinc") || !code.contains(FOG) {
         return None;
     }
     let from = code.find("    ALBEDO = ")?;
@@ -2060,7 +2066,7 @@ fn look_code(code: &str) -> Option<String> {
     let color = &code[from + "    ALBEDO = ".len()..to];
     let lit = format!("    ALBEDO = er_look({color}, FRONT_FACING ? NORMAL : -NORMAL, INV_VIEW_MATRIX)");
     let code = format!("{}{lit}{}", &code[..from], &code[to..]);
-    let code = code.replacen("#include \"res://fog.gdshaderinc\"", "#include \"res://fog.gdshaderinc\"\n#include \"res://look.gdshaderinc\"", 1);
+    let code = code.replacen(FOG, &format!("{FOG}\n#include \"res://look.gdshaderinc\""), 1);
     Some(code.replacen("render_mode ", "render_mode unshaded, ", 1))
 }
 

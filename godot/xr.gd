@@ -250,6 +250,11 @@ func start(owner_main) -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_viewport().use_xr = true
 	foveate()
+	perform()
+	var openxr := XRServer.find_interface("OpenXR")
+	if openxr != null and not openxr.session_begun.is_connected(perform):
+		# (asked again once the session has begun: a level asked for before it has is not kept)
+		openxr.session_begun.connect(perform)
 	# The headset sets the pace (vsync off: the compositor waits for its own frame)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	origin = XROrigin3D.new()
@@ -792,6 +797,17 @@ func picture(size: Vector2i) -> Image:
 	var image := view.get_texture().get_image()
 	view.queue_free()
 	return image
+
+
+## The headset asked for its sustained high performance level, the CPU's and the GPU's (OpenXR's performance
+## settings). An app that doesn't ask is run at a lower one: the GPU at 456 MHz of its 640 (the Quest 3's, from VrApi's
+## lines of a flight) and the CPU at 1,651 to 2,208 MHz of 2,361, whatever frames it misses: a picture that took the
+## GPU 12 ms at the top took 17, and a build that much longer. Warmer and harder on the battery, as any game is.
+func perform() -> void:
+	var openxr := XRServer.find_interface("OpenXR")
+	if openxr != null and openxr.has_method("set_gpu_level"):
+		openxr.set_cpu_level(OpenXRInterface.PERF_SETTINGS_LEVEL_SUSTAINED_HIGH)
+		openxr.set_gpu_level(OpenXRInterface.PERF_SETTINGS_LEVEL_SUSTAINED_HIGH)
 
 
 ## The headset's foveation as the panel has it (Foveation: off, low, medium, high): the edges of each eye's view

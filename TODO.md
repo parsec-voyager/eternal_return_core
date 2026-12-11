@@ -28,10 +28,18 @@ history has what was done).
   No hitches (the longest frames 28 and 138 ms): the GPU. A second holds 72 where its frames' GPU time is 11 to 12
   ms, 60 to 68 at 14, 45 to 60 at 17 to 19, and the pieces drawn are the same in every band (10,000 to 10,900): it
   is what fills the view, not how many pieces. (The "app's work" of 40 to 55 ms in the headset's logs is the wait
-  for the compositor's next frame, not the CPU.) To measure in the headset, cheapest first, before section 3's
-  plan: the draw order (the floor's levels lie over one another, and Godot's opaque order is by material and 16
-  depth buckets, not front to back: a material's render priority orders them), the unshaded look's cost against
-  the lit one (`--look-all`, `tests/xr_gpu.gd`), foveation, and the eyes' resolution following the GPU's time.
+  for the compositor's next frame, not the CPU.)
+  Measured that night (`tests/xr_gpu.gd` at a moment of the user's own flight, `--replay-from`, `--replay-hold`;
+  `tools/gpu_segments.py`): at the 572nd second of the `ico_triangles` flight the lit materials took the GPU 23.9 ms
+  a frame (32 frames a second) and Blender's look, unshaded, 12.1 (63): Godot's lighting was half the frame. And the
+  app had never asked the headset for a performance level: it flew with the GPU at 456 MHz of its 640 and the CPU
+  under its top; it asks for the sustained high one now (`xr.gd` perform()). With both, `xr_yoyo.gd`: the smooth
+  knot's mean 55 to 67 frames a second (its least 37 to 48), the smooth monkey's 45 to 63 (22 to 36), the smooth Darb
+  torus's 67 to 70 (56 to 67, no second under 65). Left at that heavy moment, of 12.1 ms: the floor 2.6, the frames
+  3.2, the fog in the materials 1.3; foveation changes little now; the 3D scale costs (an upscale pass).
+  Next: the fog worked out a vertex not a pixel where a piece is small on screen, the floor's levels' overdraw (the
+  draw order: Godot's opaque order is by material and 16 depth buckets, not front to back; a material's render
+  priority orders them), then section 3's plan.
 - [ ] The frames behind a fast dive in the headset (the user's flights of 10 December, from their logs: two to nine
   levels a second down a smooth map): a level's build takes 1 to 4 s of the headset's CPU (the longest 3.9 s on the
   smooth Darb torus), four under way at once, so the frames round the drone are those of some levels back. The hitches
@@ -170,9 +178,9 @@ through a 30 s dive: the longest frame 15 to 19 ms.)
   `monkey_smooth` or the smooth Darb torus, and loops and recenters change under 0.5% of the picture. The lone jumps
   `xr_loops` counted before were the camera passing through a piece (the still view's change there: 0). Goes with
   section 3's plan (what's drawn at a level's rim).
-- [ ] Outlines and materials against Blender's: the frames' pieces and the floors lit as Blender's Rendered look lights
-  them (`look.gdshaderinc`: the color times the MatCap and the sun's term, which the fractal maps have since 10
-  December, within 1% of Blender's own picture of the same view); then the outlines.
+- [ ] Outlines against Blender's. (The frames' pieces and the floors are lit as Blender's Rendered look lights them
+  since 10 December, as the fractal maps' cells: `look.gdshaderinc`. A scene map's objects are lit as before, as
+  their glTF's materials: to be held against Blender's too.)
 - [ ] Should the frames count as ground for auto scale?
 
 ## 7. New combinations
