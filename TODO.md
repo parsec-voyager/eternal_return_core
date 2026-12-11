@@ -11,22 +11,38 @@ history has what was done).
 
 ## 1. Land what's in flight
 
-- [ ] The floor's outlines coming in late in a fast dive. What the still view's pops in a fast dive are (11 December,
-  `xr_loops.gd --only=floor`, the smooth knot at three heights a second: 17 to 29 changes of 1.0 to 1.4% of the
-  picture in a frame in 20 s; with the map's outline width 0, one): a level's bars get their outlines, cut into
-  their mesh, once the drone is near enough to see them, and the build that adds them lands a wait after the drone
-  is that near, so a level's outlines appear all at once, already a pixel or two wide. Not the fade's steps (a
-  stepless fade changed nothing), not what a fading level fades from, not the write budget, the shrinking rebuilds,
-  the re-cut's margin or the quality builds' priority (each tried, the count the same). Since: a level is due
-  again, and built, by the drone's height when the build lands (`settle::Tunables::dive_lead`, both hosts): 12 to
-  16 in the same dive, seven runs each way in turn; all layers drawn, the knot 4 in 30 s (7 before), the smooth
-  Darb torus and the strapwork plane none, the monkey one. What would end it: the outlines drawn by the bars'
-  shader from how far a point is from its bar's edge, not cut into the mesh: no build for them at all (they are
-  most of a level's 11 builds on its way up a dive's levels, and a share of its triangles), every level outlined
-  at any distance. A change to what a floor build makes (`cells::floor()`, the add-on's too) and to the look's
-  antialiasing: the user's go first.
-  (The user's "strapwork pattern missing or flickering on the floor" itself was the floor's levels ranked in depth
-  by a wrong measure since 9 December: the engine's order again, by number.)
+- [ ] The floor's changes in a frame, in a fast dive and in the user's own flights. Two things, found apart on 11
+  December:
+  - **In an autopilot dive** (`xr_loops.gd --only=floor --autopilot=50 --dive=3`, the smooth knot: 17 to 29
+    changes of 1.0 to 1.4% of the picture in 20 s; one with the map's outline width 0): the builds that give a
+    level's near tiles their outlines, cut for where the camera is and made again each time it has moved half their
+    reach. Each is a whole build of its level round the drone's new place, so its far end moves with every one, and
+    in fast flight a level is being built again without end. Led by the dive since 0.29.0
+    (`settle::Tunables::dive_lead`): 12 to 16. **With no outlines built while the drone dives faster than a height a
+    second** (one line in the host's tick, `outline: 0` then; tried, not shipped): 0 to 2. The trade: in such a dive
+    the near bars have no dark edge until it slows, then several levels' outlines come in within half a second.
+    The user's to say.
+  - Tried the same day and taken out, the count unchanged: the outline faces faded by their distance from the
+    camera in the floor's shader (a core and its strips shown in their mean color past half their reach: but a far
+    tile's bar is its core alone, narrower, so the two never matched); a level built again keeping its middle and
+    reach where it still reaches (the world changes at every loop, a level every 12 frames in such a dive, so it
+    never applied); a stepless fade of a level's colors; a fading level blended over what's under it; the write
+    budget, the shrinking rebuilds, the re-cut's margin and the quality builds' priority by the map's tunables.
+  - What would end the outline builds: outlines drawn by the bars' shader, with no faces of their own. Bigger than
+    it looked: a cells map's motif (every mesh map: the knot, the monkey, the tori, the planes) is exported from
+    Blender as polygons, cores and strips, with nothing that says which bar a face is of or where its middle line
+    runs; the shader needs each corner's place across its bar, so the exporter and `motif.rs` would have to say it,
+    `bars::level_bars()` carry it to every corner (two places emit them), the mesh a number more a corner, and bars
+    that cross need an order (today their cores are cut out of each other's strips). Days, not hours.
+  - **In the user's own flight** (the knot flight of 10 December followed again on the Mac with the same detector,
+    only the floor drawn): 126 changes over 1% in 110 s, 83 of them in a loop's or recenter's frame, a dozen over
+    3% and the most 12%; with no outlines in fast dives 101. One looked at (not at a loop): a wide bar teal in one
+    frame and purple the next from the same camera, a level's bars gone or two levels' order changed. Not yet
+    known: whether the replay loops as the pilot's flight did (its states are ten a second), so whether these are
+    what the headset showed. Next: make the detector sure on a replay (a flight logged with its loops), then find
+    which level changes in those frames (`floor_pushes()` by frame, as the pop lines print).
+  (The user's "strapwork pattern missing or flickering on the floor" of 9 December was, for one, the floor's levels
+  ranked in depth by a wrong measure: the engine's order again, by number.)
 - [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in: 2 of 18 runs on 10 December
   morning, none in the 12 since that evening's fixes (the longest frame after the start 19 to 33 ms; each run's
   flight log kept by second). Most likely the frames' lead, a walk of 100 to 460 ms in the tick on a far start,
