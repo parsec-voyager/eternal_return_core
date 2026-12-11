@@ -13,13 +13,22 @@ pub(crate) struct PiecesShape {
 
 #[pymethods]
 impl PiecesShape {
+    /// (bend: how its edge pieces' giant ones are bent to follow the floor, as the host's instanced ones are
+    /// (pieces::Bend): "curve", "halves", or None for straight)
     #[new]
-    pub(crate) fn new(faces: &Bound<'_, PyAny>, prisms: &Bound<'_, PyAny>, meet: f64, top: f64) -> PyResult<PiecesShape> {
+    #[pyo3(signature = (faces, prisms, meet, top, bend=None))]
+    pub(crate) fn new(faces: &Bound<'_, PyAny>, prisms: &Bound<'_, PyAny>, meet: f64, top: f64, bend: Option<&str>) -> PyResult<PiecesShape> {
+        let bend = match bend {
+            None => None,
+            Some("curve") => Some(pieces::Bend::Curve),
+            Some("halves") => Some(pieces::Bend::Halves),
+            Some(other) => return Err(PyValueError::new_err(format!("a bend there isn't: {other}"))),
+        };
         let kind_of = |item: &Bound<'_, PyAny>| -> PyResult<usize> {
             let kind: usize = item.get_item(0)?.extract()?;
             if kind > 1 { Err(PyValueError::new_err("a piece of a kind there isn't")) } else { Ok(kind) }
         };
-        let mut shape = pieces::Shape { meet, top, ..Default::default() };
+        let mut shape = pieces::Shape { meet, top, bend, ..Default::default() };
         for item in faces.try_iter()? {
             let item = item?;
             let kind = &mut shape.kinds[kind_of(&item)?];

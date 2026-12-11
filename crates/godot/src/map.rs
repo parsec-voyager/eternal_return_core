@@ -641,7 +641,7 @@ impl Map {
         // level instanced and giant in turn (the user's flight of 10 December 2026: "it changed positions in real
         // time, back and forth")
         if let Some(frames) = frames.as_mut() {
-            frames.giant.shape.bend = smooth.is_some();
+            frames.giant.shape.bend = smooth.is_some().then_some(eternal_return_engine::pieces::Bend::Curve);
         }
         Ok(Map {
             name: field(&data, "name")?.as_str().unwrap_or("map").to_string(),

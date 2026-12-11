@@ -57,11 +57,32 @@ pub struct Shape {
     pub kinds: [Kind; 2],
     pub meet: f64,
     pub top: f64,
-    /// Whether an edge piece is bent to follow the floor between its posts, as a host's instanced pieces are
-    /// ([`crate::layout::edge_bend`]): its middle lifted by its bend, the parabola 4 x (1 - x) along it, its faces
-    /// cut at its middle first as the instanced beam's mesh is. A host's, on a map whose floor bends (not a flat
-    /// chart's); the add-on's giant pieces are straight (false, its vectors').
-    pub bend: bool,
+    /// How an edge piece is bent to follow the floor between its posts, as the host's instanced pieces are
+    /// ([`crate::layout::edge_bend`]): its middle lifted by its bend, its faces cut at its middle first as the
+    /// instanced beam's mesh is. A host's, on a map whose floor bends (not a flat chart's); None: straight (the
+    /// parity vectors' pieces, the add-on's before it bent its own).
+    pub bend: Option<Bend>,
+}
+
+/// How a bent edge piece's lift goes along it (x from post to post, 0 to 1; 1 at its middle): what the host's
+/// instanced pieces can do, so a level looks the same drawn either way (a giant beam that didn't bend as the
+/// instanced one jumped off the floor and back with each hand-over: the user's flight of 10 December 2026).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Bend {
+    /// The parabola 4 x (1 - x) at every corner: a host whose shader lifts its instanced meshes' corners (Godot)
+    Curve,
+    /// Each half straight, 1 - |2 x - 1|: a host that can only place its instances, and draws a bent piece as its
+    /// two halves, each sheared (Blender's Instance on Points). Off the parabola by a quarter of the bend at most.
+    Halves,
+}
+
+impl Bend {
+    pub fn lift(self, x: f64) -> f64 {
+        match self {
+            Bend::Curve => 4.0 * x * (1.0 - x),
+            Bend::Halves => 1.0 - (2.0 * x - 1.0).abs(),
+        }
+    }
 }
 
 /// What a piece stands on: its kind, the lattice points (a vertex piece's vertex then its neighbors, an edge piece's
@@ -450,7 +471,7 @@ impl Prism {
 /// An edge piece's bend where the shape's pieces bend ([`Shape::bend`]: 0 for a vertex piece, a straight shape, or
 /// an edge whose floor doesn't bow), from what it stands on and its frame (rows: the map's axes) and length
 pub fn piece_bend(shape: &Shape, stands: &Stands, frame: &[[f64; 3]; 3], size: f64) -> f64 {
-    if !shape.bend || stands.kind != 1 || stands.points.len() < 2 || stands.normals.len() < 2 {
+    if shape.bend.is_none() || stands.kind != 1 || stands.points.len() < 2 || stands.normals.len() < 2 {
         return 0.0;
     }
     let rows = [frame[0][0], frame[0][1], frame[0][2], frame[1][0], frame[1][1], frame[1][2], frame[2][0], frame[2][1], frame[2][2]];
@@ -458,10 +479,10 @@ pub fn piece_bend(shape: &Shape, stands: &Stands, frame: &[[f64; 3]; 3], size: f
 }
 
 /// A kind's faces bent (see [`Shape::bend`]): each face across the piece's middle (x = 1 / 2) cut there, then every
-/// corner lifted by bend 4 x (1 - x), as the instanced pieces' shader lifts their meshes' corners. A face stays flat:
-/// its corners are at two x's, or it lies across the bend's axis. The prisms, the camera's distance's, as they were
+/// corner lifted by bend times how's lift at its x, as the host's instanced pieces are. A face stays flat: its
+/// corners are at two x's, or it lies across the bend's axis. The prisms, the camera's distance's, as they were
 /// ([`unbent`] takes the camera to them).
-pub fn bent(kind: &Kind, bend: f64) -> Kind {
+pub fn bent(kind: &Kind, bend: f64, how: Bend) -> Kind {
     let (mut faces, mut index) = (Vec::with_capacity(2 * kind.faces.len()), Vec::with_capacity(2 * kind.faces.len()));
     for (face, &of) in kind.faces.iter().zip(&kind.index) {
         let (first, second) = if face.iter().any(|p| p[0] < 0.5) && face.iter().any(|p| p[0] > 0.5) {
@@ -471,7 +492,7 @@ pub fn bent(kind: &Kind, bend: f64) -> Kind {
         };
         for part in [first, second] {
             if part.len() >= 3 {
-                faces.push(part.iter().map(|p| [p[0], p[1], p[2] + bend * 4.0 * p[0] * (1.0 - p[0])]).collect());
+                faces.push(part.iter().map(|p| [p[0], p[1], p[2] + bend * how.lift(p[0])]).collect());
                 index.push(of);
             }
         }
@@ -480,8 +501,8 @@ pub fn bent(kind: &Kind, bend: f64) -> Kind {
 }
 
 /// A point of a bent piece's own units where it would be in the straight piece's
-pub fn unbent(p: V3, bend: f64) -> V3 {
-    [p[0], p[1], p[2] - bend * 4.0 * p[0] * (1.0 - p[0])]
+pub fn unbent(p: V3, bend: f64, how: Bend) -> V3 {
+    [p[0], p[1], p[2] - bend * how.lift(p[0])]
 }
 
 /// A giant level's piece worked out for the window (a cube of `window` map units' half side round the camera, in the
@@ -494,8 +515,8 @@ pub fn giant_piece(shape: &Shape, stands: &Stands, camera: &Camera, window: f64)
     let frame = [0, 1, 2].map(|i| [axes[0][i], axes[1][i], axes[2][i]]);
     let bend = piece_bend(shape, stands, &frame, size);
     let bent_kind;
-    let kind = if bend != 0.0 {
-        bent_kind = bent(&shape.kinds[stands.kind], bend);
+    let kind = if let (Some(how), true) = (shape.bend, bend != 0.0) {
+        bent_kind = bent(&shape.kinds[stands.kind], bend, how);
         &bent_kind
     } else {
         &shape.kinds[stands.kind]
@@ -534,7 +555,7 @@ pub fn giant_piece(shape: &Shape, stands: &Stands, camera: &Camera, window: f64)
         return Ok(None);
     }
     let mut distance = f64::INFINITY;
-    let u_straight = unbent(u_float, bend);
+    let u_straight = shape.bend.map_or(u_float, |how| unbent(u_float, bend, how));
     for prism in &kind.prisms {
         let far = prism.distance(u_straight);
         if far < distance {
@@ -670,7 +691,7 @@ mod tests {
         let c = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
         let faces = vec![side(c[0], c[1]), side(c[1], c[2]), side(c[2], c[3]), side(c[3], c[0]), square(0.0), square(1.0)];
         let prism = Prism { a: 0, b: 1, k: 2, polygon: c.to_vec(), low: 0.0, high: 1.0 };
-        Shape { kinds: [Kind { index: vec![7; faces.len()], faces, prisms: vec![prism] }, Kind::default()], meet: 0.0, top: 1.0, bend: false }
+        Shape { kinds: [Kind { index: vec![7; faces.len()], faces, prisms: vec![prism] }, Kind::default()], meet: 0.0, top: 1.0, bend: None }
     }
 
     /// A beam's giant piece bent as the instanced one is (Shape::bend): over a floor that bows like a bowl between
@@ -689,15 +710,18 @@ mod tests {
             quad([[0.0, -y, 0.0], [0.0, y, 0.0], [0.0, y, z], [0.0, -y, z]]),
         ];
         let beam = Kind { index: vec![3; faces.len()], faces, prisms: Vec::new() };
-        let mut shape = Shape { kinds: [Kind::default(), beam], meet: 0.0, top: 1.0, bend: true };
+        let mut shape = Shape { kinds: [Kind::default(), beam], meet: 0.0, top: 1.0, bend: Some(Bend::Curve) };
         let lean = 0.3f64;
         let (points, normals) = ([[0.0; 3], [8.0, 0.0, 0.0]], [[lean.sin(), 0.0, lean.cos()], [-lean.sin(), 0.0, lean.cos()]]);
         let stands = Stands { kind: 1, points: &points, normals: &normals, stretch: None, scales: Some([0.25, 0.25]) };
         let camera = Camera::Float { relative: [4.0, 0.0, 3.0], scale: 10.0 };
         let bent_piece = giant_piece(&shape, &stands, &camera, 1000.0).unwrap().unwrap();
-        shape.bend = false;
+        // (a box's corners are at its ends and its middle, where the two ways of bending lift alike)
+        shape.bend = Some(Bend::Halves);
+        assert_eq!(giant_piece(&shape, &stands, &camera, 1000.0).unwrap().unwrap().faces, bent_piece.faces);
+        shape.bend = None;
         let straight = giant_piece(&shape, &stands, &camera, 1000.0).unwrap().unwrap();
-        let bend = piece_bend(&Shape { bend: true, ..shape.clone() }, &stands, &bent_piece.frame, 8.0);
+        let bend = piece_bend(&Shape { bend: Some(Bend::Curve), ..shape.clone() }, &stands, &bent_piece.frame, 8.0);
         assert!(bend < -0.01, "a bowl's bend lowers the middle: {bend}");
         assert_eq!(bent_piece.frame, straight.frame);
         // Each corner back in the piece's own units (from the camera there), unbent, is a corner of the straight box
@@ -709,7 +733,7 @@ mod tests {
         for (corners, index) in &bent_piece.faces {
             assert_eq!(*index, 3);
             for p in corners {
-                let q = unbent(local(p), bend);
+                let q = unbent(local(p), bend, Bend::Curve);
                 assert!([0.0, 0.5, 1.0].iter().any(|x| (q[0] - x).abs() < 1e-12), "a corner at x {}", q[0]);
                 assert!((q[1].abs() - y).abs() < 1e-12 && [0.0, z].iter().any(|h| (q[2] - h).abs() < 1e-12), "a corner off the box: {q:?}");
                 middle += usize::from((q[0] - 0.5).abs() < 1e-12);

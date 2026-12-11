@@ -620,8 +620,10 @@ def test_lay_out():
             neighbors.append(a * 3 + b if 0 <= a < 3 and 0 <= b < 3 else -1)
     found = _native.lay_out_pieces(points, normals, array.array("q", [4]), array.array("q", neighbors), 4,
                                    array.array("q", [4, 7, 4, 5]), 4, None, 2.0, -0.25, 0.5, 1.5, 0.75)
-    sizes, frames, places, middle, scales, edge_frames, edge_places, lengths, ups, tops = found
+    sizes, frames, places, middle, scales, edge_frames, edge_places, lengths, ups, tops, bends = found
     unpacked = lambda b: list(memoryview(b).cast("d"))
+    # (a flat grid's beams don't bend)
+    assert unpacked(bends) == [0.0, 0.0]
     assert unpacked(sizes) == [1.0] and middle == 0
     assert unpacked(frames) == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
     assert unpacked(places) == [1.0, 1.0, 0.0]

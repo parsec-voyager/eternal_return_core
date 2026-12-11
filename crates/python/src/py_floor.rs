@@ -902,7 +902,8 @@ pub(crate) fn mesh_lattice_near<'py>(
 /// int64 rows; neighbors int64, width a point; edges int64, two each; middle a row; slopes float64 or None) for
 /// solids with a post's top, lowest point and plan reach, a beam's top and the height beams meet posts at. Returns
 /// bytearrays: the posts' sizes, frames (nine each, axes as columns) and places; the middle post's index; and the
-/// beams' scales (two each), frames, places, lengths, ups and tops.
+/// beams' scales (two each), frames, places, lengths, ups, tops and bends (how far each is bent to follow the floor
+/// between its posts, its middle's lift in its own z units: layout::edge_bend()).
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lay_out_pieces<'py>(
@@ -945,6 +946,7 @@ pub(crate) fn lay_out_pieces<'py>(
         bytearray_of(py, &found.edge_lengths, f64::to_ne_bytes)?.into_any(),
         bytearray_of(py, &found.edge_ups.concat(), f64::to_ne_bytes)?.into_any(),
         bytearray_of(py, &found.edge_tops, f64::to_ne_bytes)?.into_any(),
+        bytearray_of(py, &found.edge_bends, f64::to_ne_bytes)?.into_any(),
     ])
 }
 

@@ -288,7 +288,7 @@ pub(crate) fn exact_faces(
     let frame = [0, 1, 2].map(|i| [axes[0][i].float(), axes[1][i].float(), axes[2][i].float()]);
     // An edge piece bent as the instanced ones are (pieces::Shape::bend): its bend from its ends' gap and normals in
     // floats (0 where they aren't numbers: past a float's range the piece is straight)
-    let bend = if shape.bend && kind == 1 && points.len() >= 2 {
+    let bend = if shape.bend.is_some() && kind == 1 && points.len() >= 2 {
         let gap = [0, 1, 2].map(|c| k.sub(&points[1][c], &points[0][c]).float());
         let ups = [0, 1].map(|e| [0, 1, 2].map(|c| normals[e][c].float()));
         let stands = Stands { kind, points: &[[0.0; 3], gap], normals: &ups, stretch: None, scales: None };
@@ -298,8 +298,8 @@ pub(crate) fn exact_faces(
         0.0
     };
     let bent_kind;
-    let piece_kind = if bend != 0.0 {
-        bent_kind = pieces::bent(&shape.kinds[kind], bend);
+    let piece_kind = if let (Some(how), true) = (shape.bend, bend != 0.0) {
+        bent_kind = pieces::bent(&shape.kinds[kind], bend, how);
         &bent_kind
     } else {
         &shape.kinds[kind]

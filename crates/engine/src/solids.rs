@@ -219,5 +219,5 @@ pub fn shape(pieces: &[Piece], measures: &Measures) -> Shape {
             high: piece.high,
         });
     }
-    Shape { kinds, meet: measures.meet, top: measures.heights[0], bend: false }
+    Shape { kinds, meet: measures.meet, top: measures.heights[0], bend: None }
 }
