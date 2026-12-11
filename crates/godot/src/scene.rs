@@ -49,6 +49,24 @@ const REBASE: f64 = 1e3;
 /// glossy, a little of its own light, both sides (flown inside an object, its inside shows, shaded: Blender's Solid mode,
 /// no backface culling); the headset's fog in it (the Godot project's fog.gdshaderinc). The render modes as a
 /// StandardMaterial3D's (Godot's defaults for a shader differ: up to 14 levels darker or lighter on some faces)
+/// OBJECT lit by a MatCap instead (look.gdshaderinc's er_look_with(): unshaded, the color times the MatCap's diffuse
+/// layer plus its specular one, the sun's term where the scene has a sun), its normal toward the camera (a flat
+/// face's already is)
+fn looked_object() -> String {
+    OBJECT
+        .replacen("render_mode ", "render_mode unshaded, ", 1)
+        .replacen(
+            "#include \"res://fog.gdshaderinc\"",
+            "#include \"res://fog.gdshaderinc\"\n#include \"res://look.gdshaderinc\"\nuniform sampler2D matcap_diffuse : filter_linear, repeat_disable;\nuniform sampler2D matcap_shine : filter_linear, repeat_disable;\nuniform float matcap_specular = 0.0;",
+            1,
+        )
+        .replacen(
+            "    ALBEDO = object_color.rgb * fog.tint;",
+            "    ALBEDO = er_look_with(object_color.rgb, (flat_faces || FRONT_FACING) ? NORMAL : -NORMAL, VERTEX, INV_VIEW_MATRIX, matcap_diffuse, matcap_shine, matcap_specular) * fog.tint;",
+            1,
+        )
+}
+
 const OBJECT: &str = "shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 #include \"res://fog.gdshaderinc\"
@@ -450,8 +468,24 @@ impl ErScene {
             "color",
             &Color::from_rgba(outline[0], outline[1], outline[2], outline[3]).to_variant(),
         );
+        // The objects' look: the scene's own, as its file's view shows it in Blender (the map's "look": the MatCap of
+        // its Solid view, with its specular layer if the view has Specular Highlights; or the Rendered look's of a
+        // scene with the fog); a map file that doesn't say is lit as before, as its glTF's materials
+        let look = data.get("look").filter(|l| !l.is_null()).and_then(|l| {
+            let name = l.get("matcap")?.as_str()?;
+            let texture = |path: String| {
+                ResourceLoader::singleton().load(&path).and_then(|r| r.try_cast::<godot::classes::Texture2D>().ok())
+            };
+            let diffuse = texture(format!("res://look/{name}.exr"))?;
+            let shine = l.get("specular").and_then(|v| v.as_bool()).unwrap_or(false);
+            let shine = if shine { texture(format!("res://look/{name}_specular.exr")) } else { None };
+            Some((diffuse, shine))
+        });
+        if data.get("look").is_some_and(|l| !l.is_null()) && look.is_none() {
+            godot_warn!("ErScene {}: its look's MatCap isn't among the project's (res://look): lit as a glTF's materials", self.name);
+        }
         let mut object_shader = Shader::new_gd();
-        object_shader.set_code(&crate::material_code(OBJECT));
+        object_shader.set_code(&crate::material_code(&if look.is_some() { looked_object() } else { OBJECT.to_string() }));
         let mut found = 0;
         let mut stack: Vec<Gd<Node>> = vec![root];
         while let Some(node) = stack.pop() {
@@ -475,6 +509,11 @@ impl ErScene {
             material.set_shader(&object_shader);
             material.set_shader_parameter("object_color", &Color::from_rgba(c[0], c[1], c[2], c[3]).to_variant());
             material.set_shader_parameter("flat_faces", &flat.to_variant());
+            if let Some((diffuse, shine)) = &look {
+                material.set_shader_parameter("matcap_diffuse", &diffuse.to_variant());
+                material.set_shader_parameter("matcap_shine", &shine.as_ref().unwrap_or(diffuse).to_variant());
+                material.set_shader_parameter("matcap_specular", &(if shine.is_some() { 1.0f32 } else { 0.0 }).to_variant());
+            }
             material.set_next_pass(&outline_material);
             mesh.set_material_override(&material);
             self.objects.push((placed, at));

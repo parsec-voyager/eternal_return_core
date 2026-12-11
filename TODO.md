@@ -178,9 +178,10 @@ through a 30 s dive: the longest frame 15 to 19 ms.)
   `monkey_smooth` or the smooth Darb torus, and loops and recenters change under 0.5% of the picture. The lone jumps
   `xr_loops` counted before were the camera passing through a piece (the still view's change there: 0). Goes with
   section 3's plan (what's drawn at a level's rim).
-- [ ] Outlines against Blender's. (The frames' pieces and the floors are lit as Blender's Rendered look lights them
-  since 10 December, as the fractal maps' cells: `look.gdshaderinc`. A scene map's objects are lit as before, as
-  their glTF's materials: to be held against Blender's too.)
+- [ ] Outlines against Blender's, and a Solid view's cavity (the user's scenes have it on: ridges lighter, valleys
+  darker, worked out on the screen). (Lit as Blender since 10 December: the frames' pieces, the floors and the
+  fractal maps' cells by the Rendered look, `look.gdshaderinc`; a scene map's objects by its own file's view, the
+  MatCap of its Solid view, the map's "look".)
 - [ ] Should the frames count as ground for auto scale?
 
 ## 7. New combinations
