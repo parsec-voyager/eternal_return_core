@@ -546,6 +546,8 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
     }))
 }
 
+/// A level's build longer than this (s) is said in the log (the builder's thread: "SLOW BUILD")
+const SLOW_BUILD: f64 = 0.3;
 /// Levels whose cells are measured at a time going finer (parts.LEVEL_BATCH): a level's size is the same to the last
 /// bits only in the same batch, so the batches are the add-on's
 const LEVEL_BATCH: i64 = 8;
@@ -2565,9 +2567,20 @@ impl LevelBuilder {
                     }
                 };
                 let began = Instant::now();
+                let _ = crate::map::asked_tally();
                 let built = job.build(&mut wholes, &mut worlds);
                 // (the build's own time, what the frames' scheduling rates builds by; the instances made after it)
                 let ran = began.elapsed().as_secs_f64();
+                // A build over SLOW_BUILD s said in the log, with what its questions of the chart cost it (a test's or a
+                // replayed flight's log then names the builds the frames fell behind by)
+                if ran > SLOW_BUILD {
+                    let tally = crate::map::asked_tally();
+                    println!(
+                        "SLOW BUILD level {} of {} levels, radius {}: {:.0} ms, asked again {} times ({:.0} ms given, {:.0} ms waiting), {}",
+                        job.level, job.levels, job.radius, 1000.0 * ran, tally.retries, 1000.0 * tally.given, 1000.0 * tally.waited,
+                        match &built { Ok(made) => format!("{} pieces", made.pieces.kinds.len()), Err(e) => format!("failed: {e}") }
+                    );
+                }
                 let built = built.map(|made| {
                     let buffers = instances(&made.pieces, &job.choice, None);
                     (made, buffers)

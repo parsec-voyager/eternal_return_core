@@ -34,7 +34,13 @@ history has what was done).
   smooth Darb torus), four under way at once, so the frames round the drone are those of some levels back. The hitches
   of those flights are mended (the frames' lead found on the builder's thread, the chart asked ahead of the drone, a
   far start searched not walked: 27 frames a second and 150 ms frames at a map's top, now 56 and 66); the builds' own
-  time is not. `tests/xr_yoyo.gd` flies it.
+  time is not. `tests/xr_yoyo.gd` flies it. Where the time goes (the user's flight followed again on the Mac, each
+  build over 0.3 s logged, "SLOW BUILD": 45 of them in 75 s, 0.3 to 2 s each on an M1 for 900 to 3,400 pieces, none
+  asking the chart again): in the slowest, `Levels::tiles()`, the level's tiles cut from the finest kept level over
+  the window with the levels between (0.9 to 1.7 s of a 0.9 to 2 s build; a cut another build is making is waited
+  for, the floor's builds cut the same levels), then `lay()`'s `near::pieces_near()` and `distinct()` (20 to 620 ms,
+  up to 0.2 ms a piece). Next: the levels a dive will want cut ahead of it, off the builds (as the chart is asked
+  ahead since 10 December), and the cut itself profiled.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.
@@ -135,9 +141,9 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 4. Plane maps' slow start in the headset
 
-- [~] Mostly gone on the 4 December build: the 3 x 3 Inferno plane and the Penrose plane start at 72 frames a
-  second (plane maps started at 38 to 63 before the mesh upload and CPU fixes of that day).
-- [ ] Its last two maps are under item 1: the plane of triangles, and the 2 x 2 strapwork plane's start.
+Nothing open. (10 December, the headset: the plane of triangles, the 2 x 2 strapwork plane, the 3 x 3 Inferno plane
+and the Penrose plane each hold 72 frames a second from their third second, the first two the app's own start, and
+through a 30 s dive: the longest frame 15 to 19 ms.)
 
 ## 5. Pointed throttle on the Quest controllers
 
@@ -145,6 +151,11 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 
 ## 6. The look
 
+- [ ] Pops where builds land late (10 December, the Mac's battery run with other work loading the Mac):
+  `darb_torus_frames` 5 pops in 60 s, the most 7% of the picture, where a quiet run has none (the most 0.4%); and
+  `surface_level.gd` on `monkey_triangles_smooth` failing 1 run in 4 quiet ones (7 frames 25 to 35% off early in the
+  dive, a surface build of 1.3 to 1.7 s at the start). Both are late builds: what the headset's slower CPU sees more
+  of.
 - [ ] A fine level of frames seen changing as its build lands (10 December, `xr_loops`' still view: each frame drawn
   again from the frame before's camera, so only what the map changed shows): one pop in a 60 s dive on
   `monkey_triangles_smooth`, 1.1% of the picture, the finest lattice in view thinner after a build; none on
@@ -154,7 +165,12 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
 - [ ] Outlines and materials against Blender's: the frames' pieces and the floors lit as Blender's Rendered look lights
   them (`look.gdshaderinc`: the color times the MatCap and the sun's term, which the fractal maps have since 10
   December, within 1% of Blender's own picture of the same view); then the outlines.
-- [ ] A coarse pillar filling the view at a map's start or low over a lattice.
+- [ ] The plane of triangles starts inside a giant piece (10 December: every map's start pictured; it's the one
+  whose view is filled, three flat colors). Its anchor is 2/5, 2/5 of its triangle, and the camera 6 units back
+  from it lands in a coarse level's piece. With the anchor at the triangle's middle (1/3, 1/3: the middle of a
+  triangle at every level) the start is open (tried on a copy of the map file). Waits on the user's go: the test
+  map's .blend is rebuilt with it and exported again. (Low over a lattice a coarse piece can fill the view too:
+  pieces flown into stay drawn, by design.)
 - [ ] Should the frames count as ground for auto scale?
 
 ## 7. New combinations
