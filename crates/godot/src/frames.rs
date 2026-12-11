@@ -986,8 +986,6 @@ pub struct Frames {
     /// surface
     under_meshes: Vec<Option<Gd<ArrayMesh>>>,
     bins: Bins,
-    /// The levels kept whole: their whole lattices, made once (surface.Topology.level_lattice())
-    wholes: std::collections::BTreeMap<i64, Whole>,
     boundary: Option<i64>,
     giants: Giants,
     /// A smooth map's instanced levels, and a substitution map's, are built on a thread of their own (made the first
@@ -1338,7 +1336,6 @@ impl Frames {
             meshes,
             under_meshes,
             bins,
-            wholes: Default::default(),
             boundary: None,
             giants,
             builder: None,
@@ -1544,10 +1541,7 @@ impl Frames {
         // drone is at as they land. The next two by turn were passed before they stood.
         let mut early: BTreeMap<i64, f64> = BTreeMap::new();
         let rate = motion.descent;
-        let on_worker = match &here.on {
-            Lattice::Surface(s) => s.map.smooth.is_some() || rule.is_some(),
-            Lattice::Sphere(_) => false,
-        };
+        let on_worker = matches!(here.on, Lattice::Surface(_));
         let landing = LANDING_BUILDS * self.ran_mean;
         let fine = map.fade.map_or(map.fine, |f| f[1]);
         // (how long until a level is wanted, s; under 0: it has been that long)
@@ -1679,16 +1673,15 @@ impl Frames {
             .filter(|last| last.world == here.text)
             .map_or([0.0; 3], |last| last.relative.map(|v| v * h));
         let speed = (velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]).sqrt();
-        // Whether the levels' builds are asked of the level builder's thread, and whether they are the add-on's worker
-        // builds (a substitution map's, a smooth map's: a sphere's levels the add-on builds in its tick). A worker's
-        // build lands a wait after it's asked: built round where the drone will be then (gone), and further along its
-        // flight as far as the view looks that way (facing: drifting backward or sideways, or looking straight down,
-        // the drone sees round itself)
-        let threaded = match &here.on {
-            Lattice::Surface(s) => s.map.smooth.is_some() || rule.is_some(),
-            Lattice::Sphere(_) => true,
-        };
-        let worker = threaded && matches!(here.on, Lattice::Surface(_));
+        // Every level's build is asked of the level builder's thread. (Until 11 December 2026 a flat-faced cells
+        // map's were built here in the tick, as the add-on builds them: a millisecond or two each on a Mac, but a
+        // dive of 35 levels a second wants one most ticks, and in the headset the frames' tick was 5 ms and the
+        // frames behind 25 s of 27 on the strapwork torus, 1.3 s on the smooth knot, whose builds were on the thread.)
+        // Whether they are the add-on's worker builds (a surface map's: a sphere's levels the add-on builds in its
+        // tick): a worker's build lands a wait after it's asked, so it's built round where the drone will be then
+        // (gone), and further along its flight as far as the view looks that way (facing: drifting backward or
+        // sideways, or looking straight down, the drone sees round itself)
+        let worker = matches!(here.on, Lattice::Surface(_));
         let wait = if worker { motion.wait("parts") } else { 0.0 };
         let gone = velocity.map(|v| v * motion.travel(wait));
         let facing = if worker && speed > 0.0 {
@@ -1874,7 +1867,7 @@ impl Frames {
             // the newer point once the drone has gone FRESH of its reach from where it was asked, or the world's
             // another: after a fast stretch a queued level was built round where the drone had been, and shown late)
             let mut replace = false;
-            if threaded && let Some(b) = self.builder.as_ref() && b.asked.contains(&asked.level) {
+            if let Some(b) = self.builder.as_ref() && b.asked.contains(&asked.level) {
                 let reach = asked.radius * size(asked.level);
                 let gone = b.asked_at.get(&asked.level).is_none_or(|(text, at)| {
                     let d = (0..3).map(|i| (here.camera[i] - at[i]).powi(2)).sum::<f64>().sqrt();
@@ -1943,9 +1936,8 @@ impl Frames {
                 }
                 (Lattice::Sphere(s), _) => On::Sphere { frames: s.frames.clone(), rho: s.rho, q: here.camera, h },
             };
-            if threaded {
-                // On a smooth map, a substitution map or a sphere, asked of the level builder's thread (one ask a level
-                // at a time)
+            {
+                // Asked of the level builder's thread (one ask a level at a time)
                 let builder = self.builder.get_or_insert_with(LevelBuilder::new);
                 if replace {
                     if let (Lattice::Surface(s), On::Surface { round: Round::Foot { foot, cell, kept, clock }, .. }) =
@@ -1987,71 +1979,6 @@ impl Frames {
                     builder.send(job);
                     builder.since.insert(asked.level, Instant::now());
                     builder.asked_at.insert(asked.level, (here.text.to_string(), here.camera));
-                }
-                continue;
-            }
-            let (Lattice::Surface(s), On::Surface { round: Round::Point(center), .. }) = (&here.on, &on) else {
-                continue;
-            };
-            let chart = s.map.chart();
-            let began = Instant::now();
-            if mesh_pieces::is_whole(s.mesh, &center.3, map.global_points) && !self.wholes.contains_key(&asked.level) {
-                match s.map.asked(|| s.mesh.whole(&chart, &center.3)) {
-                    Ok(whole) => {
-                        self.wholes.insert(asked.level, whole);
-                    }
-                    Err(error) => {
-                        godot_warn!("{}: frames level {}'s whole lattice: {error:?}", self.host, asked.level)
-                    }
-                }
-            }
-            let built = s.map.asked(|| {
-                mesh_pieces::build(
-                    s.mesh,
-                    &chart,
-                    s.world,
-                    here.levels,
-                    s.k,
-                    asked.level,
-                    center,
-                    asked.radius,
-                    &map.solids,
-                    map.posts,
-                    map.beams,
-                    self.wholes.get(&asked.level),
-                )
-            });
-            let ran = began.elapsed().as_secs_f64();
-            self.most_build_ms = self.most_build_ms.max(1000.0 * ran);
-            match built {
-                Ok(pieces) => {
-                    let (kind, units) = if asked.radius.is_infinite() {
-                        ("parts whole", 1.0)
-                    } else {
-                        ("parts", asked.radius * asked.radius)
-                    };
-                    motion.costs.took(kind, Some(ran), units);
-                    let writing = Instant::now();
-                    let buffers = instances(&pieces, &choice, None);
-                    write(slot, &self.meshes, self.bins, &buffers, map.phase(asked.level) * 2, limit, if self.under && self.grounded { Some(&self.under_meshes[..]) } else { None });
-                    self.write_ms += 1000.0 * writing.elapsed().as_secs_f64();
-                    slot.built = Some(Built {
-                        pieces,
-                        world: Some(s.world.clone()),
-                        levels: here.levels,
-                        placed: Some((here.text.to_string(), [0.0; 3], 1.0)),
-                        text: here.text.to_string(),
-                        foot: None,
-                        corner: None,
-                        camera: None,
-                        key: None,
-                    });
-                    slot.failed = None;
-                    self.built += 1;
-                }
-                Err(error) => {
-                    godot_warn!("{}: frames level {} failed: {error:?}", self.host, asked.level);
-                    slot.failed = Some(here.text.to_string());
                 }
             }
         }
