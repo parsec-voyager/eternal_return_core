@@ -347,6 +347,22 @@ pub struct Smooth {
     /// where the reference is wrong (the smooth Darb torus's dive onto a vertex, tests/darb_surface_deep.rs)
     pub vertex_fix: bool,
     trees: RwLock<Trees>,
+    /// This chart among every one made (the threads' last leaves are kept by it: LAST_LEAVES)
+    id: u64,
+}
+
+/// Charts made so far (a chart's id)
+static CHARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// How many of the leaves a thread last found are kept ([`Smooth::float_leaf_toward`])
+const LAST_KEPT: usize = 8;
+
+thread_local! {
+    /// The leaves this thread's last walks ended on: each one's chart, face and how far down its tree it is. A
+    /// point strictly inside one's piece is on it again, with no walk: a build's points are next to one another, and
+    /// each walk took the trees' lock some ten times over, with six threads at it and the writers among them (the
+    /// frames' builder in a dive on the smooth Darb torus: most of a build's time, 11 December 2026).
+    static LAST_LEAVES: std::cell::RefCell<Vec<(u64, usize, usize, Arc<Leaf>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// From this many bits of a level's cells across a face, an irregular face's nearest point is searched on the exact
@@ -376,7 +392,7 @@ impl Smooth {
                 return bad("a scheme's patch doesn't fit the chart's order");
             }
         }
-        Ok(Smooth { order, border, kinds, regular, patches, sides, quad, triangle, off_corners: None, vertex_fix: false, trees: RwLock::new(Trees::default()) })
+        Ok(Smooth { order, border, kinds, regular, patches, sides, quad, triangle, off_corners: None, vertex_fix: false, trees: RwLock::new(Trees::default()), id: CHARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) })
     }
 
     pub fn len(&self) -> usize {
@@ -717,10 +733,41 @@ impl Smooth {
                 return Ok(leaf);
             }
         }
+        // (one of the thread's last leaves, if the point is strictly inside its piece and the walk would have come as
+        // far down: the walk stops at the first regular piece on the point's way down, which is that one for every
+        // point inside it, and gives up for a rougher answer only where it's `depth` down with no regular piece next)
+        if corner.is_none() {
+            let found = LAST_LEAVES.with(|last| {
+                last.borrow().iter().find_map(|(chart, of, down, leaf)| {
+                    if *chart != self.id || *of != face || *down > depth + 1 {
+                        return None;
+                    }
+                    let step = leaf.sign / leaf.size;
+                    let (a, b) = ((u - leaf.u0) * step, (v - leaf.v0) * step);
+                    let inside = match kind {
+                        Kind::Quad => 0.0 < a && a < 1.0 && 0.0 < b && b < 1.0,
+                        Kind::Triangle => 0.0 < a && 0.0 < b && a + b < 1.0,
+                    };
+                    inside.then(|| leaf.clone())
+                })
+            });
+            if let Some(leaf) = found {
+                return Ok(leaf);
+            }
+        }
         let children = kind.children();
         let (mut path, mut s, mut t) = (Path::default(), u, v);
         loop {
             if let Some(leaf) = self.leaf(face, path)? {
+                if corner.is_none() && leaf.proper {
+                    LAST_LEAVES.with(|last| {
+                        let mut last = last.borrow_mut();
+                        if last.len() >= LAST_KEPT {
+                            last.remove(0);
+                        }
+                        last.push((self.id, face, path.len as usize, leaf.clone()));
+                    });
+                }
                 return Ok(leaf);
             }
             if let (Some((extra, least)), true) = (corner, self.border) {
