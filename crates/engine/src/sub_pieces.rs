@@ -399,8 +399,17 @@ pub fn build(
         let mut whole = whole_level(map, here, &world, d, center)?;
         return lay(map, lattice, &world, &mut whole, center, radius, solids, posts, beams);
     }
-    let mut taken = levels.tiles(map, here, d, center, tiles_window(radius, cell), now)?;
+    // (not waiting for a cut of the level the floor's builds are making: Levels::tiles_apart())
+    let mut taken = if CUT_APART.load(std::sync::atomic::Ordering::Relaxed) {
+        levels.tiles_apart(map, here, d, center, tiles_window(radius, cell), now)?
+    } else {
+        levels.tiles(map, here, d, center, tiles_window(radius, cell), now)?
+    };
     let built = lay(map, lattice, &world, &mut taken.level, center, radius, solids, posts, beams)?;
     levels.keep_copy(taken);
     Ok(built)
 }
+
+/// Whether a frames build cuts its level's tiles without waiting for another build's cut ([`Levels::tiles_apart`]):
+/// a host's test may switch it off, for a flight flown both ways
+pub static CUT_APART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);

@@ -374,6 +374,21 @@ impl Levels {
     /// (`now`: the time, s, as [`Levels::want_tiles`] was told it), and kept for the next build. A level being cut
     /// by another build is waited for. Levels apart are cut at once: nothing is locked while a cut is worked out.
     pub fn tiles(&self, map: &Map, here: &Here, d: i64, center: V3, window: f64, now: f64) -> Result<Taken, Stop> {
+        self.tiles_by(map, here, d, center, window, now, true)
+    }
+
+    /// [`Levels::tiles`] for a build that doesn't wait for another's cut (the frames'): the level cut for its own
+    /// window at once, beside whatever cut of it is under way, and kept unless a level that covers the window has
+    /// been kept meanwhile. The floor's builds keep a level out to the clip end and the frames want a few cells of
+    /// it round the drone: waiting for the floor's cut, a frames build stood idle a third of its time (the level
+    /// builder's thread sampled through a dive on the smooth Darb torus, 10 December 2026), and following that flight
+    /// again the frames' finest level was behind the drone twice as long as with the builds cutting their own.
+    pub fn tiles_apart(&self, map: &Map, here: &Here, d: i64, center: V3, window: f64, now: f64) -> Result<Taken, Stop> {
+        self.tiles_by(map, here, d, center, window, now, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tiles_by(&self, map: &Map, here: &Here, d: i64, center: V3, window: f64, now: f64, wait: bool) -> Result<Taken, Stop> {
         if d < 0 {
             return Err(Stop::Bad(format!("level {d}")));
         }
@@ -389,6 +404,10 @@ impl Levels {
                 }
                 k -= 1;
             }
+            if !wait {
+                // (its own cut, marked nowhere: no build waits for it, and another's marks are left as they are)
+                break (k, parent, None);
+            }
             let mut inner = self.lock();
             if (k + 1..=d).any(|j| inner.cutting.contains_key(&j)) {
                 // Another build's cut of one of these: once it's done, looked at afresh
@@ -400,13 +419,13 @@ impl Levels {
             for j in k + 1..=d {
                 inner.cutting.insert(j, id);
             }
-            break (k, parent, Cutting { levels: self, id });
+            break (k, parent, Some(Cutting { levels: self, id }));
         };
         // Each level cut as wide as it's wanted, and as any finer one cut from it (its children reach only as far)
         let mut windows = BTreeMap::new();
         let mut widest = window;
         for j in (k + 1..=d).rev() {
-            widest = py_max(widest, self.wanted_window(map, here, j, center, window, now)?);
+            widest = py_max(widest, if wait { self.wanted_window(map, here, j, center, window, now)? } else { window });
             windows.insert(j, widest);
         }
         let below = below::below(map.mesh, map.chart, map.search, here.world, center, None)?;
@@ -414,7 +433,20 @@ impl Levels {
         let parents: BTreeMap<i64, Arc<Kept>> = parent.into_iter().map(|parent| (k, parent)).collect();
         let cut = cut_levels(map, here, &below, &parents, &cuts, center, widest * SLACK * 2.0)?;
         let found = Arc::clone(&cut[&d]);
-        self.lock().levels.extend(cut);
+        if wait {
+            self.lock().levels.extend(cut);
+        } else {
+            // (a level another build kept meanwhile that covers this window stays: it's the wider one)
+            for (j, level) in cut {
+                let covered = match self.get(j) {
+                    Some(kept) => self.covers(map, here, &kept, center, windows[&j])?,
+                    None => false,
+                };
+                if !covered {
+                    self.lock().levels.insert(j, level);
+                }
+            }
+        }
         drop(cutting);
         Ok(Taken { level: Kept::clone(&found), source: found })
     }
