@@ -53,6 +53,9 @@ var pops_at_loops := 0
 var pop_most := 0.0
 var world_changed_before := false
 var floors := []
+## How much pattern each frame had after the start (see _process): a flight whose floor goes flat or black for
+## frames has frames with next to none
+var details: Array[float] = []
 ## The most the still view changed in a frame of the first START s (the map's first levels landing: the detector's own
 ## check, well over STILL on any map) and after, and the frames it was read on
 var still_start := 0.0
@@ -182,6 +185,15 @@ func _process(delta: float) -> void:
 		main.camera.dive = 0.3
 	if Time.get_ticks_msec() - started > span * 1000.0:
 		print("XR LOOPS DONE: %d events, %d picture jumps: %d lone (a piece popping in?), %d spread over frames (the view's own change)" % [events, jumps_lone + jumps_spread, jumps_lone, jumps_spread])
+		if not details.is_empty():
+			# The frames with little pattern: under a half and under a fifth of the flight's median (a floor all one
+			# color or black for a frame: its levels at the view's scale not there)
+			var sorted := details.duplicate()
+			sorted.sort()
+			var median: float = sorted[sorted.size() / 2]
+			var thin := details.filter(func(x): return x < 0.5 * median).size()
+			var flat := details.filter(func(x): return x < 0.2 * median).size()
+			print("XR LOOPS FLAT: %d of %d frames with under half the median pattern, %d with under a fifth (the median %.4f, the least %.4f)" % [thin, details.size(), flat, median, sorted[0]])
 		if held != null:
 			print("XR LOOPS STILL: %d pops in %d frames (the map changing over %.3f of the picture in a frame, the view's motion taken out), %d of them at a loop or recenter; the most in a frame %.4f (%.4f in the first %d s, the map's first levels landing)" % [pops, still_frames, STILL, pops_at_loops, still_most, still_start, int(START)])
 		set_process(false)
@@ -201,13 +213,19 @@ func _process(delta: float) -> void:
 	var light := 0.0
 	var old := before.get_data() if before != null else PackedByteArray()
 	var previous := before
+	# (and how much pattern the frame has: how far each sample is from the one before it along its row, on average)
+	var detail := 0.0
 	for i in range(0, data.size(), 12):
 		light += data[i + 1]
+		if i >= 12:
+			detail += absi(data[i] - data[i - 12]) + absi(data[i + 1] - data[i - 11]) + absi(data[i + 2] - data[i - 10])
 		if not old.is_empty():
 			change += absi(data[i] - old[i]) + absi(data[i + 1] - old[i + 1]) + absi(data[i + 2] - old[i + 2])
 	var samples := data.size() / 12.0
 	change /= samples * 3.0 * 255.0
 	light /= samples * 255.0
+	if Time.get_ticks_msec() - started > START * 1000.0:
+		details.append(detail / (samples * 3.0 * 255.0))
 	# The still view's picture (this frame from the last frame's camera) against the last frame's own
 	var still := -1.0
 	var still_image: Image = null

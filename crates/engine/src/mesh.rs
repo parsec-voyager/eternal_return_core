@@ -335,7 +335,7 @@ impl Mesh {
         }
     }
 
-    fn corner_point(k: usize, c: usize, m: &IBig) -> (IBig, IBig) {
+    pub(crate) fn corner_point(k: usize, c: usize, m: &IBig) -> (IBig, IBig) {
         let zero = IBig::ZERO;
         match (k, c) {
             (_, 0) => (zero.clone(), zero),

@@ -16,6 +16,7 @@ mod low_pass;
 mod mandelbrot;
 mod map;
 mod mesh_data;
+mod patches;
 mod rays;
 mod planet;
 mod scene;
@@ -100,6 +101,16 @@ const PUSH_SHARE: f64 = 0.1;
 /// with the old pushes (tests/surface_under_design.gd, 7 December 2026). What's sunk under the floor shows through
 /// it by this much (it was 0.006 a level: 0.06 ten levels down).
 const PLAIN_BEHIND: f64 = 0.02;
+/// ... and by as much as its floats may be off, over the drone's height: its corners are floats out to its reach
+/// (SURFACE_REACH clip ends), a polygon of it that holds the view has its depth under the drone from corners that
+/// far, and the renderer's own sums are floats of that size too, so it's drawn off its place by some two floats'
+/// steps there. In the world it was built in that's a hundredth of the drone's height and PLAIN_BEHIND covers it.
+/// In a dive faster than its builds (a smooth map's take longer than a level at the user's 16 levels a second) the
+/// one drawn is some levels old, its units that many times k bigger: eight levels back it stood several heights
+/// off, in front of every level, and the floor was its one color for a frame or a few (the knot and the monkey,
+/// 14 levels a second, 11 December 2026: 12 and 34 of some 690 frames; the flat plane's is built in no time).
+/// Pushed by that share it's behind them however old it is.
+const PLAIN_FLOATS: f64 = 2.0 * f32::EPSILON as f64;
 /// A step of flight stops this share of the surface's distance from where it was built about short of it as it's
 /// drawn (MapAround's crossing()): twice the share its cells may be off the chart's own surface by (the engine's FLAT)
 /// and a half more
@@ -148,6 +159,61 @@ void fragment() {
     FOG = fog.fog;
 }
 ";
+
+/// A level is drawn as a patch where the surface strays from the patch's plane by no more than this share of what a
+/// bar may stray (the map's bar_flatness of the drone's height)
+const PATCH_FLAT: f64 = 0.25;
+/// A level drawn as a patch is built as well once it has fewer cells than this to spare
+const PATCH_ROOM: f64 = 4.0;
+/// A level is a patch of whole cells if its patch is at least this many cells out, and its bars cut to a box round
+/// the foot if its cells are bigger: a patch's corners are a float's digits from its lattice point, up to a cell's
+/// half diagonal from the drone, so under a sight from it at most (a level a million sights across is drawn too).
+/// The levels cut are the ones of a few cells in sight, a few hundred polygons each: they're cut again every few
+/// levels of a dive, or seconds of flight (Patches::near()), and with the levels of up to eight cells out among
+/// them that was 4,000 polygons and over a millisecond a cut, most ticks.
+const PATCH_LEAST: f64 = 2.5;
+/// A patch's bars are in parts no more than this many of the drone's heights across (halved till they are:
+/// ground::split()), so each part under the drone has its corners near (see ground::near())
+const PATCH_PIECE: f64 = 1024.0;
+/// The faces across the sides of the drone's that are within this many sights of the foot are drawn with it
+/// (ground::grounds()): as far as the coarsest patch and its cells to spare reach (PATCH_ROOM), and a cut level's
+/// box twice over
+const GROUND_REACH: f64 = 4.5;
+
+/// Whether levels are drawn as patches where they can be: not with --built-floor among the run's arguments (a
+/// test's, for a flight flown both ways)
+fn patches_on() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !*OFF.get_or_init(|| user_args().iter().any(|a| a == "--built-floor"))
+}
+
+/// A level drawn as a patch this tick, on one of the faces near the drone: its lattice there, the patch (its
+/// radius in cells, its bars' split, the face's sides) and the face's sides from its point where it's cut at them
+struct PatchLevel {
+    d: i64,
+    lattice: eternal_return_engine::ground::Lattice,
+    radius: i64,
+    shown: f64,
+    split: u32,
+    sides: usize,
+    clip: Option<[f64; 4]>,
+}
+
+/// Whether a level is drawn with no build this tick, or under a bar that holds the view (the stats line's count of
+/// the rest)
+fn self_drawn(patches: &[PatchLevel], near: &[(i64, usize)], unbuilt: &std::collections::BTreeSet<i64>, d: i64) -> bool {
+    patches.iter().any(|level| level.d == d) || near.iter().any(|level| level.0 == d) || unbuilt.contains(&d)
+}
+
+/// Whether any of a face is within `reach` cells of a point: its sides from there (the engine's Lattice::sides,
+/// or foot_sides). A triangle's long side is counted along both of the lattice's ways at once, so twice as far.
+fn face_within(sides: &[f64; 4], triangle: bool, reach: f64) -> bool {
+    (0..4).all(|s| sides[s] > -reach * if triangle && s == 1 { 2.0 } else { 1.0 })
+}
+
+fn norm3(a: V3) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
 
 /// How far ahead along the drone's flight the chart is asked for the point below (s)
 const WARM_AHEAD: [f64; 4] = [0.1, 0.25, 0.5, 1.0];
@@ -315,6 +381,9 @@ pub struct ErSurfaceMap {
     ready: BTreeMap<i64, (Option<Gd<ArrayMesh>>, usize, BuiltFrom)>,
     /// What each level written was built from (levels_drawn())
     built_from: BTreeMap<i64, BuiltFrom>,
+    /// The levels drawn with no builds (patches.rs), and which they were last tick
+    patches: patches::Patches,
+    patched: std::collections::BTreeSet<i64>,
     /// Finished builds in the order they finished, their meshes being uploaded, till they're handed to the floor
     uploads: std::collections::VecDeque<Pending>,
     nodes: BTreeMap<i64, Gd<MeshInstance3D>>,
@@ -350,7 +419,7 @@ pub struct ErSurfaceMap {
     spent: f64,
     /// The tick's parts' time (s): the point below, the floor's decisions, its finish, the surface, the world, the
     /// writes, the frames
-    parts: [f64; 7],
+    parts: [f64; 8],
     ticks: u64,
     /// The last tick's cost, part by part (tick_cost()): a dive's worst frames are single ticks, which the means hide
     cost: TickCost,
@@ -395,6 +464,8 @@ impl INode3D for ErSurfaceMap {
             height: 1.0,
             ready: BTreeMap::new(),
             built_from: BTreeMap::new(),
+            patches: Default::default(),
+            patched: Default::default(),
             uploads: Default::default(),
             nodes: BTreeMap::new(),
             surface: None,
@@ -415,7 +486,7 @@ impl INode3D for ErSurfaceMap {
             wanted_note: String::new(),
             stopped: "",
             spent: 0.0,
-            parts: [0.0; 7],
+            parts: [0.0; 8],
             ticks: 0,
             cost: TickCost::default(),
             fly_spent: 0.0,
@@ -445,6 +516,7 @@ impl INode3D for ErSurfaceMap {
         let mut shader = Shader::new_gd();
         shader.set_code(&material_code(&looked(SHADER)));
         self.shader = Some(shader);
+        self.patches = patches::Patches::new(material_code(&looked(patches::SHADER)));
         self.drone = Drone::new(self.live.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
         self.drone.set_host_clip_start(self.host_clip_start);
         self.surface = Some(self.surface_node(&map));
@@ -616,6 +688,10 @@ impl ErSurfaceMap {
                 .and_then(|m| m.try_cast::<ShaderMaterial>().ok())
                 .map_or(f64::NAN, |m| m.get_shader_parameter("push").try_to::<f64>().unwrap_or(f64::NAN));
             flat.extend([*d as f64, push, (node.get_scale().x as f64).ln() - *d as f64 * ln_k]);
+        }
+        // (and the levels drawn with no builds, patches.rs)
+        for (d, push, size) in self.patches.pushes() {
+            flat.extend([d as f64, push, size.ln() - d as f64 * ln_k]);
         }
         PackedFloat64Array::from(flat.as_slice())
     }
@@ -945,7 +1021,7 @@ impl ErSurfaceMap {
         let c = &self.cost;
         let mut out = VarDictionary::new();
         out.set("total", 1000.0 * c.total);
-        for (name, value) in ["below", "decide", "finish", "surface", "world", "writes", "frames"].iter().zip(c.parts) {
+        for (name, value) in ["below", "decide", "finish", "surface", "world", "writes", "frames", "ground"].iter().zip(c.parts) {
             out.set(*name, 1000.0 * value);
         }
         out.set("written", c.written as i64);
@@ -995,7 +1071,7 @@ impl ErSurfaceMap {
         let faint = if faint.is_empty() { String::new() } else { format!(" faint {}", faint.join(" ")) };
         let wanted_note = &self.wanted_note;
         GString::from(format!(
-            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}, {wanted_note}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}){frames}",
+            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}, {wanted_note}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}, ground {:.2}){frames}",
             self.levels,
             self.loops,
             self.recenters,
@@ -1012,7 +1088,8 @@ impl ErSurfaceMap {
             1000.0 * self.parts[2] / self.ticks.max(1) as f64,
             1000.0 * self.parts[3] / self.ticks.max(1) as f64,
             1000.0 * self.parts[4] / self.ticks.max(1) as f64,
-            1000.0 * self.parts[5] / self.ticks.max(1) as f64
+            1000.0 * self.parts[5] / self.ticks.max(1) as f64,
+            1000.0 * self.parts[7] / self.ticks.max(1) as f64
         ).as_str())
     }
 
@@ -1132,7 +1209,7 @@ impl Pending {
 #[derive(Clone, Copy, Default)]
 struct TickCost {
     total: f64,
-    parts: [f64; 7],
+    parts: [f64; 8],
     /// Levels written and their triangles, and the time they took (their nodes set); the corners uploaded and the
     /// time that took
     written: usize,
@@ -1423,6 +1500,104 @@ impl ErSurfaceMap {
             }
         };
         self.part(1, part);
+        // The levels drawn with no builds this tick (patches.rs): a cells map's, each where what's drawn of it stays
+        // inside the drone's face and on the surface (the engine's ground.rs). A level whose cells are small next to
+        // the sight is a patch of cells round its lattice point under the drone, as far as its build would reach;
+        // one whose cells are bigger is its bars near the drone cut to a box round the foot, and the levels coarser
+        // than one whose bar holds that box aren't drawn at all. A level with little room to spare (to a side of its
+        // face, or of its bend) is built as well, so the build is there by the time it can't be drawn this way.
+        let mut patch_levels: Vec<PatchLevel> = Vec::new();
+        let mut near_levels: Vec<(i64, usize)> = Vec::new();
+        let mut left_why = String::new();
+        let mut unbuilt = std::collections::BTreeSet::new();
+        let mut faces_near = 1;
+        let part = std::time::Instant::now();
+        if map.rule_floor.is_none() && !map.outlined.is_empty() && patches_on() {
+            let sight = s.window * self.drone.features.clip_end;
+            match map.asked(|| eternal_return_engine::ground::grounds(&map.mesh, &chart, &world, self.levels, map.k, &found, GROUND_REACH * sight)) {
+                Ok(grounds) => {
+                    faces_near = grounds.len();
+                    let full = (s.radius * self.detail).ceil().max(2.0);
+                    // (how far the surface may stray from a level's plane so far out: a share of that distance)
+                    let allowed = |reach: f64| PATCH_FLAT * map.constants.measures[0] * reach.max(self.height);
+                    let mut covered = false;
+                    let today = patches::Today {
+                        world: &world,
+                        levels: self.levels,
+                        place: &|other, levels| map.asked(|| world.place_of(&chart, other, map.k, self.levels, levels)).ok(),
+                    };
+                    let mut patches = std::mem::take(&mut self.patches);
+                    // (finest first: decided.wanted's order)
+                    for &(d, shown, _coarse) in &decided.wanted {
+                        if covered {
+                            // (under a bar that holds the view: neither drawn nor built)
+                            unbuilt.insert(d);
+                            continue;
+                        }
+                        // The level on each face near the drone (the drone's own first)
+                        let lattices: Vec<eternal_return_engine::ground::Lattice> = grounds.iter().map(|ground| ground.level(d)).collect();
+                        if !lattices.iter().all(|l| [l.origin, l.eu, l.ev].iter().flatten().all(|x| x.is_finite())) {
+                            continue;
+                        }
+                        let cell = norm3(lattices[0].eu).max(norm3(lattices[0].ev)).max(1e-300);
+                        // (as far as the sight from the foot, which is up to a cell's half diagonal from the point)
+                        let cells = sight / cell + 0.75;
+                        if cells >= PATCH_LEAST || cells >= full {
+                            let radius = cells.ceil().min(full);
+                            // (a patch's cells reach two past its radius: the faces any of it is on)
+                            let on: Vec<usize> = (0..grounds.len()).filter(|&g| face_within(&lattices[g].sides, grounds[g].sides == 3, radius + 2.0)).collect();
+                            let fits = |spare: f64| {
+                                on.iter().all(|&g| lattices[g].room >= radius + spare && lattices[g].bend * (radius + spare).powi(2) <= allowed((radius + spare) * cell))
+                            };
+                            if fits(1.0) {
+                                let split = (cell / (PATCH_PIECE * self.height)).log2().ceil().clamp(0.0, 8.0) as u32;
+                                for &g in &on {
+                                    let lattice = lattices[g];
+                                    let clip = lattice.sides.iter().any(|&side| side < radius + 2.0).then_some(lattice.sides);
+                                    patch_levels.push(PatchLevel { d, lattice, radius: radius as i64, shown, split, sides: grounds[g].sides, clip });
+                                }
+                                if fits(PATCH_ROOM) {
+                                    unbuilt.insert(d);
+                                }
+                            } else if left_why.is_empty() {
+                                let worst = on.iter().map(|&g| lattices[g]).min_by(|a, b| a.room.total_cmp(&b.room)).unwrap_or(lattices[0]);
+                                left_why = format!(" ({d}: {:.3} cells to a side for {radius}, bent {:.2e} of {:.2e})", worst.room, worst.bend * (radius + 1.0).powi(2), allowed((radius + 1.0) * cell));
+                            }
+                        } else {
+                            // (the box the sight and a quarter each way: it's cut again once the drone has flown that
+                            // quarter, or sooner for its depth, Patches::near())
+                            let half = patches::NEAR_REACH * sight / cell;
+                            let on: Vec<usize> = (0..grounds.len()).filter(|&g| face_within(&lattices[g].foot_sides, grounds[g].sides == 3, half)).collect();
+                            let fits = |spare: f64| {
+                                on.iter().all(|&g| lattices[g].foot_room >= spare * half && lattices[g].bend * (spare * half).powi(2) <= allowed(spare * half * cell))
+                            };
+                            if fits(1.0) {
+                                // (held by a bar on every face it's on: nothing coarser is seen)
+                                let (mut held, mut drawn) = (true, false);
+                                for &g in &on {
+                                    let ground = &grounds[g];
+                                    if let Some(cover) = patches.near(&map, &today, d, ground.face, ground.sides, &lattices[g], ground.place, half, sight, self.height) {
+                                        near_levels.push((d, ground.face));
+                                        held &= cover;
+                                        drawn = true;
+                                    }
+                                }
+                                covered = drawn && held;
+                                if fits(2.0) {
+                                    unbuilt.insert(d);
+                                }
+                            } else if left_why.is_empty() {
+                                let worst = on.iter().map(|&g| lattices[g]).min_by(|a, b| a.foot_room.total_cmp(&b.foot_room)).unwrap_or(lattices[0]);
+                                left_why = format!(" ({d}: {:.3} cells to a side for {half:.3}, bent {:.2e} of {:.2e})", worst.foot_room, worst.bend * half.powi(2), allowed(half * cell));
+                            }
+                        }
+                    }
+                    self.patches = patches;
+                }
+                Err(error) => godot_warn!("ErSurfaceMap: the ground: {error:?}"),
+            }
+        }
+        self.part(7, part);
         let acting = std::time::Instant::now();
         for action in &decided.actions {
             match action {
@@ -1437,6 +1612,10 @@ impl ErSurfaceMap {
                 }
                 Action::Recolor { d, shown } => self.set_shown(*d, *shown),
                 Action::Ask { d, priority, urgent, coarse, center, reach, .. } => {
+                    // (a level drawn as a patch, with room to spare, is not built)
+                    if unbuilt.contains(d) {
+                        continue;
+                    }
                     let (Some(ask), Some(workers)) = (self.floor.floor.build_ask(action), self.workers.as_ref()) else {
                         continue;
                     };
@@ -1498,7 +1677,24 @@ impl ErSurfaceMap {
                 let first = ds.next();
                 first.map(|a| ds.fold((a, a), |(lo, hi), d| (lo.min(d), hi.max(d)))).map_or(String::from("-"), |(lo, hi)| format!("{lo}..{hi}"))
             };
-            self.wanted_note = format!("wants fine {} coarse {}{}", range(false), range(true), if decided.covered { " covered" } else { "" });
+            // (and how it's drawn: the levels with no builds, as patches or cut near the drone, and those left to the
+            // builds, why the first of them is: too near a side of its face, or the surface too bent across it)
+            let left = decided.wanted.iter().filter(|w| !self_drawn(&patch_levels, &near_levels, &unbuilt, w.0)).count();
+            self.wanted_note = format!(
+                "wants fine {} coarse {}{}, {} as patches {} cut near on {} faces ({} triangles; {} cuts so far, {:.2} ms and {:.0} polygons each) {} built{}",
+                range(false),
+                range(true),
+                if decided.covered { " covered" } else { "" },
+                patch_levels.iter().map(|level| level.d).collect::<std::collections::BTreeSet<_>>().len(),
+                near_levels.iter().map(|level| level.0).collect::<std::collections::BTreeSet<_>>().len(),
+                faces_near,
+                self.patches.triangles,
+                self.patches.cut.0,
+                1000.0 * self.patches.cut.1 / self.patches.cut.0.max(1) as f64,
+                self.patches.cut.2 as f64 / self.patches.cut.0.max(1) as f64,
+                left,
+                left_why
+            );
         }
         let part = std::time::Instant::now();
         let done = match map.asked(|| match sub.as_ref() {
@@ -1537,20 +1733,72 @@ impl ErSurfaceMap {
         // bars then covered its design: the user's "strapwork pattern missing or flickering on the floor". Flown
         // both ways with the frames hidden, 3 heights a second: 106 pops, the most 8.9% of the picture, 12 of them
         // at a loop, by the scale; 52, 2.6% and 1 by the number, those left a level landing.)
+        //
+        // The levels drawn as patches take their places in the one order, and their builds, if they have any, aren't
+        // drawn.
         let step = self.push_share * map.push_step;
+        self.patched = patch_levels.iter().map(|level| level.d).chain(near_levels.iter().map(|level| level.0)).chain(unbuilt.iter().copied()).collect();
+        let mut order: Vec<i64> =
+            done.pushed.iter().copied().filter(|d| !self.patched.contains(d)).chain(patch_levels.iter().map(|level| level.d)).chain(near_levels.iter().map(|level| level.0)).collect();
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        order.dedup();
         let mut push = BTreeMap::new();
-        for (rank, d) in done.pushed.iter().enumerate() {
+        for (rank, d) in order.iter().enumerate() {
             push.insert(*d, rank as f64 * step);
         }
-        let deepest = (done.pushed.len() as f64 * step).max(PLAIN_BEHIND);
-        let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
+        let deepest = (order.len() as f64 * step).max(PLAIN_BEHIND);
+        let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).filter(|d| !self.patched.contains(d)).collect();
         for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {
                 node.set_visible(false);
             }
         }
-        self.placed = done.places.len();
+        self.placed = shown.len() + patch_levels.len() + near_levels.len();
+        {
+            // Each patch from its own units (a cell a unit) to the map's, about the camera: its lattice point, a
+            // cell's two sides, and the face's normal there
+            let placed: Vec<patches::Placed> = patch_levels
+                .iter()
+                .map(|level| {
+                    let column = |a: V3| Vector3::new(a[0] as f32, a[1] as f32, a[2] as f32);
+                    let (eu, ev) = (column(level.lattice.eu), column(level.lattice.ev));
+                    let normal = eu.cross(ev).normalized() * eu.length();
+                    let at = column([0, 1, 2].map(|a| level.lattice.origin[a] - camera[a]));
+                    let transform = Transform3D::new(Basis::from_cols(eu, ev, normal), at);
+                    patches::Placed {
+                        d: level.d,
+                        sides: level.sides,
+                        radius: level.radius,
+                        split: level.split,
+                        clip: level.clip,
+                        transform,
+                        push: push.get(&level.d).copied().unwrap_or(0.0),
+                        shown: level.shown,
+                    }
+                })
+                .collect();
+            let near: Vec<patches::PlacedNear> =
+                near_levels.iter().map(|&(d, face)| patches::PlacedNear { d, face, push: push.get(&d).copied().unwrap_or(0.0) }).collect();
+            let part = std::time::Instant::now();
+            let mut patches = std::mem::take(&mut self.patches);
+            patches.place(&mut self.base_mut(), &map, &placed);
+            // (a level's node is made when it's first cut, with the built levels' material)
+            let (shader, floor) = (self.shader.clone().expect("made at ready"), map.colors.floor);
+            let material = || {
+                let mut material = ShaderMaterial::new_gd();
+                material.set_shader(&shader);
+                material.set_shader_parameter("shown", &1.0f64.to_variant());
+                material.set_shader_parameter("floor_color", &Color::from_rgba(floor[0], floor[1], floor[2], floor[3]).to_variant());
+                material
+            };
+            patches.place_near(&mut self.base_mut(), camera, &near, &material);
+            self.patches = patches;
+            self.part(7, part);
+        }
         for (d, center, scale) in &done.places {
+            if self.patched.contains(d) {
+                continue;
+            }
             if let Some(node) = self.nodes.get_mut(d) {
                 let at = [center[0] - camera[0], center[1] - camera[1], center[2] - camera[2]];
                 let (at, scale) = (Vector3::new(at[0] as f32, at[1] as f32, at[2] as f32), *scale as f32);
@@ -1659,7 +1907,9 @@ impl ErSurfaceMap {
             surface.set_scale(Vector3::splat(scale));
             if let Some(material) = surface.get_material_override() {
                 let mut material = material.cast::<ShaderMaterial>();
-                material.set_shader_parameter("push", &deepest.to_variant());
+                // (behind every level, and by as much as its floats may be off: see PLAIN_FLOATS)
+                let floats = self.surface_base.as_ref().map_or(0.0, |shown| PLAIN_FLOATS * shown.reach / self.height);
+                material.set_shader_parameter("push", &deepest.max(floats).to_variant());
                 material.set_shader_parameter(
                     "floor_color",
                     &Color::from_rgba(tint[0], tint[1], tint[2], tint[3]).to_variant(),

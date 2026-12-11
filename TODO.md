@@ -4,27 +4,46 @@ One list for the add-on (`eternal_tide_blender`) and the engine and Godot host (
 the top is worked on first. Nothing is parked, only lower down. The order follows what would be noticed most when
 flying, and changes as interests do. Kept current as items move.
 
-Last updated: 2026-12-10.
+Last updated: 2026-12-11.
 
 Marks: `[~]` under way, `[ ]` not started. A finished item is deleted (the user's rule, 6 December 2026: git's
 history has what was done).
 
 ## 1. Land what's in flight
 
-- [ ] The floor in the user's fastest dives. Their knot flight of 10 December has dives of 16 levels a second (the
-  scale's speed 4.8 decades a second) while the drone goes 40 of its own heights a second over the floor (the
-  flight's log, 18 to 22 s in). Followed again on the Mac, only the floor drawn (`xr_loops.gd --only=floor` on a
-  replay): 120 changes of over 1% of the picture in 110 s, 27 over 3%, the most 13%: the floor black, or all one
-  color, for a frame or a few. A level's window is 12 of its tiles round where its build expects the drone, a
-  third of a height across for the finest and a few heights for the next five; a build lands 0.2 to 0.3 s after
-  it's asked, 8 to 12 heights of flight on, so the fine levels are never where the drone is and what's drawn is the
-  coarse levels' bars, each wider than the view: flat color, changing as they pass. The live autopilot at 8 and 14
-  heights a second shows the same (184 to 281 changes in 14 s, a quarter of them over 20%), with every level the
-  floor wants drawn and none behind by its own count. No setting helps (no outlines, no rebuilds of any kind, no
-  write budget: the same). What would: the fine levels of a cells map drawn without builds, deep in a face where
-  the lattice is the same at every level: one tile's mesh instanced over the lattice, or the pattern drawn by the
-  surface's own shader from the motif (every level at once, outlines and all, no triangles but the surface's). A
-  design of its own; the user's to weigh against A1.
+- [~] The floor in the user's fastest dives: a cells map's levels drawn with no builds (11 December, the Godot host:
+  `crates/engine/src/ground.rs`, `crates/godot/src/patches.rs`). Their knot flight of 10 December has dives of 16
+  levels a second while the drone goes 40 of its own heights a second over the floor; a level's build lands 0.2 to
+  0.3 s after it's asked, 8 to 12 heights on, so no fine level was ever where the drone was (the floor black or one
+  color for a frame or a few). Now each level is placed every frame by its lattice under the drone: the fine and
+  middle ones one shared mesh of the cells' motif (a patch), the coarse ones their bars cut to a box round the foot,
+  and the plain surface under them pushed back by its floats' error when it's levels old. Near a side of the drone's
+  face the faces across it (round a corner, all of them) are drawn the same way, each cut at its own sides, so a
+  dive down a mesh's edge needs no builds either (`torus_strapwork` starts its drone over one). Flown 14 s with only
+  the floor drawn, frames with under a fifth of the usual pattern, built and now: the knot at 16 levels a second 12
+  and 0, the triangles' plane 124 of 287 and 0 (31 and 42 to 54 frames a second), the smooth monkey 74 and 0; the
+  strapwork torus from its start 20 of 515 and 0; the user's own flight followed again, its fastest second 0.016 of
+  pattern and 0.079. Fewer triangles a frame than the builds (the plane 2.0 and 3.0 million with every pass
+  counted). `--built-floor` flies the old way.
+  Left:
+  - The headset: not measured yet (fill and draw calls: some 40 patches and cut levels where the builds were as
+    many nodes, twice that over an edge; the patches cut at a face's sides throw fragments away, which a
+    headset's GPU may not like).
+  - Where it's still built: a level whose cells are too big for its face's bend (the top dozen levels of a torus
+    of flat trapezoids, any smooth map's first few), and where two corners or opposite sides of a face are in
+    reach at once (the top of every map).
+  - A backdrop that changed color in one frame, once: `plane_2x2_triangles`, the battery's 30 s floor dive (3
+    heights a second), 6.7 s in: the part of the view behind the bars went from one level's color to the next's
+    (16% of the picture; `/tmp/er_mac_battery3` that day, gone with the folder). Not seen in two more runs. The plain
+    surface's tint is the engine's (the core it takes to hold the view), what's drawn over it the host's cuts: the
+    two may differ for a frame as the holding level changes.
+  - What's left in a slow dive on the Mac, 30 s with only the floor drawn: 0 to 5 changes of over 1% of the
+    picture a map, the most 4 to 6% (the built floor's are as many there). Some are a cut level's outlined cells
+    moving to where the drone is at a re-cut, all at once where a patch's move a cell at a time.
+  - The substitution maps (Penrose, Darb) have no lattice to place a patch by: their floors are built as before.
+  - The coarse levels are cut again every few levels of a dive (0.2 to 0.4 ms each, one a tick): 0.3 to 0.7 ms of
+    a tick in all.
+  - Blender's floor is built as before (its frame rate is parked; the user flies in Godot).
 - [ ] The Penrose plane's changes in a fast dive (`plane_penrose_frames`, `--autopilot=50 --dive=3 --only=floor`,
   20 s: 3 of over 1% of the picture, the most 9%): not looked at. The cells maps have none since 11 December (the
   smooth knot and monkey, the strapwork torus and plane, `ico_triangles`: 0 each), two things mended that day:
@@ -41,14 +60,6 @@ history has what was done).
     number), and under the budget a level's fade step used up the tick: on the triangles' strapwork 28 finished
     builds stood waiting, coarse levels seconds late over the tint (5 to 12 changes, the most 13%), and the
     strapwork plane's at its loops were the same (6 to 15). The host has no budget now.
-- [ ] Outlines by the bars' shader, no faces of their own: asked for by the user on 11 December to end the
-  outlines' late landing, which turned out to be the paints above. What it would still give: no builds that follow
-  the camera (a level's near cells are cut again each time it has moved half the outlines' reach) and fewer
-  triangles near the drone. What it takes: a cells map's motif is exported from Blender as polygons, cores and
-  strips, with nothing that says where a bar's middle runs; the exporter and `motif.rs` would say each corner's
-  place across its bar, `bars::level_bars()` carry it to every corner (two places emit them, the cut ones from
-  their level units), the mesh a number more a corner, and bars that cross need an order. Days. The user's to say
-  whether it's still wanted.
 - [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in: 2 of 18 runs on 10 December
   morning, none in the 12 since that evening's fixes (the longest frame after the start 19 to 33 ms; each run's
   flight log kept by second). Most likely the frames' lead, a walk of 100 to 460 ms in the tick on a far start,
