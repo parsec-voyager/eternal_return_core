@@ -37,9 +37,15 @@ history has what was done).
   knot's mean 55 to 67 frames a second (its least 37 to 48), the smooth monkey's 45 to 63 (22 to 36), the smooth Darb
   torus's 67 to 70 (56 to 67, no second under 65). Left at that heavy moment, of 12.1 ms: the floor 2.6, the frames
   3.2, the fog in the materials 1.3; foveation changes little now; the 3D scale costs (an upscale pass).
-  Next: the fog worked out a vertex not a pixel where a piece is small on screen, the floor's levels' overdraw (the
-  draw order: Godot's opaque order is by material and 16 depth buckets, not front to back; a material's render
-  priority orders them), then section 3's plan.
+  What's left is the triangles (11 December, the dive-and-climb test's log, which now says each second's most
+  triangles and draw calls): the headset's low seconds on the knot and the monkey, 36 to 56 frames a second, are
+  those with 2.5 to 2.8 million triangles in view, and its later rounds, which held 72, look at less (0.1 to 1.8
+  million: the test drifts off the body; "the first pass" was not the cause). Of the monkey's 2.45 million under
+  the headset's settings (`tests/draw_counts.gd`): the floor and the plain surface 0.96, the two levels of frames
+  kept whole 0.63, the other frames 1.03 (0.43 more without Plainer Far Arches). The view's culling by finer
+  chunks saves 3 to 5% (5 x 5 and 7 x 7 for 3 x 3, at two and three times the draw calls): not worth it. So
+  section 3's plan, its order by this: the far pieces as boxes and the whole levels' share first, the floor's far
+  levels, what's behind the body; the culling's chunks as they are.
 - [ ] The frames behind a fast dive in the headset (the user's flights of 10 December, from their logs: two to nine
   levels a second down a smooth map): a level's build takes 1 to 4 s of the headset's CPU (the longest 3.9 s on the
   smooth Darb torus), four under way at once, so the frames round the drone are those of some levels back. The hitches
@@ -59,8 +65,7 @@ history has what was done).
   (`Levels::tiles_apart()`: it had stood idle a third of its time): flown six times in turn on the Mac, the frames'
   finest level behind 14 to 19 of 75 s waiting and 7 to 8 cutting their own, the floor no further behind. A second
   builder thread changed nothing (`--builders=2`). Left: the chart's own work in a build (`Smooth::point()`,
-  `evaluate()`: most of the rest), and the first pass through new levels on the knot and the monkey (22,000 pieces:
-  the headset's lowest seconds, 36 to 48 frames a second, are all there; second and third passes hold 72).
+  `evaluate()`: most of the rest).
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.

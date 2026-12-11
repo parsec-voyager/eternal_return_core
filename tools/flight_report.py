@@ -80,7 +80,8 @@ def where(r):
     tick = ", ".join(f"{k} {v}" for k, v in sorted(cost.get("tick", {}).items(), key=lambda kv: -kv[1]) if k != "total")
     return (f"  | its longest frame: the app's work {cost.get('process_ms', 0):.0f} ms"
             f"{' (the map' + chr(39) + 's tick ' + str(cost['tick'].get('total', '?')) + ': ' + tick + ')' if cost.get('tick') else ''}"
-            f", drawing {cost.get('render_ms', 0):.0f} ms, the GPU {cost.get('gpu_ms', 0):.0f} ms")
+            f", drawing {cost.get('render_ms', 0):.0f} ms, the GPU {cost.get('gpu_ms', 0):.0f} ms"
+            f"{' (' + format(cost['prims'] / 1e6, '.2f') + ' million triangles in ' + str(int(cost['draws'])) + ' draws)' if cost.get('prims') else ''}")
 
 
 def text(r):

@@ -103,6 +103,8 @@ var flight_worst := 0.0
 var flight_header := ""
 var flight_worst_cost := {}
 var flight_wanted := false
+var flight_prims := 0
+var flight_draws := 0
 
 
 func _ready() -> void:
@@ -473,12 +475,18 @@ func log_flight(delta: float) -> void:
 	# The second's longest frame, with where its time went: the map's own tick by its parts (a surface map's
 	# tick_cost(): the tick that ran in the frame just drawn), all the frame's work before drawing (Godot's process
 	# time), and the drawing (the renderer's CPU time and the GPU's, measured for the log)
+	# (the most triangles and draw calls of the second's frames)
+	flight_prims = maxi(flight_prims, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+	flight_draws = maxi(flight_draws, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 	if delta > flight_worst:
 		flight_worst = delta
 		var view := get_viewport().get_viewport_rid()
 		flight_worst_cost = {"process_ms": 1000.0 * Performance.get_monitor(Performance.TIME_PROCESS),
 			"render_ms": RenderingServer.viewport_get_measured_render_time_cpu(view) + RenderingServer.get_frame_setup_time_cpu(),
-			"gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(view)}
+			"gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(view),
+			# (what that frame drew: the same pieces cost the headset's GPU twice as long on a dive's first pass)
+			"prims": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
+			"draws": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)}
 		if map.has_method("tick_cost"):
 			var cost: Dictionary = map.tick_cost()
 			var parts := {}
@@ -495,6 +503,7 @@ func log_flight(delta: float) -> void:
 			"fps": flight_frames / (flight_flown - flight_second), "worst_ms": 1000.0 * flight_worst,
 			# (the headset's display's rate this second: it has gone from 72 to 90 Hz by itself on a table)
 			"hz": xr.refresh if xr != null else DisplayServer.screen_get_refresh_rate(),
+			"prims_most": flight_prims, "draws_most": flight_draws,
 			"worst": flight_worst_cost,
 			"stats": String(map.stats()) if map.has_method("stats") else ""}) + "\n")
 		flight_log.flush()
@@ -502,6 +511,8 @@ func log_flight(delta: float) -> void:
 		flight_frames = 0
 		flight_worst = 0.0
 		flight_worst_cost = {}
+		flight_prims = 0
+		flight_draws = 0
 
 
 ## The fog shown or hidden (the map's, if it has one, as the panel's Fog has it): on the screen fog.gdshader's, drawn
