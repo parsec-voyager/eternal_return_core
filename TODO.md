@@ -18,16 +18,10 @@ history has what was done).
   giant levels' since 10 December, `pieces::Shape::bend`: the user's "giant frame in the sky", which jumped to the
   floor and back as a loop made its level instanced and giant in turn). In the add-on every beam is straight, so
   nothing jumps there, but a coarse beam stands off a floor that bows.
-- [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in (10 December, the Mac: 2 of 6
-  runs, View Reach off; once with 14 to 24 frames a second for 5 s before it): one renderer call blocking, with the
-  ticks themselves cheap. Possibly the user's 7 to 11 frames a second in a fast dive in the headset. `dive_cost.gd`
-  now counts pipelines compiled while drawing (a stall of its own on Metal) and logs each second's most triangles
-  and draw calls a frame and the video memory: 4 more runs, none stalled (2 of 10 so far), 0 pipelines compiled;
-  the frame rate follows the triangles (1.4 million a frame at the start, 120 a second; 5.6 million at 16 to 19 s,
-  56 to 61), where the stalled runs fell to 14 to 24: most likely the renderer's staging buffer waiting on a GPU
-  already behind. In the headset the same dive's loops test runs (the battery). Next time it stalls, the log says
-  what was drawn; a capture (Metal's, Godot's visual profiler) if that doesn't.
-  (8 more runs on 10 December, View Reach on and off in turn too: none stalled; 2 of 18 in all.)
+- [ ] A 0.3 to 0.4 s stall in `monkey_smooth`'s autopilot dive, some 21 to 25 s in: 2 of 18 runs on 10 December
+  morning, none in the 12 since that evening's fixes (the longest frame after the start 19 to 33 ms; each run's
+  flight log kept by second). Most likely the frames' lead, a walk of 100 to 460 ms in the tick on a far start,
+  which went to the builder's thread that day. Seen again, the flight's log says where the frame's time went.
 - [ ] The frames behind a fast dive in the headset (the user's flights of 10 December, from their logs: two to nine
   levels a second down a smooth map): a level's build takes 1 to 4 s of the headset's CPU (the longest 3.9 s on the
   smooth Darb torus), four under way at once, so the frames round the drone are those of some levels back. The hitches
@@ -38,8 +32,13 @@ history has what was done).
   asking the chart again): in the slowest, `Levels::tiles()`, the level's tiles cut from the finest kept level over
   the window with the levels between (0.9 to 1.7 s of a 0.9 to 2 s build; a cut another build is making is waited
   for, the floor's builds cut the same levels), then `lay()`'s `near::pieces_near()` and `distinct()` (20 to 620 ms,
-  up to 0.2 ms a piece). Next: the levels a dive will want cut ahead of it, off the builds (as the chart is asked
-  ahead since 10 December), and the cut itself profiled.
+  up to 0.2 ms a piece). Since (10 December, late): the host builds a dive's levels before they're wanted, as the
+  add-on does (its early levels, which the host had never had), led by how long a build takes to land, and its
+  builder takes the level the drone will be at first where it took the coarsest: the user's Darb flight followed
+  again on the Mac, the frames' finest level behind the drone 6 to 11 of 72 s where it was 19 to 20
+  (`flight_report.py`'s "the frames ... behind"). Not yet measured in the headset. Left: a third of the builder's
+  time is spent waiting for a cut the floor's builds are making of the same level (`Levels::tiles()`'s wait, sampled),
+  the builder is one thread, and the chart's own work (`Smooth::point()`, `evaluate()`) is most of the rest.
 - [ ] The spectator view tried in Resolume or VDMX (the user's): spectator mode's picture goes out over Syphon
   (`ErSyphon`, only while an app reads): pick Eternal Return as a source, look at its colors and orientation, a
   steady 60, the delay beside the music. Left after it: the Syphon framework signed for a distributed app.

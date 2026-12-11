@@ -546,6 +546,22 @@ pub fn load(data: &Value) -> Result<Option<FramesMap>, String> {
     }))
 }
 
+/// Diving, the levels wanted within this long are built before they are (parts.EARLY_TIME), this many at most
+/// (parts.EARLY_MOST)
+const EARLY_TIME: f64 = 0.4;
+const EARLY_MOST: usize = 2;
+/// The furthest ahead of a dive a level is built early (s), and how many builds' times a build asked now takes to
+/// land (the builder is partway through one when it's asked)
+const EARLY_HORIZON: f64 = 4.0;
+const LANDING_BUILDS: f64 = 1.5;
+
+/// How far ahead of a dive the levels are built early at least (s): the add-on's EARLY_TIME
+fn early_time() -> f64 {
+    // (a test's: --no-early among the run's arguments builds none early, for a flight flown both ways)
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OFF.get_or_init(|| crate::user_args().iter().any(|a| a == "--no-early")) { 0.0 } else { EARLY_TIME }
+}
+
 /// A level's build longer than this (s) is said in the log (the builder's thread: "SLOW BUILD")
 const SLOW_BUILD: f64 = 0.3;
 /// Levels whose cells are measured at a time going finer (parts.LEVEL_BATCH): a level's size is the same to the last
@@ -967,6 +983,13 @@ pub struct Frames {
     pub pieces: usize,
     pub built: usize,
     /// A substitution map's builds that found no corner near the drone (asked again, as the add-on's are)
+    /// The instanced levels wanted this tick with nothing built yet (pieces_text()'s "unbuilt")
+    pub unbuilt: usize,
+    /// How many levels finer the finest wanted level is than the finest with something built (pieces_text()'s
+    /// "behind": 0, the frames are with the drone)
+    pub behind: i64,
+    /// A level's build's time lately (s, the builder's thread's own: smoothed), what a dive's early levels are led by
+    ran_mean: f64,
     pub again: u64,
     /// Built levels hidden for a tick because their place about the camera isn't a number in Godot's floats (one built
     /// so many levels away that today's map can't say where it is), summed over the ticks: drawn()'s "unplaced". None
@@ -1002,7 +1025,7 @@ impl Frames {
     /// The instanced pieces drawn, as the stats say them: with the budget's cut, how far the levels reach and what
     /// they'd draw without it
     pub fn pieces_text(&self) -> String {
-        if self.cut == 0 {
+        let pieces = if self.cut == 0 {
             format!("{} pieces", self.pieces)
         } else {
             format!(
@@ -1012,7 +1035,9 @@ impl Frames {
                 self.unbudgeted,
                 self.cuts
             )
-        }
+        };
+        // (the levels wanted now with nothing built to show yet: the frames behind the drone, a flight's log's count)
+        if self.unbuilt > 0 { format!("{pieces}, {} unbuilt {} behind", self.unbuilt, self.behind) } else { pieces }
     }
 }
 
@@ -1295,6 +1320,9 @@ impl Frames {
             shown: 0,
             pieces: 0,
             built: 0,
+            unbuilt: 0,
+            behind: 0,
+            ran_mean: 0.05,
             again: 0,
             unplaced: 0,
             ticks: 0,
@@ -1475,14 +1503,65 @@ impl Frames {
         let mut instanced = rising.clone();
         instanced.extend(&sinking);
         instanced.extend(wanted.iter().copied().filter(|&l| l >= boundary && map.drawn(l)));
-        // Level objects let go of the levels no longer instanced; each instanced level its object
+        // Diving, the next finer levels built before they're wanted (parts.settle()'s early levels: the host built none,
+        // so in a dive every level was asked for only once the drone was down at it, and stood a build's time late,
+        // 0.3 to 2 s on an M1 on the smooth Darb torus and several times that in the headset: the user's "frames are
+        // not keeping up with the drone", 10 December 2026). Those wanted at the height the dive reaches within the
+        // horizon, EARLY_MOST of them, each with how long until it is, from the dive's rate: a level is wanted once
+        // the one a step coarser has cells of the height over "fine". Built round where the drone will be then
+        // (due()), hidden until wanted.
+        // The horizon is the add-on's EARLY_TIME where a build lands well within it; where it doesn't (the headset's
+        // builds, or a dive of several levels a second), twice the time a build asked now takes to land (landing:
+        // from the builds' own times), and the levels built early are those wanted nearest that moment: the ones the
+        // drone is at as they land. The next two by turn were passed before they stood.
+        let mut early: BTreeMap<i64, f64> = BTreeMap::new();
+        let rate = motion.descent;
+        let on_worker = match &here.on {
+            Lattice::Surface(s) => s.map.smooth.is_some() || rule.is_some(),
+            Lattice::Sphere(_) => false,
+        };
+        let landing = LANDING_BUILDS * self.ran_mean;
+        let fine = map.fade.map_or(map.fine, |f| f[1]);
+        // (how long until a level is wanted, s; under 0: it has been that long)
+        let until = |k: i64| -> f64 {
+            let cell = size(k - map.step);
+            let t = if cell > 0.0 && rate < 0.0 { (fine * cell / h).ln() / rate } else { 0.0 };
+            if t.is_finite() { t } else { 0.0 }
+        };
+        let diving = on_worker && rate < 0.0 && early_time() > 0.0;
+        if let (true, Some(&finest)) = (diving, wanted.last()) {
+            let horizon = (2.0 * landing).clamp(early_time(), EARLY_HORIZON);
+            let soon_h = h * (rate * horizon).exp();
+            let mut ahead: Vec<i64> = wanted_levels(map, size, from, ratio, soon_h, 2.0 * exact_from * soon_h)
+                .into_iter()
+                .filter(|&k| k > finest && map.drawn(k))
+                .collect();
+            ahead.sort_by(|&a, &b| (until(a) - landing).abs().total_cmp(&(until(b) - landing).abs()));
+            for k in ahead.into_iter().take(EARLY_MOST) {
+                early.insert(k, until(k).max(0.0));
+            }
+        }
+        // (the frames behind the drone, for the stats: the wanted levels with nothing built, and how many levels
+        // finer the finest wanted is than the finest built)
+        let stands = |level: i64| self.slots.iter().any(|s| s.level == Some(level) && s.built.is_some());
+        let shown: Vec<i64> = instanced.iter().copied().filter(|&l| l >= boundary).collect();
+        self.unbuilt = shown.iter().filter(|&&l| !stands(l)).count();
+        self.behind = match (shown.iter().max(), shown.iter().filter(|&&l| stands(l)).max()) {
+            (Some(&finest), Some(&built)) => (finest - built).max(0),
+            (Some(&finest), None) => finest - shown.iter().min().copied().unwrap_or(finest) + 1,
+            _ => 0,
+        };
+        // Level objects let go of the levels no longer instanced or early; each instanced level its object, then the
+        // early ones, soonest wanted first, should the objects run out
         for slot in &mut self.slots {
-            let gone = slot.level.is_some_and(|l| !instanced.contains(&l));
+            let gone = slot.level.is_some_and(|l| !instanced.contains(&l) && !early.contains_key(&l));
             if gone {
                 clear(slot);
             }
         }
-        for &level in &instanced {
+        let mut soonest: Vec<i64> = early.keys().copied().collect();
+        soonest.sort_by(|a, b| early[a].total_cmp(&early[b]));
+        for &level in instanced.iter().chain(&soonest) {
             if self.slots.iter().any(|s| s.level == Some(level)) {
                 continue;
             }
@@ -1499,6 +1578,7 @@ impl Frames {
                     motion.took("parts", since.elapsed().as_secs_f64());
                 }
                 self.most_build_ms = self.most_build_ms.max(1000.0 * done.ran);
+                self.ran_mean += 0.3 * (done.ran - self.ran_mean);
                 let Some(slot) = self.slots.iter_mut().find(|s| s.level == Some(done.level)) else { continue };
                 match done.built {
                     // (a substitution map's level with no corner near the drone: built again, as the add-on's is)
@@ -1702,6 +1782,7 @@ impl Frames {
         };
         let levels: Vec<due::Level> = instanced
             .iter()
+            .chain(&soonest)
             .filter(|level| !sinking.contains(level))
             .filter_map(|&level| {
                 let slot = self.slots.iter().find(|s| s.level == Some(level))?;
@@ -1723,11 +1804,32 @@ impl Frames {
                 // (the first level's reach, the budget's share of it: none of whole)
                 let full = full_radius(level);
                 let first_radius = if level == first || full.is_infinite() { full * share } else { 0.0 };
-                Some(due::Level { level, size: size(level), early: None, first_radius, built })
+                Some(due::Level { level, size: size(level), early: early.get(&level).copied(), first_radius, built })
             })
             .collect();
         self.built = 0;
-        for asked in due::due(&tick, &due_tunables, &levels) {
+        // The builds due, the most worth first (the engine's rule, the add-on's). In a dive, the levels with nothing
+        // built come before the rest, the one wanted nearest the moment a build asked now lands first: by the
+        // engine's rule a level's worth is its share of the view now, so the coarsest wanted one came first, and in a
+        // dive faster than the builds the builder went on building levels the drone had passed, each landing as it
+        // turned giant, never the ones the drone was coming to.
+        let mut asks = due::due(&tick, &due_tunables, &levels);
+        if diving {
+            let rank = |level: i64| -> (bool, f64) {
+                let built = self.slots.iter().any(|s| s.level == Some(level) && s.built.is_some());
+                (built, if built { 0.0 } else { (until(level) - landing).abs() })
+            };
+            asks.sort_by(|a, b| {
+                let (ra, rb) = (rank(a.level), rank(b.level));
+                ra.0.cmp(&rb.0).then(ra.1.total_cmp(&rb.1))
+            });
+        }
+        // The builder's waiting jobs in that order (it takes the first), those of levels no longer wanted let go
+        if let Some(builder) = self.builder.as_mut() {
+            let order: Vec<i64> = asks.iter().map(|a| a.level).collect();
+            builder.arrange(&order, &|level| instanced.contains(&level) || early.contains_key(&level));
+        }
+        for asked in asks {
             if start.elapsed().as_secs_f64() > map.budget {
                 break;
             }
@@ -2624,6 +2726,23 @@ impl LevelBuilder {
         let (lock, ready) = &*self.queue;
         lock.lock().unwrap_or_else(|e| e.into_inner()).jobs.push_back(job);
         ready.notify_one();
+    }
+
+    /// The waiting jobs put in order (the levels' order: one not in it after those that are, as they were), and those
+    /// of levels not kept let go, as if never asked
+    fn arrange(&mut self, order: &[i64], kept: &dyn Fn(i64) -> bool) {
+        let (lock, _) = &*self.queue;
+        let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let dropped: Vec<i64> = queue.jobs.iter().map(|j| j.level).filter(|&l| !kept(l)).collect();
+        queue.jobs.retain(|j| kept(j.level));
+        let place = |level: i64| order.iter().position(|&l| l == level).unwrap_or(usize::MAX);
+        queue.jobs.make_contiguous().sort_by_key(|j| place(j.level));
+        drop(queue);
+        for level in dropped {
+            self.asked.remove(&level);
+            self.since.remove(&level);
+            self.asked_at.remove(&level);
+        }
     }
 
     /// Whether a level's job is still waiting (not yet taken by the thread)

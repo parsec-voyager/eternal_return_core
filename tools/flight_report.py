@@ -56,6 +56,8 @@ def row(second):
         "pieces": number(r"frames \d+ levels (\d+) pieces", stats, int),
         "unbudgeted": number(r"(\d+) without the budget", stats, int),
         "reach": number(r"reach x([0-9.]+)", stats),
+        "unbuilt": number(r"(\d+) unbuilt", stats, int) or 0,
+        "behind": number(r"unbuilt (\d+) behind", stats, int) or 0,
         "waiting": number(r"builds waiting (\d+)", stats, int), "under_way": number(r"under way (\d+)", stats, int),
         "tick": number(r"tick ([0-9.]+) ms", stats), "frames_tick_most": number(r"frames tick [0-9.]+ ms \(most ([0-9.]+)\)", stats),
         "build_most": number(r"build most ([0-9.]+) ms", stats), "giant": number(r"giant levels (\d+)", stats, int),
@@ -83,7 +85,7 @@ def text(r):
     show = lambda v, f="{}": "-" if v is None else f.format(v)
     return (f"{r['t']:7.1f} s {clock(r['wall'])}  fps {r['fps']:5.1f} worst {r['worst']:5.1f} ms  n {show(r['n'])}  floor "
             f"{show(r['finest'])}/{show(r['wants'])}{' BEHIND' if r['floor_behind'] else ''}  frames {show(r['pieces'])} of "
-            f"{show(r['unbudgeted'])} (reach x{show(r['reach'])})  builds {show(r['waiting'])}+{show(r['under_way'])}  tick "
+            f"{show(r['unbudgeted'])} (reach x{show(r['reach'])}){' ' + str(r['unbuilt']) + ' UNBUILT ' + str(r['behind']) + ' BEHIND' if r['unbuilt'] else ''}  builds {show(r['waiting'])}+{show(r['under_way'])}  tick "
             f"{show(r['tick'])} ms (frames' most {show(r['frames_tick_most'])}, a build's {show(r['build_most'])})  giant "
             f"{show(r['giant'])} ({show(r['windows'])} windows){where(r)}")
 
@@ -112,7 +114,7 @@ def main():
     behind = [r for r in flown if r["floor_behind"]]
     print(f"  {rows[-1]['t']:.0f} s, {states} states; frames a second: mean {sum(rates) / len(rates):.1f}, least {min(rates):.1f}, "
           f"{len(short)} of {len(flown)} s under {floor:.0f}; longest frame {max(r['worst'] for r in flown):.0f} ms; the floor behind "
-          f"{len(behind)} s; deepest n {max((r['n'] for r in flown if r['n'] is not None), default='-')}; most pieces "
+          f"{len(behind)} s, the frames {sum(1 for r in flown if r['behind'])} s (their finest level {sum(r['behind'] for r in flown) / len(flown):.2f} levels behind on average, {max(r['behind'] for r in flown)} at most; {sum(r['unbuilt'] for r in flown)} levels unbuilt in all); deepest n {max((r['n'] for r in flown if r['n'] is not None), default='-')}; most pieces "
           f"{max((r['pieces'] for r in flown if r['pieces'] is not None), default='-')}, least reach "
           f"x{min((r['reach'] for r in flown if r['reach'] is not None), default='-')}; most builds waiting "
           f"{max((r['waiting'] for r in flown if r['waiting'] is not None), default='-')}")
