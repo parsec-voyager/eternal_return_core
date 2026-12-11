@@ -39,6 +39,8 @@ const MARGIN := 14.0
 ## The list of the panels down its left side (HUD, Flight, Maps, ...): how wide, the gap to the open panel included.
 ## The whole panel is WIDTH and this across (FULL): the open panel is as wide as it was with its tabs in a row on top
 const LIST := 126.0
+## A number's slider is no narrower than this (number_row())
+const SLIDER_LEAST := 48.0
 const FULL := WIDTH + LIST
 const SLIDE_TIME := 0.18
 ## The glass: its tint, its edge, the text's colors
@@ -1200,7 +1202,11 @@ func number_row(row: HBoxContainer, item: Dictionary, entry: Dictionary, _accent
 			else UNITS.get(entry.get("unit", ""), " m" if entry.get("subtype", "") == "DISTANCE" else ""))).strip_edges()
 		if (entry.has("max") and (entry.has("min") or entry.has("soft_min"))) or item.get("slider", false):
 			slider = HSlider.new()
-			slider.custom_minimum_size = Vector2(150, 24)
+			# (as wide as the row has room for, no less than SLIDER_LEAST: at 150 the rows with one were up to 448 px
+			# for the page's 392, the page grew past the panel's edge, and everything at a row's right end was cut off:
+			# the title, a controller's Forget and Assign; the user's headset screenshot of 11 December 2026)
+			slider.custom_minimum_size = Vector2(SLIDER_LEAST, 24)
+			slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			slider.min_value = float(low) * factor
 			slider.max_value = float(high) * factor
