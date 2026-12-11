@@ -12,8 +12,9 @@ history has what was done).
 ## 1. Land what's in flight
 
 - [ ] The floor's pops left in a fast dive (11 December, `xr_loops.gd --only=floor`, 3 heights a second: the knot 45
-  in 30 s, the most 4% of the picture, a level landing late; the 2 x 2 strapwork plane 58, 22 of them at a loop or
-  recenter, not looked at; the smooth Darb torus none). The user's "strapwork pattern missing or flickering on the
+  in 30 s, the most 4% of the picture, a level landing late; the 2 x 2 strapwork plane 50 to 58, 20 of them at a
+  loop or recenter, each 1.0 to 2.6% of the picture, at the detector's own threshold: most likely the far end of
+  the view, which a loop moves a little on a plane that fills it to the horizon; the smooth Darb torus none). The user's "strapwork pattern missing or flickering on the
   floor" itself was the floor's levels ranked in depth by a wrong measure since 9 December (a level kept from before
   a loop ranked coarser than it is, coarser levels' bars over its design): the engine's order again, by number.
 - [ ] Blender's beams don't bend with the floor: the Godot host's do (the instanced levels' since 8 December, the
