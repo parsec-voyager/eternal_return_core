@@ -28,7 +28,10 @@ history has what was done).
 - [ ] The floor's small changes left in a fast dive (`--autopilot=50 --dive=3 --only=floor`, 20 s, since the far
   bars' paints were put right on 11 December: the smooth knot 0 and 1, the strapwork torus 2, the smooth monkey 5):
   the strapwork plane 15, 9 of them at a loop or recenter (it was 50 to 58), and `ico_triangles` 11, the most 6.8%.
-  Not looked at yet.
+  The plane's not looked at yet. The triangles' (three looked at): an area all one color in one frame (purple, gold)
+  and dark with thin bars in the next from the same camera: the surface's tint, a giant level's bar the drone is
+  taken to be in, against the level itself once it's drawn, which has gaps there. The tint's question, or a bar
+  taken to hold the view, wrong for the triangles' design.
   (What the 12 to 29 on the knot were, and the user's "strapwork pattern missing or flickering" in part: a level's
   far cells are drawn with the design's cores alone and its near ones with the outlined pieces, and the cores'
   paints were numbered apart from the table's, so the strapwork's diamonds were the palette's color far off and
