@@ -8,6 +8,12 @@
 #   level  tests/surface_level.gd   the map's own surface drawn where the drone's height says (LEVEL PASS/FAIL)
 #   hover  tests/hover_flicker.gd   a still drone's picture holds still, and how long the frames' pieces take to come
 #   loops  tests/xr_loops.gd        a 60 s autopilot dive: pictures that jump outside a loop or recenter (flicker)
+#   fast   tests/xr_loops.gd        30 s at 16 heights a second, the pilot's fastest: the flight's own log read
+#                                   (tools/flight_report.py: frames a second, the floor and the frames behind)
+#   faster tests/xr_loops.gd        the same at 32, twice the pilot's fastest
+#   pilot  tools/flights.sh replay  the pilot's own flights on the map (the two newest, the busiest 120 s of each) followed
+#                                   again in the headset, beside the flight's own numbers, then at twice the speed
+# (the fast ones draw no second view: their rates are the headset's own)
 # with the headset's frame rate through each (the VrApi lines; the hover and loops tests draw the view a second time
 # offscreen each frame to compare pictures, so their rates are about half of the headset's own). <out>/summary.txt is the table. The headset must be
 # unlocked and held (tools/quest_hold.sh on). It's left stopped, its test profile removed.
@@ -31,13 +37,23 @@ for map in $maps; do
   for t in "order --test=res://tests/floor_order.gd --speed=0.03 --frames=1500|150" \
            "level --test=res://tests/surface_level.gd --speed=0.05 --frames=1500|150" \
            "hover --test=res://tests/hover_flicker.gd --hover=15|180" \
-           "loops --test=res://tests/xr_loops.gd --dive --span=60|100"; do
+           "loops --test=res://tests/xr_loops.gd --dive --span=60|100" \
+           "fast --test=res://tests/xr_loops.gd --light --dive=16 --span=30 --flight-log|80" \
+           "faster --test=res://tests/xr_loops.gd --light --dive=32 --span=30 --flight-log|80"; do
     name=${t%% *}; rest=${t#* }; args=${rest%|*}; limit=${rest#*|}
     dir=$out/$map/$name
     rm -rf $dir
     mkdir -p $out/$map
+    before=$($A shell "run-as $P ls files/flights" | tr -d '\r' | sort | tail -1)
     $here/quest_test.sh $dir $limit --map=res://maps/$map.json ${=args} --profile=user://test_profile_battery.json > $dir.run 2>&1
     log=$dir/all.txt
+    # (a test's own flight log taken and removed: never the flight before it, which is the pilot's)
+    after=$($A shell "run-as $P ls files/flights" | tr -d '\r' | sort | tail -1)
+    if [[ $args == *--flight-log* && -n $after && $after != $before ]]; then
+      $A shell am force-stop $P
+      $A exec-out run-as $P cat files/flights/$after > $dir/flight.jsonl
+      $A shell "run-as $P rm -f files/flights/$after"
+    fi
     case $name in
       order) line=$(grep -E "ORDER [0-9]+ frames|ORDER (PASS|FAIL)" $log | sed 's/^.*godot *: //' | tr '\n' ' ');;
       level) line=$(grep -E "LEVEL [0-9]+ frames|LEVEL the floor|LEVEL (PASS|FAIL)" $log | sed 's/^.*godot *: //' | tr '\n' ' ');;
@@ -45,9 +61,20 @@ for map in $maps; do
       loops) events=$(grep -c "XR LOOPS event" $log); jumps=$(grep -c "the picture jumped" $log)
              lone=$(grep -cE "XR LOOPS +jump [0-9]+: lone" $log)
              line="$events loop/recenter events, $jumps picture jumps outside them, $lone lone (pop-ins?)";;
+      fast|faster) line=$(python3 $here/flight_report.py $dir/flight.jsonl 2>/dev/null | grep -m1 "frames a second" | sed 's/^ *//' | cut -c1-260);;
     esac
     [[ -z $line ]] && line="NO RESULT (timed out, or the app didn't start: $(grep -m1 -E 'SCRIPT ERROR|ERROR' $log | sed 's/^.*godot *: //' | cut -c1-100))"
     say "$map $name: $line | $(fps $dir)"
+  done
+  n=0
+  flights=(${here:h}/flights/*/*_$map.jsonl(Nom[1,2]))   # (the two newest; none on a map the pilot hasn't flown)
+  for flight in $flights; do
+    n=$(( n + 1 ))
+    $here/flights.sh replay $flight quest $out/$map/pilot_$n 120 > $out/$map/pilot_$n.txt 2>&1
+    say "$map pilot ${flight:t:r}: flown $(grep -m1 'frames a second' $out/$map/pilot_$n.txt | sed 's/^ *//' | cut -c1-230)"
+    say "$map pilot ${flight:t:r}: again (its busiest 120 s) $(grep 'frames a second' $out/$map/pilot_$n.txt | sed -n 2p | sed 's/^ *//' | cut -c1-230)"
+    $here/flights.sh replay $flight quest $out/$map/pilot2_$n 120 2 > $out/$map/pilot2_$n.txt 2>&1
+    say "$map pilot ${flight:t:r}: again at twice the speed $(grep 'frames a second' $out/$map/pilot2_$n.txt | sed -n 2p | sed 's/^ *//' | cut -c1-230)"
   done
 done
 $A shell am force-stop $P

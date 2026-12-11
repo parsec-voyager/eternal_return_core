@@ -77,6 +77,10 @@ var follow_usec := 0
 var replay_times := PackedFloat64Array()
 var replay_states := PackedStringArray()
 var replay_at := 0
+## --replay-speed=<x>: the flight followed x times as fast as it was flown (2: every dive, climb and turn of the
+## pilot's at twice their speed, a test's); --replay-to=<s>: only the flight's first so many seconds
+var replay_speed := 1.0
+var replay_to := 0.0
 var replay_loop := false
 var replayed := 0.0
 ## --replay-from=<s>: the replay begins that far into the flight (its state there followed from a standing start);
@@ -107,6 +111,10 @@ func _ready() -> void:
 			replayed = float(argument.trim_prefix("--replay-from="))
 		elif argument.begins_with("--replay-hold="):
 			replay_hold = float(argument.trim_prefix("--replay-hold="))
+		elif argument.begins_with("--replay-speed="):
+			replay_speed = float(argument.trim_prefix("--replay-speed="))
+		elif argument.begins_with("--replay-to="):
+			replay_to = float(argument.trim_prefix("--replay-to="))
 		elif argument.begins_with("--replay-state="):
 			spectator = true
 			load_replay(argument.trim_prefix("--replay-state="))
@@ -130,7 +138,8 @@ func load_replay(path: String) -> void:
 
 ## How long the replay runs (s): its last state's time
 func replay_end() -> float:
-	return replay_times[replay_times.size() - 1] if not replay_times.is_empty() else 0.0
+	var end: float = replay_times[replay_times.size() - 1] if not replay_times.is_empty() else 0.0
+	return minf(end, replay_to) if replay_to > 0.0 else end
 
 
 ## A spectator's frame: the replay's state for now (the last whose time has come), then the latest state followed and
@@ -138,7 +147,7 @@ func replay_end() -> float:
 func follow_frame(delta: float) -> void:
 	if not replay_states.is_empty():
 		if replay_hold <= 0.0 or replayed < replay_hold:
-			replayed += delta
+			replayed += delta * replay_speed
 		while replay_at + 1 < replay_states.size() and replay_times[replay_at + 1] <= replayed:
 			replay_at += 1
 		# (--replay-loop: from the start again, for a long run of a short flight)

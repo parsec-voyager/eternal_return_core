@@ -77,7 +77,7 @@ pub struct Placed {
 #[derive(Default, PartialEq, Clone, Copy)]
 struct Drawn {
     d: Option<i64>,
-    patch: (usize, i64, u32),
+    patch: (usize, i64, u32, u8),
     push: f64,
     shown: f64,
 }
@@ -135,7 +135,7 @@ pub struct Patches {
     cuts: usize,
     /// Every cut so far: how many, the time they took (s), the polygons they made
     pub cut: (usize, f64, usize),
-    meshes: BTreeMap<(usize, i64, u32), (Gd<ArrayMesh>, usize)>,
+    meshes: BTreeMap<(usize, i64, u32, u8), (Gd<ArrayMesh>, usize)>,
     /// The patches' nodes: those inside their face, and those cut at its sides (each kind its own material)
     slots: [Vec<(Gd<MeshInstance3D>, Drawn)>; 2],
     /// The coarse levels cut, by level and face
@@ -161,10 +161,24 @@ impl Patches {
 
     /// The patch of `radius` cells round a lattice point of a face of so many sides, its bars in parts no more
     /// than 2^-split of a cell across (the engine's ground::split(): whole if 0): made once.
-    fn mesh(&mut self, map: &Map, sides: usize, radius: i64, split: u32) -> (Gd<ArrayMesh>, usize) {
-        if let Some(found) = self.meshes.get(&(sides, radius, split)) {
+    ///
+    /// `keep`: a bit for each of the face's sides (the mesh's order) that runs within a cell of the point: only
+    /// the cells that reach the face's side of it are in the mesh. A drone over an edge or a corner has its point
+    /// on it at every level, and each face there got the whole patch to throw most of away: round a corner of
+    /// six triangles 17 million triangles a frame (the triangles' monkey from its start, 11 December 2026).
+    fn mesh(&mut self, map: &Map, sides: usize, radius: i64, split: u32, keep: u8) -> (Gd<ArrayMesh>, usize) {
+        if let Some(found) = self.meshes.get(&(sides, radius, split, keep)) {
             return found.clone();
         }
+        // (a side a cell from the point at most: the cells two short of the point and beyond are past it)
+        let kept = |i: i64, j: i64| {
+            let bit = |s: u8| keep & (1 << s) != 0;
+            if sides == 3 {
+                !(bit(0) && j < -2) && !(bit(1) && i + j > 0) && !(bit(2) && i < -2)
+            } else {
+                !(bit(0) && j < -2) && !(bit(1) && i > 1) && !(bit(2) && j > 1) && !(bit(3) && i < -2)
+            }
+        };
         let kinds: &[i64] = if sides == 3 { &[1, 2] } else { &[0] };
         let near = Self::outlined_within(map);
         let away = |x: f64, y: f64| eternal_return_engine::ground::away(x, y, sides == 3);
@@ -173,7 +187,7 @@ impl Patches {
             for j in -radius - 2..=radius + 1 {
                 let far = away(i as f64 + 0.5, j as f64 + 0.5);
                 // (every cell that comes within the radius: its middle up to its half diagonal further)
-                if far > radius as f64 + 0.75 {
+                if far > radius as f64 + 0.75 || !kept(i, j) {
                     continue;
                 }
                 let motif = match map.cores.as_ref() {
@@ -205,7 +219,7 @@ impl Patches {
         }
         let data = mesh.finish();
         let made = (data.mesh(), data.triangles());
-        self.meshes.insert((sides, radius, split), made.clone());
+        self.meshes.insert((sides, radius, split, keep), made.clone());
         made
     }
 
@@ -368,7 +382,9 @@ impl Patches {
         self.cuts = 0;
         let mut used = [0usize; 2];
         for level in placed {
-            let (mesh, triangles) = self.mesh(map, level.sides, level.radius, level.split);
+            // (the sides within a cell of the point: the engine's Lattice::sides)
+            let keep = level.clip.map_or(0, |from| (0..4).filter(|&s| from[s] <= 1.0).fold(0u8, |bits, s| bits | 1 << s));
+            let (mesh, triangles) = self.mesh(map, level.sides, level.radius, level.split, keep);
             self.triangles += triangles;
             let kind = level.clip.is_some() as usize;
             let slot = used[kind];
@@ -392,7 +408,7 @@ impl Patches {
             let (node, drawn) = &mut self.slots[kind][slot];
             let Some(material) = node.get_material_override() else { continue };
             let mut material = material.cast::<ShaderMaterial>();
-            let now = Drawn { d: Some(level.d), patch: (level.sides, level.radius, level.split), push: level.push, shown: level.shown };
+            let now = Drawn { d: Some(level.d), patch: (level.sides, level.radius, level.split, keep), push: level.push, shown: level.shown };
             if drawn.patch != now.patch || drawn.d.is_none() {
                 node.set_mesh(&mesh);
             }

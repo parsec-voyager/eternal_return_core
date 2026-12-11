@@ -47,6 +47,28 @@ history has what was done).
   - The coarse levels are cut again every few levels of a dive (0.2 to 0.4 ms each, one a tick): 0.3 to 0.7 ms of
     a tick in all.
   - Blender's floor is built as before (its frame rate is parked; the user flies in Godot).
+- [ ] What the batteries found on 11 December (`tools/mac_battery.sh`, `tools/quest_battery.sh`: since that day
+  they fly every map at the pilot's fastest and twice it, and the pilot's own flights again at their speed and
+  twice it; all the user's to have mended before A1), most seen first:
+  - The Penrose plane's floor in a fast dive: `plane_penrose_frames` FAST FAIL on the Mac, 179 of 829 frames with
+    under a fifth of the pattern, the median 0.017 where the slow dive's is 0.185 (35 levels a second; the smooth
+    Penrose monkey at 11 holds). A substitution map's floor is built as before: no lattice to place a patch by.
+  - The frames behind in fast dives, in the headset: the smooth Darb torus 7.8 s of 28 (its finest level up to 8
+    behind), `ico_triangles` in the user's own flight 6.9 s of 117, the torus and `ico_triangles` in the
+    autopilot's dive all the time (below).
+  - The flat-faced maps at 35 levels a second in the headset (the autopilot's 16 heights a second there, twice the
+    user's fastest): `torus_strapwork` 48.8 frames a second, `ico_triangles` 48.1 (43.8 and 44.5 at 32 heights a
+    second). The tick: 11 ms, decide 4.5, the frames 5.
+  - The smooth Darb torus's floor behind 3 to 4 s of the user's flight followed again in the headset (6 s on the
+    Mac).
+  - One-frame changes of a substitution map's floor in the slow dive (3 heights a second, the floor alone, the
+    Mac): the smooth Darb torus 7, the most 30% of the picture; the smooth Penrose monkey 11, the most 13%; the
+    Penrose plane's most 20%.
+  - `monkey_triangles_smooth` in a slow dive: the tick 23 ms, all of it the uploads of levels built again (its top
+    16 levels are too bent for patches; built or not the same, so not the patches').
+  - A flight followed again isn't the flight: the user's torus and `ico_triangles` flights of 10 December ran 66.6
+    and 59.3 frames a second in their own logs (over half of `ico_triangles`' seconds under 65) and 70 followed
+    again on today's build. A flight of the user's on today's build says which.
 - [ ] The Penrose plane's changes in a fast dive (`plane_penrose_frames`, `--autopilot=50 --dive=3 --only=floor`,
   20 s: 3 of over 1% of the picture, the most 9%): not looked at. The cells maps have none since 11 December (the
   smooth knot and monkey, the strapwork torus and plane, `ico_triangles`: 0 each), two things mended that day:
