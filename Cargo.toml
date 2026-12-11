@@ -8,7 +8,7 @@ default-members = ["crates/core", "crates/engine", "crates/flight"]
 resolver = "3"
 
 [workspace.package]
-version = "0.26.0"
+version = "0.27.0"
 license = "MIT"
 edition = "2024"
 rust-version = "1.85"
