@@ -23,7 +23,7 @@ import sys
 import tempfile
 
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
-ADDON = os.path.expanduser("~/workspaces/eternal_return")
+ADDON = os.path.expanduser("~/workspaces/eternal_tide_blender")
 TEMPLATE = os.path.expanduser("~/Library/CloudStorage/ProtonDrive-parsec_voyager@pm.me-folder/blender/eternal_return.blend")
 SCENE = os.path.expanduser("~/blender_tests/features_vectors/features.blend")
 HERE = os.path.dirname(os.path.abspath(__file__))

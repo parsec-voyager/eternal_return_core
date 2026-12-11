@@ -19,7 +19,7 @@ import numpy as np
 
 core_folder, map_path, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 sys.path.insert(1, core_folder)
-REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return"))
+REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender"))
 package = types.ModuleType("eternal_return")
 package.__path__ = [os.path.join(REPO, "eternal_return")]
 sys.modules["eternal_return"] = package

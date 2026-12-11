@@ -24,7 +24,7 @@ import numpy as np
 arguments = sys.argv[sys.argv.index("--") + 1:]
 out = arguments[0]
 package = types.ModuleType("eternal_return")
-package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 surface = importlib.import_module("eternal_return.surface")
 parts = importlib.import_module("eternal_return.parts")

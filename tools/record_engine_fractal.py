@@ -12,7 +12,7 @@ held after.
     Blender -b <map.blend> --python-expr "import sys; sys.dont_write_bytecode=True" \\
         --python tools/record_engine_fractal.py -- <out.json> [<name>]
 
-The add-on's modules come from $ETERNAL_RETURN (its eternal_return/ folder), else ~/workspaces/eternal_return's. The map
+The add-on's modules come from $ETERNAL_RETURN (its eternal_return/ folder), else ~/workspaces/eternal_tide_blender's. The map
 file is only read: its level objects are written in memory and nothing is saved. Floats as their 64 bits, whole
 numbers of any size in decimal, fractions as [numerator, denominator]. A level's points as the add-on writes them
 (float32: the cells' centers, their parents', both colors), digested: their float32 words w_j (per point x, y, z, the
@@ -36,7 +36,7 @@ import numpy as np
 arguments = sys.argv[sys.argv.index("--") + 1:]
 out = arguments[0]
 package = types.ModuleType("eternal_return")
-package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 fractal = importlib.import_module("eternal_return.fractal")
 endless = importlib.import_module("eternal_return.endless")

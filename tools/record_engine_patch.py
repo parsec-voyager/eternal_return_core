@@ -11,7 +11,7 @@ import importlib, json, os, random, struct, sys, types
 import numpy as np
 out = sys.argv[1]
 package = types.ModuleType("eternal_return")
-package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 SD = importlib.import_module("eternal_return.subdivision")
 SD._native = None

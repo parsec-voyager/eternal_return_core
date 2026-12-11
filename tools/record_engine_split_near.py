@@ -3,7 +3,7 @@ down to a few polygons each. Numbers are written as their 64 bits (exact)."""
 import importlib, json, os, pickle, struct, sys, types
 import numpy as np
 out, folders = sys.argv[1], sys.argv[2:]
-package = types.ModuleType("eternal_return"); package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package = types.ModuleType("eternal_return"); package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 bg = importlib.import_module("eternal_return.background")
 tiling = importlib.import_module("eternal_return.tiling")

@@ -26,7 +26,7 @@ out = arguments[0]
 sys.path.insert(0, os.environ.get("ER_CORE_PATH", os.path.expanduser(
     "~/Library/Application Support/Blender/5.2/extensions/.local/lib/python3.13/site-packages")))
 package = types.ModuleType("eternal_return")
-package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 surface = importlib.import_module("eternal_return.surface")
 parts = importlib.import_module("eternal_return.parts")

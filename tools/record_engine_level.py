@@ -10,7 +10,7 @@ import glob, importlib, json, os, pickle, sys, types
 import numpy as np
 out, folders = sys.argv[1], sys.argv[2:]
 package = types.ModuleType("eternal_return")
-package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 SS = importlib.import_module("eternal_return.surface_substitution")
 SUB = importlib.import_module("eternal_return.substitution")

@@ -15,7 +15,7 @@ measures), so the vectors stand alone.
 import importlib, json, math, os, struct, sys, types
 from fractions import Fraction
 out = sys.argv[1]
-REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return"))
+REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 if len(sys.argv) > 2:
     sys.path.insert(1, sys.argv[2])

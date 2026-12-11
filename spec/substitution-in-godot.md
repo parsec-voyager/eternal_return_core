@@ -551,7 +551,7 @@ made public):
   constants), and in `"faces"` for faces the tiles are cut to `"turn"` (ints) and `"first"` (ring points as decimal text).
   The floor maps of piece 9 have no frames in their .blend; the frames maps are the add-on's `parts/` copies:
   `Blender -b <map.blend> --python-expr "import sys; sys.dont_write_bytecode = True" --python
-  ~/workspaces/eternal_return/tools/export_map.py -- godot/maps/<name>.json` for
+  ~/workspaces/eternal_tide_blender/tools/export_map.py -- godot/maps/<name>.json` for
   `~/blender_tests/penrose_surface/parts/sphere_penrose_frames.blend` (336 kB), `torus_penrose_frames.blend` (736 kB),
   `~/blender_tests/darb_surface/parts/darb_torus_frames.blend` (666 kB), `darb_sphere_frames.blend` (682 kB),
   `~/blender_tests/substitution_plane/plane_penrose_frames.blend` (11 kB) and `plane_darb_imam_frames.blend` (16 kB).

@@ -39,7 +39,7 @@ def load(core_folder):
     """The add-on's modules, outside Blender: (background, surface_substitution, surface)"""
     sys.path.insert(1, core_folder)
     package = types.ModuleType("eternal_return")
-    package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+    package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
     sys.modules["eternal_return"] = package
     return tuple(importlib.import_module(f"eternal_return.{name}") for name in ("background", "surface_substitution", "surface"))
 

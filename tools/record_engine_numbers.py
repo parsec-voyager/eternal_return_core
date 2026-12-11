@@ -5,7 +5,7 @@ their 64 bits, fractions as [numerator, denominator]."""
 import importlib, json, math, os, pickle, random, struct, sys, types
 from fractions import Fraction
 out, folders = sys.argv[1], sys.argv[2:]
-package = types.ModuleType("eternal_return"); package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package = types.ModuleType("eternal_return"); package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 C = importlib.import_module("eternal_return.cyclotomic")
 SF = importlib.import_module("eternal_return.surface")

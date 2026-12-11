@@ -14,7 +14,7 @@ from fractions import Fraction
 import numpy as np
 
 out = sys.argv[1]
-REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return"))
+REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender"))
 with open(os.path.join(REPO, "eternal_return", "mandelbrot.py")) as file:
     tree = ast.parse(file.read())
 WANTED = {"to_float", "with_bits", "bla_tables", "OrbitJob", "BLA_EPSILON", "BLA_WIDTH"}

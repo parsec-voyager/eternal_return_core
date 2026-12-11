@@ -1,6 +1,6 @@
-# Eternal Return: the to-do list
+# Eternal Tide: the to-do list
 
-One list for the add-on (`eternal_return`) and the engine and Godot host (`eternal_return_core`), in priority order:
+One list for the add-on (`eternal_tide_blender`) and the engine and Godot host (`eternal_tide`), in priority order:
 the top is worked on first. Nothing is parked, only lower down. The order follows what would be noticed most when
 flying, and changes as interests do. Kept current as items move.
 
@@ -305,6 +305,13 @@ Godot already calls the engine; this makes Blender call it too, so each feature 
 
 ## 10. Housekeeping
 
+- [ ] The name Eternal Tide on what people see: the Quest and desktop app's name, the Blender sidebar tab and manifest
+  name, the READMEs ("Eternal Tide Drone Sim by Parsec Voyager"). The repos were renamed on 11 December.
+- [ ] Once section 9 is done: the add-on moved into this repo as `blender/`, its history kept and its own GPL-3
+  license beside the MIT of the rest; `eternal_tide_blender` archived. With it, the internal names: the extension
+  id `eternal_return` (a new id is a new extension: its preferences start fresh), the operator prefix `er`, the
+  crates and the Python module `eternal_return_core`, `eternal_return.gdextension`, and the Android package
+  `org.eternalreturn.flight` (a new package is a new app on the Quest: `profile.json` and the map caches carried over).
 - [ ] The point below a camera far to the side of a vertex of many faces, still inside its first cell, deep down: from
   2^150 cells a cell by face 594's vertex of the smooth Darb torus is 1e13 units, and a camera 1e9 units to the side
   of the vertex gets the vertex for its foot (the search's rungs from a vertex start a cell out; none inside one).

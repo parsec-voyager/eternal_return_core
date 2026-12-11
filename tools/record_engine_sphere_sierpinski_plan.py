@@ -17,7 +17,7 @@ record_engine_sphere_plan.py does.
 """
 import importlib, json, math, os, random, struct, sys, types
 out = sys.argv[1]
-REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return"))
+REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender"))
 if len(sys.argv) > 2:
     sys.path.insert(1, sys.argv[2])
 package = types.ModuleType("eternal_return")

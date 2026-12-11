@@ -5,7 +5,7 @@ along an axis and any way. Numbers are written as their 64 bits (exact)."""
 import importlib, json, os, struct, sys, types
 import numpy as np
 out = sys.argv[1]
-package = types.ModuleType("eternal_return"); package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package = types.ModuleType("eternal_return"); package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 tiling = importlib.import_module("eternal_return.tiling")
 bits = lambda a: [struct.unpack("<Q", struct.pack("<d", float(x)))[0] for x in np.asarray(a, dtype=float).ravel()]

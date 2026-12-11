@@ -15,7 +15,7 @@ Floats as their 64 bits, ring coefficients of any size in decimal.
 import importlib, json, os, struct, sys, types
 import numpy as np
 out, core_folder = sys.argv[1], sys.argv[2]
-REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return"))
+REPO = os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender"))
 sys.path.insert(1, core_folder)
 package = types.ModuleType("eternal_return")
 package.__path__ = [os.path.join(REPO, "eternal_return")]

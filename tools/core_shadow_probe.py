@@ -32,7 +32,7 @@ import sys
 import types
 
 CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ADDON = os.path.expanduser("~/workspaces/eternal_return")
+ADDON = os.path.expanduser("~/workspaces/eternal_tide_blender")
 PLACE, TURN, SCALE, CLIP, PULL = 1e-4, 5e-4, 1e-4, 1e-4, 1e-4
 # The add-on's flight tick, and the core's step
 STEP = 0.01

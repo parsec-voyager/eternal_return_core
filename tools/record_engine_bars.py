@@ -17,7 +17,7 @@ from fractions import Fraction
 import numpy as np
 out, folders = sys.argv[1], sys.argv[2:]
 package = types.ModuleType("eternal_return")
-package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_return/eternal_return"))]
+package.__path__ = [os.environ.get("ETERNAL_RETURN", os.path.expanduser("~/workspaces/eternal_tide_blender/eternal_return"))]
 sys.modules["eternal_return"] = package
 bg = importlib.import_module("eternal_return.background")
 SS = importlib.import_module("eternal_return.surface_substitution")
