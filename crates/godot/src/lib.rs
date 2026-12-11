@@ -600,8 +600,9 @@ impl ErSurfaceMap {
     }
 
     /// The floor levels shown now as the nodes have them, flat: each level's number, the push its material has and the
-    /// log of its cells' size in today's units (its node's scale over k to its number), read off the nodes (a test's:
-    /// the pushes must grow with the sizes, finest nearest)
+    /// log of its node's scale over k to its number (how many levels back its world is, times ln k, less its number's:
+    /// a test tells from it which levels are kept from earlier worlds), read off the nodes (a test's: the pushes
+    /// must grow as the numbers fall, finest nearest)
     #[func]
     fn floor_pushes(&self) -> PackedFloat64Array {
         let ln_k = self.map.as_ref().map_or(0.0, |m| (m.k as f64).ln());
@@ -1528,21 +1529,20 @@ impl ErSurfaceMap {
         // times smaller (7 December 2026: "ill see how i like it"). The surface no nearer than PLAIN_BEHIND all the
         // same: its cells stand off the chart's own, and nearer than that it covered the design in the hollows.
         //
-        // Ranked by the levels' true sizes, not by their numbers: a level kept from before a loop is numbered in the
-        // world it was built in, and its place's scale says how its cells compare to today's (a level's cells are its
-        // scale over k to its number: 9 December 2026, the user's knot, "the floor is at the wrong level" for a few
-        // seconds in a dive at any speed: a level of today's world, a finer one, pushed behind two kept from before, its
-        // design hidden under their bigger bars). The levels nearest in size keep their order of number.
+        // Ranked by the levels' numbers, the engine's own order (the add-on's): finest first. A level's number is its
+        // size whatever world it was built in: one kept from before a loop is the same level, and its place's scale
+        // only says how much smaller today's units are. (From 9 to 11 December 2026 they were ranked by that scale
+        // over k to the number, taken for the cells' size: a level built some loops back, as the fine ones a dive
+        // builds ahead are, was ranked that many levels coarser than it is and pushed behind coarser levels, whose
+        // bars then covered its design: the user's "strapwork pattern missing or flickering on the floor". Flown
+        // both ways with the frames hidden, 3 heights a second: 106 pops, the most 8.9% of the picture, 12 of them
+        // at a loop, by the scale; 52, 2.6% and 1 by the number, those left a level landing.)
         let step = self.push_share * map.push_step;
-        let ln_k = (map.k as f64).ln();
-        let mut by_size: Vec<(f64, i64)> =
-            done.places.iter().filter(|(_, _, scale)| scale.is_finite() && *scale > 0.0).map(|(d, _, scale)| (scale.ln() - *d as f64 * ln_k, *d)).collect();
-        by_size.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)));
         let mut push = BTreeMap::new();
-        for (rank, (_, d)) in by_size.iter().enumerate() {
+        for (rank, d) in done.pushed.iter().enumerate() {
             push.insert(*d, rank as f64 * step);
         }
-        let deepest = (done.pushed.len().max(by_size.len()) as f64 * step).max(PLAIN_BEHIND);
+        let deepest = (done.pushed.len() as f64 * step).max(PLAIN_BEHIND);
         let shown: Vec<i64> = done.places.iter().map(|(d, _, _)| *d).collect();
         for (d, node) in self.nodes.iter_mut() {
             if !shown.contains(d) {

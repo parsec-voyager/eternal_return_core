@@ -1,11 +1,14 @@
 extends Node
-## The floor's levels are pushed back in depth finest nearest, by their true sizes (main.gd --map=<a surface map> --test=
+## The floor's levels are pushed back in depth finest nearest, by their numbers (main.gd --map=<a surface map> --test=
 ## res://tests/floor_order.gd --profile=<a test's own> [--speed=<share of the height a frame, 0.02>] [--frames=<n>]
 ## [--glide=<share sideways a frame>], in a window): the drone flown down toward the surface, selected, auto scale
-## shrinking it through loops; each frame the levels shown with their pushes and sizes as their nodes have them
-## (floor_pushes()): a level with a bigger push than another and cells smaller than its (by more than a hair) is
-## a finer level behind a coarser one, its design hidden under the coarser one's bars (the user's knot, 9 December
-## 2026). ORDER PASS if none in any frame, else the first few are printed.
+## shrinking it through loops; each frame the levels shown with their pushes as their nodes have them
+## (floor_pushes()): a level with a bigger push than another and a bigger number is a finer level behind a coarser
+## one, its design hidden under the coarser one's bars. ORDER PASS if none in any frame, else the first few are
+## printed. (A level's number is its size, whatever world it was built in. From 9 to 11 December 2026 this held the
+## pushes to the node's scale over k to the number instead, taken for the size, and the host ranked by that: both
+## wrong together, the test passing on the very thing the user saw. What tells is the picture:
+## tests/xr_loops.gd --only=floor in a fast dive, its pops.)
 
 const Args := preload("res://args.gd")
 
@@ -53,7 +56,7 @@ func run() -> void:
 		levels.sort_custom(func(a, b): return a[1] < b[1])
 		var wrong := false
 		for i in range(1, levels.size()):
-			if levels[i][2] < levels[i - 1][2] - 1e-6:
+			if levels[i][0] > levels[i - 1][0]:
 				wrong = true
 		if wrong:
 			bad += 1

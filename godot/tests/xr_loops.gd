@@ -52,6 +52,7 @@ var pops := 0
 var pops_at_loops := 0
 var pop_most := 0.0
 var world_changed_before := false
+var floors := []
 ## The most the still view changed in a frame of the first START s (the map's first levels landing: the detector's own
 ## check, well over STILL on any map) and after, and the frames it was read on
 var still_start := 0.0
@@ -267,12 +268,28 @@ func _process(delta: float) -> void:
 	else:
 		still_most = maxf(still_most, still)
 		still_frames += int(still >= 0.0)
+	# (the floor's levels shown each frame, by their cells' size, the last three frames': a pop's line says them, so a
+	# level that came or went with it is seen)
+	if main.map.has_method("floor_pushes"):
+		var flat: PackedFloat64Array = main.map.floor_pushes()
+		var sizes := []
+		# (each level as its number and how many levels bigger its place's scale makes it: "12+3" is level 12 of a
+		# world three levels up, its cells those of today's level 9)
+		for i in range(0, flat.size(), 3):
+			var d := int(flat[i])
+			var up := int(round((flat[i + 2] + d * log(2.0)) / log(2.0)))
+			sizes.append("%d%s" % [d, ("+%d" % up) if up != 0 else ""])
+		floors.append(sizes)
+		if floors.size() > 3:
+			floors.pop_front()
 	if still > STILL and Time.get_ticks_msec() - started > START * 1000.0:
 		pops += 1
 		pop_most = maxf(pop_most, still)
 		if world_changed or world_changed_before:
 			pops_at_loops += 1
 		print("XR LOOPS pop %d: the map changed %.4f of the picture in a frame%s: %s" % [pops, still, " (a loop or recenter)" if world_changed or world_changed_before else "", line])
+		if floors.size() == 3 and (floors[0] != floors[1] or floors[1] != floors[2]):
+			print("XR LOOPS   the floor's levels (ln size) three frames back to now: %s | %s | %s" % [str(floors[0]), str(floors[1]), str(floors[2])])
 		if out != "" and previous != null and still_image != null and pops <= 40:
 			DirAccess.make_dir_recursive_absolute(out)
 			previous.save_png("%s/pop%02d_before.png" % [out, pops])
