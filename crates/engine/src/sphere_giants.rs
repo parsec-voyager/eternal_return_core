@@ -357,6 +357,10 @@ pub(crate) fn window_rows(giant: &GiantShape, b: &mesh_pieces::Pieces, scale: f6
     (rows, distances, tolerances)
 }
 
+/// add_levels() measures its reference cell from a level this many finer at a time where the reference itself has no
+/// size in floats
+const FINER: i64 = 512;
+
 /// The giant levels' pieces each within its window of the camera (levels: each level with its window, map units, in
 /// order of level: coarsest first), the pieces found finest level first, as the add-on's add_levels(): see the module.
 /// `camera` is the map point, `q` the same lifted for the point below (the camera itself without tiles), `h` the
@@ -378,7 +382,17 @@ pub fn add_levels(
     let to_corner = sp::to_corner(world, &below);
     // Cells next to the drone, from the finest instanced level's: twice as big every level up
     let reference = finest + 1;
-    let c_reference = sp::cell_sizes(world, &[reference]).ok_or_else(|| Stop::Bad("a cell that can't be measured".into()))?[0];
+    // (a reference a float's range coarser than the map's units has no size in floats: asked alone, the coarsest levels
+    // of a dive past 2^1024 have theirs. Measured then from a level a float holds, FINER levels finer at a time, the
+    // doublings counted)
+    let deepest = world.n + FINER;
+    let (c_reference, finer) = (0..)
+        .map(|step| step * FINER)
+        .take_while(|finer| reference + finer <= deepest)
+        .find_map(|finer| Some((sp::cell_sizes(world, &[reference + finer])?[0], finer)))
+        .ok_or_else(|| {
+            Stop::Bad(format!("a cell that can't be measured: level {reference}'s, in the world {}", world.text()))
+        })?;
     let (has_vertex, has_edge) = (giant.posts, giant.beams);
     let (reach_v, reach_e) = (giant.plan[0], giant.plan[1]);
     let core = giant.core;
@@ -386,7 +400,7 @@ pub fn add_levels(
     let mut nested: Option<[RBig; 3]> = None;
     for &(level, window) in levels.iter().rev() {
         let cell = world.cell(level as usize);
-        let k = reference - level;
+        let k = reference + finer - level;
         let rho = ldexp(window / c_reference, -k);
         let hc = ldexp(h / c_reference, -k);
         let eps = sp::distortion(world.n, level, to_corner);

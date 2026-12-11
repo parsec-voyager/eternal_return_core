@@ -241,3 +241,44 @@ fn giant_levels_match_the_add_on() {
     );
     assert!(exact_seen >= 8 && with_faces > 100, "both ways of working a piece out are covered");
 }
+
+/// A coarse level asked alone, far past a float's range of the drone (a host's window build of only the coarsest
+/// levels, deeper than 2^1024): add_levels() measured the cells of the level above the finest it's asked, which then
+/// had no size in floats ("a cell that can't be measured": 30 to 54 window builds failed in a dive of the cube
+/// sphere's Sierpinski map to 2^1200, 10 December 2026). Each recorded world past 2^1040, its first case's camera: the
+/// level 1045 levels over the drone's alone, and with the case's own levels after it.
+#[test]
+fn a_coarse_level_alone_past_a_floats_range() {
+    let all = vectors();
+    let giant = giant_shape(&all);
+    let cube = Cube::new();
+    let mut asked = 0;
+    for w in all["worlds"].as_array().unwrap() {
+        let mut world = world_of(w);
+        if world.n < 1046 {
+            continue;
+        }
+        let case = &w["cases"][0];
+        let camera: [f64; 3] = floats(&case["camera"]).try_into().unwrap();
+        let h = float(&case["h"]);
+        let own: Vec<(i64, f64)> =
+            case["levels"].as_array().unwrap().iter().map(|l| (l["level"].as_i64().unwrap(), float(&l["window"]))).collect();
+        let window = own.first().expect("a level").1;
+        let coarse = world.n - 1045;
+        for levels in [vec![(coarse, window)], [vec![(coarse, window)], own.clone()].concat()] {
+            let mut placer = LazyPlacer::new(world.n, world.rho, h);
+            let found = giants::add_levels(&cube, &mut world, camera, camera, h, &levels, &giant, &mut placer)
+                .unwrap_or_else(|e| panic!("the world 2^{}, levels from {coarse}: {e:?}", world.n));
+            asked += 1;
+            // (the levels after it as they are without it: the coarse one changes nothing of theirs)
+            if levels.len() > 1 {
+                let mut placer = LazyPlacer::new(world.n, world.rho, h);
+                let alone = giants::add_levels(&cube, &mut world, camera, camera, h, &own, &giant, &mut placer).unwrap();
+                let finer = found.iter().filter(|p| p.level != coarse).count();
+                assert_eq!(finer, alone.len(), "the world 2^{}: the case's own levels' pieces", world.n);
+            }
+        }
+    }
+    assert!(asked > 0, "no recorded world past 2^1046");
+    println!("{asked} builds with a level 1045 over the drone's");
+}
