@@ -17,6 +17,7 @@ mod mandelbrot;
 mod map;
 mod mesh_data;
 mod patches;
+mod sub_patches;
 mod rays;
 mod planet;
 mod scene;
@@ -162,7 +163,7 @@ void fragment() {
 
 /// A level is drawn as a patch where the surface strays from the patch's plane by no more than this share of what a
 /// bar may stray (the map's bar_flatness of the drone's height)
-const PATCH_FLAT: f64 = 0.25;
+pub(crate) const PATCH_FLAT: f64 = 0.25;
 /// A level drawn as a patch is built as well once it has fewer cells than this to spare
 const PATCH_ROOM: f64 = 4.0;
 /// A level is a patch of whole cells if its patch is at least this many cells out, and its bars cut to a box round
@@ -383,6 +384,8 @@ pub struct ErSurfaceMap {
     built_from: BTreeMap<i64, BuiltFrom>,
     /// The levels drawn with no builds (patches.rs), and which they were last tick
     patches: patches::Patches,
+    /// A substitution map's (sub_patches.rs)
+    sub_patches: sub_patches::SubPatches,
     patched: std::collections::BTreeSet<i64>,
     /// Finished builds in the order they finished, their meshes being uploaded, till they're handed to the floor
     uploads: std::collections::VecDeque<Pending>,
@@ -465,6 +468,7 @@ impl INode3D for ErSurfaceMap {
             ready: BTreeMap::new(),
             built_from: BTreeMap::new(),
             patches: Default::default(),
+            sub_patches: Default::default(),
             patched: Default::default(),
             uploads: Default::default(),
             nodes: BTreeMap::new(),
@@ -517,6 +521,7 @@ impl INode3D for ErSurfaceMap {
         shader.set_code(&material_code(&looked(SHADER)));
         self.shader = Some(shader);
         self.patches = patches::Patches::new(material_code(&looked(patches::SHADER)));
+        self.sub_patches = sub_patches::SubPatches::new(material_code(&looked(sub_patches::SHADER)));
         self.drone = Drone::new(self.live.flight.as_ref().ok(), map.camera.unwrap_or([0.0, -3.0, 2.0]), 1.0);
         self.drone.set_host_clip_start(self.host_clip_start);
         self.surface = Some(self.surface_node(&map));
@@ -690,7 +695,7 @@ impl ErSurfaceMap {
             flat.extend([*d as f64, push, (node.get_scale().x as f64).ln() - *d as f64 * ln_k]);
         }
         // (and the levels drawn with no builds, patches.rs)
-        for (d, push, size) in self.patches.pushes() {
+        for (d, push, size) in self.patches.pushes().into_iter().chain(self.sub_patches.pushes()) {
             flat.extend([d as f64, push, size.ln() - d as f64 * ln_k]);
         }
         PackedFloat64Array::from(flat.as_slice())
@@ -1609,6 +1614,31 @@ impl ErSurfaceMap {
                 Err(error) => godot_warn!("ErSurfaceMap: the ground: {error:?}"),
             }
         }
+        // A substitution map's levels drawn with no builds (sub_patches.rs): as supertiles where the sight is a few of
+        // their tiles or more, cut near the foot where it's fewer
+        let mut sub_drawn = sub_patches::Drawn::default();
+        let foot_place = [0, 1, 2].map(|a| map.rho * found.foot[a]);
+        if let (Some(sub), Some(of), true) = (sub.as_ref(), rule_map.as_ref(), patches_on()) {
+            let sight = s.window * self.drone.features.clip_end;
+            let full = (s.radius * self.detail).ceil().max(2.0);
+            let today = patches::Today { world: &world, levels: self.levels, place: &|other, levels| map.place(&world, self.levels, other, levels).ok() };
+            let mut subs = std::mem::take(&mut self.sub_patches);
+            let height = self.height;
+            // (how far a level's outlines reach from the drone, if the drone is that near: a build's)
+            let measured = self.floor.measured().cloned();
+            let outlines = |d: i64| measured.as_ref().map(|m| m.outline_within(d)).filter(|&within| height < within);
+            match map.asked(|| subs.tick(&map, of, &sub.here, &found, &kept, &today, &decided.wanted, foot_place, sight, height, full, &outlines)) {
+                Ok(drawn) => {
+                    unbuilt.extend(drawn.unbuilt.iter().copied());
+                    if left_why.is_empty() {
+                        left_why = drawn.why.clone();
+                    }
+                    sub_drawn = drawn;
+                }
+                Err(error) => godot_warn!("ErSurfaceMap: the substitution floor's levels: {error:?}"),
+            }
+            self.sub_patches = subs;
+        }
         self.part(7, part);
         let acting = std::time::Instant::now();
         for action in &decided.actions {
@@ -1691,22 +1721,39 @@ impl ErSurfaceMap {
             };
             // (and how it's drawn: the levels with no builds, as patches or cut near the drone, and those left to the
             // builds, why the first of them is: too near a side of its face, or the surface too bent across it)
-            let left = decided.wanted.iter().filter(|w| !self_drawn(&patch_levels, &near_levels, &unbuilt, w.0)).count();
+            let sub_level = |d: i64| sub_drawn.supers.contains(&d) || sub_drawn.near.iter().any(|level| level.0 == d);
+            let left = decided.wanted.iter().filter(|w| !self_drawn(&patch_levels, &near_levels, &unbuilt, w.0) && !sub_level(w.0)).count();
             self.wanted_note = format!(
-                "wants fine {} coarse {}{}, {} as patches {} cut near on {} faces ({} triangles; {} cuts so far, {:.2} ms and {:.0} polygons each) {} built{}",
+                "wants fine {} coarse {}{}, {} as patches {} cut near on {} faces ({} triangles; {} cuts so far, {:.2} ms and {:.0} polygons each{}) {} built{}",
                 range(false),
                 range(true),
                 if decided.covered { " covered" } else { "" },
-                patch_levels.iter().map(|level| level.d).collect::<std::collections::BTreeSet<_>>().len(),
-                near_levels.iter().map(|level| level.0).collect::<std::collections::BTreeSet<_>>().len(),
+                patch_levels.iter().map(|level| level.d).chain(sub_drawn.supers.iter().copied()).collect::<std::collections::BTreeSet<_>>().len(),
+                near_levels.iter().map(|level| level.0).chain(sub_drawn.near.iter().map(|level| level.0)).collect::<std::collections::BTreeSet<_>>().len(),
                 faces_near,
-                self.patches.triangles,
+                self.patches.triangles + self.sub_patches.triangles,
                 self.patches.cut.0,
                 1000.0 * self.patches.cut.1 / self.patches.cut.0.max(1) as f64,
                 self.patches.cut.2 as f64 / self.patches.cut.0.max(1) as f64,
+                if map.rule_floor.is_some() {
+                    let (rungs, near) = (self.sub_patches.rung_cuts, self.sub_patches.near_cuts);
+                    format!(
+                        "; rungs {} cut, {:.2} ms each; near {} cut, {:.2} ms each; placing {:.2} ms",
+                        rungs.0,
+                        1000.0 * rungs.1 / rungs.0.max(1) as f64,
+                        near.0,
+                        1000.0 * near.1 / near.0.max(1) as f64,
+                        1000.0 * self.sub_patches.placing
+                    )
+                } else {
+                    String::new()
+                },
                 left,
                 left_why
             );
+            if user_args().iter().any(|a| a == "--sub-debug") {
+                self.wanted_note.push_str(&self.sub_patches.debug());
+            }
         }
         let part = std::time::Instant::now();
         let done = match map.asked(|| match sub.as_ref() {
@@ -1749,9 +1796,18 @@ impl ErSurfaceMap {
         // The levels drawn as patches take their places in the one order, and their builds, if they have any, aren't
         // drawn.
         let step = self.push_share * map.push_step;
-        self.patched = patch_levels.iter().map(|level| level.d).chain(near_levels.iter().map(|level| level.0)).chain(unbuilt.iter().copied()).collect();
-        let mut order: Vec<i64> =
-            done.pushed.iter().copied().filter(|d| !self.patched.contains(d)).chain(patch_levels.iter().map(|level| level.d)).chain(near_levels.iter().map(|level| level.0)).collect();
+        let sub_levels: Vec<i64> = sub_drawn.supers.iter().copied().chain(sub_drawn.near.iter().map(|level| level.0)).collect();
+        self.patched =
+            patch_levels.iter().map(|level| level.d).chain(near_levels.iter().map(|level| level.0)).chain(sub_levels.iter().copied()).chain(unbuilt.iter().copied()).collect();
+        let mut order: Vec<i64> = done
+            .pushed
+            .iter()
+            .copied()
+            .filter(|d| !self.patched.contains(d))
+            .chain(patch_levels.iter().map(|level| level.d))
+            .chain(near_levels.iter().map(|level| level.0))
+            .chain(sub_levels.iter().copied())
+            .collect();
         order.sort_unstable_by(|a, b| b.cmp(a));
         order.dedup();
         let mut push = BTreeMap::new();
@@ -1765,7 +1821,7 @@ impl ErSurfaceMap {
                 node.set_visible(false);
             }
         }
-        self.placed = shown.len() + patch_levels.len() + near_levels.len();
+        self.placed = shown.len() + patch_levels.len() + near_levels.len() + sub_drawn.supers.len() + sub_drawn.near.len();
         {
             // Each patch from its own units (a cell a unit) to the map's, about the camera: its lattice point, a
             // cell's two sides, and the face's normal there
@@ -1805,6 +1861,32 @@ impl ErSurfaceMap {
             };
             patches.place_near(&mut self.base_mut(), camera, &near, &material);
             self.patches = patches;
+            // A substitution map's (sub_patches.rs)
+            let mut subs = std::mem::take(&mut self.sub_patches);
+            if map.rule_floor.is_some() {
+                let shown = |d: i64| decided.wanted.iter().find(|w| w.0 == d).map_or(1.0, |w| w.1);
+                let mut levels: Vec<i64> = sub_levels.clone();
+                levels.sort_unstable();
+                levels.dedup();
+                // (outlined where the drone is within a level's outlines' reach, if it's that near, as a build's:
+                // cell_floor.rs's build_ask(); each level's from the first's by the loop factor, a level's shrink being
+                // worked out exactly each time)
+                let height = self.height;
+                let loop_factor = map.rule_floor.as_ref().map_or(1.0, |floor| floor.rule.loop_factor);
+                let first = levels.first().copied().unwrap_or(0);
+                let reference = self.floor.measured().map(|m| m.outline_within(first));
+                let placed: Vec<sub_patches::Placed> = levels
+                    .iter()
+                    .map(|&d| {
+                        let outline_within = reference.map(|within| within * loop_factor.powi((first - d) as i32)).filter(|&within| height < within);
+                        sub_patches::Placed { d, push: push.get(&d).copied().unwrap_or(0.0), shown: shown(d), outline_within }
+                    })
+                    .collect();
+                let (here_levels, height) = (self.levels, self.height);
+                let today = patches::Today { world: &world, levels: here_levels, place: &|other, levels| map.place(&world, here_levels, other, levels).ok() };
+                subs.place(&mut self.base_mut(), &map, &today, camera, foot_place, height, &placed, &material);
+            }
+            self.sub_patches = subs;
             self.part(7, part);
         }
         for (d, center, scale) in &done.places {

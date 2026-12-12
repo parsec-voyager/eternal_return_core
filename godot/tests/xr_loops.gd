@@ -60,6 +60,12 @@ var floors := []
 ## How much pattern each frame had after the start (see _process): a flight whose floor goes flat or black for
 ## frames has frames with next to none
 var details: Array[float] = []
+## --flat-shots=<folder>: where the flat frames' pictures go, and how many have been
+var flat_shots := ""
+## The map's stats line this frame and last (--pop-stats)
+var stats_now := ""
+var stats_before := ""
+var flat_saved := 0
 ## The most the still view changed in a frame of the first START s (the map's first levels landing: the detector's own
 ## check, well over STILL on any map) and after, and the frames it was read on
 var still_start := 0.0
@@ -135,6 +141,8 @@ func _ready() -> void:
 			out = argument.trim_prefix("--out=")
 		elif argument.begins_with("--only="):
 			only = argument.trim_prefix("--only=")
+		elif argument.begins_with("--flat-shots="):
+			flat_shots = argument.trim_prefix("--flat-shots=")
 	read_dive()
 
 
@@ -186,6 +194,9 @@ func follow() -> void:
 
 func _process(delta: float) -> void:
 	last_dt = delta
+	if Args.user().has("--pop-stats") and main.map.has_method("stats"):
+		stats_before = stats_now
+		stats_now = main.map.stats()
 	if only != "":
 		only_layers(main.map)
 	var basis: Basis = main.camera.global_transform.basis.orthonormalized()
@@ -242,6 +253,16 @@ func _process(delta: float) -> void:
 	light /= samples * 255.0
 	if Time.get_ticks_msec() - started > START * 1000.0:
 		details.append(detail / (samples * 3.0 * 255.0))
+		# --flat-shots=<folder>: a frame with under a fifth of the last two seconds' median pattern saved (the first
+		# twelve), with the map's stats then: what the floor drew where it was all one color
+		if flat_shots != "" and details.size() > 120 and flat_saved < 12:
+			var recent := details.slice(details.size() - 121, details.size() - 1)
+			recent.sort()
+			if details[-1] < 0.2 * recent[recent.size() / 2]:
+				flat_saved += 1
+				var name := "%s/flat_%d.png" % [flat_shots, Engine.get_frames_drawn()]
+				image.save_png(name)
+				print("XR LOOPS flat frame %d at %.2f s: pattern %.4f of %.4f; %s" % [Engine.get_frames_drawn(), (Time.get_ticks_msec() - started) / 1000.0, details[-1], recent[recent.size() / 2], main.map.stats() if main.map.has_method("stats") else ""])
 	# The still view's picture (this frame from the last frame's camera) against the last frame's own
 	var still := -1.0
 	var still_image: Image = null
@@ -322,6 +343,10 @@ func _process(delta: float) -> void:
 		if world_changed or world_changed_before:
 			pops_at_loops += 1
 		print("XR LOOPS pop %d: the map changed %.4f of the picture in a frame%s: %s" % [pops, still, " (a loop or recenter)" if world_changed or world_changed_before else "", line])
+		# (--pop-stats: the map's stats line too, and the frame before's: what it drew either side)
+		if Args.user().has("--pop-stats") and main.map.has_method("stats"):
+			print("XR LOOPS pop %d stats before: %s" % [pops, stats_before])
+			print("XR LOOPS pop %d stats after: %s" % [pops, stats_now])
 		if floors.size() == 3 and (floors[0] != floors[1] or floors[1] != floors[2]):
 			print("XR LOOPS   the floor's levels (ln size) three frames back to now: %s | %s | %s" % [str(floors[0]), str(floors[1]), str(floors[2])])
 		if out != "" and previous != null and still_image != null and pops <= 40:

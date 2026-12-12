@@ -121,7 +121,7 @@ pub struct In<'a> {
 /// level is the same to the last bit), and the engine's only one: a Darb-i Imam bar lies along its face's side to
 /// the last digit, and whether its clip keeps a corner twice there is decided by those last bits. Shared by the
 /// kept levels and the bars' builds ([`crate::sub_floor`]).
-pub(crate) fn places(rule: &Rule, coef: &[i64]) -> Vec<[f64; 2]> {
+pub fn places(rule: &Rule, coef: &[i64]) -> Vec<[f64; 2]> {
     let dot = |c: &[i64], basis: &[f64; 4]| {
         let even = (c[2] as f64).mul_add(basis[2], c[0] as f64 * basis[0]);
         let odd = (c[3] as f64).mul_add(basis[3], c[1] as f64 * basis[1]);

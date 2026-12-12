@@ -136,6 +136,7 @@ pub mod sphere_sierpinski;
 pub mod sphere_world;
 pub mod sub_floor;
 pub mod sub_giants;
+pub mod sub_ground;
 pub mod sub_pieces;
 pub mod sub_tick;
 pub mod subdivide;

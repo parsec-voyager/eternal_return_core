@@ -62,6 +62,16 @@ impl Drawing {
         }
     }
 
+    /// The outlined motif's bars, a kind and mirroring each
+    pub fn outlined(&self) -> &[LevelBars] {
+        &self.outlined
+    }
+
+    /// The cores alone, where they differ from the outlined bars
+    pub fn cores(&self) -> Option<&[LevelBars]> {
+        self.cores.as_deref()
+    }
+
     fn tables(&self) -> Tables<'_> {
         Tables { kinds: &self.kinds, rots: self.rots, orient: &self.orient, middles: &self.middles, radii: &self.radii }
     }

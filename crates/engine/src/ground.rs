@@ -372,26 +372,13 @@ pub fn near(
     foot: [f64; 2], half: f64, fine: f64, bars: &[crate::bars::Bars], far: Option<(&[crate::bars::Bars], f64)>, triangle: bool,
     bounds: Option<&[f64; 4]>,
 ) -> Near {
-    let mut out = Near::default();
-    // The box on the face: all of it, if no side comes into it
     let lines = bounds.map(|from| face_lines(from, triangle)).unwrap_or_default();
-    let mut whole = vec![[-half, -half], [half, -half], [half, half], [-half, half]];
-    for &(a, c) in &lines {
-        if whole.len() < 3 {
-            break;
-        }
-        whole = cut_line(&whole, a, c);
-    }
-    out.inside = if whole.len() < 3 { 0.0 } else { area(&whole) };
-    if !(out.inside > 0.0) {
-        return out;
-    }
-    let cut_to_face = out.inside < 4.0 * half * half * (1.0 - 1e-12);
+    let Some(mut cutter) = Cutter::new(half, fine, lines) else { return Near::default() };
     let reach = |x: f64| ((x - half).floor() as i64, (x + half).floor() as i64);
     let ((i0, i1), (j0, j1)) = (reach(foot[0]), reach(foot[1]));
     // (a box across more cells than a coarse level's ever is: nothing, for the caller to draw another way)
     if i1 - i0 > 64 || j1 - j0 > 64 {
-        return out;
+        return cutter.out;
     }
     for i in i0..=i1 {
         for j in j0..=j1 {
@@ -401,95 +388,137 @@ pub fn near(
             };
             for kind in motif {
                 for (p, &count) in kind.counts.iter().enumerate() {
-                    let mut polygon: Vec<[f64; 2]> = (0..count.max(0) as usize)
+                    let polygon: Vec<[f64; 2]> = (0..count.max(0) as usize)
                         .map(|c| {
                             let at = 2 * (p * kind.width + c);
                             [kind.polygons[at] + i as f64 - foot[0], kind.polygons[at + 1] + j as f64 - foot[1]]
                         })
                         .collect();
-                    for (axis, sign) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)] {
-                        if polygon.len() < 3 {
-                            break;
-                        }
-                        polygon = cut(&polygon, axis, sign, half);
-                    }
-                    if cut_to_face {
-                        for &(a, c) in &lines {
-                            if polygon.len() < 3 {
-                                break;
-                            }
-                            polygon = cut_line(&polygon, a, c);
-                        }
-                    }
-                    if polygon.len() < 3 {
-                        continue;
-                    }
-                    // (a polygon that holds the box is the box itself once cut: its four corners, each a corner
-                    // of the box; or, the box cut to the face, all that's left of it)
-                    let on_box = |c: &[f64; 2]| (c[0].abs() - half).abs() <= 1e-9 * half && (c[1].abs() - half).abs() <= 1e-9 * half;
-                    let holds = if cut_to_face { area(&polygon) >= out.inside * (1.0 - 1e-9) } else { polygon.len() == 4 && polygon.iter().all(on_box) };
-                    if holds && kind.codes[p] % crate::motif::CODES == crate::motif::CORE {
-                        out.cover = true;
-                    }
-                    let mut keep = |part: Vec<[f64; 2]>| {
-                        if part.len() >= 3 {
-                            out.sizes.push(part.len());
-                            out.codes.push(kind.codes[p]);
-                            out.corners.extend(part);
-                        }
-                    };
-                    // The part in the innermost square, then in each square less the one inside it: four bands,
-                    // either side of it and over and under it
-                    let within = |polygon: &[[f64; 2]], cuts: &[(usize, f64, f64)]| {
-                        let mut part = polygon.to_vec();
-                        for &(axis, sign, side) in cuts {
-                            if part.len() < 3 {
-                                break;
-                            }
-                            part = cut(&part, axis, sign, side);
-                        }
-                        part
-                    };
-                    if !(fine > 0.0) || fine >= half {
-                        keep(polygon);
-                        continue;
-                    }
-                    // (a polygon all inside the innermost square, or all in one square and outside the one inside
-                    // it, is as small as its distance asks already: most of them, and none is cut)
-                    let (mut nearest, mut furthest) = (f64::INFINITY, 0.0f64);
-                    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-                    for c in &polygon {
-                        furthest = furthest.max(c[0].abs()).max(c[1].abs());
-                        for a in 0..2 {
-                            lo[a] = lo[a].min(c[a]);
-                            hi[a] = hi[a].max(c[a]);
-                        }
-                    }
-                    for a in 0..2 {
-                        // (how far the polygon's box is from the foot along this axis: 0 if it's either side of it)
-                        let off = lo[a].max(-hi[a]).max(0.0);
-                        nearest = if nearest.is_finite() { nearest.max(off) } else { off };
-                    }
-                    let square = |x: f64| if x <= fine { fine } else { fine * 4f64.powf((x / fine).log(4.0).ceil()) };
-                    if furthest <= fine || (nearest > 0.0 && square(nearest * (1.0 + 1e-12)) >= furthest && square(nearest * (1.0 + 1e-12)) / 4.0 <= nearest) {
-                        keep(polygon);
-                        continue;
-                    }
-                    keep(within(&polygon, &[(0, 1.0, fine), (0, -1.0, fine), (1, 1.0, fine), (1, -1.0, fine)]));
-                    let mut inner = fine;
-                    while inner < half {
-                        let outer = 4.0 * inner;
-                        keep(within(&polygon, &[(0, -1.0, -inner), (0, 1.0, outer), (1, 1.0, outer), (1, -1.0, outer)]));
-                        keep(within(&polygon, &[(0, 1.0, -inner), (0, -1.0, outer), (1, 1.0, outer), (1, -1.0, outer)]));
-                        keep(within(&polygon, &[(0, 1.0, inner), (0, -1.0, inner), (1, -1.0, -inner), (1, 1.0, outer)]));
-                        keep(within(&polygon, &[(0, 1.0, inner), (0, -1.0, inner), (1, 1.0, -inner), (1, -1.0, outer)]));
-                        inner = outer;
-                    }
+                    cutter.add(polygon, kind.codes[p]);
                 }
             }
         }
     }
-    out
+    cutter.out
+}
+
+/// A coarse level's bars cut near the drone, a polygon at a time ([`near`]'s, and a substitution map's
+/// [`crate::sub_ground`]): each cut to the box of half side `half` round the foot (the polygons' corners from it, a
+/// level's units) and to the face's sides (`lines`: the face is where `a . p <= c` for each), and cut again at the
+/// squares of half side `fine`, 4 `fine`, 16 `fine`... round the foot so a bar's part near the drone has its corners
+/// near (see [`near`]); whether one of them holds the box (or all the face has of it) is the cut's `cover`.
+pub struct Cutter {
+    half: f64,
+    fine: f64,
+    lines: Vec<([f64; 2], f64)>,
+    cut_to_face: bool,
+    pub out: Near,
+}
+
+impl Cutter {
+    /// None if none of the box is on the face: nothing of the level is drawn there
+    pub fn new(half: f64, fine: f64, lines: Vec<([f64; 2], f64)>) -> Option<Cutter> {
+        let mut out = Near::default();
+        // The box on the face: all of it, if no side comes into it
+        let mut whole = vec![[-half, -half], [half, -half], [half, half], [-half, half]];
+        for &(a, c) in &lines {
+            if whole.len() < 3 {
+                break;
+            }
+            whole = cut_line(&whole, a, c);
+        }
+        out.inside = if whole.len() < 3 { 0.0 } else { area(&whole) };
+        if !(out.inside > 0.0) {
+            return None;
+        }
+        let cut_to_face = out.inside < 4.0 * half * half * (1.0 - 1e-12);
+        Some(Cutter { half, fine, lines, cut_to_face, out })
+    }
+
+    /// A bar's polygon (its corners from the foot) of that code, cut
+    pub fn add(&mut self, polygon: Vec<[f64; 2]>, code: i8) {
+        let (half, fine) = (self.half, self.fine);
+        let mut polygon = polygon;
+        for (axis, sign) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)] {
+            if polygon.len() < 3 {
+                break;
+            }
+            polygon = cut(&polygon, axis, sign, half);
+        }
+        if self.cut_to_face {
+            for &(a, c) in &self.lines {
+                if polygon.len() < 3 {
+                    break;
+                }
+                polygon = cut_line(&polygon, a, c);
+            }
+        }
+        if polygon.len() < 3 {
+            return;
+        }
+        let out = &mut self.out;
+        // (a polygon that holds the box is the box itself once cut: its four corners, each a corner of the box; or,
+        // the box cut to the face, all that's left of it)
+        let on_box = |c: &[f64; 2]| (c[0].abs() - half).abs() <= 1e-9 * half && (c[1].abs() - half).abs() <= 1e-9 * half;
+        let holds = if self.cut_to_face { area(&polygon) >= out.inside * (1.0 - 1e-9) } else { polygon.len() == 4 && polygon.iter().all(on_box) };
+        if holds && code % crate::motif::CODES == crate::motif::CORE {
+            out.cover = true;
+        }
+        let mut keep = |part: Vec<[f64; 2]>| {
+            if part.len() >= 3 {
+                out.sizes.push(part.len());
+                out.codes.push(code);
+                out.corners.extend(part);
+            }
+        };
+        // The part in the innermost square, then in each square less the one inside it: four bands, either side of
+        // it and over and under it
+        let within = |polygon: &[[f64; 2]], cuts: &[(usize, f64, f64)]| {
+            let mut part = polygon.to_vec();
+            for &(axis, sign, side) in cuts {
+                if part.len() < 3 {
+                    break;
+                }
+                part = cut(&part, axis, sign, side);
+            }
+            part
+        };
+        if !(fine > 0.0) || fine >= half {
+            keep(polygon);
+            return;
+        }
+        // (a polygon all inside the innermost square, or all in one square and outside the one inside it, is as
+        // small as its distance asks already: most of them, and none is cut)
+        let (mut nearest, mut furthest) = (f64::INFINITY, 0.0f64);
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for c in &polygon {
+            furthest = furthest.max(c[0].abs()).max(c[1].abs());
+            for a in 0..2 {
+                lo[a] = lo[a].min(c[a]);
+                hi[a] = hi[a].max(c[a]);
+            }
+        }
+        for a in 0..2 {
+            // (how far the polygon's box is from the foot along this axis: 0 if it's either side of it)
+            let off = lo[a].max(-hi[a]).max(0.0);
+            nearest = if nearest.is_finite() { nearest.max(off) } else { off };
+        }
+        let square = |x: f64| if x <= fine { fine } else { fine * 4f64.powf((x / fine).log(4.0).ceil()) };
+        if furthest <= fine || (nearest > 0.0 && square(nearest * (1.0 + 1e-12)) >= furthest && square(nearest * (1.0 + 1e-12)) / 4.0 <= nearest) {
+            keep(polygon);
+            return;
+        }
+        keep(within(&polygon, &[(0, 1.0, fine), (0, -1.0, fine), (1, 1.0, fine), (1, -1.0, fine)]));
+        let mut inner = fine;
+        while inner < half {
+            let outer = 4.0 * inner;
+            keep(within(&polygon, &[(0, -1.0, -inner), (0, 1.0, outer), (1, 1.0, outer), (1, -1.0, outer)]));
+            keep(within(&polygon, &[(0, 1.0, -inner), (0, -1.0, outer), (1, 1.0, outer), (1, -1.0, outer)]));
+            keep(within(&polygon, &[(0, 1.0, inner), (0, -1.0, inner), (1, -1.0, -inner), (1, 1.0, outer)]));
+            keep(within(&polygon, &[(0, 1.0, inner), (0, -1.0, inner), (1, 1.0, -inner), (1, -1.0, outer)]));
+            inner = outer;
+        }
+    }
 }
 
 #[cfg(test)]

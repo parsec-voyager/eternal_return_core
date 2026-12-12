@@ -30,7 +30,10 @@ rm -f "$out/log.txt" "$out/errors.txt"
 # (a script error, a hang) went on hidden, on the GPU, under every later test's numbers. Found by its --out= (the
 # last of its arguments, this flight's own folder). open runs in the background so the trap runs at once, not after it.
 trap 'pkill -f -- "--out=$out\$"; exit 143' TERM INT HUP
-open -g -n -W -a "$app" --stdout "$out/log.txt" --stderr "$out/errors.txt" --args --path "$project" "${own[@]}" -- "$@" --out="$out" &
+# (RUST_BACKTRACE handed to the app if it's set: open gives it no environment of this shell's)
+envs=()
+[[ -n ${RUST_BACKTRACE:-} ]] && envs=(--env RUST_BACKTRACE=$RUST_BACKTRACE)
+open -g -n -W -a "$app" "${envs[@]}" --stdout "$out/log.txt" --stderr "$out/errors.txt" --args --path "$project" "${own[@]}" -- "$@" --out="$out" &
 wait $!
 code=$?
 [[ -s $out/errors.txt ]] && cat "$out/errors.txt" >> "$out/log.txt"

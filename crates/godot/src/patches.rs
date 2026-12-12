@@ -25,7 +25,7 @@ const NEAR_FINE: f64 = 0.125;
 /// ... and cut again once the drone is this many heights from that foot, or has dived till that finest part is as
 /// many across: a part under the drone is then some thousand heights across, and its depth there a float's
 /// digits of that, a sixth of what the levels are pushed apart by
-const NEAR_COARSE: f64 = 512.0;
+pub const NEAR_COARSE: f64 = 512.0;
 /// ... and ahead of that, this share of the way there (or of the way to the end of its reach), in a tick no other
 /// level is cut in
 const NEAR_SOON: f64 = 0.25;

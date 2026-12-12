@@ -47,6 +47,30 @@ history has what was done).
   - The coarse levels are cut again every few levels of a dive (0.2 to 0.4 ms each, one a tick): 0.3 to 0.7 ms of
     a tick in all.
   - Blender's floor is built as before (its frame rate is parked; the user flies in Godot).
+- [~] The build-free floor for substitution maps (Penrose, Darb-i Imam): option B, the user's go on 12 December.
+  What the cells maps got on 11 December, by the rule's own tiling (`crates/engine/src/sub_ground.rs`,
+  `crates/godot/src/sub_patches.rs`): what a tile becomes j levels down is the same for every tile of its kind and
+  mirroring, turned as the tile is (a supertile: tested for both rules, Darb-i Imam's decagons as drawn, their
+  outlines' strips cut otherwise); each level is its supertiles' meshes (made once) placed at the tiles j levels
+  up near the foot (a rung a level: the kept levels' own cut from the level above, roots moved near the foot, kept
+  while it covers), a node a level, face, kind, mirroring and outlined-or-not, its instances (and which are
+  outlined, by the drone's distance) written again only when the foot or the drone's height has moved on; a level
+  whose tiles are bigger than the sight cut near the foot (the cells' cut, `ground::Cutter`); a face whose sides
+  come in cut at them in the shader; a level's share shown eased over 4 frames. Each node's origin is the foot (at a
+  face's root, some millions of map units off, a coarse level came out over the camera: the floor all one color).
+  What a build draws by its window was first kept so each frame in the shader: the bars along the window's edge came
+  and went as the drone moved, some 150 pops in the battery's floor dive (built 2); written per supertile, 2.
+  Measured on the Mac (fast dive at 16 heights a second, the floor alone, frames under a fifth of the median
+  pattern, built and now): the Penrose plane 78 and 0 (0 at 32 too, built 102), the Penrose torus 84 and 0, the
+  Penrose sphere 76 and 0, the smooth Penrose monkey 0 and 0; the Darb-i Imam torus 4 and 4 (its pattern 0.032 and
+  0.034). At a moment of a dive held till its builds are in: the plane 1 to 1.9% of pixels apart (a fine level reaches
+  a little further than a build's window), the Darb torus 0.08 and 0.15% (two built runs: 0.09%). The tick's own share
+  some 2.3 ms on the Mac in that dive.
+  Left:
+  - The headset: its frame rate (the CPU is a third of the Mac's), the user's flights followed again.
+  - A face across a side on a curved map is drawn by its own frame at its root (a smooth face past the patches'
+    flatness is built as before: the smooth monkey's coarse levels, the smooth Darb torus's).
+  - Blender's floor is built as before (its frame rate is parked, as for the cells maps).
 - [ ] What the batteries found on 11 December (`tools/mac_battery.sh`, `tools/quest_battery.sh`: since that day
   they fly every map at the pilot's fastest and twice it, and the pilot's own flights again at their speed and
   twice it; all the user's to have mended before A1), most seen first:
@@ -58,9 +82,8 @@ history has what was done).
     million corners waiting for the uploads, which take two surfaces a tick before the renderer stalls. Most
     rebuilds are the outlines following the drone and levels built higher up and now four times too big
     ("overbuilt"). Tried and taken out on 11 December: no overbuilt rebuilds in a fast dive (worse at every speed:
-    those builds do more than draw less), uploads for a time budget a tick (the renderer stalls). What would: the
-    build-free floor for substitution maps (a tile's patch placed by its rule's own lattice of supertiles), or no
-    outline rebuilds while diving (a look change: outlines come in once the dive slows; the user's call).
+    those builds do more than draw less), uploads for a time budget a tick (the renderer stalls). The user chose the
+    build-free floor for substitution maps (above) over no outline rebuilds while diving.
   - The frames behind in fast dives, in the headset: the smooth Darb torus 7.8 s of 28 (its finest level up to 8
     behind), `ico_triangles` in the user's own flight 6.9 s of 117, the torus and `ico_triangles` in the
     autopilot's dive all the time (below). The user's smooth Penrose monkey flight of 11 December (20 minutes,
