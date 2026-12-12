@@ -74,6 +74,14 @@ fn rounded(negative: bool, mantissa: u64, sticky: bool, exponent: i64) -> f64 {
     }
 }
 
+/// The power of two a whole number is (its exponent), or None: a lattice point's denominator on faces that split 2 x 2,
+/// which sums, differences and quotients then take by shifts (the general way's division and products of numbers as
+/// long as the dive is deep were most of the headset's frame in fast dives, 12 December 2026)
+fn two_power(x: &IBig) -> Option<usize> {
+    let zeros = x.trailing_zeros()?;
+    (x.sign() == Sign::Positive && zeros + 1 == x.bit_len()).then_some(zeros)
+}
+
 /// `a / b` as the nearest float (ties to even), whatever the sizes: infinity past a float's range, 0 under it. NaN
 /// for `b` = 0.
 pub fn quotient(a: &IBig, b: &IBig) -> f64 {
@@ -87,6 +95,17 @@ pub fn quotient(a: &IBig, b: &IBig) -> f64 {
     let (top, bottom) = (a.unsigned_abs(), b.unsigned_abs());
     // The quotient to 55 or 56 bits, and whether anything is left under them
     let shift = 55 + bottom.bit_len() as i64 - top.bit_len() as i64;
+    if let Some(power) = two_power(b) {
+        // (over a power of two, as a flat map's lattice points are: the same whole and rest by shifts)
+        let by = shift - power as i64;
+        let (whole, rest) = if by >= 0 {
+            (top << by as usize, false)
+        } else {
+            let under = (-by) as usize;
+            (&top >> under, top.trailing_zeros().is_some_and(|zeros| zeros < under))
+        };
+        return rounded(negative, u64::try_from(whole).unwrap_or(u64::MAX), rest, -shift);
+    }
     let (whole, rest) = if shift >= 0 {
         (top << shift as usize).div_rem(&bottom)
     } else {
@@ -493,7 +512,12 @@ impl ExactPoint {
             let x = self.x.iter().zip(&b.x).map(|(x, y)| pair(x.clone(), y.clone())).collect();
             return ExactPoint { x, d: self.d.clone() };
         }
-        // Over their denominators' least common multiple
+        // Over their denominators' least common multiple (two powers of two's: the bigger, by shifts)
+        if let (Some(p), Some(q)) = (two_power(&self.d), two_power(&b.d)) {
+            let (sa, sb) = (q.saturating_sub(p), p.saturating_sub(q));
+            let x = self.x.iter().zip(&b.x).map(|(x, y)| pair(x << sa, y << sb)).collect();
+            return ExactPoint { x, d: &self.d << sa };
+        }
         let g = IBig::from((&self.d).gcd(&b.d));
         let (sa, sb) = (&b.d / &g, &self.d / &g);
         let x = self.x.iter().zip(&b.x).map(|(x, y)| pair(x * &sa, y * &sb)).collect();
@@ -510,6 +534,9 @@ impl ExactPoint {
 
     /// The point times `scale` (a whole number: a map's units in the mesh's), as floats, each correctly rounded.
     pub fn float(&self, scale: &IBig) -> Vec<f64> {
+        if let Some(power) = two_power(scale) {
+            return self.x.iter().map(|v| quotient(&(v << power), &self.d)).collect();
+        }
         self.x.iter().map(|v| quotient(&(v * scale), &self.d)).collect()
     }
 
@@ -549,4 +576,48 @@ pub fn numpy_sum(values: &[f64]) -> f64 {
     }
     let half = n / 2 - (n / 2) % 8;
     numpy_sum(&values[..half]) + numpy_sum(&values[half..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn over_a_power_of_two_the_shifts_give_what_the_general_way_does() {
+        // The same rationals over a power of two (the shifts) and over three times it (the general way's division
+        // and products): the same floats to the bit
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let three = IBig::from(3);
+        let thrice = |e: &ExactPoint| ExactPoint { x: e.x.iter().map(|v| v * &three).collect(), d: &e.d * &three };
+        let bits_of = |v: Vec<f64>| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+        for _ in 0..2000 {
+            let bits = (next() % 1400) as usize;
+            let mut a = IBig::from(next()) << bits;
+            a += IBig::from(next());
+            if next() % 2 == 0 {
+                a = -a;
+            }
+            let power = (next() % 1500) as usize;
+            let b = IBig::ONE << power;
+            assert_eq!(quotient(&a, &b).to_bits(), quotient(&(&a * &three), &(&b * &three)).to_bits(), "{a} / 2^{power}");
+            let p = ExactPoint { x: vec![a.clone(), -&a, IBig::from(next())], d: b.clone() };
+            let q = ExactPoint {
+                x: vec![IBig::from(next()) << bits, a.clone(), IBig::ONE],
+                d: IBig::ONE << ((next() % 1500) as usize),
+            };
+            let scale = IBig::ONE << ((next() % 1200) as usize);
+            let shifted = p.sub(&q);
+            // (the difference the general way, over three times the powers of two)
+            assert_eq!(bits_of(shifted.float(&scale)), bits_of(thrice(&p).sub(&thrice(&q)).float(&scale)));
+            // (and its floats: a third of it times three times the scale)
+            let third = ExactPoint { x: shifted.x.clone(), d: &shifted.d * &three };
+            assert_eq!(bits_of(shifted.float(&scale)), bits_of(third.float(&(&scale * &three))));
+        }
+    }
 }

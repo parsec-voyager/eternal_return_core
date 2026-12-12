@@ -249,7 +249,8 @@ impl World {
         levels: i64,
         other_levels: i64,
     ) -> Result<(V3, f64), Stop> {
-        let units = self.offset_at(chart, other.face, &other.u, &other.v, &other.n)?;
+        // (the other's anchor: its own point, kept with it, as offset_at() would work it out)
+        let units = self.offset_of(other.anchor(chart)?, self.anchor(chart)?)?;
         let offset = [self.rho * units[0], self.rho * units[1], self.rho * units[2]];
         Ok((offset, (k as f64).powf((levels - other_levels) as f64)))
     }
@@ -515,7 +516,21 @@ impl World {
             return Ok(*found);
         }
         let point = Self::exact(chart, f, i, j, m)?;
-        let found = match (point, self.anchor(chart)?) {
+        let found = self.offset_of(&point, self.anchor(chart)?)?;
+        let mut offsets = self.offsets.lock().unwrap();
+        if offsets.len() >= OFFSETS_KEPT {
+            offsets.clear();
+        }
+        offsets.insert(key, found);
+        Ok(found)
+    }
+}
+
+impl World {
+    /// An exact point's offset from the anchor's point (anchor(): passed in) in units (the mesh's times N), each
+    /// coordinate rounded once
+    fn offset_of(&self, point: &Exact, anchor: &Exact) -> Result<V3, Stop> {
+        Ok(match (point, anchor) {
             (Exact::Ints(p), Exact::Ints(a)) => {
                 let x = p.sub(a).float(&self.n);
                 [x[0], x[1], x[2]]
@@ -528,13 +543,7 @@ impl World {
                 })
             }
             _ => return bad("an anchor of another chart"),
-        };
-        let mut offsets = self.offsets.lock().unwrap();
-        if offsets.len() >= OFFSETS_KEPT {
-            offsets.clear();
-        }
-        offsets.insert(key, found);
-        Ok(found)
+        })
     }
 }
 
@@ -546,6 +555,10 @@ pub struct Places {
     /// Today's world as the places were worked out in: its face, cells across and anchor
     at: Option<(usize, IBig, IBig, IBig)>,
     of: std::collections::BTreeMap<String, (V3, f64)>,
+    /// Each world asked for in today's or the last today's, by its text: its levels, and the world made of it (its
+    /// anchor's exact point worked out once, kept with it), and the today it was last asked in (`todays`' count)
+    worlds: std::collections::BTreeMap<String, (i64, World, u64)>,
+    todays: u64,
 }
 
 /// How many places a world's are kept for through loops (past it they're let go and worked out as asked again)
@@ -598,6 +611,13 @@ impl Places {
             }
             self.here = Some(here_text.to_owned());
             self.at = Some(now);
+            // (the worlds the last today asked for kept: a dive's giant levels' answers and walk are a world a loop,
+            // all of them placed again each today, and made again from their texts each was an exact point as deep
+            // as the dive, a thousand of them worked out at every loop a thousand levels down: placing them took a
+            // third of the headset's frame and grew with the depth, 12 December 2026)
+            self.todays += 1;
+            let todays = self.todays;
+            self.worlds.retain(|_, (_, _, asked)| *asked + 1 >= todays);
         }
         if let Some(&found) = self.of.get(world) {
             return Ok(found);
@@ -605,8 +625,13 @@ impl Places {
         let bad = |text: &str| Stop::Bad(format!("a world's text: {text}"));
         let levels: i64 =
             here_text.split_whitespace().next().and_then(|w| w.parse().ok()).ok_or_else(|| bad(here_text))?;
-        let (then, other) = World::from_text(world, here.rho, k, mesh).ok_or_else(|| bad(world))?;
-        let found = here.place_of(chart, &other, k, levels, then)?;
+        if !self.worlds.contains_key(world) {
+            let (then, other) = World::from_text(world, here.rho, k, mesh).ok_or_else(|| bad(world))?;
+            self.worlds.insert(world.to_owned(), (then, other, self.todays));
+        }
+        let (then, other, asked) = self.worlds.get_mut(world).expect("just kept");
+        *asked = self.todays;
+        let found = here.place_of(chart, other, k, levels, *then)?;
         self.of.insert(world.to_owned(), found);
         Ok(found)
     }

@@ -423,12 +423,17 @@ func start(owner_main) -> void:
 
 
 ## The display's refresh rate as last seen (Hz), and when it was last looked at (s): a change is said in the log.
-## The headset raised it from 72 to 90 by itself half a minute into a test's flight, lying on a table with its
-## controllers asleep, when it changed how it tracks input (its log's hand tracking line, then "FPS=46/90"): a map
-## that holds 72 frames a second ran at exactly half of 90 from there on. Asked for 72 again each second it stayed
-## at 90, so it's only told (7 December 2026; not known to happen on a head: a flight's log will now say).
+## The headset raises it from 72 to 90 by itself, as it changes how it tracks input (its log's hand tracking line,
+## then "FPS=46/90"), and back, in stretches of 15 s and more: a map that holds 72 frames a second runs at exactly
+## half of 90 there. Seen on a table (7 December 2026), then in the user's flights (11 December: 18 of a smooth
+## monkey's 20 minutes at 45). The app never asked for a rate (Godot asks for none of its own): it asks for
+## REFRESH now, at its first look and whenever it finds another.
 var refresh := 0.0
 var refresh_looked := 0.0
+## Whether the app has asked for REFRESH yet
+var refresh_asked := false
+## The refresh rate the app asks for (Hz): its frame's budget, 13.9 ms
+const REFRESH := 72.0
 
 
 func watch_refresh(delta: float) -> void:
@@ -436,14 +441,23 @@ func watch_refresh(delta: float) -> void:
 	if refresh_looked < 1.0:
 		return
 	refresh_looked = 0.0
-	var now: float = XRServer.primary_interface.display_refresh_rate
+	var openxr := XRServer.find_interface("OpenXR") as OpenXRInterface
+	var now: float = openxr.display_refresh_rate
 	if now > 0.0 and absf(now - refresh) > 0.5:
 		print("xr: the display's refresh rate is %d Hz now (it was %d)" % [int(now), int(refresh)])
 		refresh = now
+	if now > 0.0 and (not refresh_asked or absf(now - REFRESH) > 0.5):
+		openxr.display_refresh_rate = REFRESH
+		refresh_asked = true
+		print("xr: asked for %d Hz (the display at %d)" % [int(REFRESH), int(now)])
 
 
 func _process(delta: float) -> void:
 	watch_refresh(delta)
+	# (the views drawn last frame by draw_now() left undrawn: their layers keep showing those pictures)
+	for view in drawn_now:
+		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	drawn_now.clear()
 	quest_flies = main.ui.app("fly_with") == "quest"
 	var inputs := quest_inputs()
 	var open: bool = main.ui.is_open
@@ -839,6 +853,21 @@ func draw_once(view: SubViewport) -> void:
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
+## Views draw_now() drew this frame, left undrawn from the next
+var drawn_now: Array[SubViewport] = []
+
+
+## A layer's changing picture drawn again, this frame: as a viewport drawn every frame is (Godot keeps that one's
+## swapchain and draws into its next image), then left undrawn (_process(): the layer keeps showing the picture).
+## Drawn once (draw_once()), a picture is a static image, and each a new swapchain: the screen's, redrawn ten times
+## a second in a dive and every frame a gimbal's dot moves, was a 15 MB swapchain made and freed each time (the
+## headset's log, 12 December 2026)
+func draw_now(view: SubViewport) -> void:
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	if not drawn_now.has(view):
+		drawn_now.append(view)
+
+
 ## A layer with an unchanging picture shown or hidden: its picture drawn into it as it's shown (a hidden layer takes
 ## none: the beam's, drawn while it was hidden, never showed)
 func show_layer(layer: OpenXRCompositionLayer, shown: bool) -> void:
@@ -1061,7 +1090,7 @@ func redraw_screen() -> void:
 	screen_drawn = now
 	screen_drawn_at = clock
 	screen_canvas.queue_redraw()
-	(screen_canvas.get_viewport() as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+	draw_now(screen_canvas.get_viewport() as SubViewport)
 
 
 ## How far from the head every part of the HUD stands (room meters): as far as the view starts (the clip start), so
