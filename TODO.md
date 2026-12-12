@@ -4,7 +4,7 @@ One list for the add-on (`eternal_tide_blender`) and the engine and Godot host (
 the top is worked on first. Nothing is parked, only lower down. The order follows what would be noticed most when
 flying, and changes as interests do. Kept current as items move.
 
-Last updated: 2026-12-11.
+Last updated: 2026-12-12.
 
 Marks: `[~]` under way, `[ ]` not started. A finished item is deleted (the user's rule, 6 December 2026: git's
 history has what was done).
@@ -63,21 +63,30 @@ history has what was done).
     outline rebuilds while diving (a look change: outlines come in once the dive slows; the user's call).
   - The frames behind in fast dives, in the headset: the smooth Darb torus 7.8 s of 28 (its finest level up to 8
     behind), `ico_triangles` in the user's own flight 6.9 s of 117, the torus and `ico_triangles` in the
-    autopilot's dive all the time (below).
-  - The flat-faced maps at 35 levels a second in the headset (the autopilot's 16 heights a second there, twice the
-    user's fastest): `torus_strapwork` 48.8 frames a second, `ico_triangles` 48.1 (43.8 and 44.5 at 32 heights a
-    second), the tick 11 ms, decide 4.5, the frames 5. Since: their frames' builds are on the builder's thread (57.1
-    and 59.0, the frames behind 0.3 s where they were 25), and a world's place is kept through a loop, not worked
-    out again (a third of the Mac's tick there; the headset's not measured yet). Left: the tick's 8.7 ms there
-    (decide 4.0 before the places, the frames 2.8, the ground 1.2).
+    autopilot's dive all the time (below). The user's smooth Penrose monkey flight of 11 December (20 minutes,
+    some 250 levels down): a frames level behind a second or more in 110 of its 139 seconds at 72 Hz (and nearly
+    all at 90), the longest 28.6 s, up to 75 levels behind; the floor behind 33 s, up to 164 builds waiting.
+  - The headset's tick in deep fast dives, still growing with the depth (profiled 12 December: simpleperf, the
+    autopilot's dive at 32 heights a second). Mended that day: placing worlds (the giant levels keep a world a loop,
+    all placed again at every loop; now kept with their exact points, and powers of two by shifts): the end of a
+    30 s dive some 1400 levels down, the strapwork torus 58 to 61 frames a second, `ico_triangles` 55 (30 before,
+    under the profiler). Left, by the profile: the frames' giant levels walk every level of the dive each tick
+    (`frames::Giants::tick`, 13% of the main thread, a level's checks each), their writes and MultiMesh counts (14%),
+    and the places themselves (14%: still a thousand differences and quotients a loop a thousand levels down, each
+    as long as the dive is deep). The Mac's decide at 1250 levels down 0.9 ms (4.4 before).
+  - The headset's refresh rate: in the user's flights of 11 December it went 72 -> 90 Hz by itself in stretches of
+    15 s and more (18 of a smooth monkey's 20 minutes; Earth's 4 s), the app then at exactly half of 90. Since 12
+    December the app asks for 72 from its first second (and again on any other): three test dives stayed at 72 where
+    two had gone to 90 15 s in. The next flights' logs say whether it holds on a head (their seconds' "hz").
   - The smooth Darb torus's floor behind 3 to 4 s of the user's flight followed again in the headset (6 s on the
     Mac).
   - One-frame changes of a substitution map's floor in the slow dive (3 heights a second, the floor alone, the
     Mac): the smooth Darb torus 7, the most 30% of the picture; the smooth Penrose monkey 11, the most 13%; the
     Penrose plane's most 20%.
   - A flight followed again isn't the flight: the user's torus and `ico_triangles` flights of 10 December ran 66.6
-    and 59.3 frames a second in their own logs (over half of `ico_triangles`' seconds under 65) and 70 followed
-    again on today's build. A flight of the user's on today's build says which.
+    and 59.3 frames a second in their own logs and 70 followed again. Their flights of 11 December on that day's
+    build: at 72 Hz `ico_triangles` 64.1 (66.7 in its first 100 levels, 50 to 51 diving 100 to 800 down: the places
+    above), the torus 65.4; at 90 Hz 45. Their next flights, at 72 Hz with the places mended, say what's left.
 - [ ] The Penrose plane's changes in a fast dive (`plane_penrose_frames`, `--autopilot=50 --dive=3 --only=floor`,
   20 s: 3 of over 1% of the picture, the most 9%): not looked at. The cells maps have none since 11 December (the
   smooth knot and monkey, the strapwork torus and plane, `ico_triangles`: 0 each), two things mended that day:
