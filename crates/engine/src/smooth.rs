@@ -37,7 +37,8 @@ pub const BORDER_DEPTH: usize = 24;
 pub const PAST_SIDE: f64 = 1e-12;
 /// A point goes across at most this many sides to the face it's on.
 pub const MOST_HOPS: usize = 8;
-/// How many nodes the trees keep before they're let go of (the roots and the corner leaves stay).
+/// How many nodes the trees keep before those not used since the last time there were as many are let go (the roots
+/// and the corner leaves stay).
 pub const NODES_KEPT: usize = 60000;
 /// How many levels an exact walk goes at most.
 pub const EXACT_DEPTH: usize = 1 << 16;
@@ -231,10 +232,29 @@ struct Trees {
     nodes: Map<(usize, Path), Arc<Node>>,
     leaves: Map<(usize, Path), Option<Arc<Leaf>>>,
     rough: Map<(usize, Path), Arc<Leaf>>,
+    /// The nodes, leaves and rough leaves kept before the last time there were too many (Trees::turn()): what's
+    /// found here goes back among today's, the rest goes at the next turn
+    old_nodes: Map<(usize, Path), Arc<Node>>,
+    old_leaves: Map<(usize, Path), Option<Arc<Leaf>>>,
+    old_rough: Map<(usize, Path), Arc<Leaf>>,
     corner_leaves: Map<(usize, usize), Option<Arc<Leaf>>>,
     /// Deep searches' bases on irregular faces (face, I, J, N): the base's exact point and its patches' expansions
     /// (Smooth::nearest()); the tick asks from the same base, the anchor's, until it moves
     searches: Map<(usize, IBig, IBig, IBig), Base>,
+}
+
+impl Trees {
+    /// With more nodes than are kept, today's become the old ones and the old ones are let go. (They were all let go
+    /// at once: on the smooth Darb torus near its top, where a level's tiles reach over many irregular faces, that
+    /// was every half second of the user's flight of 10 December 2026 followed again, 135 times in 75 s, the four
+    /// builders and the surface's working the same nodes out over and over, a build a second or more.)
+    fn turn(&mut self) {
+        if self.nodes.len() > NODES_KEPT {
+            self.old_nodes = std::mem::take(&mut self.nodes);
+            self.old_leaves = std::mem::take(&mut self.leaves);
+            self.old_rough = std::mem::take(&mut self.rough);
+        }
+    }
 }
 
 /// A deep search's base on an irregular face: its exact point, the expansions about it of the patches searched
@@ -531,8 +551,18 @@ impl Smooth {
         if path.len == 0 {
             return Ok(self.root(face)?.0);
         }
-        if let Some(found) = self.trees.read().unwrap().nodes.get(&(face, path)) {
-            return Ok(found.clone());
+        let old = {
+            let trees = self.trees.read().unwrap();
+            if let Some(found) = trees.nodes.get(&(face, path)) {
+                return Ok(found.clone());
+            }
+            trees.old_nodes.get(&(face, path)).cloned()
+        };
+        if let Some(found) = old {
+            let mut trees = self.trees.write().unwrap();
+            trees.turn();
+            trees.nodes.insert((face, path), found.clone());
+            return Ok(found);
         }
         let (up, child) = path.parent();
         let parent = self.node(face, up)?;
@@ -558,11 +588,7 @@ impl Smooth {
             .collect();
         let found = Arc::new(Node { shape, points });
         let mut trees = self.trees.write().unwrap();
-        if trees.nodes.len() > NODES_KEPT {
-            trees.nodes.clear();
-            trees.leaves.clear();
-            trees.rough.clear();
-        }
+        trees.turn();
         trees.nodes.insert((face, path), found.clone());
         Ok(found)
     }
@@ -583,8 +609,16 @@ impl Smooth {
 
     /// A face's leaf down a path, or None if the node there isn't regular.
     fn leaf(&self, face: usize, path: Path) -> Result<Option<Arc<Leaf>>, Stop> {
-        if let Some(found) = self.trees.read().unwrap().leaves.get(&(face, path)) {
-            return Ok(found.clone());
+        let old = {
+            let trees = self.trees.read().unwrap();
+            if let Some(found) = trees.leaves.get(&(face, path)) {
+                return Ok(found.clone());
+            }
+            trees.old_leaves.get(&(face, path)).cloned()
+        };
+        if let Some(found) = old {
+            self.trees.write().unwrap().leaves.insert((face, path), found.clone());
+            return Ok(found);
         }
         let node = self.node(face, path)?;
         let control = self.trees.read().unwrap().shapes[node.shape].control.clone();
@@ -640,8 +674,16 @@ impl Smooth {
 
     /// The node down a path as its corners' limit points' blend (bilinear, or a triangle's linear).
     fn rough_leaf(&self, face: usize, path: Path) -> Result<Arc<Leaf>, Stop> {
-        if let Some(found) = self.trees.read().unwrap().rough.get(&(face, path)) {
-            return Ok(found.clone());
+        let old = {
+            let trees = self.trees.read().unwrap();
+            if let Some(found) = trees.rough.get(&(face, path)) {
+                return Ok(found.clone());
+            }
+            trees.old_rough.get(&(face, path)).cloned()
+        };
+        if let Some(found) = old {
+            self.trees.write().unwrap().rough.insert((face, path), found.clone());
+            return Ok(found);
         }
         let node = self.node(face, path)?;
         let corners = self.kinds[face].corners().len();
@@ -661,7 +703,7 @@ impl Smooth {
         let found = Arc::new(Leaf { u0, v0, size, sign, q, proper: false });
         let mut trees = self.trees.write().unwrap();
         if trees.rough.len() > 65536 {
-            trees.rough.clear();
+            trees.old_rough = std::mem::take(&mut trees.rough);
         }
         trees.rough.insert((face, path), found.clone());
         Ok(found)
