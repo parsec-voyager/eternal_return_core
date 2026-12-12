@@ -25,7 +25,7 @@ use eternal_return_engine::sub_pieces::{self, Labels};
 use eternal_return_engine::supply::Supplier;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// A build still waiting is handed in again round its new middle only once that has moved this share of its reach,
 /// else it's rated again where it waits (the add-on's surface_substitution.FRESH, for a map exported before it was)
@@ -308,6 +308,8 @@ pub struct Map {
     pub colors: Colors,
     pub settings: Settings,
     pub tunables: Tunables,
+    /// The worlds placed in today's, kept through loops (place())
+    places: Mutex<WorldPlaces>,
     pub fade_grain: f64,
     pub fade_steps: f64,
     pub push_step: f64,
@@ -436,6 +438,13 @@ pub fn asked_tally() -> AskedTally {
     ASKED.with(|a| a.replace(AskedTally::default()))
 }
 
+/// The worlds placed in a today (Map::place()): today's, and each world with its place there
+#[derive(Default)]
+struct WorldPlaces {
+    here: Option<Arc<World>>,
+    of: Vec<(Arc<World>, ([f64; 3], f64))>,
+}
+
 /// A smooth map's chart and its supplier (eternal_return_engine::supply): the chart's trees ask for their nodes as
 /// points are asked of them, and the supplier works them out from the mesh, one giver at a time
 pub struct SmoothChart {
@@ -464,6 +473,41 @@ impl Map {
             corner_edges: &self.corner_edges,
             overbuilt: self.tunables.overbuilt,
         })
+    }
+
+    /// Where another world's map is in today's, and how many times bigger its units are there (the engine's
+    /// World::place_of()): worked out once a world, and kept through today's loops as the engine's Places keeps
+    /// its own (a place doubled is the place a level down, exactly). The floor's levels cut near the drone, the
+    /// frames' levels and the surface drawn are each of some world a few loops back, and each was an exact point of
+    /// as many digits as the dive is deep, worked out again after every loop.
+    pub fn place(&self, today: &Arc<World>, levels: i64, other: &Arc<World>, other_levels: i64) -> Result<([f64; 3], f64), Stop> {
+        {
+            let mut kept = self.places.lock().expect("the map's places");
+            if !kept.here.as_ref().is_some_and(|here| Arc::ptr_eq(here, today)) {
+                match kept.here.as_ref().and_then(|was| today.loops_from(was, self.k)) {
+                    Some(loops) if self.k == 2 && kept.of.len() <= 256 => {
+                        let times = 2f64.powi(loops);
+                        for (_, (offset, scale)) in kept.of.iter_mut() {
+                            *offset = offset.map(|x| x * times);
+                            *scale *= times;
+                        }
+                    }
+                    _ => kept.of.clear(),
+                }
+                kept.here = Some(today.clone());
+            }
+            if let Some((_, found)) = kept.of.iter().find(|(world, _)| Arc::ptr_eq(world, other)) {
+                return Ok(*found);
+            }
+        }
+        let chart = self.chart();
+        let found = self.asked(|| today.place_of(&chart, other, self.k, levels, other_levels))?;
+        let mut kept = self.places.lock().expect("the map's places");
+        // (unless another thread's today has taken the places meanwhile)
+        if kept.here.as_ref().is_some_and(|here| Arc::ptr_eq(here, today)) {
+            kept.of.push((other.clone(), found));
+        }
+        Ok(found)
     }
 
     /// A question of the chart asked until it's answered: what a smooth chart's trees lack (Stop::Need) given by the
@@ -652,6 +696,7 @@ impl Map {
             frames.giant.shape.bend = smooth.is_some().then_some(eternal_return_engine::pieces::Bend::Curve);
         }
         Ok(Map {
+            places: Default::default(),
             name: field(&data, "name")?.as_str().unwrap_or("map").to_string(),
             corners,
             mesh,

@@ -229,6 +229,13 @@ impl World {
         Ok(self.anchor.get_or_init(|| found))
     }
 
+    /// How many levels finer this world is than `was`, if it is the same anchor's point at another level (a loop, or
+    /// several; under 0 coarser; 0 the same world), on faces that split k x k a level. A world's place in this one
+    /// is then its place in `was` times k to that, as is its scale (see [`Places`]).
+    pub fn loops_from(&self, was: &World, k: i64) -> Option<i32> {
+        loops_between(&(was.face, was.n.clone(), was.u.clone(), was.v.clone()), &(self.face, self.n.clone(), self.u.clone(), self.v.clone()), k)
+    }
+
     /// Where another world's map is in this one's (the add-on's surface.transform()): its origin, the other world's
     /// anchor's point, in this one's map units (rho times its offset from this anchor's point in units, each coordinate
     /// rounded once), and how much bigger map units are here, k^(levels here - levels there) (the platform's pow, as
@@ -536,7 +543,27 @@ impl World {
 #[derive(Debug, Default)]
 pub struct Places {
     here: Option<String>,
+    /// Today's world as the places were worked out in: its face, cells across and anchor
+    at: Option<(usize, IBig, IBig, IBig)>,
     of: std::collections::BTreeMap<String, (V3, f64)>,
+}
+
+/// How many places a world's are kept for through loops (past it they're let go and worked out as asked again)
+const PLACES_KEPT: usize = 256;
+
+/// How many levels finer the world `now` is than `was`, if it is the same anchor's point at another level (a loop,
+/// or several: under 0 coarser), on faces that split k x k a level: each as (face, cells across, anchor)
+fn loops_between(was: &(usize, IBig, IBig, IBig), now: &(usize, IBig, IBig, IBig), k: i64) -> Option<i32> {
+    if was.0 != now.0 {
+        return None;
+    }
+    let (fine, coarse, sign) = if now.1 >= was.1 { (now, was, 1) } else { (was, now, -1) };
+    let (mut factor, mut levels) = (IBig::ONE, 0);
+    while &coarse.1 * &factor < fine.1 && levels < 64 {
+        factor *= IBig::from(k);
+        levels += 1;
+    }
+    (&coarse.1 * &factor == fine.1 && &coarse.2 * &factor == fine.2 && &coarse.3 * &factor == fine.3).then_some(sign * levels)
 }
 
 impl Places {
@@ -553,8 +580,24 @@ impl Places {
         world: &str,
     ) -> Result<(V3, f64), Stop> {
         if self.here.as_deref() != Some(here_text) {
+            // Another today. After a loop it's the same anchor's point a level finer (or coarser), and a world's
+            // place there is its place before times k, as is its scale: with k 2 exactly so, bit for bit what
+            // working it out again gives (a float doubled, and the whole number it was rounded from doubled). Worked
+            // out again each was an exact point of as many digits as the dive is deep: at 35 loops a second a
+            // thousand levels down, a third of the Mac's tick and 4 ms of the headset's (11 December 2026).
+            let now = (here.face, here.n.clone(), here.u.clone(), here.v.clone());
+            match self.at.as_ref().and_then(|was| loops_between(was, &now, k)) {
+                Some(levels) if k == 2 && self.of.len() <= PLACES_KEPT => {
+                    let times = 2f64.powi(levels);
+                    for (offset, scale) in self.of.values_mut() {
+                        *offset = offset.map(|x| x * times);
+                        *scale *= times;
+                    }
+                }
+                _ => self.of.clear(),
+            }
             self.here = Some(here_text.to_owned());
-            self.of.clear();
+            self.at = Some(now);
         }
         if let Some(&found) = self.of.get(world) {
             return Ok(found);
@@ -969,4 +1012,40 @@ pub fn below(
         _ => distance,
     };
     Ok(Below { face: f, base: (ub, vb), d, base_offset, foot, normal, height })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worlds_place_kept_through_a_loop_is_the_one_worked_out_again() {
+        // Two unit squares side by side; today's world a point of the first, others here and there at other levels
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.3], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [2.0, 1.0, 0.3]];
+        let faces = vec![vec![0, 1, 4, 3], vec![1, 2, 5, 4]];
+        let flat = crate::chart::Bilinear::new(&positions, &faces).unwrap();
+        let mesh = Mesh::new(faces, flat.sigma_lo.clone(), flat.sigma_hi.clone(), vec![0.0; 2]).unwrap();
+        let chart = Chart::Flat(&flat);
+        let others = ["7 2 1 15 4f", "12 2 0 4b3 815", "10 2 0 12d 205", "3 0 4 0 0", "9 1 1 a1 0"];
+        let today = |text: &str| World::from_text(text, 0.37, 2, &mesh).unwrap().1;
+        let mut kept = Places::default();
+        // (a dive's loop, a second, a climb's back up two, then another anchor: a recenter)
+        for (step, here) in ["10 2 0 12c 205", "11 2 0 258 40a", "12 2 0 4b0 814", "10 2 0 12c 205", "10 2 0 12b 207"].into_iter().enumerate() {
+            let world = today(here);
+            for other in others {
+                let found = kept.place(&mesh, &chart, 2, here, &world, other).unwrap();
+                let again = Places::default().place(&mesh, &chart, 2, here, &world, other).unwrap();
+                assert!(
+                    (0..3).all(|c| found.0[c].to_bits() == again.0[c].to_bits()) && found.1.to_bits() == again.1.to_bits(),
+                    "step {step}, {other} in {here}: kept {found:?}, worked out {again:?}"
+                );
+            }
+            // (kept through the loops, let go at the recenter)
+            assert_eq!(kept.of.len(), others.len());
+        }
+        assert_eq!(loops_between(&(0, IBig::from(1024), IBig::from(300), IBig::from(517)), &(0, IBig::from(4096), IBig::from(1200), IBig::from(2068)), 2), Some(2));
+        assert_eq!(loops_between(&(0, IBig::from(4096), IBig::from(1200), IBig::from(2068)), &(0, IBig::from(1024), IBig::from(300), IBig::from(517)), 2), Some(-2));
+        assert_eq!(loops_between(&(0, IBig::from(1024), IBig::from(300), IBig::from(517)), &(0, IBig::from(2048), IBig::from(601), IBig::from(1034)), 2), None);
+        assert_eq!(loops_between(&(0, IBig::from(1024), IBig::from(300), IBig::from(517)), &(1, IBig::from(2048), IBig::from(600), IBig::from(1034)), 2), None);
+    }
 }

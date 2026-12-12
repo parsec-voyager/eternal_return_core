@@ -106,7 +106,7 @@ struct Near {
 pub struct Today<'a> {
     pub world: &'a std::sync::Arc<eternal_return_engine::below::World>,
     pub levels: i64,
-    pub place: &'a dyn Fn(&eternal_return_engine::below::World, i64) -> Option<([f64; 3], f64)>,
+    pub place: &'a dyn Fn(&std::sync::Arc<eternal_return_engine::below::World>, i64) -> Option<([f64; 3], f64)>,
 }
 
 /// A coarse level placed this frame, on one of the faces near the drone: its push

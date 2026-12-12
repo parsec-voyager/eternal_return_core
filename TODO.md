@@ -50,15 +50,23 @@ history has what was done).
 - [ ] What the batteries found on 11 December (`tools/mac_battery.sh`, `tools/quest_battery.sh`: since that day
   they fly every map at the pilot's fastest and twice it, and the pilot's own flights again at their speed and
   twice it; all the user's to have mended before A1), most seen first:
-  - The Penrose plane's floor in a fast dive: `plane_penrose_frames` FAST FAIL on the Mac, 179 of 829 frames with
-    under a fifth of the pattern, the median 0.017 where the slow dive's is 0.185 (35 levels a second; the smooth
-    Penrose monkey at 11 holds). A substitution map's floor is built as before: no lattice to place a patch by.
+  - The Penrose plane's floor in a fast dive: `plane_penrose_frames` FAST FAIL on the Mac at 35 loops a second (50 of
+    its levels: twice the user's fastest), 56 of 741 frames with under a fifth of the pattern. It was 196 of 869,
+    the floor drawn 8 to 11 levels short of what it wanted with no build waiting: two dozen finished builds stood in
+    the line to be uploaded, levels built again as the drone moves on, and a new level waited behind them. The
+    levels not in the picture yet are uploaded first now (it holds at 17 and 26 loops a second); what's left is the
+    line itself, a million corners at 35 loops a second where two surfaces a tick is all the renderer takes without
+    stalling (uploads for 1.5 ms of every tick took 10). A substitution map's floor is built as before: no lattice
+    to place a patch by.
   - The frames behind in fast dives, in the headset: the smooth Darb torus 7.8 s of 28 (its finest level up to 8
     behind), `ico_triangles` in the user's own flight 6.9 s of 117, the torus and `ico_triangles` in the
     autopilot's dive all the time (below).
   - The flat-faced maps at 35 levels a second in the headset (the autopilot's 16 heights a second there, twice the
     user's fastest): `torus_strapwork` 48.8 frames a second, `ico_triangles` 48.1 (43.8 and 44.5 at 32 heights a
-    second). The tick: 11 ms, decide 4.5, the frames 5.
+    second), the tick 11 ms, decide 4.5, the frames 5. Since: their frames' builds are on the builder's thread (57.1
+    and 59.0, the frames behind 0.3 s where they were 25), and a world's place is kept through a loop, not worked
+    out again (a third of the Mac's tick there; the headset's not measured yet). Left: the tick's 8.7 ms there
+    (decide 4.0 before the places, the frames 2.8, the ground 1.2).
   - The smooth Darb torus's floor behind 3 to 4 s of the user's flight followed again in the headset (6 s on the
     Mac).
   - One-frame changes of a substitution map's floor in the slow dive (3 heights a second, the floor alone, the

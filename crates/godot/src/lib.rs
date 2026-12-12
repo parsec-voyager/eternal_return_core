@@ -1074,7 +1074,7 @@ impl ErSurfaceMap {
         // view: a flight's report takes the floor for behind where the finest is short of what's wanted)
         let levels: std::collections::BTreeSet<i64> = drawn.iter().map(|d| d.0).chain(self.patched.iter().copied()).collect();
         GString::from(format!(
-            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}, {wanted_note}), to write {}, builds waiting {} under way {}, tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}, ground {:.2}){frames}",
+            "n {} ({} loops, {} recenters), height {:.3e}, levels {} (finest {:?}, placed {}{faint}, {wanted_note}), to write {}, builds waiting {} under way {} uploading {} ({} corners), tick {:.2} ms (below {:.2}, decide {:.2}, finish {:.2}, surface {:.2}, world {:.2}, writes {:.2}, ground {:.2}){frames}",
             self.levels,
             self.loops,
             self.recenters,
@@ -1085,6 +1085,8 @@ impl ErSurfaceMap {
             ready.len(),
             waiting,
             running,
+            self.uploads.len(),
+            self.uploads.iter().filter_map(|p| p.upload()).map(|u| u.waiting()).sum::<usize>(),
             ms,
             1000.0 * self.parts[0] / self.ticks.max(1) as f64,
             1000.0 * self.parts[1] / self.ticks.max(1) as f64,
@@ -1303,13 +1305,20 @@ impl ErSurfaceMap {
             };
             self.uploads.push_back(Pending { d: done.d, text: done.text, ran: done.ran, result });
         }
-        // A surface a tick, more while a lot waits: all of it in UPLOAD_TICKS ticks
+        // A surface a tick, more while a lot waits: all of it in UPLOAD_TICKS ticks. The builds of levels that aren't
+        // in the picture yet first, then the rest as they finished. In a fast dive half the levels wanted are in this
+        // line at once, built again as the drone moves on, and a new fine level waited its turn behind them, ten
+        // ticks: the Penrose plane at 50 levels a second was drawn 8 to 11 levels short of what it wanted, its
+        // pattern gone from a fifth of the frames (the Mac battery's fast dive, 11 December 2026). More surfaces a
+        // tick is no way out: past two the renderer stalls (uploads for 1.5 ms of every tick took 10).
         let began = Instant::now();
         let waiting: usize = self.uploads.iter().filter_map(|p| p.upload()).map(|u| u.waiting()).sum();
         let budget = mesh_data::CHUNK.max(waiting / UPLOAD_TICKS);
         let mut uploaded = 0;
-        for pending in self.uploads.iter_mut() {
-            let Ok((Some(upload), _, _)) = &mut pending.result else { continue };
+        let mut order: Vec<usize> = (0..self.uploads.len()).collect();
+        order.sort_by_key(|&at| self.nodes.contains_key(&self.uploads[at].d));
+        for at in order {
+            let Ok((Some(upload), _, _)) = &mut self.uploads[at].result else { continue };
             while uploaded < budget {
                 let (corners, copied, taken) = upload.step();
                 if corners == 0 {
@@ -1527,7 +1536,7 @@ impl ErSurfaceMap {
                     let today = patches::Today {
                         world: &world,
                         levels: self.levels,
-                        place: &|other, levels| map.asked(|| world.place_of(&chart, other, map.k, self.levels, levels)).ok(),
+                        place: &|other, levels| map.place(&world, self.levels, other, levels).ok(),
                     };
                     let mut patches = std::mem::take(&mut self.patches);
                     // (finest first: decided.wanted's order)
@@ -1841,7 +1850,7 @@ impl ErSurfaceMap {
             let placed = if done.text == self.text {
                 Some(([0.0; 3], 1.0))
             } else {
-                map.asked(|| world.place_of(&chart, &done.world, map.k, self.levels, done.levels)).ok()
+                map.place(&world, self.levels, &done.world, done.levels).ok()
             };
             if let Some((offset, scale)) = placed {
                 let base = [0, 1, 2].map(|a| offset[a] + scale * done.base[a]);
@@ -1862,7 +1871,7 @@ impl ErSurfaceMap {
             let placed = if done.text == self.text {
                 Some(([0.0; 3], 1.0))
             } else {
-                map.asked(|| world.place_of(&chart, &done.world, map.k, self.levels, done.levels)).ok()
+                map.place(&world, self.levels, &done.world, done.levels).ok()
             };
             if let (Some((offset, scale)), Some(surface)) = (placed, self.surface.as_mut()) {
                 surface.set_mesh(&upload.and_then(|u| u.finished().flatten()).unwrap_or_else(ArrayMesh::new_gd));

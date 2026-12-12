@@ -1158,8 +1158,7 @@ impl Here<'_> {
     fn place(&self, world: Option<&Arc<World>>, levels: i64, text: &str) -> Option<(V3, f64)> {
         match &self.on {
             Lattice::Surface(s) => {
-                let (world, chart) = (world?, s.map.chart());
-                s.map.asked(|| s.world.place_of(&chart, world, s.k, self.levels, levels)).ok()
+                s.map.place(s.world, self.levels, world?, levels).ok()
             }
             Lattice::Sphere(s) => s.kept.transform(self.text, s.rho, text),
         }

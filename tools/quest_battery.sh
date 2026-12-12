@@ -1,8 +1,8 @@
 #!/bin/zsh
 # quest_battery.sh <out folder> [map ...]: the flight tests that run on the Mac, run IN the headset (tools/quest_test.sh
-# for each), on each map (default: the smooth and Darb ones, where the user finds bugs easily: the headset's CPU builds
-# a floor and frames much more slowly than the Mac's, and what only shows with a build still under way never does on
-# the Mac). The user's own profile is copied to a test profile first (their Detail, Clip Start...: the test never
+# for each), on each map (default: the Mac battery's thirteen: the headset's CPU builds a floor and frames much more
+# slowly than the Mac's, and what only shows with a build still under way never does on the Mac; some twelve minutes a
+# map, two and a half hours for them all). The user's own profile is copied to a test profile first (their Detail, Clip Start...: the test never
 # writes theirs). Per map:
 #   order  tests/floor_order.gd     the floor's levels pushed finest nearest, through a dive (ORDER PASS/FAIL)
 #   level  tests/surface_level.gd   the map's own surface drawn where the drone's height says (LEVEL PASS/FAIL)
@@ -13,7 +13,11 @@
 #   faster tests/xr_loops.gd        the same at 32, twice the pilot's fastest
 #   pilot  tools/flights.sh replay  the pilot's own flights on the map (the two newest, the busiest 120 s of each) followed
 #                                   again in the headset, beside the flight's own numbers, then at twice the speed
-# (the fast ones draw no second view: their rates are the headset's own)
+#   fastpic tests/xr_loops.gd       the fast dive again with only the floor drawn and its picture read: the frames
+#                                   with under a fifth of the usual pattern, a floor gone flat or black in the
+#                                   headset alone, whose CPU builds and uploads several times slower than a Mac's
+#                                   (FASTPIC PASS under 1% of them; the picture's reading halves this run's rate)
+# (fast and faster draw no second view: their rates are the headset's own)
 # with the headset's frame rate through each (the VrApi lines; the hover and loops tests draw the view a second time
 # offscreen each frame to compare pictures, so their rates are about half of the headset's own). <out>/summary.txt is the table. The headset must be
 # unlocked and held (tools/quest_hold.sh on). It's left stopped, its test profile removed.
@@ -25,7 +29,7 @@ out=${1:?the folder for its output}
 shift
 mkdir -p $out
 maps=("$@")
-(( $# )) || maps=(knot_smooth monkey_smooth darb_torus_frames darb_torus_smooth_frames monkey_penrose_smooth)
+(( $# )) || maps=(knot_smooth monkey_smooth monkey_triangles_smooth monkey_penrose_smooth darb_torus_frames darb_torus_smooth_frames darb_sphere_frames darb_torus torus_strapwork ico_triangles plane_2x2_strapwork plane_2x2_triangles plane_penrose_frames)
 $A shell "run-as $P cp files/profile.json files/test_profile_battery.json"
 : > $out/summary.txt
 say() { print -r -- "$*" | tee -a $out/summary.txt }
@@ -39,7 +43,8 @@ for map in $maps; do
            "hover --test=res://tests/hover_flicker.gd --hover=15|180" \
            "loops --test=res://tests/xr_loops.gd --dive --span=60|100" \
            "fast --test=res://tests/xr_loops.gd --light --dive=16 --span=30 --flight-log|80" \
-           "faster --test=res://tests/xr_loops.gd --light --dive=32 --span=30 --flight-log|80"; do
+           "faster --test=res://tests/xr_loops.gd --light --dive=32 --span=30 --flight-log|80" \
+           "fastpic --test=res://tests/xr_loops.gd --dive=16 --span=20 --only=floor|70"; do
     name=${t%% *}; rest=${t#* }; args=${rest%|*}; limit=${rest#*|}
     dir=$out/$map/$name
     rm -rf $dir
@@ -62,6 +67,10 @@ for map in $maps; do
              lone=$(grep -cE "XR LOOPS +jump [0-9]+: lone" $log)
              line="$events loop/recenter events, $jumps picture jumps outside them, $lone lone (pop-ins?)";;
       fast|faster) line=$(python3 $here/flight_report.py $dir/flight.jsonl 2>/dev/null | grep -m1 "frames a second" | sed 's/^ *//' | cut -c1-260);;
+      fastpic)
+             flat=$(grep -oE "XR LOOPS FLAT: .*" $log | sed 's/XR LOOPS FLAT: //')
+             under=$(print -r -- $flat | sed -nE 's/.*, ([0-9]+) with under a fifth.*/\1/p'); of=$(print -r -- $flat | sed -nE 's/^[0-9]+ of ([0-9]+) frames.*/\1/p')
+             [[ -n $flat ]] && line="$flat FASTPIC $( (( ${under:-0} * 100 <= ${of:-1} )) && print PASS || print FAIL)";;
     esac
     [[ -z $line ]] && line="NO RESULT (timed out, or the app didn't start: $(grep -m1 -E 'SCRIPT ERROR|ERROR' $log | sed 's/^.*godot *: //' | cut -c1-100))"
     say "$map $name: $line | $(fps $dir)"
