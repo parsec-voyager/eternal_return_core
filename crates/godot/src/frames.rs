@@ -946,6 +946,31 @@ struct Choice {
 }
 
 /// A level object (the add-on's pool of them, "count"): the level it holds, its posts' and beams' instances, its build
+/// The most level objects the frames make (the map's "count" at first, more as more levels are wanted at once)
+const SLOTS_MOST: usize = 64;
+
+/// A level object under parent: its node, hidden, and a MultiMesh for each of the bins, with the pieces' material
+fn new_slot(parent: &mut Gd<Node3D>, bins: usize, material: &Gd<ShaderMaterial>) -> Slot {
+    let mut node = Node3D::new_alloc();
+    node.set_visible(false);
+    parent.add_child(&node);
+    let chunks = (0..bins)
+        .map(|_| {
+            let mut chunk = MultiMeshInstance3D::new_alloc();
+            chunk.set_visible(false);
+            let mut multimesh = MultiMesh::new_gd();
+            multimesh.set_transform_format(TransformFormat::TRANSFORM_3D);
+            // (each instance's bend to follow the floor: instances(), the shader's INSTANCE_CUSTOM)
+            multimesh.set_use_custom_data(true);
+            chunk.set_multimesh(&multimesh);
+            chunk.set_material_override(material);
+            node.add_child(&chunk);
+            chunk
+        })
+        .collect();
+    Slot { level: None, node, chunks, counts: vec![0; bins], limit: 0.0, built: None, failed: None, solids: 0, laid: None, laid_off: 0.0 }
+}
+
 struct Slot {
     level: Option<i64>,
     /// The level's node (its transform: where it is about the camera), and under it its instances: a MultiMesh for
@@ -1275,29 +1300,7 @@ impl Frames {
         let most = |kind: usize| meshes.iter().skip(kind).step_by(2).map(|d| d.len()).max().unwrap_or(0);
         let has = [map.posts, map.beams];
         let bins = Bins { details: [0, 1].map(|kind| if has[kind] { most(kind) } else { 0 }), grid: grid() };
-        let slots = (0..map.count)
-            .map(|_| {
-                let mut node = Node3D::new_alloc();
-                node.set_visible(false);
-                parent.add_child(&node);
-                let chunks = (0..bins.len())
-                    .map(|_| {
-                        let mut chunk = MultiMeshInstance3D::new_alloc();
-                        chunk.set_visible(false);
-                        let mut multimesh = MultiMesh::new_gd();
-                        multimesh.set_transform_format(TransformFormat::TRANSFORM_3D);
-                        // (each instance's bend to follow the floor: instances(), the shader's INSTANCE_CUSTOM)
-                        multimesh.set_use_custom_data(true);
-                        chunk.set_multimesh(&multimesh);
-                        chunk.set_material_override(&material);
-                        node.add_child(&chunk);
-                        chunk
-                    })
-                    .collect();
-                let counts = vec![0; bins.len()];
-                Slot { level: None, node, chunks, counts, limit: 0.0, built: None, failed: None, solids: 0, laid: None, laid_off: 0.0 }
-            })
-            .collect();
+        let slots = (0..map.count).map(|_| new_slot(parent, bins.len(), &material)).collect();
         let mut container = Node3D::new_alloc();
         parent.add_child(&container);
         container.set_name("giant levels");
@@ -1587,6 +1590,23 @@ impl Frames {
         }
         let mut soonest: Vec<i64> = early.keys().copied().collect();
         soonest.sort_by(|a, b| early[a].total_cmp(&early[b]));
+        // (more objects than the map's "count" when more levels are wanted at once: a slot is a node and a mesh a
+        // bin, and what's drawn is held by the pieces' budget all the same. The map's count of 12 left the Penrose
+        // plane's finest two or three wanted levels with none, never built: the frames nearest the drone, missing
+        // in every dive, slow or fast, and the levels built early in a dive, which use the same objects, never
+        // built on the smooth Darb torus, its frames behind 8 s of 28 in the headset's fast dive, 11 December 2026)
+        let needed = instanced.iter().chain(&soonest).filter(|&&level| !self.slots.iter().any(|s| s.level == Some(level))).count();
+        let free = self.slots.iter().filter(|s| s.level.is_none()).count();
+        if needed > free && self.slots.len() < SLOTS_MOST {
+            let made = (needed - free).min(SLOTS_MOST - self.slots.len());
+            let parent = self.slots.first().and_then(|s| s.node.get_parent()).and_then(|p| p.try_cast::<Node3D>().ok());
+            let material = self.slots.first().and_then(|s| s.chunks.first()).and_then(|c| c.get_material_override()).and_then(|m| m.try_cast::<ShaderMaterial>().ok());
+            if let (Some(mut parent), Some(material)) = (parent, material) {
+                for _ in 0..made {
+                    self.slots.push(new_slot(&mut parent, self.bins.len(), &material));
+                }
+            }
+        }
         for &level in instanced.iter().chain(&soonest) {
             if self.slots.iter().any(|s| s.level == Some(level)) {
                 continue;

@@ -50,14 +50,17 @@ history has what was done).
 - [ ] What the batteries found on 11 December (`tools/mac_battery.sh`, `tools/quest_battery.sh`: since that day
   they fly every map at the pilot's fastest and twice it, and the pilot's own flights again at their speed and
   twice it; all the user's to have mended before A1), most seen first:
-  - The Penrose plane's floor in a fast dive: `plane_penrose_frames` FAST FAIL on the Mac at 35 loops a second (50 of
-    its levels: twice the user's fastest), 56 of 741 frames with under a fifth of the pattern. It was 196 of 869,
-    the floor drawn 8 to 11 levels short of what it wanted with no build waiting: two dozen finished builds stood in
-    the line to be uploaded, levels built again as the drone moves on, and a new level waited behind them. The
-    levels not in the picture yet are uploaded first now (it holds at 17 and 26 loops a second); what's left is the
-    line itself, a million corners at 35 loops a second where two surfaces a tick is all the renderer takes without
-    stalling (uploads for 1.5 ms of every tick took 10). A substitution map's floor is built as before: no lattice
-    to place a patch by.
+  - The Penrose plane's floor past the user's fastest dive: `plane_penrose_frames` FAST FAIL on the Mac at 16
+    heights a second (35 loops, some 50 of its levels a second: one and a half times the user's fastest), 55 to 85
+    frames of 700 to 870 with under a fifth of the pattern; at 12 heights a second 5 of 931, at 8 and 4 none. The
+    headset's picture-read fast dive passes (its frame rate is lower, so the dive is slower). A substitution map's
+    floor is built, no lattice to place a patch by: two dozen of its 55 levels are being built again at once, a
+    million corners waiting for the uploads, which take two surfaces a tick before the renderer stalls. Most
+    rebuilds are the outlines following the drone and levels built higher up and now four times too big
+    ("overbuilt"). Tried and taken out on 11 December: no overbuilt rebuilds in a fast dive (worse at every speed:
+    those builds do more than draw less), uploads for a time budget a tick (the renderer stalls). What would: the
+    build-free floor for substitution maps (a tile's patch placed by its rule's own lattice of supertiles), or no
+    outline rebuilds while diving (a look change: outlines come in once the dive slows; the user's call).
   - The frames behind in fast dives, in the headset: the smooth Darb torus 7.8 s of 28 (its finest level up to 8
     behind), `ico_triangles` in the user's own flight 6.9 s of 117, the torus and `ico_triangles` in the
     autopilot's dive all the time (below).
