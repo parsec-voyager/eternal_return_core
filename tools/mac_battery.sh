@@ -24,6 +24,8 @@
 # pilot's passed them all.
 # <out>/summary.txt is the table; a map's own lines in <out>/<map>/<test>/log.txt. Some four minutes a map, and
 # two more a flight of the pilot's.
+# A test whose window was brought forward or resized while it ran (main.gd's WATCHED lines) is marked: what it
+# passes or fails stands (the pictures read are a small view of their own), its frame rates don't.
 #   tools/mac_battery.sh /tmp/mac_battery knot_smooth darb_torus_smooth_frames
 here=${0:A:h}
 out=${1:?the folder for its output}
@@ -68,6 +70,8 @@ for map in $maps; do
              line="$events loop/recenter events, $jumps picture jumps outside them, $lone lone; the view's motion taken out: ${still:-no still view}, the most ${most:--} of the picture";;
     esac
     [[ -z $line ]] && line="NO RESULT ($(grep -m1 -E 'SCRIPT ERROR|ERROR' $log | cut -c1-100))"
+    # (a window someone looked at: brought forward or resized, its frame rate isn't the test's own)
+    grep -q "^WATCHED" $log && line="$line [WATCHED: $(grep -c '^WATCHED' $log) times, its frame rate is the window's]"
     say "$map $name: $line"
   done
   # The pilot's own flights on this map, followed again

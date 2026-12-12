@@ -129,6 +129,15 @@ func _ready() -> void:
 			testing = true
 		if argument.begins_with("--test=") and not Args.user().has("--show"):
 			DisplayServer.register_additional_output(self)
+			# The test's window watched: brought forward or resized by whoever is at the Mac (the user looks in on test
+			# flights, and maximizes them). Its frame rate is then that window's, not the test's: "WATCHED" in the log,
+			# which tools/mac_battery.sh marks its line by. Not in a run's first seconds, while the window settles and
+			# is hidden.
+			var watched := func(what: String) -> void:
+				if Time.get_ticks_msec() > 4000:
+					print("WATCHED: the window %s (%d x %d)" % [what, get_window().size.x, get_window().size.y])
+			get_window().focus_entered.connect(watched.bind("was brought forward"))
+			get_window().size_changed.connect(watched.bind("was resized"))
 			OS.low_processor_usage_mode_sleep_usec = 1
 			if ClassDB.class_exists("ErWindow"):
 				for wait in [0.0, 0.3, 1.0, 2.0]:
