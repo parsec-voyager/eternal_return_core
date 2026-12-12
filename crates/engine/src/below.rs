@@ -554,7 +554,8 @@ pub struct Places {
     here: Option<String>,
     /// Today's world as the places were worked out in: its face, cells across and anchor
     at: Option<(usize, IBig, IBig, IBig)>,
-    of: std::collections::BTreeMap<String, (V3, f64)>,
+    /// Each world's place by its text, and the today it was last asked in (let go after two todays unasked)
+    of: std::collections::BTreeMap<String, (V3, f64, u64)>,
     /// Each world asked for in today's or the last today's, by its text: its levels, and the world made of it (its
     /// anchor's exact point worked out once, kept with it), and the today it was last asked in (`todays`' count)
     worlds: std::collections::BTreeMap<String, (i64, World, u64)>,
@@ -599,10 +600,16 @@ impl Places {
             // out again each was an exact point of as many digits as the dive is deep: at 35 loops a second a
             // thousand levels down, a third of the Mac's tick and 4 ms of the headset's (11 December 2026).
             let now = (here.face, here.n.clone(), here.u.clone(), here.v.clone());
+            let was_here = self.here.take();
             match self.at.as_ref().and_then(|was| loops_between(was, &now, k)) {
                 Some(levels) if k == 2 && self.of.len() <= PLACES_KEPT => {
+                    // (and the last today itself, at its own place in itself: what was cut in it is asked for next,
+                    // the rungs, cuts and pieces of the frames that just went by, and each was worked out exactly)
+                    if let Some(was_here) = was_here {
+                        self.of.insert(was_here, ([0.0; 3], 1.0, self.todays));
+                    }
                     let times = 2f64.powi(levels);
-                    for (offset, scale) in self.of.values_mut() {
+                    for (offset, scale, _) in self.of.values_mut() {
                         *offset = offset.map(|x| x * times);
                         *scale *= times;
                     }
@@ -614,13 +621,17 @@ impl Places {
             // (the worlds the last today asked for kept: a dive's giant levels' answers and walk are a world a loop,
             // all of them placed again each today, and made again from their texts each was an exact point as deep
             // as the dive, a thousand of them worked out at every loop a thousand levels down: placing them took a
-            // third of the headset's frame and grew with the depth, 12 December 2026)
+            // third of the headset's frame and grew with the depth, 12 December 2026; the places as long again, as
+            // a dive adds one every loop and they were all let go every PLACES_KEPT loops)
             self.todays += 1;
             let todays = self.todays;
             self.worlds.retain(|_, (_, _, asked)| *asked + 1 >= todays);
+            self.of.retain(|_, (_, _, asked)| *asked + 2 >= todays);
         }
-        if let Some(&found) = self.of.get(world) {
-            return Ok(found);
+        let todays = self.todays;
+        if let Some((offset, scale, asked)) = self.of.get_mut(world) {
+            *asked = todays;
+            return Ok((*offset, *scale));
         }
         let bad = |text: &str| Stop::Bad(format!("a world's text: {text}"));
         let levels: i64 =
@@ -632,7 +643,7 @@ impl Places {
         let (then, other, asked) = self.worlds.get_mut(world).expect("just kept");
         *asked = self.todays;
         let found = here.place_of(chart, other, k, levels, *then)?;
-        self.of.insert(world.to_owned(), found);
+        self.of.insert(world.to_owned(), (found.0, found.1, todays));
         Ok(found)
     }
 }
@@ -1054,10 +1065,12 @@ mod tests {
         let others = ["7 2 1 15 4f", "12 2 0 4b3 815", "10 2 0 12d 205", "3 0 4 0 0", "9 1 1 a1 0"];
         let today = |text: &str| World::from_text(text, 0.37, 2, &mesh).unwrap().1;
         let mut kept = Places::default();
-        // (a dive's loop, a second, a climb's back up two, then another anchor: a recenter)
-        for (step, here) in ["10 2 0 12c 205", "11 2 0 258 40a", "12 2 0 4b0 814", "10 2 0 12c 205", "10 2 0 12b 207"].into_iter().enumerate() {
+        // (a dive's loop, a second, a climb's back up two, then another anchor: a recenter; each today's earlier
+        // ones asked for too, kept at a loop without being worked out)
+        let todays = ["10 2 0 12c 205", "11 2 0 258 40a", "12 2 0 4b0 814", "10 2 0 12c 205", "10 2 0 12b 207"];
+        for (step, here) in todays.into_iter().enumerate() {
             let world = today(here);
-            for other in others {
+            for other in others.into_iter().chain(todays[..step].iter().copied()) {
                 let found = kept.place(&mesh, &chart, 2, here, &world, other).unwrap();
                 let again = Places::default().place(&mesh, &chart, 2, here, &world, other).unwrap();
                 assert!(
@@ -1065,8 +1078,6 @@ mod tests {
                     "step {step}, {other} in {here}: kept {found:?}, worked out {again:?}"
                 );
             }
-            // (kept through the loops, let go at the recenter)
-            assert_eq!(kept.of.len(), others.len());
         }
         assert_eq!(loops_between(&(0, IBig::from(1024), IBig::from(300), IBig::from(517)), &(0, IBig::from(4096), IBig::from(1200), IBig::from(2068)), 2), Some(2));
         assert_eq!(loops_between(&(0, IBig::from(4096), IBig::from(1200), IBig::from(2068)), &(0, IBig::from(1024), IBig::from(300), IBig::from(517)), 2), Some(-2));

@@ -102,19 +102,34 @@ struct KeptRung {
     number: u64,
 }
 
-/// A node of a level's supertiles on a face, of one mesh: what it was filled from (the rung's number, the foot then,
-/// from the face's root, the rung's level units, its split and the drone's height then, the level's units)
+/// A node of a level's supertiles on a face, of one mesh, and what its instances were written for
 struct Slot {
     node: Gd<MultiMeshInstance3D>,
     multimesh: Gd<MultiMesh>,
-    filled: Option<(u64, [f64; 2], u32, f64)>,
-    /// Its instances as last written (not written again if the same), and its triangles
+    filled: Option<Filled>,
+    /// Its instances as last written (not written again if the same), its triangles, and how many instances its
+    /// multimesh holds (some spare: setting the count makes its buffers anew, and a dive changes it every few frames)
     buffer: Vec<f32>,
     triangles: usize,
+    capacity: usize,
     /// The material it has (its face's, or -1's: placed again if that changes) and whether it's shown
     dressed: Option<i64>,
     shown: bool,
     used: bool,
+}
+
+/// What a supertile node's instances were written for: its rung (cut number), where they're from (the foot then, the
+/// level's units from the face's root), its mesh's split, the level's radius then (level units), its outlines' reach
+/// (level units) and the band of the drone's height in which none of its tiles would be outlined otherwise (in
+/// height squared less reach squared: a tile is outlined where that is at most minus its distance squared)
+#[derive(Clone, Copy)]
+struct Filled {
+    number: u64,
+    from: [f64; 2],
+    split: u32,
+    window: f64,
+    outline: Option<f64>,
+    band: (f64, f64),
 }
 
 /// A coarse level's bars cut near the foot: their mesh (corners from the foot, map units of the world it was cut in),
@@ -206,10 +221,15 @@ impl SubPatches {
 
     /// Level d's unit (map units a level unit) in a world of `levels` levels and that rho: kept a level
     pub fn unit(&mut self, rule: &Rule, rho: f64, levels: i64, d: i64) -> f64 {
-        if self.units.0 != levels {
-            self.units = (levels, BTreeMap::new());
+        // (kept in the world of the levels it was first asked in: a world a loop finer has every unit twice that, to
+        // the bit, so a loop keeps them all; past a thousand loops they're worked out again)
+        let (kept, units) = &mut self.units;
+        if (levels - *kept).abs() > 900 {
+            (*kept, *units) = (levels, BTreeMap::new());
         }
-        *self.units.1.entry(d).or_insert_with(|| rho * rule.shrink_float(d, levels))
+        let at = *kept;
+        let unit = *units.entry(d).or_insert_with(|| rho * rule.shrink_float(d, at));
+        unit * 2f64.powi((levels - at) as i32)
     }
 
     /// The rungs the levels need (level, window: map units round the foot, today's), each kept if it covers its
@@ -223,6 +243,7 @@ impl SubPatches {
         let (Some(&lo), Some(&hi)) = (needs.keys().next(), needs.keys().next_back()) else { return Ok(ready) };
         let rule = of.rule;
         // What a level's cut needs of the one above, past its own window: its children's reach out of their parents
+        let within = In { text: here.text, levels: here.levels, rho: here.world.rho };
         let units: BTreeMap<i64, f64> = (lo - 1..=hi).map(|d| (d, self.unit(rule, here.world.rho, here.levels, d))).collect();
         let past = |d: i64| (levels::PAD_STRETCH * rule.pad + rule.child_reach) * units[&(d - 1)];
         let mut window: BTreeMap<i64, f64> = BTreeMap::new();
@@ -233,7 +254,6 @@ impl SubPatches {
             finer = w + past(d);
         }
         self.rungs.retain(|d, _| (lo..=hi).contains(d));
-        let within = In { text: here.text, levels: here.levels, rho: here.world.rho };
         for d in lo..=hi {
             let w = window[&d];
             let holds = self
@@ -269,6 +289,9 @@ impl SubPatches {
                     Some(Arc::new(above.rung.level.rebased(rule, &within, offset, scale)))
                 }
             };
+            // (cut exactly, the point below as each face near it sees it: a cut by the rung above's frames, linear
+            // from each face's root, kept too few tiles on a curved map's faces, and the levels cut from those fewer
+            // still, till a dive's fine levels had none: the Penrose torus blank, 12 December 2026)
             let began = std::time::Instant::now();
             let rung = sub_ground::cut_rung(of, here, below, parent, d, w * RUNG_SLACK, foot)?;
             self.rung_cuts = (self.rung_cuts.0 + 1, self.rung_cuts.1 + began.elapsed().as_secs_f64());
@@ -589,16 +612,23 @@ impl SubPatches {
                                 let mut node = MultiMeshInstance3D::new_alloc();
                                 node.set_multimesh(&multimesh);
                                 parent.add_child(&node);
-                                Slot { node, multimesh, filled: None, buffer: Vec::new(), triangles: 0, dressed: None, shown: true, used: false }
+                                Slot { node, multimesh, filled: None, buffer: Vec::new(), triangles: 0, capacity: 0, dressed: None, shown: true, used: false }
                             });
                             slot.used = true;
-                            // (written again once the foot has moved on, or the drone come down or gone up a
-                            // share of its height: which tiles are outlined goes by it, and a dive moves the foot little)
-                            let refill = match slot.filled {
-                                Some((was, then, had, high)) if was == number && had == split => {
-                                    (foot_at[0] - then[0]).hypot(foot_at[1] - then[1]) * grown > REFILL * window || (drone - high).abs() > REFILL * high
+                            // (written again once the foot has moved on, the level's radius grown past what was
+                            // written or shrunk to half of it, or the drone come down or gone up past a height where a
+                            // tile would be outlined otherwise: in a dive the height changes a share every frame, and
+                            // most levels' tiles are all outlined or none; its origin, where its instances are from,
+                            // moved only with the foot or the radius, so the same tiles are the same floats, and aren't sent)
+                            let q = outline.map(|o| drone * drone - o * o);
+                            let (refill, from) = match slot.filled {
+                                Some(was) if was.number == number && was.split == split && was.outline.is_some() == outline.is_some() => {
+                                    let moved = (foot_at[0] - was.from[0]).hypot(foot_at[1] - was.from[1]) * grown;
+                                    let anew = moved > REFILL * was.window || moved + window > (1.0 + REFILL) * was.window || 2.0 * window < was.window;
+                                    let crossed = q.is_some_and(|q| !(was.band.0 < q && q <= was.band.1));
+                                    (anew || crossed, if anew { foot_at } else { was.from })
                                 }
-                                _ => true,
+                                _ => (true, foot_at),
                             };
                             if refill {
                                 let Some((mesh, triangles)) = self.mesh(map, kind, mirror, outlined, split) else { continue };
@@ -608,6 +638,9 @@ impl SubPatches {
                                 // level's radius round the foot, and as far as the foot may go before they're written
                                 // again; those the drone is within the outlines' reach of outlined, the rest the cores
                                 // alone (each supertile one or the other); each turned as it is
+                                let written = if from == foot_at { window } else { slot.filled.map_or(window, |was| was.window) };
+                                let reach = (1.0 + REFILL) * written + (foot_at[0] - from[0]).hypot(foot_at[1] - from[1]) * grown;
+                                let mut band = (f64::NEG_INFINITY, f64::INFINITY);
                                 let mut buffer: Vec<f32> = Vec::new();
                                 for &t in &face.rows {
                                     if tiles.kind[t] as usize != kind || tiles.mirror[t] != mirror {
@@ -615,30 +648,53 @@ impl SubPatches {
                                     }
                                     let m = sub_ground::tile_middle(rule, kind, tiles.rot[t] as u8, mirror);
                                     let apart = ((rel[t][0] + m[0] - foot_at[0]).hypot(rel[t][1] + m[1] - foot_at[1]) - rule.radii[kind]) * grown;
-                                    if apart > (1.0 + REFILL) * window {
+                                    if apart > reach {
                                         continue;
                                     }
-                                    let near = outline.is_some_and(|o| apart.max(0.0).hypot(drone) <= o);
+                                    // (outlined where the drone's height squared less the reach squared is at most minus
+                                    // its distance squared: the band the height may move in without any changing)
+                                    let near = match q {
+                                        Some(q) => {
+                                            let at = -apart.max(0.0).powi(2);
+                                            if at >= q {
+                                                band.1 = band.1.min(at);
+                                            } else {
+                                                band.0 = band.0.max(at);
+                                            }
+                                            at >= q
+                                        }
+                                        None => false,
+                                    };
                                     if cores && near != outlined {
                                         continue;
                                     }
                                     let turn = rule.orient[tiles.rot[t] as usize][0];
-                                    let (x, y) = ((grown * (rel[t][0] - foot_at[0])) as f32, (grown * (rel[t][1] - foot_at[1])) as f32);
+                                    let (x, y) = ((grown * (rel[t][0] - from[0])) as f32, (grown * (rel[t][1] - from[1])) as f32);
                                     let (a, b, c, e) = (turn[0][0] as f32, turn[0][1] as f32, turn[1][0] as f32, turn[1][1] as f32);
                                     buffer.extend([a, b, 0.0, x, c, e, 0.0, y, 0.0, 0.0, 1.0, 0.0]);
                                 }
-                                let same_mesh = slot.filled.is_some_and(|(_, _, had, _)| had == split);
+                                let same_mesh = slot.filled.is_some_and(|was| was.split == split);
                                 if buffer != slot.buffer || !same_mesh {
-                                    multimesh.set_instance_count(0);
-                                    multimesh.set_mesh(&mesh);
-                                    multimesh.set_instance_count((buffer.len() / INSTANCE) as i32);
-                                    if !buffer.is_empty() {
-                                        multimesh.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
+                                    let count = buffer.len() / INSTANCE;
+                                    if !same_mesh {
+                                        multimesh.set_instance_count(0);
+                                        multimesh.set_mesh(&mesh);
+                                        slot.capacity = 0;
                                     }
-                                    slot.triangles = triangles * buffer.len() / INSTANCE;
+                                    // (room for twice as many, kept till it's four times too big)
+                                    if count > slot.capacity || 4 * count.max(8) < slot.capacity {
+                                        slot.capacity = (2 * count).max(16);
+                                        multimesh.set_instance_count(slot.capacity as i32);
+                                    }
+                                    multimesh.set_visible_instance_count(count as i32);
+                                    let mut sent = PackedFloat32Array::from(buffer.as_slice());
+                                    sent.resize(slot.capacity * INSTANCE);
+                                    multimesh.set_buffer(&sent);
+                                    slot.triangles = triangles * count;
                                     slot.buffer = buffer;
                                 }
-                                slot.filled = Some((number, foot_at, split, drone));
+                                let window = if from == foot_at { window } else { written };
+                                slot.filled = Some(Filled { number, from, split, window, outline, band });
                             }
                             let slot = self.slots.get_mut(&key).expect("just made");
                             self.triangles += slot.triangles;
@@ -668,7 +724,7 @@ impl SubPatches {
                                 slot.dressed = Some(material_face);
                             }
                             // (a node Godot can't place, past a float's range, not shown)
-                            let placed = slot.filled.map(|(_, from, _, _)| placed_at(from)).filter(|t| t.origin.is_finite() && t.basis.col_a().is_finite() && t.basis.col_b().is_finite() && t.basis.col_c().is_finite());
+                            let placed = slot.filled.map(|was| placed_at(was.from)).filter(|t| t.origin.is_finite() && t.basis.col_a().is_finite() && t.basis.col_b().is_finite() && t.basis.col_c().is_finite());
                             match placed {
                                 Some(transform) => slot.node.set_transform(transform),
                                 None => {

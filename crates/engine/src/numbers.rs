@@ -464,11 +464,36 @@ pub fn q_phi(d: i64) -> Q5 {
 /// alone overflows past 1000 or so): `phi^|d| = (L + F sqrt 5) / 2`, Lucas and Fibonacci numbers, in whole numbers.
 /// Past a float's range, infinity (an endless plane's level 0 is 2^3082 map units a tile) or 0.
 pub fn phi_power_float(d: i64, shift: i64) -> f64 {
+    let (mantissa, exponent) = PHI_POWERS.with(|kept| {
+        let k = d.unsigned_abs();
+        if let Some(&found) = kept.borrow().get(&k) {
+            return found;
+        }
+        let found = phi_power_parts(k);
+        let mut kept = kept.borrow_mut();
+        if kept.len() >= 1 << 14 {
+            kept.clear();
+        }
+        kept.insert(k, found);
+        found
+    });
+    if d >= 0 { ldexp(1.0 / mantissa, shift - exponent) } else { ldexp(mantissa, shift + exponent) }
+}
+
+thread_local! {
+    /// phi^k as phi_power_parts() has it, by k, each thread's own: a tick asks the same powers many times over (the
+    /// frames every level's from the coarsest to the finest wanted, twice), and deep down each is big numbers'
+    /// work, k digits long (a tick grew with the dive's depth)
+    static PHI_POWERS: std::cell::RefCell<std::collections::HashMap<u64, (f64, i64)>> = Default::default();
+}
+
+/// phi^k as a mantissa in [0.5, 1) and a power of 2: phi^k = mantissa 2^exponent, the mantissa to its last bit
+fn phi_power_parts(k: u64) -> (f64, i64) {
     // 2 phi^k = a + b sqrt 5, from 2 phi = 1 + sqrt 5 squared as we go
     let (mut a, mut b) = (UBig::from(2u8), UBig::ZERO);
     let (mut x, mut y) = (UBig::ONE, UBig::ONE);
     let five = UBig::from(5u8);
-    let mut k = d.unsigned_abs();
+    let mut k = k;
     while k > 0 {
         if k & 1 == 1 {
             (a, b) = ((&a * &x + &five * &b * &y) >> 1, (&a * &y + &b * &x) >> 1);
@@ -476,14 +501,14 @@ pub fn phi_power_float(d: i64, shift: i64) -> f64 {
         (x, y) = ((&x * &x + &five * &y * &y) >> 1, &x * &y);
         k >>= 1;
     }
-    // 2 phi^|d| = a + b sqrt 5 > 0, as a mantissa in [0.5, 1) and a power of 2
+    // 2 phi^k = a + b sqrt 5 > 0, as a mantissa in [0.5, 1) and a power of 2
     let shift_bits = 64 + 2 * a.bit_len().max(b.bit_len());
     let big = (a << shift_bits) + (&five * &b * &b << (2 * shift_bits)).sqrt();
     let e = big.bit_len();
     let top = u64::try_from(big >> e.saturating_sub(64)).unwrap_or(u64::MAX);
     let mantissa = top as f64 / 2f64.powi(e.min(64) as i32);
-    let exponent = e as i64 - shift_bits as i64 - 1; // phi^|d| = mantissa 2^exponent
-    if d >= 0 { ldexp(1.0 / mantissa, shift - exponent) } else { ldexp(mantissa, shift + exponent) }
+    let exponent = e as i64 - shift_bits as i64 - 1;
+    (mantissa, exponent)
 }
 
 /// Z[zeta_10] coefficients in Z[phi]: `Im(z) / sin 36` as `p + q phi`.

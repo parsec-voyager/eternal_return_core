@@ -968,7 +968,7 @@ fn new_slot(parent: &mut Gd<Node3D>, bins: usize, material: &Gd<ShaderMaterial>)
             chunk
         })
         .collect();
-    Slot { level: None, node, chunks, counts: vec![0; bins], limit: 0.0, built: None, failed: None, solids: 0, laid: None, laid_off: 0.0 }
+    Slot { level: None, node, chunks, counts: vec![0; bins], capacity: vec![0; bins], limit: 0.0, built: None, failed: None, solids: 0, laid: None, laid_off: 0.0 }
 }
 
 struct Slot {
@@ -978,8 +978,10 @@ struct Slot {
     /// was built round)
     node: Gd<Node3D>,
     chunks: Vec<Gd<MultiMeshInstance3D>>,
-    /// The pieces written in each bin (write())
+    /// The pieces written in each bin (write()), and how many its MultiMesh holds (some spare: setting the count makes
+    /// its buffers anew, and a level is written again every few frames in a dive)
     counts: Vec<usize>,
+    capacity: Vec<usize>,
     /// The angle the instances were laid out for (Choice.limit): laid out again when it's changed
     limit: f64,
     /// Its level color's posts' solid among the meshes (its beams' next)
@@ -2074,12 +2076,12 @@ fn clear(slot: &mut Slot) {
     slot.level = None;
     slot.built = None;
     slot.failed = None;
-    for (chunk, count) in slot.chunks.iter_mut().zip(&mut slot.counts) {
+    for ((chunk, count), capacity) in slot.chunks.iter_mut().zip(&mut slot.counts).zip(&mut slot.capacity) {
         if let Some(mut multimesh) = chunk.get_multimesh() {
             multimesh.set_instance_count(0);
         }
         chunk.set_visible(false);
-        *count = 0;
+        (*count, *capacity) = (0, 0);
     }
     slot.node.set_visible(false);
 }
@@ -2195,22 +2197,43 @@ fn write(
         slot.counts[b] = count;
         chunk.set_visible(count > 0);
         let Some(mut multimesh) = chunk.get_multimesh() else { continue };
-        multimesh.set_instance_count(0);
         let (kind, detail) = bins.of(b);
-        let Some(solid) = meshes.get(solids + kind).and_then(|d| d.get(detail)).filter(|_| count > 0) else {
+        let solid = meshes.get(solids + kind).and_then(|d| d.get(detail)).filter(|_| count > 0);
+        // (from under the surface: the solid's part under its ground, if it has one, in every level of detail's place)
+        let mesh = solid.map(|solid| match under.map(|list| list.get(solids + kind).and_then(|m| m.as_ref())) {
+            None => &solid.mesh,
+            Some(Some(mesh)) => mesh,
+            Some(None) => {
+                chunk.set_visible(false);
+                &solid.mesh
+            }
+        });
+        // (a mesh set where there are instances reads them back from the GPU: emptied first; a big one emptied when
+        // none are left, a small one kept for the next write)
+        let had = multimesh.get_mesh().map(|m| m.instance_id());
+        let Some(mesh) = mesh else {
+            if slot.capacity[b] > 64 {
+                multimesh.set_instance_count(0);
+                slot.capacity[b] = 0;
+            } else {
+                multimesh.set_visible_instance_count(0);
+            }
             continue;
         };
-        // (from under the surface: the solid's part under its ground, if it has one, in every level of detail's place)
-        match under.map(|list| list.get(solids + kind).and_then(|m| m.as_ref())) {
-            None => multimesh.set_mesh(&solid.mesh),
-            Some(Some(mesh)) => multimesh.set_mesh(mesh),
-            Some(None) => {
-                multimesh.set_mesh(&solid.mesh);
-                chunk.set_visible(false);
-            }
+        if had != Some(mesh.instance_id()) {
+            multimesh.set_instance_count(0);
+            multimesh.set_mesh(mesh);
+            slot.capacity[b] = 0;
         }
-        multimesh.set_instance_count(count as i32);
-        multimesh.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
+        // (room for twice as many, kept till it's four times too big)
+        if count > slot.capacity[b] || 4 * count.max(8) < slot.capacity[b] {
+            slot.capacity[b] = (2 * count).max(16);
+            multimesh.set_instance_count(slot.capacity[b] as i32);
+        }
+        multimesh.set_visible_instance_count(count as i32);
+        let mut sent = PackedFloat32Array::from(buffer.as_slice());
+        sent.resize(slot.capacity[b] * INSTANCE_FLOATS);
+        multimesh.set_buffer(&sent);
     }
 }
 

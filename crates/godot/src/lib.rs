@@ -71,6 +71,18 @@ unsafe impl ExtensionLibrary for EternalReturn {
         if stage == InitStage::Scene && window::is_test() {
             window::hide_app();
         }
+        // --panic-backtrace: a panic's backtrace printed before godot-rust's own report of it, which in a release
+        // build gives the panic's message and the line in the standard library alone (a "capacity overflow" in a
+        // replay of the user's flight said nothing of where)
+        // (the process's own arguments: Godot's scripts can't be loaded this early, and user_args() loading one hung
+        // every launch at its start)
+        if stage == InitStage::Scene && std::env::args().any(|a| a == "--panic-backtrace") {
+            let godots = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                godot_print!("PANIC BACKTRACE (thread {:?}):\n{}", std::thread::current().name(), std::backtrace::Backtrace::force_capture());
+                godots(info);
+            }));
+        }
     }
 }
 
