@@ -9,6 +9,48 @@ Last updated: 2026-12-12.
 Marks: `[~]` under way, `[ ]` not started. A finished item is deleted (the user's rule, 6 December 2026: git's
 history has what was done).
 
+## At a glance
+
+Every open item in one line, in the list's order (`[~]` under way). A1 is section 3's "Only what's seen drawn".
+
+1. Land what's in flight
+   - [~] Build-free floor, cells maps (11 December): the headset's numbers.
+   - [~] Build-free floor, substitution maps (option B, 12 December): speed work, the headset's numbers.
+   - [~] The headset's main thread in fast dives: research, then the user's choice on more cores.
+   - [ ] What the batteries found on 11 December (Penrose plane past the fastest dive, frames behind, ...).
+   - [ ] The Penrose plane's floor changing in the floor dive at 3 heights a second.
+   - [ ] `monkey_smooth`'s rare 0.3 s stall.
+   - [ ] 72 frames a second in the headset on every map.
+   - [ ] The frames behind a fast dive in the headset.
+   - [ ] The spectator view tried in the user's VJ software.
+   - [~] A fast drone no longer flying through auto scale's target.
+   - [ ] The Earth's scaling beyond the nearest surface.
+2. Spectator view: spectator mode, Syphon out, the headset sending its flight, the drone's body for chase views.
+3. Cheaper frames far away and small on screen
+   - [~] The floor's levels a tenth as far apart in depth (waits on the user's flights).
+   - [ ] **A1: Only what's seen drawn** (waits on the user's word):
+     1. Levels kept whole: nothing past the floor or the fog.
+     2. The farthest pieces as boxes.
+     3. The floor's far levels cheaper.
+     4. One rule for every level (in view, short of the fog, over a pixel; detail by size on screen): levels kept
+        whole, the instanced/giant split and three settings retired.
+     5. Antialiasing in the headset.
+   - [ ] The headset's display going from 72 to 90 Hz by itself.
+   - [ ] View Reach's slow ticks on smooth maps.
+   - [ ] Then View Reach on by default, the icosahedron Sierpinski sphere at 72.
+4. Plane maps' slow start in the headset: nothing open.
+5. Pointed throttle on the Quest controllers.
+6. The look: pops where builds land late; a fine frames level changing as it lands; outlines and cavity against
+   Blender's; frames as ground for auto scale?
+7. New combinations: frames on the Earth maps; Google's 3D tiles on a sphere map.
+8. Smaller port pieces: nothing open.
+9. Blender on the Rust engine.
+10. Housekeeping: the add-on into this repo and the internal names; the far-side vertex case; a 72 to 90 Hz budget;
+    PC VR; old worktrees.
+11. Later ideas: faces of five or more sides, cosmetics, a hyperbolic map.
+
+Waiting on a verdict: see the end of the list.
+
 ## 1. Land what's in flight
 
 - [~] The floor in the user's fastest dives: a cells map's levels drawn with no builds (11 December, the Godot host:
@@ -66,11 +108,36 @@ history has what was done).
   0.034). At a moment of a dive held till its builds are in: the plane 1 to 1.9% of pixels apart (a fine level reaches
   a little further than a build's window), the Darb torus 0.08 and 0.15% (two built runs: 0.09%). The tick's own share
   some 2.3 ms on the Mac in that dive.
+  The headset (12 December, the build before the speed work below): order, level and hover pass on the plane, the
+  smooth monkey and the smooth Darb torus, and the frames keep up as never before (the plane's fast dive 0.3 s
+  behind, 30 s the day before); but the plane's fast dive at 36 frames a second (66 built), the monkey's 64 (70):
+  the main thread is the limit (97% of its core; the app has cores 3 to 5 of the six, the system and every other
+  app 0 to 2). Of the main thread our tick was 60% (placing the supertiles 18.5%, of it 12.8% MultiMesh counts set
+  anew; the rungs' and near cuts 13.8%; the frames 13.7%; powers of phi worked out in big numbers 7.6%) and
+  Godot's drawing 40%. The smooth Darb torus's fast dive with only the floor drawn failed there (37 of 740 frames
+  under a fifth of its pattern; 0 the day before), passing on the Mac: its curved faces are built, and builds lag
+  at the lower frame rate.
+  Since (the Mac's fast dive, the floor's share of the tick 3.8 to 1.8 ms): a node written again for the drone's
+  height only when a tile's outlined-or-not would change (a band of heights kept with it), MultiMeshes with spare
+  room (the count set only when it outgrows it: setting it makes the buffers anew; the frames' too), powers of phi
+  kept by exponent (worked out in numbers as many digits as the dive is deep, the frames asking every level's
+  twice a tick: part of the tick growing with depth), and a loop's last world kept placed. A rung cut from the rung
+  above by its own frames instead of exactly was tried and taken out: on curved maps it kept too few tiles, and the
+  levels cut from those fewer still, till the Penrose torus's fine levels had none (the battery's fast dives blank).
   Left:
-  - The headset: its frame rate (the CPU is a third of the Mac's), the user's flights followed again.
+  - The headset: the speed work measured there, the smooth Darb torus's fast dive again.
   - A face across a side on a curved map is drawn by its own frame at its root (a smooth face past the patches'
     flatness is built as before: the smooth monkey's coarse levels, the smooth Darb torus's).
   - Blender's floor is built as before (its frame rate is parked, as for the cells maps).
+- [~] The headset's main thread in fast dives (12 December, the plane's fast dive at 16 heights a second, the build
+  before the speed work: 36 frames a second, the main thread 97% of its core). The app is given cores 3 to 5 of the
+  six (the system, the compositor, tracking, the browser and every other app run on 0 to 2, so nothing the app does
+  takes their CPU; only heat, the battery and memory's bandwidth are shared); in that dive cores 3 to 5 were 80 to 90%
+  busy (the main thread, two builders at 81 and 29%, the giant levels' thread 16%). The main thread: our tick 60%,
+  Godot's drawing and the driver 40%. Next: the speed work's build measured there; then, on the user's choice (they
+  want the research's results and the costs first), using more of the app's cores (a worker cutting the floor's
+  levels ahead of the dive; Godot's render thread, which 4.7 calls experimental), weighed against the frames' builds
+  on the same cores; or fewer floor nodes (Godot's drawing goes by them).
 - [ ] What the batteries found on 11 December (`tools/mac_battery.sh`, `tools/quest_battery.sh`: since that day
   they fly every map at the pilot's fastest and twice it, and the pilot's own flights again at their speed and
   twice it; all the user's to have mended before A1), most seen first:
@@ -152,8 +219,7 @@ history has what was done).
   the headset's settings (`tests/draw_counts.gd`): the floor and the plain surface 0.96, the two levels of frames
   kept whole 0.63, the other frames 1.03 (0.43 more without Plainer Far Arches). The view's culling by finer
   chunks saves 3 to 5% (5 x 5 and 7 x 7 for 3 x 3, at two and three times the draw calls): not worth it. So
-  section 3's plan, its order by this: the far pieces as boxes and the whole levels' share first, the floor's far
-  levels, what's behind the body; the culling's chunks as they are.
+  section 3's plan ("Only what's seen drawn"), in the order it has there.
 - [ ] The frames behind a fast dive in the headset (the user's flights of 10 December, from their logs: two to nine
   levels a second down a smooth map): a level's build takes 1 to 4 s of the headset's CPU (the longest 3.9 s on the
   smooth Darb torus), four under way at once, so the frames round the drone are those of some levels back. The hitches
@@ -245,24 +311,44 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   (levels 0.06% apart are told apart to some 600 drone meters there)? If the feet still show: frames drawn from
   their ground up from outside too, which is exact; a floor of one layer (the design painted in the surface's
   shader) is the experiment offered beyond that.
-- [ ] Only what's seen drawn (the user's plan, 10 December: "all frames load that are in view in front of the fog,
-  facing me, and I facing them", lower detail as they get further and go into the fog, at 72 frames a second in the
-  headset and 60 at 1080p for the spectator's picture; nothing seen may change, only what couldn't be seen stops being
-  drawn). Waits on the user's go. Where it stands: a level's pieces are in 3 x 3 chunks the view culls whole; a level
-  kept whole stands all over the shape, the far side of the body too, hidden only by depth; pieces a little way off
-  have half their triangles in the headset (Plainer Far Arches); the headset draws 20,000 to 22,700 pieces on the
-  smooth knot and monkey from 15 levels down and up, at 37 to 55 frames a second (the GPU: 31 to 41 ms a frame in the
-  flights' logs), under Detail 70% and Most Pieces 24. In order, each measured in the headset before the next:
-  1. What's behind the body not drawn: the map's own surface as the occluder, on any shape (the biggest saving:
-     about half of every level kept whole).
-  2. The view's culling finer: more chunks a level where that costs fewer draw calls than it saves pieces.
-  3. The farthest pieces as boxes (some 85 triangles a piece now, 12 then), held to the same picture by comparing
-     the two.
-  4. Then Whole Frame Levels past 2 and Detail toward 100% as far as 72 frames a second allows (a third whole level
-     is some 45,000 pieces, and in a dive it takes up Most Pieces: measured with tests/xr_whole.gd).
-  5. Antialiasing in the headset, a setting of its own: none on the 3D view now (each eye is drawn at 2064 x 2208,
-     some 25 pixels a degree; far thin lines stair-step and shimmer, which reads as grain); 2x or 4x, its cost
-     measured.
+### A1: Only what's seen drawn
+
+Waits on the user's word. The rule (the user, 12 December): no frames outside the view drawn, wherever not drawing
+them makes it faster. In order, each measured in the headset before the next:
+
+- [ ] 1. A level kept whole drawn only where it can be seen: not its pieces on the other side of the floor (the map's
+  own surface as the occluder, on any shape: about half of every level kept whole), nor those past the fog (where it
+  leaves under a 255th of their color, so the picture can't change).
+- [ ] 2. The farthest pieces as boxes (some 85 triangles a piece now, 12 then), held to the same picture by
+  comparing the two.
+- [ ] 3. The floor's far levels cheaper: a substitution map's supertiles (option B) can take a plainer mesh where
+  they're far, chosen per supertile as outlined or not is now.
+- [ ] 4. One rule for every level (the user, 12 December): a piece drawn where it's in view, not behind the body,
+  short of where the fog hides it, and over about a pixel across; its detail by its size on the screen. A level's
+  pieces are then drawn out to a distance in proportion to their size, about as many pieces for every level, so the
+  cost goes with the levels in view and not the map's size; looking straight down, only the levels that can be seen.
+  Levels kept whole go (a special case for the user's frames vanishing far off, 7 December: under the rule a coarse
+  level's pieces stand till they're a pixel or in the fog), and with them the split between the instanced levels and
+  the giant ones, and the settings Whole Frame Levels, Most Pieces and Detail, one setting in their place (the size
+  on the screen under which a piece is a box or not drawn). Then that setting as fine as 72 frames a second allows.
+- [ ] 5. Antialiasing in the headset, a setting of its own: none on the 3D view now (each eye is drawn at 2064 x
+  2208, some 25 pixels a degree; far thin lines stair-step and shimmer, which reads as grain); 2x or 4x, its cost
+  measured.
+
+Background. The user's plan of 10 December: "all frames load that are in view in front of the fog, facing me, and I
+facing them", lower detail as they get further and go into the fog, at 72 frames a second in the headset and 60 at
+1080p for the spectator's picture; nothing seen may change, only what couldn't be seen stops being drawn. Where it
+stands: a level's pieces are in 3 x 3 chunks the view culls whole; a level kept whole stands all over the shape, the
+far side of the body too, hidden only by depth; pieces a little way off have half their triangles in the headset
+(Plainer Far Arches); the headset draws 20,000 to 22,700 pieces on the smooth knot and monkey from 15 levels down and
+up, at 37 to 55 frames a second (the GPU: 31 to 41 ms a frame in the flights' logs), under Detail 70% and Most Pieces
+24. The view's culling stays by 3 x 3 chunks: finer chunks were measured on 11 December (3 to 5% fewer pieces for two
+to three times the draw calls) and are not done. Where the triangles are (11 December, the monkey under the headset's
+settings, 2.45 million): the floor and the plain surface 0.96, the two levels kept whole 0.63, the other frames 1.03.
+A1 is the GPU's side; fast dives in the headset are bound by its CPU (section 1).
+
+### Around A1
+
 - [ ] The headset's display going from 72 to 90 Hz by itself: seen only lying on a table (7 December: some 35 s
   after a launch, the controllers asleep; the app then runs at 45 frames a second, and asked for 72 again the
   headset stays at 90). Not in the user's four flights of 10 December, 34 minutes on a head with the radio (no
@@ -275,8 +361,8 @@ Frames maps are bound by the GPU in the headset (Detail at 70% there to hold 72 
   waiting a frame for the saturated render thread, not the upload's size (126k corners take it 0.8 ms without View
   Reach; capping uploads at two surfaces a tick changed nothing). So the fix is the GPU's cost: the item above
   (cheaper far frames).
-- [ ] Then: Detail back toward 100% in the headset, View Reach on by default if it fits, the icosahedron
-  Sierpinski sphere from 67 to 72 frames a second.
+- [ ] Then: View Reach on by default if it fits, the icosahedron Sierpinski sphere from 67 to 72 frames a second
+  (Detail's way back toward 100% is A1's step 4).
 
 ## 4. Plane maps' slow start in the headset
 
