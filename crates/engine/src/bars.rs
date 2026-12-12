@@ -180,6 +180,8 @@ impl Frame {
 }
 
 /// A group's tiles' frames, with each one's allowance, rise and the camera's height over it in layers.
+/// A level's tiles as measured for the camera: their frames, the room their bars are allowed, how fast a straight piece
+/// across each rises toward the camera, and the camera's height over each along its normal (map units)
 type Measured = (Vec<Frame>, Vec<f64>, Vec<f64>, Vec<f64>);
 
 /// A convex polygon of level units cut to `normal . p <= offset` (tiling::clip_half_planes's arithmetic).
@@ -446,6 +448,7 @@ impl Job<'_> {
             let truth = self.map(&now.iter().map(|piece| piece.tile).collect::<Vec<_>>(), &middles, 1)?;
             let mut bad = vec![false; now.len()];
             let (mut up, mut room) = (vec![0.0; now.len()], vec![0.0; now.len()]);
+            let (mut towards, mut distances) = (vec![0.0; now.len()], vec![0.0; now.len()]);
             for (i, piece) in now.iter().enumerate() {
                 let n = piece.places.len();
                 let weight = 1.0 / most(n as f64, 1.0);
@@ -471,6 +474,7 @@ impl Job<'_> {
                 let reach = c.iter().map(|p| dot(*p, *p)).fold(f64::NEG_INFINITY, most).sqrt();
                 let distance = most(away(truth[i], camera) - reach, height);
                 room[i] = push_room(m, toward.abs(), distance, height);
+                (towards[i], distances[i]) = (toward.abs(), distance);
                 // Cut for the drone come down to height, measured for it as it is
                 let ahead = push_room(m, most(toward.abs() - height * (1.0 / m.split_ahead - 1.0), 0.0), distance, height);
                 bad[i] = (up[i] > ahead || norm(off) > m.bar_flatness * distance) && n >= 3;
@@ -489,7 +493,7 @@ impl Job<'_> {
             let mut margin = f64::NEG_INFINITY;
             let mut kept = false;
             for i in (0..now.len()).filter(|&i| !bad[i]) {
-                margin = most(margin, (up[i] - room[i]) / (m.push_share * m.push_step));
+                margin = most(margin, -descent_room(m, towards[i], distances[i], camera_height(m, height), up[i]));
                 kept = true;
             }
             if kept && margin > lift {
@@ -564,9 +568,36 @@ fn push_room(m: &Measures, height_over: f64, distance: f64, near: f64) -> f64 {
     m.push_share * m.push_step * most(least(height_over, distance), low)
 }
 
+/// How far the camera may come down (map units) before a bar standing `up` off the surface toward it, `toward` the
+/// camera along the surface's normal and `distance` from it, has more than its room (push_room()). Each of the
+/// room's three terms falls as the camera comes down, at its own rate: the camera's height over the bar and its
+/// distance by as much as it comes down at most, the floor of a share of the drone's height (push_least_height) by
+/// that share of it, the floor of a share of the distance (push_least_sin) by that share; the room is the most of
+/// them. (It was taken as the room less the bar's rise, as if each term fell as fast as the camera: on a bent face,
+/// where a bar's room is a floor's, a build was due again a sixth of the way down instead of the whole way, and the
+/// smooth triangles' monkey's top levels were built again every tick of a slow dive, 11 December 2026.)
+fn descent_room(m: &Measures, toward: f64, distance: f64, height: f64, up: f64) -> f64 {
+    let r = up / (m.push_share * m.push_step);
+    let mut down = least(toward, distance) - r;
+    if m.push_least_height > 0.0 {
+        down = most(down, height - r / m.push_least_height);
+    }
+    if m.push_least_sin > 0.0 {
+        down = most(down, distance - r / m.push_least_sin);
+    }
+    down
+}
+
+/// The camera's height now, for a level cut for it come down to `height` (split_ahead of it: the bars are cut for the
+/// drone that low, and measured as it is, `height (1 / split_ahead - 1)` higher)
+fn camera_height(m: &Measures, height: f64) -> f64 {
+    if m.split_ahead > 0.0 { height / m.split_ahead } else { height }
+}
+
 /// For a tile's frame: the room its bars have toward the camera (come down by `drop`), how fast a straight piece
-/// across it rises off the surface toward the camera at most, and the camera's height over it as it is, in layers.
-fn push_rooms(m: &Measures, frame: &Frame, camera: V3, distance: f64, height: f64, drop: f64) -> (f64, f64, f64) {
+/// across it rises off the surface toward the camera at most, the camera's height over it as it is, in layers, and
+/// along the surface's normal (map units).
+fn push_rooms(m: &Measures, frame: &Frame, camera: V3, distance: f64, height: f64, drop: f64) -> (f64, f64, f64, f64) {
     let (g0, g1) = (frame.g[0], frame.g[1]);
     let mut normal = [g0[1] * g1[2] - g0[2] * g1[1], g0[2] * g1[0] - g0[0] * g1[2], g0[0] * g1[1] - g0[1] * g1[0]];
     let length = most(norm(normal), 1e-300);
@@ -584,7 +615,7 @@ fn push_rooms(m: &Measures, frame: &Frame, camera: V3, distance: f64, height: f6
     let rise = most((a + c) / 2.0 + (((a - c) / 2.0) * ((a - c) / 2.0) + bb * bb).sqrt(), 0.0);
     let room = push_room(m, most(toward.abs() - drop, 0.0), distance, height);
     let over = push_room(m, toward.abs(), distance, height) / (m.push_share * m.push_step);
-    (room, rise, over)
+    (room, rise, over, toward.abs())
 }
 
 /// The level's bars (see the module's notes), within `view.window` of its center or cut to the box of that half
@@ -694,7 +725,7 @@ pub fn level_bars(
                     let frames = job.frames(&which)?;
                     let (mut allowed, mut rise, mut over) = (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
                     for j in 0..count {
-                        let (room, up, layers) = push_rooms(m, &frames[j], camera, distance[j], view.height, view.height * (1.0 / m.split_ahead - 1.0));
+                        let (room, up, layers, toward) = push_rooms(m, &frames[j], camera, distance[j], view.height, view.height * (1.0 / m.split_ahead - 1.0));
                         let by_push = if up > 0.0 { (4.0 * room / up).sqrt() } else { f64::INFINITY };
                         if by_push < longest[j] {
                             longest[j] = by_push;
@@ -704,7 +735,7 @@ pub fn level_bars(
                         }
                         allowed.push(least(m.bar_flatness * distance[j], room));
                         rise.push(up);
-                        over.push(layers);
+                        over.push(toward);
                     }
                     measured = Some((frames, allowed, rise, over));
                 }
@@ -756,10 +787,11 @@ pub fn level_bars(
                 if !whole.is_empty() {
                 let frames: Vec<Frame> = match &measured {
                     Some((frames, _allowed, rise, over)) => {
-                        // A whole tile's longest bar rises rise span^2 / 4 off the surface toward the camera at most
+                        // A whole tile's longest bar rises rise span^2 / 4 off the surface toward the camera at most:
+                        // the lift is the least way down before one of them has more than its room (descent_room())
                         let mut top = f64::NEG_INFINITY;
                         for &j in &whole {
-                            top = most(top, rise[j] * (bars.span * bars.span) / 4.0 / (m.push_share * m.push_step) - over[j]);
+                            top = most(top, -descent_room(m, over[j], distance[j], camera_height(m, view.height), rise[j] * (bars.span * bars.span) / 4.0));
                         }
                         if top > out.lift {
                             out.lift = top;

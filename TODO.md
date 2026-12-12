@@ -72,8 +72,6 @@ history has what was done).
   - One-frame changes of a substitution map's floor in the slow dive (3 heights a second, the floor alone, the
     Mac): the smooth Darb torus 7, the most 30% of the picture; the smooth Penrose monkey 11, the most 13%; the
     Penrose plane's most 20%.
-  - `monkey_triangles_smooth` in a slow dive: the tick 23 ms, all of it the uploads of levels built again (its top
-    16 levels are too bent for patches; built or not the same, so not the patches').
   - A flight followed again isn't the flight: the user's torus and `ico_triangles` flights of 10 December ran 66.6
     and 59.3 frames a second in their own logs (over half of `ico_triangles`' seconds under 65) and 70 followed
     again on today's build. A flight of the user's on today's build says which.

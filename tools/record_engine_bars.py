@@ -22,7 +22,9 @@ sys.modules["eternal_return"] = package
 bg = importlib.import_module("eternal_return.background")
 SS = importlib.import_module("eternal_return.surface_substitution")
 surface = importlib.import_module("eternal_return.surface")
-SS._native = None
+# The Python's own bars, not the core's, which level_bars() asks first since the core drew them (the rest of the
+# add-on may ask the core as it does in flight: a world's, a face's, a chart's)
+SS.core_bars = lambda *args, **kwargs: None
 bg.enabled = False
 bits = lambda x: struct.unpack("<Q", struct.pack("<d", float(x)))[0]
 B = lambda a: [bits(x) for x in np.asarray(a, dtype=float).ravel()]
